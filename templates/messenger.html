@@ -878,10 +878,40 @@
       <button type="button" class="danger-action" data-action="logout"><span><svg class="ui-icon"><use href="#icon-logout"/></svg></span>Выйти</button>
     </div>
 
+    <dialog class="dispute-dialog" data-dispute-dialog aria-labelledby="dispute-title">
+      <section class="dialog-shell dispute-shell">
+        <header class="dialog-header">
+          <div><small class="dispute-step" data-dispute-step></small><h2 id="dispute-title" data-dispute-title>Разобрать ситуацию</h2></div>
+          <button type="button" data-dispute-close aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </header>
+        <p class="dispute-note">ИИ получает только выбранный и проверенный фрагмент. Вложения, аватарки и скрытый текст ответов не передаются.</p>
+        <div class="dispute-availability"><p role="status" data-dispute-availability></p><button type="button" class="dispute-text-button" data-dispute-refresh>Проверить снова</button></div>
+        <section data-dispute-chooser>
+          <p class="dispute-note">Выберите нужные реплики из уже открытого участка переписки. Остальная история автоматически не загружается.</p>
+          <div class="dispute-selection" data-dispute-selection></div>
+          <footer class="dispute-actions"><span data-dispute-selected-count></span><button type="button" class="dispute-primary" data-dispute-prepare disabled>Подготовить фрагмент</button></footer>
+        </section>
+        <section data-dispute-preview hidden>
+          <p class="dispute-warning">Текст будет передан OpenAI. Замена имён не гарантирует анонимности: удалите узнаваемые личные обстоятельства. Это весь фрагмент для отправки — его можно редактировать.</p>
+          <p class="dispute-note" data-dispute-redactions></p>
+          <label class="dispute-question">Что нужно разобрать?<textarea rows="3" autocomplete="off" spellcheck="false" data-dispute-question></textarea></label>
+          <div class="dispute-preview-heading"><strong data-dispute-count></strong><button type="button" class="dispute-text-button" data-dispute-clean>Скрыть данные ещё раз</button></div>
+          <div class="dispute-quotes" data-dispute-quotes></div>
+          <p class="dispute-status is-error" role="status" data-dispute-size hidden></p>
+          <details class="dispute-policy"><summary>Условия обработки данных</summary><p data-dispute-policy></p></details>
+          <label class="dispute-consent"><input type="checkbox" data-dispute-consent><span>Я проверил весь фрагмент и согласен передать его в облако. ИИ может ошибаться; ответ будет виден только мне.</span></label>
+          <footer class="dispute-actions"><button type="button" class="dispute-secondary" data-dispute-back>Назад к выбору</button><button type="button" class="dispute-primary" data-dispute-send disabled>Отправить фрагмент в облако</button></footer>
+        </section>
+        <section class="dispute-result" data-dispute-result hidden></section>
+        <p class="dispute-status" role="status" aria-live="polite" data-dispute-status hidden></p>
+      </section>
+    </dialog>
+
     <div class="header-menu" hidden data-header-menu>
       <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
       <button type="button" data-action="search-chat">Поиск в этом чате</button>
       <button type="button" data-action="summary">Сводка разговора</button>
+      <button type="button" data-action="dispute-analysis">Разобрать ситуацию с ИИ</button>
       <button type="button" data-action="group-info" data-group-action hidden>Участники</button>
       <button type="button" data-action="video-call">Видеозвонок</button>
       <button type="button" data-action="notifications">Уведомления</button>
@@ -903,6 +933,7 @@
       <button type="button" data-action="menu-forward">Переслать</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
+      <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
       <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
       <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
       <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
@@ -961,6 +992,9 @@
   <script defer src="{{ url_for('static', filename='js/outbox-transport.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/image-sources.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-previews.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-media.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-picker.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-viewer.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/avatars.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-drafts.js') }}?v=__RELEASE_VERSION__"></script>
@@ -975,6 +1009,18 @@
   <script defer src="{{ url_for('static', filename='js/message-links.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/link-previews.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/inline-video.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/attachment-upload.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/composer-attachments.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/composer-sizing.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/composer-controls.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/mobile-layout.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-presence.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/voice-recording.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/attachment-intake.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/appearance-controls.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/localization.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/dispute-privacy.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/dispute-ui.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

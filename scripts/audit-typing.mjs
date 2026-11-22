@@ -27,7 +27,7 @@ const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
 closeSync(log);
 const source = readFileSync(resolve(root, 'static/js/messenger.js'), 'utf8');
-const injected = source.replace('  const startRealtime =', `
+const injected = source.replace('  const { startRealtime,', `
   window.__typingAudit = {
     type(group = false) {
       const chat = serverState.chats.find(item => Number(item.id) === Number(activeChatId));
@@ -47,7 +47,7 @@ const injected = source.replace('  const startRealtime =', `
     },
     release() { releaseConversationEnd(); }
   };
-  const startRealtime =`);
+  const { startRealtime,`);
 assert.notEqual(source, injected);
 const report = { scenarios: [], errors: [] };
 let browser;

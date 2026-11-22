@@ -21,8 +21,9 @@ function Get-Sha256([string]$Path) {
 
 $allowed = @(
     "Takt-$version-android-universal-release.apk",
-    "Takt-$version-windows-x64-setup.exe",
+    # The Windows downloads listing can see the EXE as soon as it is renamed.
     "Takt-$version-windows-x64-setup.exe.sig",
+    "Takt-$version-windows-x64-setup.exe",
     "Takt-$version-macos-x64.dmg",
     "Takt-$version-macos-x64.app.tar.gz",
     "Takt-$version-macos-x64.app.tar.gz.sig",

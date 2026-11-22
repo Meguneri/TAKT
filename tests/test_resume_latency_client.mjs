@@ -10,7 +10,7 @@ test('verified startup skips a stalled optional snapshot read and subscribes bef
   const calls = [];
   let releaseOutbox, releaseDrafts;
   const context = vm.createContext({
-    serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
+    serverState: { current_user: { id: 1 }, chats: [] }, setMediaFavoritesAccount() {}, activeChatId: null,
     startupViewGeneration: 0, cachedStartupRestoreTask: new Promise(() => {}), cachedStartupLocalReady: true, authDialog: {open:false}, syncComposerState() {},
     loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
     waitForClientOperation: promise => promise,
@@ -35,7 +35,7 @@ for (const change of ['session revocation', 'account switch']) {
     const calls = [];
     let releaseOutbox, releaseDrafts;
     const context = vm.createContext({
-      serverState: { current_user: { id: 1 }, chats: [] }, favoritesUserId: 1, activeChatId: null,
+      serverState: { current_user: { id: 1 }, chats: [] }, setMediaFavoritesAccount() {}, activeChatId: null,
       startupViewGeneration: 0, cachedStartupRestoreTask: null, cachedStartupLocalReady: false,
       outboxSessionPaused: true, authDialog: { open: false },
       loadState: async () => ({ current_user: { id: 1 }, chats: [] }),

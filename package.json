@@ -1,7 +1,7 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.176",
+  "version": "0.8.178",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",
@@ -27,7 +27,7 @@
     "app:downloads:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/initialize-private-downloads.ps1",
     "app:updates:publish": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-app-updates.ps1",
     "push:keys:init": "node scripts/generate-vapid-env.mjs",
-    "test:worker": "npm run build && node --test tests/test_worker.mjs tests/test_feeds_worker.mjs tests/test_performance_worker.mjs tests/test_security_worker.mjs tests/test_worker_upload_race.mjs tests/test_appearance_worker.mjs",
+    "test:worker": "npm run build && node --test tests/test_worker.mjs tests/test_feeds_worker.mjs tests/test_performance_worker.mjs tests/test_security_worker.mjs tests/test_worker_upload_race.mjs tests/test_appearance_worker.mjs tests/test_spotify_worker.mjs tests/test_dispute_worker.mjs",
     "test:relay": "node --test tests/test_private_relay.mjs",
     "audit:responsive": "node scripts/audit-responsive.mjs",
     "audit:performance": "node scripts/audit-performance.mjs",

@@ -2792,7 +2792,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     script = (ROOT / "static" / "js" / "messenger.js").read_text(encoding="utf-8")
     css = (ROOT / "static" / "css" / "messenger.css").read_text(encoding="utf-8")
     transport_script = client.get("/static/js/outbox-transport.js").get_data(as_text=True)
-    assert "MediaRecorder" in script
+    voice_script = client.get('/static/js/voice-recording.js').get_data(as_text=True)
+    assert "MediaRecorder" in voice_script
     assert "/attachments`" in transport_script
     assert "schedulePoll" in script
     assert "1000" in script
@@ -2836,25 +2837,28 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "data-media-viewer" in page.get_data(as_text=True)
     assert "data-media-viewer-video" in page.get_data(as_text=True)
     assert "data-media-viewer-video-controls" in page.get_data(as_text=True)
-    assert "/api/media/giphy?" in script
-    assert "/api/media/favorites" in script
+    picker_script = client.get("/static/js/media-picker.js").get_data(as_text=True)
+    assert "/api/media/giphy?" in picker_script
+    assert "/api/media/favorites" in picker_script
     assert "openMediaViewer" in script
-    assert "syncViewerVideoControls" in script
+    viewer_script = client.get("/static/js/media-viewer.js").get_data(as_text=True)
+    assert "syncViewerVideoControls" in viewer_script
     assert "closeMediaViewer" in script
-    assert "favoriteMedia" in script
-    assert "takt.emoji.recent" in script
-    assert "type: 'media'" in script
-    assert "preview_url: item.previewUrl" in script
-    assert "image.loading = 'lazy'" in script
+    assert "favoriteMedia" in picker_script
+    assert "takt.emoji.recent" in picker_script
+    assert "type: 'media'" in picker_script
+    assert "preview_url: item.previewUrl" in picker_script
+    assert "image.loading = 'lazy'" in picker_script
     assert "optimisticMessagesByChat" in script
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
-    assert "event.target === mediaViewerImage" in script
-    assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in script
+    assert "event.target === mediaViewerImage" in viewer_script
+    assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in viewer_script
     fullscreen_script = client.get('/static/js/viewer-fullscreen.js').get_data(as_text=True)
     assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in fullscreen_script
     assert "mediaViewerVideo.requestFullscreen" not in fullscreen_script
-    assert "attachment-video" in script
+    media_script = client.get("/static/js/message-media.js").get_data(as_text=True)
+    assert "attachment-video" in media_script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
     assert "openClientDatabase('takt-outbox'" in client.get("/static/js/outbox-storage.js").get_data(as_text=True)
@@ -2863,11 +2867,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "window.addEventListener('online'" in script
     assert "window.addEventListener('offline'" in script
     assert "request.upload.addEventListener('progress'" in transport_script
-    assert "compressImageForUpload" in script
+    upload_script = client.get('/static/js/attachment-upload.js').get_data(as_text=True)
+    assert "compressImageForUpload" in upload_script
     assert "data-attachment-drop-zone" in page.get_data(as_text=True)
     assert "data-composer-attachments" in page.get_data(as_text=True)
-    assert "const fileDropSurface = document" in script
-    assert "fileDropSurface.addEventListener('drop'" in script
+    intake_script = client.get("/static/js/attachment-intake.js").get_data(as_text=True)
+    assert "const fileDropSurface = document" in intake_script
+    assert "fileDropSurface.addEventListener('drop'" in intake_script
     assert '"dragDropEnabled": false' in (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
     assert "stageComposerFiles" in script
     assert "composerAttachmentDrafts" in script
@@ -2876,7 +2882,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "discard-failed-message" in script
     assert "compareMessagesChronologically" in script
     assert "previewableAttachmentKind" in script
-    assert "applyAdaptiveMediaSize" in script
+    assert "applyAdaptiveMediaSize" in media_script
     storage_script = client.get('/static/js/conversation-storage.js').get_data(as_text=True)
     viewport_script = client.get('/static/js/conversation-viewport.js').get_data(as_text=True)
     assert "openClientDatabase('takt-conversations'" in storage_script
@@ -2884,13 +2890,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     pagination_script = client.get('/static/js/conversation-pagination.js').get_data(as_text=True)
     assert "messages?peek=1&before=" in pagination_script
     assert "renderConversationPlaceholder" in script
-    assert "discoverAdaptiveMedia" in script
+    assert "discoverAdaptiveMedia" in media_script
     assert "conversationRenderChunkSize = 18" in script
     cache_script = client.get('/static/js/conversation-cache.js').get_data(as_text=True)
     assert "conversationViewCache" in cache_script
     assert "cacheConversationView(renderedChatId)" in script
     assert "restoreConversationView(chatId)" in script
-    assert "image.loading = 'lazy'" in script
+    assert "image.loading = 'lazy'" in media_script
     assert "row.classList.toggle('has-reactions'" in script
     assert "footer.prepend(nextReactions)" in script
     assert "footer.append(reactions)" in script
@@ -2905,10 +2911,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     render_script = client.get('/static/js/conversation-render.js').get_data(as_text=True)
     assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in render_script
     assert "video.preload = 'metadata'" in client.get('/static/js/media-previews.js').get_data(as_text=True)
-    assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
+    assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in media_script
     assert "mediaPreviewLayoutCache" in script
-    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in script
-    assert "if (figure.dataset.mediaSized === 'true') return" in script
+    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in media_script
+    assert "if (figure.dataset.mediaSized === 'true') return" in media_script
     assert "object-fit: contain;" in css
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
@@ -2942,10 +2948,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "translateX(-5px) scale(.98)" not in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
-    assert "theme-gradient-transition" in script
-    assert "document.startViewTransition" in script
-    assert "root.classList.add('theme-transitioning')" in script
-    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']" in script
+    appearance_script = client.get('/static/js/appearance-controls.js').get_data(as_text=True)
+    assert "theme-gradient-transition" in appearance_script
+    assert "document.startViewTransition" in appearance_script
+    assert "root.classList.add('theme-transitioning')" in appearance_script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']" in appearance_script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
     assert "action === 'set-message-color'" in script
@@ -2986,8 +2993,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "window.addEventListener('pointermove', updateCosmosParallax" in script
     assert "action === 'theme-menu'" not in script
     assert "dataset.themeVariant === 'cosmos'" in cosmos
-    assert "applyThemeAttributes(initialTheme)" in script
-    assert "cosmos: tr('Космос', 'Cosmos')" in script
+    assert "applyThemeAttributes(initialTheme)" in appearance_script
+    assert "cosmos: tr('Космос', 'Cosmos')" in appearance_script
     assert "theme-diagonal-reveal" in css
     assert "animation: theme-diagonal-reveal 460ms cubic-bezier(.22, .7, .18, 1)" in css
     assert "object-fit: fill" not in css
@@ -3029,7 +3036,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".chat-header .avatar.is-group { border-radius: 11px; }" in css
     conversation_list = client.get('/static/js/conversation-list.js').get_data(as_text=True)
     assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in conversation_list
-    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
+    presence_script = client.get("/static/js/conversation-presence.js").get_data(as_text=True)
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in presence_script
     assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
     assert "grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px)" in css
@@ -3046,7 +3054,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "const profileAvatar" in script
     assert "pendingProfileAvatarFile" in script
     assert "applyAvatarCrop" in script
-    assert "canvas.toBlob" in script
+    assert "canvas.toBlob" in client.get("/static/js/avatar-crop.js").get_data(as_text=True)
     assert 'data-avatar-crop-dialog' in page.get_data(as_text=True)
     assert 'data-avatar-crop-zoom' in page.get_data(as_text=True)
     assert ".avatar-crop-viewport" in css
@@ -3057,8 +3065,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "isMessageGroupStart" in script
     assert "messageAuthorKey" in script
     assert "divider.append(make('span', '', tr('Переписка'" not in script
-    assert "syncHeaderPresence" in script
-    assert "dot.hidden = !isOnline" in script
+    assert "syncHeaderPresence" in presence_script
+    assert "dot.hidden = !isOnline" in presence_script
     assert "node.classList.add('has-avatar-image')" in client.get('/static/js/avatars.js').get_data(as_text=True)
     assert 'class="online-dot" aria-hidden="true" hidden' in page.get_data(as_text=True)
     assert ".chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }" in css
@@ -3070,7 +3078,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "English interface enabled" in script
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'data-view="inbox" aria-label="Входящие"' in page.get_data(as_text=True)
-    assert "closeReadInboxItems(Number(chat.id), readThrough)" in script
+    assert "closeReadInboxItems(Number(chat.id), readThrough)" in presence_script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
@@ -3089,7 +3097,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "form.append('message_client_id', item.clientId)" in transport_script
     assert "form.append('body', item.body)" in transport_script
     assert "form.append('reply_to_id', String(item.reply.id))" in transport_script
-    assert "body: messageContext.body ||" in script
+    assert "body: messageContext.body ||" in upload_script
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css
     assert "*::-webkit-scrollbar-thumb:hover" in css
@@ -3104,7 +3112,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "actions.append(menuButton)" in script
     assert "bubble.append(actions)" in script
     assert "syncMessageQuickActions(bubble, message)" in script
-    assert ".message-row.outgoing .message-quick-actions" not in css
+    phone_start = css.index("/* Phone conversations use")
+    phone_rhythm = css[phone_start:css.index("\n}", phone_start) + 2]
+    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in phone_rhythm
+    assert ".message-row.outgoing .message-quick-actions" not in css.replace(phone_rhythm, "")
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
     assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in script

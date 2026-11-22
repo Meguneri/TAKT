@@ -9,11 +9,9 @@ import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
-const start=source.indexOf('  const retainMessageMedia =');
-const end=source.indexOf('  const retainMessageAvatar =',start);
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 
 test('sending and confirming media keeps a decoded frame until its replacement is ready',async()=>{
-  assert.ok(start>=0&&end>start,'Media reconciliation must retain the visible frame');
   assert.match(source.slice(source.indexOf('  const renderOutboxItem ='),source.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
   assert.match(renderSource,/retainMessageMedia\(existing, row, message\)/);
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
@@ -21,7 +19,7 @@ test('sending and confirming media keeps a decoded frame until its replacement i
     for(const width of [390,1440]){
       const page=await browser.newPage({viewport:{width,height:900}});
       await page.setContent(`<style>${css}</style><main></main>`);
-      await page.addScriptTag({content:`const mediaFullObserver=null;const messageAuthorKey=message=>String(message.sender_id);${source.slice(start,end)} window.retain=retainMessageMedia;`});
+      await page.addScriptTag({content:`const mediaFullObserver=null;const messageAuthorKey=message=>String(message.sender_id);${messageMedia} window.retain=window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver }).retainMessageMedia;`});
       const result=await page.evaluate(async()=>{
         const blob=new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="violet"/></svg>'],{type:'image/svg+xml'});
         const url=URL.createObjectURL(blob);

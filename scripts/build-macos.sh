@@ -94,6 +94,7 @@ node scripts/check-release.mjs
 # real native regression in release mode, using only an ephemeral localhost
 # fixture and incognito store; never open the installed app or its data.
 "$cargo_bin" run --manifest-path "$tauri_root/Cargo.toml" --locked --release --example pinterest_popup_regression
+node scripts/audit-macos-picker.mjs
 if [ "$tauri_cli" = "$cargo_bin tauri" ]; then
   "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 else

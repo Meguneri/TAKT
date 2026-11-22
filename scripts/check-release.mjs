@@ -97,6 +97,7 @@ run('Rich clipboard preserves exact blank lines, marks, links and undo', 'audit-
 run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
 run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
+run('Spotify track cards, safe metadata and recovery after network failure', 'audit-spotify.mjs');
 
 await runReleaseAudits(root, browserJobs);
 

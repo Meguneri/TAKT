@@ -4,11 +4,14 @@ import { Blob, File } from 'node:buffer';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const source = readFileSync(new URL('../static/js/voice-recording.js', import.meta.url), 'utf8');
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function harness() {
+  let lastRecorder = null, clock;
   class Recorder {
+    constructor() { lastRecorder = this; }
     state = 'inactive'; mimeType = 'audio/webm'; handlers = new Map();
     addEventListener(name, callback) { this.handlers.set(name, callback); }
     start() { this.state = 'recording'; }
@@ -29,22 +32,24 @@ function harness() {
     URL: {createObjectURL: () => 'blob:voice', revokeObjectURL() {}},
     app: {querySelector: node}, document: {activeElement:null},
     window: { MediaRecorder: Recorder, setTimeout: (callback, ms) => { timers.push({callback,ms}); return timers.length; }, clearTimeout() {},
-      setInterval: () => 42, clearInterval() {}, addEventListener() {} },
+      setInterval: callback => { clock = callback; return 42; }, clearInterval() {}, addEventListener() {} },
     navigator: { mediaDevices: { getUserMedia: async () => ({getTracks: () => tracks}) } },
-    activeChatId: 7, serverState: {current_user: {id: 1}, chats:[{id:7,title:'Original chat'}]}, recorder: null, recordingStream: null,
-    recordingParts: [], recordingTranscript: '', recordingTimer: 0, speechRecognition: null, currentLocale: 'ru',
-    recordingOwnerEpoch: 0, recordingPermissionPending: false, recordingSession: null,
+    activeChatId: 7, serverState: {current_user: {id: 1}, chats:[{id:7,title:'Original chat'}]},
+    currentLocale: 'ru',
+    recordingOwnerEpoch: 0,
     tr: ru => ru, showToast() {},
     prepareAttachmentForUpload: async (file, kind, transcript) => ({file,fileName:file.name,kind,transcript}),
     enqueueOutboxItem: async item => queued.push(item),
   });
-  vm.runInContext(section('  const uploadAttachment =', '  const uploadAttachmentAlbum =')
-    + section('  const startRecording =', '  const updateInbox =')
-    + 'globalThis.record = startRecording;'
-    + 'globalThis.cancel = typeof cancelVoiceRecording === "undefined" ? undefined : cancelVoiceRecording;'
-    + 'globalThis.review = typeof stopVoiceRecording === "undefined" ? undefined : () => stopVoiceRecording("review");'
-    + 'globalThis.send = typeof sendVoiceRecording === "undefined" ? undefined : sendVoiceRecording;', context);
-  return {context,queued,timers,tracks,nodes};
+  vm.runInContext(uploadSection('  const uploadAttachment =', '  const uploadAttachmentAlbum =')
+    + source + `const getChatId = () => activeChatId; const getUserId = () => serverState?.current_user?.id;
+    const getRecordingEpoch = () => recordingOwnerEpoch;
+    const voice = window.TaktVoiceRecording({ ...globalThis, uploadAttachment, getChatId, getEpoch: getRecordingEpoch,
+      getState: () => serverState, getLocale: () => currentLocale });
+      globalThis.record = voice.startRecording; globalThis.cancel = voice.cancelVoiceRecording;
+      globalThis.review = voice.stopVoiceRecording; globalThis.send = voice.sendVoiceRecording;`, context);
+  const status = () => { const panel = node('[data-voice-recording]'); return panel.hidden ? null : panel.dataset.state; };
+  return {context,queued,timers,tracks,nodes,status,recorder: () => lastRecorder, clock: () => clock()};
 }
 
 test('voice fast-send keeps the chat selected before microphone permission', async () => {
@@ -62,17 +67,31 @@ test('recording remains visibly controllable and stopping opens review', async (
   assert.equal(h.nodes.get('[data-voice-recording]')?.dataset.state, 'recording');
   h.context.review(); await tick();
   assert.equal(h.queued.length, 0); assert.equal(h.tracks[0].stops, 1);
-  assert.equal(h.context.recordingSession.status, 'review');
+  assert.equal(h.status(), 'review');
   assert.equal(h.nodes.get('[data-voice-preview]')?.src, 'blob:voice');
   await h.context.send();
-  assert.equal(h.queued.length, 1); assert.equal(h.context.recordingSession, null);
+  assert.equal(h.queued.length, 1); assert.equal(h.status(), null);
 });
 
 test('120 second limit stops microphone and keeps a review without auto-sending', async () => {
   const h = harness(); await h.context.record();
   h.timers.find(timer => timer.ms === 120000).callback(); await tick();
   assert.equal(h.queued.length, 0); assert.equal(h.tracks[0].stops, 1);
-  assert.equal(h.context.recordingSession?.status, 'review');
+  assert.equal(h.status(), 'review');
+});
+
+test('recording timer updates the clock without querying the other controls', async () => {
+  const h = harness();
+  await h.context.record();
+  const panel = h.nodes.get('[data-voice-recording]');
+  let queries = 0;
+  const lookup = panel.querySelector;
+  panel.querySelector = selector => { queries++; return lookup(selector); };
+  h.clock();
+  assert.equal(queries, 0);
+  h.context.currentLocale = 'en';
+  h.clock();
+  assert.ok(queries > 0, 'A locale switch still refreshes the recording controls');
 });
 
 test('cancel stops recording and discards review without queueing a message', async () => {
@@ -81,7 +100,7 @@ test('cancel stops recording and discards review without queueing a message', as
     if (reviewFirst) h.context.review();
     h.context.cancel(); await tick();
     assert.equal(h.queued.length, 0); assert.equal(h.tracks[0].stops, 1);
-    assert.equal(h.context.recordingSession, null);
+    assert.equal(h.status(), null);
     assert.equal(h.nodes.get('[data-voice-recording]')?.hidden, true);
   }
 });
@@ -90,8 +109,8 @@ test('cancel while microphone permission is pending closes a late granted stream
   const h = harness(); let permit;
   h.context.navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {permit = () => resolve({getTracks: () => h.tracks});});
   const pending = h.context.record(); h.context.cancel(); permit(); await pending;
-  assert.equal(h.context.recorder, null); assert.equal(h.tracks[0].stops, 1);
-  assert.equal(h.queued.length, 0); assert.equal(h.context.recordingSession, null);
+  assert.equal(h.recorder(), null); assert.equal(h.tracks[0].stops, 1);
+  assert.equal(h.queued.length, 0); assert.equal(h.status(), null);
 });
 
 test('logout or account switch discards a recording and stops its microphone', async () => {
@@ -117,15 +136,16 @@ test('account change before microphone permission resolves releases the stream w
   h.context.navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {permit = () => resolve({getTracks: () => h.tracks});});
   const start = h.context.record(); h.context.recordingOwnerEpoch++; h.context.serverState.current_user.id = 2;
   permit(); await start;
-  assert.equal(h.context.recorder, null); assert.equal(h.queued.length, 0); assert.equal(h.tracks[0].stops, 1);
+  assert.equal(h.status(), null);
+  assert.equal(h.recorder(), null); assert.equal(h.queued.length, 0); assert.equal(h.tracks[0].stops, 1);
 });
 
 test('recorder construction failure releases the microphone', async () => {
   const h = harness();
   h.context.MediaRecorder = class { constructor() { throw new Error('codec unavailable'); } };
   await h.context.record();
-  assert.equal(h.tracks[0].stops,1);assert.equal(h.context.recordingStream,null);
-  assert.equal(h.context.recordingPermissionPending,false);assert.equal(h.queued.length,0);
+  assert.equal(h.tracks[0].stops,1);assert.equal(h.status(),null);
+  assert.equal(h.queued.length,0);
 });
 
 test('repeated send while saving queues one recording and a failed save keeps review retryable', async () => {
@@ -138,8 +158,7 @@ test('repeated send while saving queues one recording and a failed save keeps re
   const failed = harness(); await failed.context.record(); failed.context.review();
   failed.context.enqueueOutboxItem = async () => { throw new Error('Storage is unavailable'); };
   await failed.context.send();
-  assert.equal(failed.context.recordingSession.status,'review');
-  assert.ok(failed.context.recordingSession.file.size>0);
+  assert.equal(failed.status(),'review');
   failed.context.enqueueOutboxItem = async item => failed.queued.push(item);
   await failed.context.send();
   assert.equal(failed.queued.length,1);
@@ -150,12 +169,12 @@ test('cancellation during preparation cannot enqueue the discarded recording', a
   let complete;
   h.context.prepareAttachmentForUpload = file => new Promise(resolve => { complete = () => resolve({file}); });
   const pending=h.context.send(); h.context.cancel(); complete(); await pending;
-  assert.equal(h.queued.length,0); assert.equal(h.context.recordingSession,null);
+  assert.equal(h.queued.length,0); assert.equal(h.status(),null);
 });
 
 test('recorder errors release the microphone without sending partial data', async () => {
   const h = harness(); await h.context.record();
-  h.context.recorder.handlers.get('error')(); await tick();
+  h.recorder().handlers.get('error')(); await tick();
   assert.equal(h.queued.length,0); assert.equal(h.tracks[0].stops,1);
-  assert.equal(h.context.recordingSession,null);
+  assert.equal(h.status(),null);
 });

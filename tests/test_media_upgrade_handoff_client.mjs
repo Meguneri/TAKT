@@ -6,9 +6,8 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
-const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 const implementation=`${imageSources}
 ${mediaPreviews}
 const recordUiMetric=()=>{};
@@ -17,7 +16,8 @@ const { attachmentPreviewImage, mediaFullObserver } = window.TaktMediaPreviews({
   ...window.TaktImageSources, recordUiMetric,
 });
 
-${section('  const retainMessageMedia =','  const retainMessageAvatar =')}
+${messageMedia}
+const { retainMessageMedia } = window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver });
 window.runTransfer=(stage)=>{
   const createRow=()=>{
     const row=document.createElement('article');row.className='message-row has-media';

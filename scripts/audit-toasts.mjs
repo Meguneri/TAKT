@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, closeSync, writeFileSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, closeSync, writeFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,13 @@ try {
     await context.request.post(base + 'api/auth/demo');
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.route('**/static/js/messenger.js?*', async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const end = source.lastIndexOf('})();');
+      assert.ok(end > 0);
+      await route.fulfill({ response, body: source.slice(0, end) + 'window.auditShowToast = showToast;\n' + source.slice(end) });
+    });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
@@ -88,7 +95,14 @@ try {
     assert.equal(await thumbnail.count(), 0);
     assert.equal(await page.locator('[data-media-viewer]').evaluate(el => el.open), false);
     await page.locator('[data-file-input]').setInputFiles(compressionFixture);
+    const upload = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === '/api/chats/1/attachments' && response.status() === 201);
     await page.locator('[data-action="send"]').click();
+    const { message } = await (await upload).json();
+    assert.ok(message.attachment.size < statSync(compressionFixture).size, 'The staged JPEG is sent compressed.');
+    // Staged compression is intentionally quiet. Exercise the real status card
+    // independently, so its placement is still measured over an active draft.
+    await page.evaluate(() => window.auditShowToast('Изображение сжато', { tone: 'success' }));
     const toast=page.locator('[data-toast].is-visible');
     await toast.waitFor();
     assert.match(await toast.innerText(),/Изображение сжато/);
@@ -198,8 +212,6 @@ try {
     if (label !== 'background-retry') await page.locator('[data-toast-dismiss]').click();
   }
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); });
-  const source = readFileSync(resolve(root, 'static/js/messenger.js'), 'utf8');
-  const avatarCode = source.slice(source.indexOf('  const nativeNotificationAvatar ='), source.indexOf('  const desktopNativeSoundSupported ='));
   const webp = await page.evaluate(() => {
     const input = document.createElement('canvas'); input.width = 64; input.height = 32;
     const ctx = input.getContext('2d'); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 64, 32);
@@ -209,12 +221,22 @@ try {
   await page.route('**/audit-notification-avatar.webp', route => route.fulfill({
     status: 200, contentType: 'image/webp', body: Buffer.from(webp.split(',')[1], 'base64'),
   }));
-  const avatarResult = await page.evaluate(async code => {
-    const avatar = new Function('packagedDesktop', 'packagedMac', code + '\nreturn nativeNotificationAvatar;')(true, false);
-    const result = await avatar('/audit-notification-avatar.webp');
+  const avatarResult = await page.evaluate(async () => {
+    let result;
+    const { showNativeNotification } = window.TaktNativeNotifications({
+      packagedDesktop: true, packagedMac: false, getSoundsEnabled: () => false,
+      nativeNotificationInvoke: () => async (command, payload) => {
+        if (command === 'show_native_notification') result = payload.avatar;
+        return true;
+      },
+      nativeFcmSupported: () => false, nativeUpdateState: () => null,
+      nativeNotificationsOptedOut: () => false, nativeNotificationPermission: async () => 'granted',
+      waitForNotification: result => result, showToast: () => {}, tr: text => text,
+    });
+    await showNativeNotification('Такт', 'Проверка аватара', '/audit-notification-avatar.webp');
     const portrait = new Image(); portrait.src = result; await portrait.decode();
     return { output: result.split(';')[0], width: portrait.naturalWidth, height: portrait.naturalHeight };
-  }, avatarCode);
+  });
   assert.deepEqual(avatarResult, { output: 'data:image/png', width: 192, height: 192 });
   report.scenarios.push({ name: 'windows-foreground', openChatQuiet: true, otherChatBanner: true, staleWebViewFocus: true,
     nativeErrorFallback: true, foregroundRetry: true, backgroundRetry: true, systemNotificationPreserved: true, draftPreserved: true, avatarResult });

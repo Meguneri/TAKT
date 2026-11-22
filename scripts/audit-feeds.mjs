@@ -124,21 +124,24 @@ try {
     const page = await context.newPage();
     // Expose only the isolated page's real event handler and count alert entry
     // points; this hook never appears in the production bundle.
-    await page.route('**/static/js/messenger.js?*', async route => {
-      const response = await route.fetch();
-      let script = await response.text();
-      for (const [signature, counter] of [
-        ['const playIncomingRealtimeSound = () => {', 'sound'],
-        ["const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
-      ]) {
-        assert.ok(script.includes(signature));
+    await page.addInitScript(() => { window.__feedNotificationAudit = { sound: 0, native: 0 }; });
+    for (const [file, signature, counter] of [
+      ['messenger', 'const playIncomingRealtimeSound = () => {', 'sound'],
+      ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
+    ]) {
+      await page.route(`**/static/js/${file}.js?*`, async route => {
+        const response = await route.fetch();
+        let script = await response.text();
+        assert.ok(script.includes(signature), `Missing notification entry point in ${file}`);
         script = script.replace(signature, `${signature} window.__feedNotificationAudit.${counter}++;`);
-      }
-      const end = script.lastIndexOf('})();');
-      assert.ok(end > 0);
-      script = script.slice(0, end) + `window.__feedNotificationAudit = { sound: 0, native: 0, incoming: handleRealtimeEvents };\n` + script.slice(end);
-      await route.fulfill({ response, body: script });
-    });
+        if (file === 'messenger') {
+          const end = script.lastIndexOf('})();');
+          assert.ok(end > 0);
+          script = script.slice(0, end) + 'window.__feedNotificationAudit.incoming = handleRealtimeEvents;\n' + script.slice(end);
+        }
+        await route.fulfill({ response, body: script });
+      });
+    }
     currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     const mutations = [];
@@ -324,7 +327,8 @@ try {
       return image?.complete && image.naturalWidth > 0;
     }, fixtures.memes.messageId);
     await capture('memes');
-    await memeRow.locator('.message-media img').click();
+    // Crossfade may temporarily retain a second image inside the same button.
+    await memeRow.locator('.message-media-open').click();
     await page.locator('[data-media-viewer]').waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
       const image = document.querySelector('[data-media-viewer-image]');

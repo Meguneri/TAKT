@@ -1,0 +1,227 @@
+(() => {
+'use strict';
+
+window.TaktComposerAttachments = ({
+  app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates,
+  composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
+  tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile,
+  prepareVideoThumbnail, syncComposerState, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
+  prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer,
+}) => {
+  let composerImagePreparationQueue = Promise.resolve();
+  let composerAttachmentLimitError = '';
+
+  const releaseComposerAttachment = (attachment) => {
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+  };
+
+  const warmComposerImages = (chatId, attachments) => {
+    const owner = composerKey(chatId);
+    for (const attachment of attachments) {
+      if (attachment.kind !== 'image') continue;
+      const compression = attachment.compression ?? getCompression();
+      if (composerImagePreparations.get(attachment.file)?.compression === compression) continue;
+      // Start detaching picker bytes before the draft is saved. Prepare one
+      // display image at a time to bound the number of decoded bitmaps.
+      const source = durableBlobCopy(attachment.file).catch((error) =>
+        attachmentStorageUnavailable(error) ? attachment.file : null);
+      const preparation = { compression, pending: true, failed: false };
+      composerImagePreparations.set(attachment.file, preparation);
+      preparation.promise = composerImagePreparationQueue.then(async () => {
+        if (!composerDraftAttachments(chatId).some(({ file }) => file === attachment.file)
+          || owner !== composerKey(chatId)) return null;
+        const file = await source;
+        if (!file) return null;
+        let prepared = await prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
+        if (!prepared) return null;
+        if (androidBlobStorage) {
+          try { prepared = await durableAttachmentCopy(prepared); }
+          catch (error) { if (!attachmentStorageUnavailable(error)) throw error; }
+        }
+        if (prepared.file !== attachment.file) preparedComposerUploadBlobs.add(prepared.file);
+        if (prepared.preview) preparedComposerUploadBlobs.add(prepared.preview);
+        if (prepared.thumbnail) preparedComposerUploadBlobs.add(prepared.thumbnail);
+        return prepared;
+      }).catch(() => null).then((prepared) => {
+        preparation.pending = false;
+        preparation.failed = !prepared;
+        if (owner === composerKey(getChatId())) syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
+        return prepared;
+      });
+      composerImagePreparationQueue = preparation.promise.catch(() => null);
+    }
+  };
+
+  const syncComposerAttachmentCount = (chatId, attachments) => {
+    if (!composerAttachmentCount) return;
+    const key = composerKey(chatId);
+    if (composerAttachmentLimitError === key && attachments.length < composerAttachmentLimit) composerAttachmentLimitError = '';
+    const limitError = composerAttachmentLimitError === key;
+    let images = 0, pending = 0, failed = 0;
+    for (const { kind, file } of attachments) {
+      if (kind !== 'image' && !file?.type?.startsWith('image/')) continue;
+      images++;
+      const preparation = composerImagePreparations.get(file);
+      if (preparation?.pending) pending++;
+      if (preparation?.failed) failed++;
+    }
+    const usage = `${attachments.length} / ${composerAttachmentLimit}`;
+    const label = images === attachments.length
+      ? `${tr('Фото', 'Photos')}: ${usage}`
+      : `${images ? `${tr('Фото', 'Photos')}: ${images} · ` : ''}${tr('Вложения', 'Attachments')}: ${usage}`;
+    let text = attachments.length ? label : '';
+    if (limitError) text += ` · ${tr('Лишние файлы не добавлены', 'Extra files were not attached')}`;
+    else if (pending) text += ` · ${tr('Подготовка', 'Preparing')}: ${pending}`;
+    else if (failed) text += ` · ${tr('Не удалось подготовить', 'Could not prepare')}: ${failed}`;
+    composerAttachmentCount.hidden = !attachments.length;
+    composerAttachmentCount.classList.toggle('is-error', limitError || Boolean(failed && !pending));
+    if (composerAttachmentCount.textContent !== text) composerAttachmentCount.textContent = text;
+  };
+
+  let mountedPreviews = new Map();
+  let mountedPreviewLocale;
+
+  const createAttachmentPreview = (attachment) => {
+    const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
+    if (attachment.previewUrl) {
+      const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
+      visual.src = attachment.previewUrl;
+      if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
+      else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
+      if (attachment.kind === 'image') {
+        const open = make('button', 'composer-attachment-preview');
+        open.type = 'button'; open.dataset.previewComposerAttachment = attachment.id;
+        open.setAttribute('aria-label', `${tr('Посмотреть изображение', 'Preview image')}: ${visual.alt}`);
+        open.append(visual); preview.append(open);
+      } else preview.append(visual);
+      if (visual instanceof HTMLVideoElement) prepareVideoThumbnail(visual);
+    } else {
+      preview.innerHTML = `${iconMarkup('file')}<small></small>`;
+      preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
+    }
+    const remove = make('button', 'composer-attachment-remove');
+    remove.innerHTML = iconMarkup('close');
+    remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
+    remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
+    preview.title = attachment.file.name;
+    let spoiler = null;
+    if (attachment.kind === 'image') {
+      spoiler = make('button', 'composer-spoiler-toggle', tr('Спойлер', 'Spoiler'));
+      spoiler.type = 'button'; spoiler.dataset.toggleSpoiler = attachment.id;
+      preview.append(spoiler);
+    }
+    preview.append(remove);
+    return { preview, spoiler, file: attachment.file, url: attachment.previewUrl, kind: attachment.kind, id: attachment.id };
+  };
+
+  const renderComposerAttachments = (chatId = getChatId()) => {
+    const retry = app.querySelector('[data-composer-retry]');
+    if (retry?.dataset.retryKey && retry.dataset.retryKey !== composerKey(chatId)) {
+      app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', '');
+      retry.hidden = true;
+    }
+    const attachments = chatId ? composerDraftAttachments(chatId) : [];
+    composerAttachments.hidden = !attachments.length;
+    warmComposerImages(chatId, attachments);
+    syncComposerAttachmentCount(chatId, attachments);
+    const preparation = composerPreparationStates.get(composerKey(chatId));
+    const locale = getLocale();
+    if (mountedPreviewLocale !== locale) mountedPreviews.clear();
+    mountedPreviewLocale = locale;
+    const children = [];
+    if (preparation) {
+      const summary = make('div', 'composer-attachments-summary');
+      const count = attachments.length;
+      summary.append(
+        make('strong', '', locale === 'en' ? `${count} file${count === 1 ? '' : 's'}` : `Файлов: ${count}`),
+        make('small', '', `${tr('Подготовка', 'Preparing')} ${Math.max(1, preparation.index)}/${preparation.total}`),
+      );
+      const cancel = make('button', '', tr('Отменить', 'Cancel'));
+      cancel.type = 'button'; cancel.dataset.cancelComposerPreparation = '';
+      cancel.disabled = preparation.cancelled;
+      summary.append(cancel);
+      children.push(summary);
+    }
+    const nextPreviews = new Map();
+    attachments.forEach((attachment, index) => {
+      let entry = mountedPreviews.get(attachment);
+      if (!entry || entry.file !== attachment.file || entry.url !== attachment.previewUrl || entry.kind !== attachment.kind || entry.id !== attachment.id) {
+        entry = createAttachmentPreview(attachment);
+      }
+      nextPreviews.set(attachment, entry);
+      const { preview, spoiler } = entry;
+      preview.classList.toggle('is-preparing', Boolean(preparation && preparation.index === index + 1));
+      preview.classList.toggle('is-prepared', Boolean(preparation && preparation.completed > index));
+      if (spoiler) {
+        const concealed = Boolean(attachment.spoiler);
+        const pressed = String(concealed);
+        if (spoiler.getAttribute('aria-pressed') !== pressed) spoiler.setAttribute('aria-pressed', pressed);
+        spoiler.disabled = Boolean(preparation);
+        preview.classList.toggle('has-spoiler', concealed);
+      }
+      children.push(preview);
+    });
+    mountedPreviews = nextPreviews;
+    const retained = new Set(children);
+    for (const node of [...composerAttachments.children]) if (!retained.has(node)) node.remove();
+    children.forEach((node, index) => {
+      if (composerAttachments.children[index] !== node) composerAttachments.insertBefore(node, composerAttachments.children[index] || null);
+    });
+    syncComposerState();
+  };
+
+  const clearComposerAttachments = (chatId = getChatId()) => {
+    const key = Number(chatId);
+    const attachments = composerAttachmentDrafts.get(key) || [];
+    attachments.forEach(releaseComposerAttachment);
+    composerAttachmentDrafts.delete(key);
+    if (key === Number(getChatId())) renderComposerAttachments(key);
+  };
+
+  const composerAttachmentLimit = 20;
+  const stageComposerFiles = (files, { asFile = false, compression } = {}) => {
+    const chatId = Number(getChatId());
+    if (!chatId || messageInput.disabled) return false;
+    const current = composerDraftAttachments(chatId);
+    const available = Math.max(0, composerAttachmentLimit - current.length);
+    const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
+    const oversized = candidates.filter((file) => {
+      const type = String(file.type || '').toLowerCase();
+      if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
+      return file.size > 100 * 1024 * 1024;
+    });
+    if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('До 100 МБ на файл.', 'Up to 100 MB per file.')}`);
+    const oversizedFiles = new Set(oversized);
+    const eligible = candidates.filter((file) => !oversizedFiles.has(file));
+    const accepted = eligible.slice(0, available);
+    if (eligible.length > accepted.length) {
+      composerAttachmentLimitError = composerKey(chatId);
+      showToast(tr(
+        `Лимит — ${composerAttachmentLimit} вложений. Лишние файлы не добавлены.`,
+        `The limit is ${composerAttachmentLimit} attachments. Extra files were not attached.`,
+      ), { tone: 'error' });
+      if (!accepted.length) syncComposerAttachmentCount(chatId, current);
+    }
+    if (!accepted.length) return false;
+    const additions = accepted.map((file) => {
+      const type = String(file.type || '').toLowerCase();
+      const kind = asFile ? 'file' : type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
+      // Start copying picker-backed bytes before draft database I/O or preview decoding.
+      if (androidBlobStorage) void durableBlobCopy(file).catch(() => {});
+      return {
+        id: crypto.randomUUID(), file, kind, compression,
+        previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
+      };
+    });
+    composerAttachmentDrafts.set(chatId, [...current, ...additions]);
+    renderComposerAttachments(chatId);
+    void persistDraft(chatId).catch(() => {});
+    if (mobileLayoutPreference.matches) dismissMobileKeyboard();
+    else focusComposer({ force: true, immediate: true });
+    return true;
+  };
+
+  return { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
+    warmComposerImages, syncComposerAttachmentCount };
+};
+})();

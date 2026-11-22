@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktLinkPreviews = ({
-  firstMessageUrl, youtubeVideoId, requestJson, loadImageSource, make, tr,
+  firstMessageUrl, youtubeVideoId, requestJson, loadImageSource, make, tr, messageArea,
 }) => {
   const youtubePreviewTitleRequests = new Map();
   const youtubePreviewTitles = new Map();
@@ -54,6 +54,94 @@ window.TaktLinkPreviews = ({
     });
   };
 
+  const spotifyTrackId = (url) => url?.protocol === 'https:' && url.hostname === 'open.spotify.com'
+    && !url.username && !url.password && !url.port
+    ? url.pathname.match(/^\/(?:intl-[a-z]{2}\/)?track\/([A-Za-z0-9]{22})\/?$/)?.[1] || '' : '';
+  const spotifyRequests = new Map();
+  const spotifySelector = '.spotify-preview[data-spotify-track]';
+  const spotifyPreview = (id) => {
+    const cached = spotifyRequests.get(id);
+    if (cached && (!cached.failedAt || Date.now() - cached.failedAt < 30000)) return cached.promise;
+    spotifyRequests.delete(id);
+    if (spotifyRequests.size >= 128) spotifyRequests.delete(spotifyRequests.keys().next().value);
+    const entry = { failedAt: 0 };
+    entry.promise = requestJson(`/api/link-preview/spotify/track/${id}`).catch((error) => {
+      entry.failedAt = Date.now();
+      throw error;
+    });
+    spotifyRequests.set(id, entry);
+    return entry.promise;
+  };
+  const loadSpotifyCard = async (card) => {
+    const id = card.dataset.spotifyTrack;
+    if (card.dataset.spotifyState === 'loading' || card.dataset.spotifyState === 'ready') return;
+    card.dataset.spotifyState = 'loading';
+    try {
+      const data = await spotifyPreview(id);
+      card.querySelector('strong').textContent = data.title || tr('Трек Spotify', 'Spotify track');
+      card.querySelector('small').textContent = data.artist || 'Spotify';
+      if (data.cover_url === `/api/link-preview/spotify/track/${id}/cover`) {
+        loadImageSource(card.querySelector('img'), window.taktNativeApiResourceUrl?.(data.cover_url) || data.cover_url, { protectedBlob: true });
+      }
+      card.dataset.spotifyState = 'ready';
+      delete card.dataset.spotifyUnavailable;
+    } catch {
+      card.dataset.spotifyState = 'unavailable';
+      card.dataset.spotifyUnavailable = 'true';
+    }
+  };
+  const spotifyObserver = messageArea && typeof IntersectionObserver === 'function' && typeof MutationObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !messageArea.contains(entry.target)) continue;
+        spotifyObserver.unobserve(entry.target);
+        void loadSpotifyCard(entry.target);
+      }
+    }, { rootMargin: '160px' }) : null;
+  if (spotifyObserver) {
+    const syncSpotifyNode = (node) => {
+      const sync = (card) => {
+        if (!messageArea.contains(card)) spotifyObserver.unobserve(card);
+        else if (!card.dataset.spotifyState) spotifyObserver.observe(card);
+      };
+      if (node.matches?.(spotifySelector)) sync(node);
+      node.querySelectorAll?.(spotifySelector).forEach(sync);
+    };
+    new MutationObserver((records) => {
+      for (const record of records) {
+        record.removedNodes.forEach(syncSpotifyNode);
+        record.addedNodes.forEach(syncSpotifyNode);
+      }
+    }).observe(messageArea, { childList: true, subtree: true });
+  }
+  if (messageArea) {
+    window.addEventListener('online', () => {
+      for (const [id, entry] of spotifyRequests) if (entry.failedAt) spotifyRequests.delete(id);
+      for (const card of messageArea.querySelectorAll('[data-spotify-unavailable]')) void loadSpotifyCard(card);
+    });
+  }
+
+  const spotifyLinkCard = (card, id) => {
+    card.href = `https://open.spotify.com/track/${id}`;
+    card.classList.add('spotify-preview');
+    card.dataset.spotifyTrack = id;
+    const artwork = make('span', 'spotify-preview-artwork', '♪');
+    const image = make('img');
+    image.alt = '';
+    image.width = 96;
+    image.height = 96;
+    image.decoding = 'async';
+    image.loading = 'lazy';
+    image.addEventListener('load', () => artwork.classList.add('is-ready'), { once: true });
+    artwork.append(image);
+    const copy = make('span', 'message-link-preview-copy');
+    copy.append(make('strong', '', tr('Трек Spotify', 'Spotify track')), make('small', '', 'Spotify'),
+      make('span', 'spotify-preview-open', tr('Открыть в Spotify ↗', 'Open in Spotify ↗')));
+    card.append(artwork, copy);
+    if (!spotifyObserver) void loadSpotifyCard(card);
+    return card;
+  };
+
   const messageLinkPreview = (body) => {
     const url = firstMessageUrl(body);
     if (!url) return null;
@@ -61,6 +149,8 @@ window.TaktLinkPreviews = ({
     card.href = url.href;
     card.target = '_blank';
     card.rel = 'noopener noreferrer';
+    const trackId = spotifyTrackId(url);
+    if (trackId) return spotifyLinkCard(card, trackId);
     const videoId = youtubeVideoId(url);
     const directVideo = /\.(mp4|webm|ogv|mov|m4v)$/i.test(url.pathname);
     if (videoId) {

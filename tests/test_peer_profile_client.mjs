@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const viewer=readFileSync(new URL('../static/js/media-viewer.js',import.meta.url),'utf8');
 const profile=readFileSync(new URL('../static/js/peer-profile.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const html=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
@@ -99,13 +100,30 @@ test('profile thumbnails open their own gallery without replacing normal convers
   for(const inProfile of [false,true]){
     const trigger={closest:selector=>inProfile&&selector.includes('[data-peer-profile-results]')?{}:null};
     const item={trigger,url:'photo.png'};
-    const context=vm.createContext({mediaViewer:{open:false,dataset:{}},viewerItems:[],viewerIndex:-1,viewerSource:null,viewerPointerStart:null,viewerSuppressClick:false,
+    const context=vm.createContext({mediaViewer:{open:false,dataset:{}},viewerItems:[],viewerIndex:-1,viewerPointerStart:null,viewerSuppressClick:false,
       mediaItemsIn:()=>[item],mediaItemsInConversation:()=>[item],stopInlinePlayback(){},document:{body:{classList:{add(){}}}},
       openAppDialog(dialog){dialog.open=true;},syncCosmosAnimation(){},renderMediaViewer(){},
     });
-    vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =')} globalThis.open=openMediaViewer;`,context);context.open(trigger);
-    assert.equal(context.mediaViewer.open,true);assert.equal(context.viewerSource,trigger);assert.equal(context.viewerIndex,0);
+    vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =',viewer)} globalThis.open=openMediaViewer;`,context);context.open(trigger);
+    assert.equal(context.mediaViewer.open,true);assert.equal(context.viewerItems[context.viewerIndex].trigger,trigger);assert.equal(context.viewerIndex,0);
   }
+});
+
+test('draft photo preview keeps the open image and releases a rejected object URL', () => {
+  const revoked = [];
+  const context = vm.createContext({
+    mediaViewer: { open: false, dataset: {} }, viewerItems: [], viewerIndex: -1,
+    viewerPointerStart: null, viewerSuppressClick: false,
+    URL: { revokeObjectURL: url => revoked.push(url) }, isAvatarImage: url => url.startsWith('blob:'),
+    document: { body: { classList: { add() {} } } }, openAppDialog: dialog => { dialog.open = true; },
+    syncCosmosAnimation() {}, renderMediaViewer() {},
+  });
+  vm.runInContext(`${section('  const openStandaloneMedia =', '  const navigateMediaViewer =', viewer)}
+    globalThis.open = openStandaloneMedia;`, context);
+  context.open({ url: 'blob:current', ownsUrl: true });
+  context.open({ url: 'blob:duplicate', ownsUrl: true });
+  assert.equal(context.viewerItems[0].ownedPreviewUrl, 'blob:current');
+  assert.deepEqual(revoked, ['blob:duplicate']);
 });
 
 function pageCacheHarness(){

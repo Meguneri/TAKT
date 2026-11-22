@@ -127,14 +127,18 @@ const assertAutohideRecovery = async page => {
     'Autohide removed the focused quality control');
   await page.locator('[data-viewer-video-quality]').evaluate(select => select.blur());
   await page.mouse.move(20, 20);
-  await page.waitForFunction(() => document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'), null, { timeout: 6000 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0', null, { timeout: 6000 });
   const viewport = page.viewportSize();
   await page.mouse.move(viewport.width / 2 + 5, viewport.height / 2 + 5);
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'));
   assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Pointer movement must not bring back the central desktop control during playback');
   await video.evaluate(video => { video.pause(); video.loop = false; });
+  await page.mouse.move(2, 2);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0');
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '1');
   await page.locator('[data-viewer-video-play]').waitFor({ state: 'visible' });
-  return { focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
+  return { pausedHoverRestored: true, focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
 };
 
 try {
@@ -296,7 +300,11 @@ try {
     result.originalDownload = true;
 
     if (!mobile) {
-      await page.locator('[data-action="viewer-video-fullscreen"]').click();
+      const fullscreenButton = page.locator('[data-action="viewer-video-fullscreen"]');
+      const fullscreenBox = await fullscreenButton.boundingBox();
+      assert.ok(fullscreenBox, 'The fullscreen button must retain its position while the controls are hidden');
+      await page.mouse.move(fullscreenBox.x + fullscreenBox.width / 2, fullscreenBox.y + fullscreenBox.height / 2);
+      await fullscreenButton.click();
       await page.waitForFunction(() => document.fullscreenElement);
       assert.equal(await page.evaluate(() => Boolean(document.fullscreenElement.querySelector('[data-media-viewer-video]')
         && document.fullscreenElement.querySelector('[data-media-viewer-video-controls]'))), true, 'Fullscreen excluded the custom video controls');
@@ -340,6 +348,10 @@ try {
     assert.equal(await video.getAttribute('src'), null, 'Closing left the video transport alive');
     if (!mobile) {
       await imageTrigger(videoMessage.id).click();
+      await readyVideo(page);
+      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+      await imageTrigger(videoMessage.id).click({modifiers:['Shift']});
       const inline = page.locator('.message-youtube-player video');
       await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
       await inline.evaluate(video => { video.pause(); video.currentTime = 3; video.playbackRate = 1.5; video.muted = true; video.volume = .35; });
@@ -424,7 +436,7 @@ try {
     const previewFit = await mixedRow.locator('.message-media-album .message-media-open > img').evaluateAll(images=>images.map(image=>getComputedStyle(image).objectFit));
     assert.ok(previewFit.length===2&&previewFit.every(fit=>fit==='contain'),'Mixed media previews must preserve the complete photo and video frame');
     await mixedRow.screenshot({path:resolve(output,`${name}-mixed-preview.png`)});
-    await mixedTrigger.click();
+    await mixedTrigger.click({ modifiers: mobile ? [] : ['Shift'] });
     if (!mobile) {
       await page.waitForFunction(()=>document.querySelector('.message-media-album .message-youtube-player video')?.readyState>=2);
       await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>{video.pause();video.currentTime=2;video.playbackRate=1.5;video.muted=true;video.volume=.4;});

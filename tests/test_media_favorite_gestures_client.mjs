@@ -4,7 +4,7 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 
 test('picker favorites use context menu or hold, preserving selection, scrolling, cancellation and account isolation', async () => {

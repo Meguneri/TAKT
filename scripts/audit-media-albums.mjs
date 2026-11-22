@@ -84,9 +84,16 @@ try {
     const page = await context.newPage();
     currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
-    await page.route('**/static/js/messenger.js*', async route => {
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().startsWith('Takt startup failed')) {
+        report.errors.push(`${name}: ${message.text()}`);
+      }
+    });
+    await page.route('**/static/js/composer-drafts.js?*', async route => {
       const response = await route.fetch();
-      const source = (await response.text()).replace('      await writeComposerRecord(snapshot);', '      if (window.__holdDraft) await window.__holdDraft; await writeComposerRecord(snapshot);');
+      const original = await response.text();
+      const source = original.replace('      await writeComposerRecord(snapshot);', '      if (window.__holdDraft) await window.__holdDraft; await writeComposerRecord(snapshot);');
+      assert.notEqual(source, original, 'The audit must intercept the draft write.');
       await route.fulfill({ response, body: source });
     });
     await page.goto(base);
@@ -117,12 +124,49 @@ try {
     await page.waitForTimeout(700);
     const afterSave = await page.locator('[data-composer-attachments]').boundingBox();
     assert.ok(Math.abs(beforeSave.y - afterSave.y) < 1 && Math.abs(beforeSave.height - afterSave.height) < 1, 'Saving attachments must not move preview');
+    await page.locator('.composer-attachment img').last().evaluate(image => { window.auditRemainingDraftImage = image; });
     await page.locator('[data-remove-composer-attachment]').first().click();
     assert.equal(await attachmentCount.textContent(), 'Фото: 1 / 20');
+    await page.locator('[data-toggle-spoiler]').first().click();
+    assert.equal(await page.locator('[data-toggle-spoiler]').first().getAttribute('aria-pressed'), 'true');
     await page.locator('[data-file-input]').setInputFiles({
       name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes'),
     });
     assert.equal(await attachmentCount.textContent(), 'Фото: 1 · Вложения: 2 / 20');
+    assert.ok(await page.locator('.composer-attachment img').first().evaluate(image => image === window.auditRemainingDraftImage && image.complete),
+      'Other attachment edits must retain the decoded preview node');
+    await page.evaluate(() => { delete window.auditRemainingDraftImage; });
+    const input = page.locator('[data-message-input]');
+    const text = Array.from({ length: 24 }, (_, line) => `Строка ${line + 1}. Проверяем вставку длинного текста.`).join('\n');
+    await input.evaluate((editor, body) => {
+      editor.focus();
+      const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', body);
+      editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, text);
+    await page.waitForFunction(() => document.querySelector('[data-message-input]').getBoundingClientRect().height > 120);
+    const grown = await input.evaluate(editor => ({ height: editor.getBoundingClientRect().height,
+      area: document.querySelector('.message-area').clientHeight, scrolls: editor.scrollHeight > editor.clientHeight }));
+    assert.ok(grown.height <= (mobile ? 176 : 224) && grown.area > 160 && grown.scrolls, JSON.stringify(grown));
+    let keyboard = null;
+    if (mobile) {
+      keyboard = await input.evaluate(editor => {
+        const root = document.documentElement;
+        const previousKeyboard = root.getAttribute('data-composer-keyboard');
+        const previousHeight = root.style.getPropertyValue('--takt-viewport-height');
+        root.dataset.composerKeyboard = '';
+        root.style.setProperty('--takt-viewport-height', '420px');
+        const height = editor.getBoundingClientRect().height;
+        if (previousKeyboard === null) delete root.dataset.composerKeyboard;
+        else root.dataset.composerKeyboard = previousKeyboard;
+        if (previousHeight) root.style.setProperty('--takt-viewport-height', previousHeight);
+        else root.style.removeProperty('--takt-viewport-height');
+        return height;
+      });
+      assert.ok(keyboard >= 90 && keyboard <= 100, `Keyboard composer height: ${keyboard}`);
+    }
+    await input.press('Control+a');
+    await input.press('Backspace');
+    await page.waitForFunction(() => document.querySelector('[data-message-input]').getBoundingClientRect().height < 60);
     await page.locator('[data-remove-composer-attachment]').first().click();
     assert.equal(await attachmentCount.textContent(), 'Вложения: 1 / 20');
     await page.locator('[data-remove-composer-attachment]').first().click();
@@ -140,7 +184,7 @@ try {
         for (let i = 0; i < 19; i++) document.querySelector('[data-remove-composer-attachment]')?.click();
       });
     }
-    report.scenarios.push({ name, delayedDraftGeometryStable: true, attachmentCounter: true });
+    report.scenarios.push({ name, delayedDraftGeometryStable: true, attachmentCounter: true, pastedTextHeight: grown.height, keyboardHeight: keyboard });
     for (const { id, label, emojis } of reactionPhotos) {
       report.current = { name, id, label };
       const row = page.locator(`.message-row[data-message-id="${id}"]`);

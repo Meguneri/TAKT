@@ -63,6 +63,9 @@ const clientModules = [
   'js/outbox-transport.js',
   'js/image-sources.js',
   'js/media-previews.js',
+  'js/message-media.js',
+  'js/media-picker.js',
+  'js/media-viewer.js',
   'js/avatars.js',
   'js/composer-storage.js',
   'js/composer-drafts.js',
@@ -77,6 +80,18 @@ const clientModules = [
   'js/message-links.js',
   'js/link-previews.js',
   'js/inline-video.js',
+  'js/attachment-upload.js',
+  'js/composer-attachments.js',
+  'js/composer-sizing.js',
+  'js/composer-controls.js',
+  'js/mobile-layout.js',
+  'js/conversation-presence.js',
+  'js/voice-recording.js',
+  'js/attachment-intake.js',
+  'js/appearance-controls.js',
+  'js/localization.js',
+  'js/dispute-privacy.js',
+  'js/dispute-ui.js',
 ];
 const releaseVersion = new Date().toISOString();
 

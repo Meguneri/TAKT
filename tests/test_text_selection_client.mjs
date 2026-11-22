@@ -69,7 +69,7 @@ selectionTest('desktop selection context formats only the selected substring and
     await page.locator('[data-formatting-submenu]').click();await page.locator('[data-text-format="bold"]').click();
     assert.equal(await input.inputValue(),'начало **СЛОВО** конец');
     assert.equal(await input.evaluate(node=>document.activeElement===node),true);
-    await page.keyboard.press('Control+Z');assert.equal(await input.inputValue(),'начало СЛОВО конец');
+    await page.keyboard.press('ControlOrMeta+Z');assert.equal(await input.inputValue(),'начало СЛОВО конец');
     assert.equal(await page.locator('[data-text-format-context]:visible').count(),0);
     await context.close();
   } finally {for(const context of browser.contexts())await context.close();}
@@ -188,7 +188,7 @@ selectionTest('editing menu preserves cut, copy, paste and undo on the exact inl
     await page.getByRole('menuitem',{name:'Копировать Ctrl+C',exact:true}).click();assert.equal(await page.evaluate(()=>window.clipboardText),'СЛОВО');
     await select(input,7,12);await openContext(page,input);await page.getByRole('menuitem',{name:'Вырезать Ctrl+X',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('textarea').value==='начало  конец');
-    await page.keyboard.press('Control+Z');assert.equal(await input.inputValue(),'начало СЛОВО конец');
+    await page.keyboard.press('ControlOrMeta+Z');assert.equal(await input.inputValue(),'начало СЛОВО конец');
     await page.evaluate(()=>window.clipboardText='НОВОЕ');await select(input,7,12);await openContext(page,input);
     await page.getByRole('menuitem',{name:'Вставить Ctrl+V',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('textarea').value==='начало НОВОЕ конец');

@@ -6,7 +6,10 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 const section = (first, last) => source.slice(source.indexOf(first), source.indexOf(last, source.indexOf(first)));
 const script = `
 const activeChatId=7, serverState={current_user:{id:1,display_name:'You'}}, tr=value=>value;
@@ -19,7 +22,7 @@ const { attachmentPreviewImage, outboxPreviewUrl, prepareOutboxPreviewFrames } =
 });
 const { previewableAttachmentKind } = window.TaktImageSources;
 ${section('  const outboxMessage =', '  const removeOutboxVisual =')}
-${section('  const encodeUploadPreviews =', '  const readUploadMediaDimensions =')}
+${uploadSection('  const encodeUploadPreviews =', '  const readUploadMediaDimensions =')}
 window.createPendingPhoto = async () => {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=1280;
   const context=canvas.getContext('2d');
@@ -116,7 +119,8 @@ test('a second acknowledgement keeps an opaque frame while the previous handoff 
       </style><main></main>`);
       await page.addScriptTag({content:`
         const mediaFullObserver=null,messageAuthorKey=message=>String(message.sender_id);
-        ${section('  const retainMessageMedia =','  const retainMessageAvatar =')}
+        ${messageMedia}
+        const { retainMessageMedia } = window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver });
         window.retain=retainMessageMedia;
       `});
       const result = await page.evaluate(async () => {

@@ -7,6 +7,8 @@ const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url
 const gallerySource = readFileSync(new URL('../static/js/media-gallery.js', import.meta.url), 'utf8');
 const datesSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
 const storageSource = readFileSync(new URL('../static/js/conversation-storage.js', import.meta.url), 'utf8');
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
@@ -81,7 +83,7 @@ test('attachment previews preserve native credentials, originals and legacy vide
     loadImageSource:(node,url,options)=>{node.src=url;loads.push({node,url,options});},
   });
   context.Image=function(){return context.document.createElement('img');};
-  vm.runInContext(mediaPreviews + section('  const attachmentDownloadUrl =','  const attachmentUploadState =')
+  vm.runInContext(mediaPreviews + messageMedia.slice(messageMedia.indexOf('  const attachmentDownloadUrl ='), messageMedia.indexOf('  const attachmentUploadState ='))
     + 'globalThis.api={ ...window.TaktImageSources, ...window.TaktMediaPreviews({ ...window.TaktImageSources, loadImageSource }), attachmentDownloadUrl };',context);
   const url='takt-api://localhost/api/attachments/7?__takt_native_token=secret';
   assert.equal(new URL(context.api.attachmentPreviewUrl({url},'thumb')).searchParams.get('__takt_native_token'),'secret');
@@ -118,7 +120,7 @@ test('windowing keeps every cached album and provider item in the media gallery'
     attachmentPreviewUrl:attachment=>attachment.url+'?preview=display',tr:value=>value,
     attachmentPlaybackUrl:attachment=>attachment.url+'?playback=1',
   });
-  vm.runInContext(section('  const mediaFavoriteKey =','  const favoriteItem =')
+  vm.runInContext(mediaPickerSource.slice(mediaPickerSource.indexOf('  const mediaFavoriteKey ='), mediaPickerSource.indexOf('  const favoriteItem ='))
     + gallerySource + 'globalThis.items=window.TaktMediaGallery({ ...globalThis, mediaFavoriteKey, getMessages: () => conversationWindows.get(activeChatId).messages }).mediaItemsInConversation();',context);
   assert.equal(context.items.length,4);
   assert.equal(context.items[0].posterUrl,'/api/attachments/1?preview=display');

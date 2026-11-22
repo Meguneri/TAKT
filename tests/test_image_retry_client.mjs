@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 function harness(){
   const timers=[];const fetches=[];const revoked=[];let token=0;let objectUrl=0;
   const context=vm.createContext({
@@ -86,8 +85,9 @@ test('retrying an album item preserves its position and album layout',()=>{
     querySelectorAll:()=>[],append:()=>{},replaceWith:value=>{replacement=value;}};
   const context=vm.createContext({make:()=>({addEventListener:(_event,handler)=>{click=handler;}}),
     tr:ru=>ru,releaseObservedMedia:()=>{},messageAttachment:()=>next});
-  const start=source.indexOf('  const appendMediaRetry =');
-  vm.runInContext(source.slice(start,source.indexOf('  const messageAttachment =',start))+'globalThis.appendRetry=appendMediaRetry;',context);
+  const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+  const start=messageMedia.indexOf('  const appendMediaRetry =');
+  vm.runInContext(messageMedia.slice(start,messageMedia.indexOf('  const messageAttachment =',start))+'globalThis.appendRetry=appendMediaRetry;',context);
   context.appendRetry(figure,{});click({stopPropagation(){}});
   assert.equal(replacement,next);
   assert.ok(classes.has('message-media-album-item'));

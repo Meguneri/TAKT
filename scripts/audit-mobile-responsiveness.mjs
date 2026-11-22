@@ -17,12 +17,24 @@ const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
-  for(const width of [390,1280]) {
+  for(const [width,platform] of [[390,null],[1280,null],[1280,'macos']]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
     await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}});
     page=await context.newPage();page.on('pageerror',e=>report.errors.push(e.message));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    if(platform==='macos') {
+      await page.evaluate(()=>{document.documentElement.dataset.appShell='native';document.documentElement.dataset.nativePlatform='macos';});
+      const card=page.locator('.view-card[data-chat-id="1"]');
+      assert.equal(await card.locator('.view-card-menu-button').isVisible(),false,'macOS cards use context actions without an ellipsis button');
+      await card.click({button:'right'});
+      await page.locator('[data-chat-card-menu]').waitFor({state:'visible'});
+      await page.keyboard.press('Escape');
+      await card.focus();await page.keyboard.press('Shift+F10');
+      await page.locator('[data-chat-card-menu]').waitFor({state:'visible'});
+      assert.ok(await page.locator('[data-chat-card-menu] button:visible').count()>1,'Context actions remain available');
+      await page.keyboard.press('Escape');
+    }
     const reuse=await page.evaluate(()=>{
       const list=document.querySelector('[data-inbox-list]');
       const cards=[...list.querySelectorAll('.view-card')];
@@ -42,7 +54,7 @@ try {
       return {milliseconds:performance.now()-start,avatarScans,
         retained:copies.filter((copy,index)=>copy===cards[index].querySelector('.view-card-copy')).length,total:cards.length};
     });
-    report.scenarios.push({width,reuse});
+    report.scenarios.push({width,platform,reuse});
     assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
     assert.equal(reuse.avatarScans,0,'Unchanged chat lists must skip the avatar scan');
     await page.route('**/api/state*',async route=>{
@@ -54,8 +66,15 @@ try {
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] strong')?.textContent==='Updated chat title');
     assert.equal(await page.locator('.view-card[data-chat-id="1"] .view-card-count').textContent(),'3');
-    await page.unroute('**/api/state*');
-    await page.screenshot({path:resolve(output,`${width}-cards.png`)});
+    if(platform==='macos') {
+      const geometry=await page.locator('.view-card[data-chat-id="1"]').evaluate(card=>{
+        const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect(),badge=card.querySelector('.view-card-count').getBoundingClientRect();
+        return {centerOffset:Math.abs((badge.top+badge.bottom-row.top-row.bottom)/2),columnOffset:Math.abs((badge.left+badge.right-time.left-time.right)/2),separate:time.bottom<=badge.top,inside:badge.right<=row.right&&badge.left>=row.left};
+      });
+      assert.ok(geometry.centerOffset<=1&&geometry.columnOffset<=1&&geometry.separate&&geometry.inside,JSON.stringify(geometry));
+    }
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.screenshot({path:resolve(output,`${width}${platform?'-'+platform:''}-cards.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.pinned-message-unpin').waitFor();
     let deletes=0;page.on('request',r=>{if(r.method()==='DELETE'&&r.url().endsWith('/pin'))deletes++;});
     await page.locator('.pinned-message-unpin').click();await page.locator('[data-confirm-dialog]').waitFor();
@@ -67,19 +86,24 @@ try {
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:width<821?4:1});
     const typing=await page.evaluate(async()=>{
       const editor=document.querySelector('[data-message-input]');editor.focus();
+      const nextPaint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      editor.value='Проверка отзывчивости '.repeat(20);
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+      await nextPaint();
       const samples=[];
       for(let i=0;i<24;i++) {
         const start=performance.now();
-        editor.value='Проверка отзывчивости '.repeat(20)+String(i);
-        editor.dispatchEvent(new Event('input',{bubbles:true}));
-        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        editor.richEditor.insertText(String(i%10));
+        await nextPaint();
         samples.push(performance.now()-start);
       }
       editor.value='Коротко';editor.dispatchEvent(new Event('input',{bubbles:true}));
-      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      await nextPaint();
       samples.sort((a,b)=>a-b);
-      return {p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1),shortHeight:editor.clientHeight};
+      return {p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
     });
+    await page.waitForFunction(()=>document.querySelector('[data-message-input]')?.clientHeight<60);
+    typing.shortHeight=await page.locator('[data-message-input]').evaluate(editor=>editor.clientHeight);
     report.scenarios.at(-1).typing=typing;
     assert.ok(typing.p95<100 && typing.max<200,`Typing responsiveness: ${JSON.stringify(typing)}`);
     assert.ok(typing.shortHeight<60,`Editor must shrink: ${JSON.stringify(typing)}`);

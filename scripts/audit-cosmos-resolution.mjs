@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`cosmos-resolution-${Date.now()}`);mkdirSync(output,{recursive:true});
 const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const value=socket.address().port;socket.close(()=>done(value));});});
@@ -15,7 +16,15 @@ const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output
 const log=openSync(resolve(output,'server.log'),'w');
 const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
 const report={scenarios:[],errors:[]};let browser,page;
-const checkWallpaperDuringTyping = async (page, width, height) => {
+const checkWallpaperDuringTyping = async (page, width, height, canvas) => {
+  // Theme changes and keyboard resizing must be measured independently.
+  await settleAuditLayout(code => page.evaluate(code));
+  await page.waitForFunction(expected => {
+    const panel = document.querySelector('.chat-panel');
+    const style = getComputedStyle(panel, '::before');
+    return parseFloat(style.height) === expected.height
+      && Math.abs(panel.getBoundingClientRect().top + parseFloat(style.top) - expected.y) < 0.5;
+  }, canvas);
   const measure = () => page.locator('.chat-panel').evaluate(panel => {
     const style = getComputedStyle(panel, '::before');
     return { image: style.backgroundImage, height: style.height, y: panel.getBoundingClientRect().top + parseFloat(style.top) };
@@ -27,6 +36,7 @@ const checkWallpaperDuringTyping = async (page, width, height) => {
   await input.focus();
   await page.setViewportSize({ width, height: height - 290 });
   await page.waitForFunction(expected => document.documentElement.style.getPropertyValue('--takt-viewport-height') === `${expected}px`, height - 290);
+  assert.equal(await page.locator('html').getAttribute('data-composer-keyboard'), '');
   await input.fill('Проверка положения фона');
   assert.deepEqual(await measure(), before, 'Typing in the resized viewport must preserve the wallpaper canvas');
   await input.fill('');
@@ -135,10 +145,10 @@ try {
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);
         await page.screenshot({path:resolve(output,'mobile-chat.png')});
-        await checkWallpaperDuringTyping(page,width,height);
+        await checkWallpaperDuringTyping(page,width,height,{height:height-56,y:32});
         await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(node=>node.click());
         await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='kda-firestar');
-        await checkWallpaperDuringTyping(page,width,height);
+        await checkWallpaperDuringTyping(page,width,height,{height,y:0});
         for (const wallpaper of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars']) {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);

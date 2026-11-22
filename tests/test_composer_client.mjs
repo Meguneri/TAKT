@@ -7,6 +7,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
+const intakeSource = readFileSync(new URL('../static/js/attachment-intake.js', import.meta.url), 'utf8');
+const attachmentsSection = (a, b) => attachmentsSource.slice(attachmentsSource.indexOf(a), attachmentsSource.indexOf(b, attachmentsSource.indexOf(a)));
 const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
 const draftsSource = readFileSync(new URL('../static/js/composer-drafts.js', import.meta.url), 'utf8');
 const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
@@ -20,6 +23,38 @@ const section = (start, end) => {
 const clone = (value) => value instanceof File ? new File([value], value.name, { type: value.type, lastModified: value.lastModified })
   : Array.isArray(value) ? value.map(clone) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) : value;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('file drag reads each drop zone once and keeps both compression choices', () => {
+  for (const width of [400, 800]) {
+    const handlers = new Map();
+    const staged = [];
+    let boundsReads = 0;
+    const bounds = { left: 0, top: 0, right: width, bottom: 300, width, height: 300 };
+    const classList = { toggle() {}, add() {}, remove() {} };
+    const choices = ['true', 'false'].map(value => {
+      const choice = { dataset: { dropCompress: value }, classList: { toggle: (_, active) => { choice.active = active; } } };
+      return choice;
+    });
+    const attachmentDropZone = { hidden: true, style: {}, classList, setAttribute() {}, querySelectorAll: () => choices,
+      getBoundingClientRect() { boundsReads++; return bounds; } };
+    const context = vm.createContext({ attachmentDropZone, messageArea: { getBoundingClientRect: () => bounds },
+      chatPanel: { getBoundingClientRect: () => bounds, classList }, messageInput: {}, getChatId: () => 7,
+      stageComposerFiles: (_files, { compression }) => staged.push(compression), window: { addEventListener() {} },
+      document: { addEventListener: (event, callback) => handlers.set(event, callback) } });
+    vm.runInContext(intakeSource + 'window.TaktAttachmentIntake(globalThis);', context);
+    const event = { clientX: 40, clientY: 40, preventDefault() {}, dataTransfer: { types: ['Files'], files: [{}] } };
+    handlers.get('dragover')(event);
+    assert.equal(boundsReads, 1);
+    assert.deepEqual(choices.map(choice => choice.active), [true, false]);
+    handlers.get('drop')(event);
+    const second = { ...event, clientX: width - 40, clientY: 260 };
+    handlers.get('dragover')(second);
+    assert.deepEqual(choices.map(choice => choice.active), [false, true]);
+    handlers.get('drop')(second);
+    assert.deepEqual(staged, [true, false]);
+    assert.equal(attachmentDropZone.hidden, true);
+  }
+});
 
 test('a compact draft event schedules state refresh without applying a partial composer body', () => {
   const h = harness(); h.context.messageInput.value = 'complete previous draft';
@@ -265,8 +300,8 @@ test('the composer accepts twenty photos across selections and queues one ordere
     persistDraft: async () => {},
     showToast: (message, options) => { notices.push(message); tones.push(options?.tone); },
   });
-  vm.runInContext(section('  const composerAttachmentLimit =', '  const pasteClipboardFiles =')
-    + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  return { releaseComposerAttachment')
+    + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
   const files = Array.from({ length: 22 }, (_, index) =>
     new File([String(index)], `photo-${index}.jpg`, { type: 'image/jpeg' }));
   assert.equal(context.stageComposerFiles(files.slice(0, 12)), true);
@@ -299,8 +334,8 @@ test('sending two photos reuses both finished and ongoing attachment preparation
       return { clientId: randomUUID(), file, fileName: file.name, kind, width: 360 };
     },
   });
-  vm.runInContext(section('  const warmComposerImages =', '  const syncComposerAttachmentCount =')
-    + 'globalThis.warmComposerImages = warmComposerImages;', context);
+  vm.runInContext(attachmentsSection('  const warmComposerImages =', '  const syncComposerAttachmentCount =')
+    + 'const getChatId = () => activeChatId; const getCompression = () => compressUploads; globalThis.warmComposerImages = warmComposerImages;', context);
   context.warmComposerImages(7, attachments);
   await context.composerImagePreparations.get(files[0]).promise;
   const sending = context.api.sendMessage();
@@ -328,8 +363,8 @@ test('Android starts reading a selected file before draft storage can invalidate
     mobileLayoutPreference: { matches: false },
     persistDraft: context.api.persistDraft,
   });
-  vm.runInContext(section('  const composerAttachmentLimit =', '  const pasteClipboardFiles =')
-    + 'globalThis.stageComposerFiles = stageComposerFiles;', context);
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  return { releaseComposerAttachment')
+    + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
   assert.equal(context.stageComposerFiles([file]), true);
   await context.api.sendMessage();
   const queued = [...db.items.values()].find((item) => item.type === 'attachment');

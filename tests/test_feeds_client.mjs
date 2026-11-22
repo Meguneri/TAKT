@@ -13,6 +13,9 @@ const nativeDeliverySection = (start, end) => {
   assert.ok(from >= 0 && to > from, 'Missing native delivery section');
   return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
 };
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+const composerControls = readFileSync(new URL('../static/js/composer-controls.js', import.meta.url), 'utf8');
+const mobileLayout = readFileSync(new URL('../static/js/mobile-layout.js', import.meta.url), 'utf8');
 const section = (start, end, code = source) => {
   const from = code.indexOf(start), to = code.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing function ${start}`);
@@ -379,7 +382,8 @@ test('feed composer is read-only and ordinary Android input stays enabled during
     sendButton: { setAttribute(key, value) { attributes[key] = value; } }, tr: (ru) => ru,
     app: { querySelector: (selector) => selector === '.composer' ? composer : selector === '[data-feed-notice]' ? notice : { toggleAttribute() {} } },
   });
-  vm.runInContext(`${section('  const syncComposerState =', '  const focusComposer =')}globalThis.sync = syncComposerState;`, context);
+  vm.runInContext(`const getState = () => serverState, getChatId = () => activeChatId, getReply = () => null, isReady = () => cachedStartupLocalReady;
+    ${section('  const syncComposerState =', '  const focusComposer =', composerControls)}globalThis.sync = syncComposerState;`, context);
   context.sync();
   assert.equal(context.messageInput.disabled, true);
   assert.equal(context.sendButton.disabled, true);
@@ -409,7 +413,7 @@ test('bottom navigation reserves its measured height as text scales and resets o
     } } },
     mobileLayoutPreference: { matches: true }, navRail: { getBoundingClientRect: () => ({ height }) },
   });
-  vm.runInContext(`${section('  const syncMobileNavigationHeight =', '  const nativeAppIsForeground =')}globalThis.sync = syncMobileNavigationHeight;`, context);
+  vm.runInContext(`${section('  const syncMobileNavigationHeight =', '  const syncMobilePanelAccessibility =', mobileLayout)}globalThis.sync = syncMobileNavigationHeight;`, context);
   context.sync();
   assert.equal(styles.get('--takt-navigation-height'), '76px');
   height = 131.78; context.sync();
@@ -544,7 +548,8 @@ test('read-only feeds reject stale reply and media picker actions before creatin
     serverState: { chats: [{ id: 7, feed_key: 'memes' }] }, activeChatId: 7, replyTarget: null,
   });
   vm.runInContext(`${section('  const showReplyTarget =', '  let connectionState =')}
-    ${section('  const openMediaPicker =', '  const formatReminder =')}
+    const getState = () => serverState, getChatId = () => activeChatId;
+    ${section('  const openMediaPicker =', '  const hasHotsEmoji =', mediaPickerSource)}
     globalThis.actions = { showReplyTarget, openMediaPicker, sendGiphyMedia };`, context);
   context.actions.showReplyTarget({ id: 4, body: 'Мем' });
   context.actions.openMediaPicker('gif');

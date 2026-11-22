@@ -15,11 +15,15 @@ test('themed choices preserve forms, disabled options, dynamic values and keyboa
  await page.locator('select').click();await page.locator('.app-choice-dialog[open]').waitFor();
  assert.equal(await page.locator('.app-choice-list button').last().isDisabled(),true);
  await page.locator('.app-choice-list').getByRole('option',{name:'High',exact:true}).click();
+ // The native dialog close event is asynchronous. Reopen only once the
+ // previous picker has actually left the top layer, as a user would see it.
+ await page.waitForFunction(()=>!document.querySelector('.app-choice-dialog'));
  assert.equal(await page.locator('select').inputValue(),'high');assert.equal(await page.evaluate(()=>changes),1);
  await page.locator('select').focus();await page.keyboard.press('Enter');
  await page.evaluate(()=>{const option=new Option('New','new');document.querySelector('select').append(option);});
  await page.locator('.app-choice-list').getByRole('option',{name:'New',exact:true}).waitFor();
  await page.keyboard.press('End');await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>!document.querySelector('.app-choice-dialog'));
  assert.equal(await page.evaluate(()=>new FormData(document.querySelector('form')).get('quality')),'new');
  await page.locator('select').click();await page.keyboard.press('Escape');
  await page.waitForFunction(()=>!document.querySelector('.app-choice-dialog'));

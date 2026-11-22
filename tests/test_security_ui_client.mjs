@@ -6,6 +6,7 @@ import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const template=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
+const sizingSource=readFileSync(new URL('../static/js/composer-sizing.js',import.meta.url),'utf8');
 const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 test('revoked VPS sessions show usable password login on phone and desktop',async()=>{
  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
@@ -17,7 +18,10 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  await page.addScriptTag({content:`
  const app=document.querySelector('.messenger-app'),authDialog=app.querySelector('[data-auth-dialog]'),authForm=app.querySelector('[data-auth-form]'),authError=app.querySelector('[data-auth-error]'),demoAuth=app.querySelector('[data-demo-auth]');
  let hostedAuth=false,csrfToken='',authMode='register',outboxSessionPaused=false,accountSecurityUI=null;
- const composerMeasure=document.createElement('div');composerMeasure.textContent='Private draft';
+ ${sizingSource}
+ const draftHost=document.createElement('div'), draftInput=document.createElement('textarea');
+ draftInput.value='Private draft';draftHost.append(draftInput);app.append(draftHost);
+ const composerSizing=window.TaktComposerSizing(draftInput,()=>!app.classList.contains('is-locked'));
  const writeComposerJournal=()=>{};writeComposerJournal.last={value:'Private draft'};
  let startupViewGeneration=0,cachedStartupPending=false,stateRequestSequence=0,stateCommittedSequence=0;const startupCache=null;
  const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{},cancelVoiceRecording=()=>{},cancelStartupJson=()=>{};
@@ -26,8 +30,12 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  ${section('  const setAuthMode =','  const syncAttentionIndicator =')}
  globalThis.start=establishFrontendSession;globalThis.setMode=setAuthMode;
  `});
- assert.equal(await page.evaluate(()=>start()),false);
- assert.equal(await page.evaluate(()=>composerMeasure.textContent),'');
+ assert.equal(await page.evaluate(async()=>{
+  composerSizing.schedule(); await new Promise(requestAnimationFrame);
+  if (draftHost.children[1]?.value !== 'Private draft') throw new Error('Expected a draft in the measuring element');
+  return start();
+ }),false);
+ assert.equal(await page.evaluate(()=>draftHost.children.length),1);
  assert.equal(await page.evaluate(()=>writeComposerJournal.last),null);
  assert.equal(await page.locator('[data-auth-submit]').isVisible(),true);
  assert.equal(await page.locator('input[name=password]').isVisible(),true);

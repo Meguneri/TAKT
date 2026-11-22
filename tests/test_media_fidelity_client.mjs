@@ -3,8 +3,11 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 
 function compressor(enabled = true) {
@@ -19,9 +22,9 @@ function compressor(enabled = true) {
       canvases.push(canvas); return canvas;
     }},
   });
-  vm.runInContext(section('  const compressImageForUpload =', '  const readUploadMediaDimensions =')
-    + 'globalThis.api={compressImageForUpload,encodeUploadPreviews};', context);
-  return {api: context.api, encoded, closed: () => closed, decodes: () => decodes};
+  vm.runInContext(uploadSection('  const compressImageForUpload =', '  const readUploadMediaDimensions =')
+    + 'const getCompression = () => compressUploads; globalThis.api={compressImageForUpload,encodeUploadPreviews};', context);
+  return {api: context.api, encoded, canvases, closed: () => closed, decodes: () => decodes};
 }
 
 test('screenshots, animated and already optimized formats retain their exact bytes', async () => {
@@ -48,12 +51,15 @@ test('upload posters reserve retina detail while tiny previews stay bounded', as
   const h = compressor();
   await h.api.encodeUploadPreviews({}, 4096, 3072);
   assert.deepEqual(h.encoded.map(item => item.width), [1280, 160]);
+  assert.equal(h.canvases.length, 1);
+  assert.equal(h.canvases[0].width, 0);
+  assert.equal(h.canvases[0].height, 0);
   assert.ok(h.encoded[0].quality >= .88);
 });
 
 test('a sent sticker uses the detailed rendition without enlarging catalog downloads', () => {
   const context = vm.createContext({motionPreference: {matches: false}, mediaTab:'sticker'});
-  vm.runInContext(section('  const giphyRendition =', '  const giphyPoster =') + 'globalThis.select=giphyRendition;', context);
+  vm.runInContext(mediaPickerSource.slice(mediaPickerSource.indexOf('  const giphyRendition ='), mediaPickerSource.indexOf('  const giphyPoster =')) + 'globalThis.select=giphyRendition;', context);
   const item = {images: {
     fixed_width_small: {url:'https://giphy.test/preview.gif',width:'100',height:'100'},
     fixed_width: {url:'https://giphy.test/small.gif',width:'200',height:'200'},

@@ -46,7 +46,13 @@ try{
     await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] .chat-card-preview-copy strong')?.textContent==='Форматирование');
     assert.equal(await page.locator('.view-card[data-chat-id="1"] .chat-card-preview-copy strong').textContent(),'Форматирование');
     await input.evaluate(node=>node.blur());
-    await page.locator(`.message-row[data-message-id="${source.id}"] .message-body`).evaluate(node=>{
+    const selectedSource=page.locator(`.message-row[data-message-id="${source.id}"] .message-body`);
+    await selectedSource.scrollIntoViewIfNeeded();
+    await selectedSource.evaluate(node=>{
+      // A real text-selection gesture leaves the composer. Do this together
+      // with the synthetic range: a delayed post-send focus can run between
+      // separate Playwright calls and leave ProseMirror owning that range.
+      document.activeElement?.blur?.();
       const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
       const all=node.textContent,start=all.indexOf('Нужный'),end=start+'Нужный отрывок ✨'.length,range=document.createRange();let offset=0;
       for(const text of nodes){const next=offset+text.length;if(start>=offset&&start<next)range.setStart(text,start-offset);if(end>offset&&end<=next)range.setEnd(text,end-offset);offset=next;}
@@ -57,9 +63,12 @@ try{
       await page.waitForFunction(()=>document.querySelector('.message-row.is-text-selected'));
       assert.equal(await page.locator(`.message-row[data-message-id="${source.id}"] .message-body`).evaluate(node=>getComputedStyle(node).userSelect),'text');
       assert.equal(await page.evaluate(()=>TaktMessageSelection.nativeSelectionAvailable()),true);
+      assert.equal(await input.evaluate(node=>document.activeElement===node),false,'Selecting a message leaves the composer keyboard focus');
       // Mobile browser keeps native text handles, then uses the existing more
       // action. Android adds Reply directly to that same native selection bar.
-      await page.locator(`.message-row[data-message-id="${source.id}"] .message-menu-trigger`).click();
+      const more=page.locator(`.message-row[data-message-id="${source.id}"] .message-menu-trigger`),bounds=await more.boundingBox();
+      assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width,'The selected outgoing message action must stay inside the phone viewport');
+      await more.tap();
     }
     await page.locator('[data-action="menu-reply"]').click();
     assert.equal(await page.locator('[data-quote-dialog]').count(),0);

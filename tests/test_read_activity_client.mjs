@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const cacheSource = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
 const listSource=readFileSync(new URL('../static/js/conversation-list.js',import.meta.url),'utf8');
+const presenceSource = readFileSync(new URL('../static/js/conversation-presence.js', import.meta.url), 'utf8');
 const section=(start,end,code=source)=>code.slice(code.indexOf(start),code.indexOf(end,code.indexOf(start)));
 
 function receiptRace() {
@@ -43,7 +44,7 @@ test('stale send/history payloads cannot close read envelopes, or leak reading i
 });
 test('read receipts require recent activity and the end of the visible conversation',()=>{
  let active=true;const context=vm.createContext({cachedStartupPending:false,pinterestActive:false,activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
- const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const syncMobilePanelAccessibility =',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);
+ const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const {',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);
  assert.equal(context.canRead(1),true);active=false;assert.equal(context.canRead(1),false);active=true;context.conversationFollowsEnd=false;assert.equal(context.canRead(1),false);context.conversationFollowsEnd=true;assert.equal(context.canRead(2),false);
  context.pinterestActive=true;assert.equal(context.canRead(1),false,'Pinterest must not silently mark the hidden chat as read');context.pinterestActive=false;assert.equal(context.canRead(1),true);
 });
@@ -84,7 +85,7 @@ test('typing keeps the header status and an in-chat thread without shifting mess
  const context=vm.createContext({activeChatId:1,renderedChatId:1,serverState:{chats:[chat]},remoteTypingByChat,headerStatus,chatPanel,
   typingIndicatorLabel,headerAvatar:{querySelector:()=>null},syncHeaderPresence(){},
   formatPresence:()=> 'в сети',tr:ru=>ru,Date});
- vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;',context);
+ vm.runInContext('const getChatId = () => activeChatId, getState = () => serverState, getView = () => currentView;\n'+section('  const activeRemoteTypers =','  const scheduleTypingExpiry =',presenceSource)+'globalThis.refresh=refreshHeaderStatus;',context);
  context.refresh();
  assert.equal(headerStatus.textContent,'печатает');
  assert.equal(typingIndicatorLabel.textContent,'печатает');
@@ -171,7 +172,7 @@ test('group typing status keeps identities and only a new author reply stops typ
   serverState:{chats:[{id:1,kind:'group',title:'Группа'}]},typingIndicatorLabel,
   headerStatus,chatPanel,syncHeaderPresence(){},formatPresence:()=>'',tr:ru=>ru,
   currentView:'chats',syncChatCardStatus(){},Date});
- vm.runInContext(section('  const activeRemoteTypers =','  const formatSize =')+'globalThis.refresh=refreshHeaderStatus;globalThis.settle=settleRemoteTyping;',context);
+ vm.runInContext('const getChatId = () => activeChatId, getState = () => serverState, getView = () => currentView;\n'+section('  const activeRemoteTypers =','  const scheduleTypingExpiry =',presenceSource)+'globalThis.refresh=refreshHeaderStatus;globalThis.settle=settleRemoteTyping;',context);
  context.refresh();
  assert.equal(headerStatus.textContent,'Аня, Борис печатают');
  assert.equal(typingIndicatorLabel.textContent,'печатает');
@@ -209,7 +210,7 @@ test('typing thread is an overlay and keeps the three header status dots',()=>{
  assert.match(page, /class="chat-composing-dots"/);
  assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
  assert.match(css, /@keyframes takt-header-typing-dot/);
- assert.match(section('  const activeRemoteTypers =','  const formatSize ='), /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
+ assert.match(section('  const activeRemoteTypers =','  const scheduleTypingExpiry =',presenceSource), /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
  assert.match(css, /\.chat-composing-thread \{[^}]*position: absolute;[^}]*opacity: 0;[^}]*transition:/s);
  assert.match(css, /\.chat-panel\.is-peer-composing \.chat-composing-thread \{[^}]*opacity: 1;/s);
  assert.match(css, /\.chat-composing-track::after \{/);

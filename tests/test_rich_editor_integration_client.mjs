@@ -47,12 +47,12 @@ test('actual rich editor formats selected text visually and preserves keyboard u
       assert.equal(await input.evaluate(node=>node.value),'начало **СЛОВО** конец');
       assert.equal(await input.textContent(),'начало СЛОВО конец');
       assert.equal(await page.locator('.text-formatting-toggle').count(),0);
-      await page.keyboard.press('Control+Z');
+      await page.keyboard.press('ControlOrMeta+Z');
       assert.equal(await input.locator('strong').count(),0);
       assert.equal(await input.evaluate(node=>node.value),'начало СЛОВО конец');
-      await select(input,7,12);await page.keyboard.press('Control+I');
+      await select(input,7,12);await page.keyboard.press('ControlOrMeta+I');
       assert.equal(await input.locator('em').textContent(),'СЛОВО');
-      await page.keyboard.press('Control+Z');
+      await page.keyboard.press('ControlOrMeta+Z');
       await select(input,17,17);await page.keyboard.press('Enter');
       assert.equal(await page.evaluate(()=>events.submit),mobile?0:1);
       if(mobile)assert.ok((await input.evaluate(node=>node.plainValue)).includes('\n'));
@@ -93,7 +93,7 @@ test('rich context paste treats plain symbols literally and sanitized HTML keeps
     await page.waitForFunction(()=>richInput.plainValue==='*буквально*');
     assert.equal(await input.locator('em').count(),0);
     assert.equal(await input.evaluate(node=>node.value),'\\*буквально\\*');
-    await page.keyboard.press('Control+Z');
+    await page.keyboard.press('ControlOrMeta+Z');
     assert.equal(await input.textContent(),'заменить');
     await value(input,'');
     await page.evaluate(()=>richInput.richEditor.pasteHTML('<strong>Жирный</strong><script>window.compromised=true</script><img src=x onerror="window.compromised=true"><a href="javascript:alert(1)"> опасный</a><a href="https://example.com"> ссылка</a>'));

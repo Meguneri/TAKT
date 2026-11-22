@@ -5,6 +5,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
+const attachmentsSection = (a, b) => attachmentsSource.slice(attachmentsSource.indexOf(a), attachmentsSource.indexOf(b, attachmentsSource.indexOf(a)));
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const navigationSource = readFileSync(new URL('../static/js/message-navigation.js', import.meta.url), 'utf8');
@@ -201,7 +205,7 @@ test('online and last-seen text occupy the same chat-card status track',()=>{
  const listSource=readFileSync(new URL('../static/js/conversation-list.js',import.meta.url),'utf8');
  assert.match(listSource,/if \(status\) renderChatCardStatus\(status, state\)/);
 });
-test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=createMediaContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(section('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
+test('sending an image as a file preserves original bytes without compression',async()=>{const original={name:'original.png',type:'image/png',size:100};let compressed=0;const context=createMediaContext({compressImageForUpload:async()=>{compressed++;return {...original,name:'small.jpg'};},readUploadMediaDimensions:async()=>null,crypto:{randomUUID:()=> 'id'},showToast(){},tr:ru=>ru,formatSize:String});vm.runInContext(uploadSection('  const prepareAttachmentForUpload =','  const uploadAttachment =')+'globalThis.prepare=prepareAttachmentForUpload;',context);const result=await context.prepare(original,'file');assert.equal(result.file,original);assert.equal(compressed,0);await context.prepare(original,'image');assert.equal(compressed,1);});
 
 test('Apple WebKit detaches IndexedDB blobs before building multipart uploads',async()=>{
  const context=createMediaContext({navigator:{userAgent:'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15'},Blob,File,Date,tr:(_ru,en)=>en});
@@ -244,7 +248,7 @@ test('oversized original is rejected without discarding other draft files',()=>{
  class File{constructor(name,size,type){Object.assign(this,{name,size,type});}}
  const previous={id:'existing'};let result;const errors=[];
  const context=createMediaContext({File,androidBlobStorage:false,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
- vm.runInContext(section('  const composerAttachmentLimit =','  const pasteClipboardFiles =')+'globalThis.stage=stageComposerFiles;',context);
+ vm.runInContext(attachmentsSection('  const composerAttachmentLimit =','  return { releaseComposerAttachment')+'const getChatId = () => activeChatId; globalThis.stage=stageComposerFiles;',context);
  context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
 });

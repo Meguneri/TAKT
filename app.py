@@ -62,6 +62,8 @@ import takt_account
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
+import takt_spotify
+import takt_dispute
 
 
 # IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
@@ -3098,6 +3100,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         PRIVATE_DOWNLOAD_FOLDER=os.getenv("TAKT_PRIVATE_DOWNLOAD_FOLDER", str(Path(app.instance_path) / "downloads")),
         PRIVATE_DOWNLOAD_TOKEN_HASH=os.getenv("TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH", "").strip().lower(),
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
+        TAKT_AI_SERVICE_URL=os.getenv("TAKT_AI_SERVICE_URL", ""),
+        TAKT_AI_SERVICE_TOKEN=os.getenv("TAKT_AI_SERVICE_TOKEN", ""),
+        TAKT_AI_SERVICE_ALLOWED_HOSTS=os.getenv("TAKT_AI_SERVICE_ALLOWED_HOSTS", ""),
         VAPID_PUBLIC_KEY=os.getenv("TAKT_VAPID_PUBLIC_KEY", "").strip(),
         VAPID_PRIVATE_KEY=os.getenv("TAKT_VAPID_PRIVATE_KEY", "").strip(),
         VAPID_SUBJECT=os.getenv("TAKT_VAPID_SUBJECT", "mailto:notifications@aestryon.com").strip(),
@@ -3664,6 +3669,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Cache-Control"] = "private, max-age=86400"
         return response
 
+    takt_spotify.install(app, login_required)
+
     @app.post("/api/cache/clear")
     @login_required
     @csrf_required
@@ -3818,6 +3825,55 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response = make_response(send_file(path, mimetype=str(row["content_type"]), conditional=True))
         response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=300"
         return response
+
+    @app.get("/api/dispute-analysis/config")
+    @login_required
+    def api_dispute_analysis_config() -> Response | tuple[Response, int]:
+        limited = enforce_request_limit("dispute-config", str(current_user_id()), 20, 60)
+        if limited:
+            return limited
+        available = False
+        if takt_dispute.service_url(app.config):
+            try:
+                available = takt_dispute.relay_request(app.config, "/status")
+            except takt_dispute.AnalysisError:
+                pass
+        response = jsonify({"available": available, "provider": "OpenAI", "max_quotes": 40, "privacy_notice": takt_dispute.PRIVACY_NOTICE})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/api/dispute-analysis")
+    @login_required
+    @csrf_required
+    def api_dispute_analysis() -> Response | tuple[Response, int]:
+        try:
+            if request.mimetype != "application/json":
+                raise takt_dispute.AnalysisError("AI_BAD_PACKET")
+            if (request.content_length or 0) > takt_dispute.MAX_PACKET_BYTES:
+                raise takt_dispute.AnalysisError("AI_PAYLOAD_TOO_LARGE", 413)
+            raw = request.stream.read(takt_dispute.MAX_PACKET_BYTES + 1)
+            if len(raw) > takt_dispute.MAX_PACKET_BYTES:
+                raise takt_dispute.AnalysisError("AI_PAYLOAD_TOO_LARGE", 413)
+            try:
+                packet = json.loads(raw)
+            except (ValueError, UnicodeError, RecursionError):
+                raise takt_dispute.AnalysisError("AI_BAD_PACKET") from None
+            takt_dispute.validate_packet(packet)
+            if not takt_dispute.service_url(app.config):
+                raise takt_dispute.AnalysisError("AI_UNAVAILABLE", 503)
+            for scope, limit, window in (("dispute-minute", 3, 60), ("dispute-hour", 12, 3600)):
+                limited = enforce_request_limit(scope, str(current_user_id()), limit, window)
+                if limited:
+                    return limited
+            # Only this minimal packet leaves the authenticated app. No user/chat IDs,
+            # cookies, session tokens, attachment names or neighboring messages.
+            response = jsonify(takt_dispute.relay_request(app.config, "/analyze", packet))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except takt_dispute.AnalysisError as error:
+            response = jsonify({"code": error.code, "error": takt_dispute.ERROR_MESSAGES[error.code]})
+            response.headers["Cache-Control"] = "no-store"
+            return response, error.status
 
     @app.get("/api/media/config")
     @login_required

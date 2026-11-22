@@ -70,9 +70,15 @@ try {
     } else assert.equal(compact.keyboard,false);
     assert.equal(compact.overflow,false);assert.ok(compact.bottom<=471);
     await editor.fill('Длинный текст '.repeat(90));await page.waitForTimeout(100);
+    const expanded=await measure();
+    assert.ok(expanded.editor.height>compact.editor.height && expanded.editor.scroll>expanded.editor.height,JSON.stringify(expanded));
+    assert.equal(await editor.evaluate(e=>getComputedStyle(e).overflowY),'auto');
+    assert.equal(expanded.overflow,false);
+    assert.ok(expanded.bottom<=471);
     if(width<821) {
-      const size=await editor.evaluate(e=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY}));
-      assert.ok(size.height<=88 && size.scroll>size.height,JSON.stringify(size));assert.equal(size.overflow,'auto');
+      assert.ok(expanded.editor.height<=Math.ceil(470*.23) && expanded.history>=200,JSON.stringify(expanded));
+    } else {
+      assert.ok(expanded.editor.height>100 && expanded.editor.height<=Math.ceil(470*.29),JSON.stringify(expanded));
     }
     await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-long.png`)});
     await editor.fill('Короткое сообщение');

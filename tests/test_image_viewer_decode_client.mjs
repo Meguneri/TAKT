@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+const source=readFileSync(new URL('../static/js/media-viewer.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const start=source.indexOf('    if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {');
 const end=source.indexOf('\n  };\n\n  const { downloadViewerMedia }',start);
 assert.ok(start>0 && end>start,'Viewer upgrade section must exist');

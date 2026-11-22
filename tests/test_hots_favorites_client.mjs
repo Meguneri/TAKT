@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const catalog = JSON.parse(readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8'));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const hero = {provider: 'takt', provider_id: 'hots-arthas', kind: 'sticker', url: '/api/packs/hots/stickers-v1.svg#arthas',
@@ -70,6 +70,29 @@ test('reloading favorites explicitly opts into HoTS and preserves both providers
   assert.equal(context.favoritesLoaded, true);
 });
 
+test('the picker invalidates pending favorite requests on account switch', async () => {
+  const context = vm.createContext({ window: { TaktHotsCatalog: catalog } });
+  vm.runInContext(source, context);
+  const requests = [];
+  const picker = context.window.TaktMediaPicker({
+    app: { querySelectorAll: () => [] },
+    getMenuMessage: () => null,
+    requestJson: () => new Promise(resolve => { requests.push(resolve); }),
+  });
+  picker.setMediaFavoritesAccount(1);
+  const previous = picker.loadFavoriteMedia();
+  assert.equal(picker.loadFavoriteMedia(), previous);
+  picker.setMediaFavoritesAccount(null);
+  picker.setMediaFavoritesAccount(2);
+  const current = picker.loadFavoriteMedia();
+  requests[1]({ favorites: [{ ...hero, provider: 'giphy' }] });
+  await current;
+  requests[0]({ favorites: [hero] });
+  await previous;
+  assert.equal(picker.getFavoriteMedia('takt:hots-arthas'), undefined);
+  assert.equal(picker.getFavoriteMedia('hots-arthas')?.provider, 'giphy');
+});
+
 test('an already open message menu refreshes when favorites finish loading after messages', async () => {
   let finish;
   let renders = 0;
@@ -79,7 +102,7 @@ test('an already open message menu refreshes when favorites finish loading after
     menuMessage: {media: hero}, messageMenu: {querySelector: () => label}, tr: value => value,
     renderFavoriteResults: () => { renders++; },
     requestJson: () => new Promise(resolve => { finish = resolve; })});
-  vm.runInContext(section('  const syncFavoriteMessageMenu =', '  const syncFavoriteButtons =')
+  vm.runInContext('const getMenuMessage = () => menuMessage;\n' + section('  const syncFavoriteMessageMenu =', '  const syncFavoriteButtons =')
     + section('  const loadFavoriteMedia =', '  const renderFavoriteResults =')
     + ';globalThis.loadFavorites = loadFavoriteMedia;', context);
   const loading = context.loadFavorites();
@@ -116,7 +139,7 @@ test('late favorite success or failure cannot modify a different account', async
 test('sending a HoTS favorite retains its trusted provider and the existing outbox path', () => {
   const calls = [];
   const {context, api} = harness({sendHeroSticker: id => calls.push(['takt', id]), sendGiphyMedia: item => calls.push(['giphy', item.id])});
-  vm.runInContext(section('  const sendCatalogMedia =', '  const formatReminder =') + ';globalThis.sendCatalogMedia = sendCatalogMedia;', context);
+  vm.runInContext(section('  const sendCatalogMedia =', '  const hasHotsEmoji =') + ';globalThis.sendCatalogMedia = sendCatalogMedia;', context);
   context.sendCatalogMedia(api.favoriteItem(hero));
   context.sendCatalogMedia(api.favoriteItem({...hero, provider: 'giphy'}));
   context.sendCatalogMedia({...api.favoriteItem(hero), id: 'hots-unknown'});

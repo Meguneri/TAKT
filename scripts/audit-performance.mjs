@@ -6,6 +6,7 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
 import {resolveAuditPython} from './audit-python.mjs';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
@@ -33,6 +34,12 @@ const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd
 closeSync(log);
 const base=`http://127.0.0.1:${port}/`;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const replaceEditorText=async(page,editor,text)=>{
+  await editor.focus();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.insertText(text);
+};
 let browser,peerBrowser;
 const report={at:new Date().toISOString(),scenarios:[]};
 const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
@@ -288,17 +295,25 @@ try {
     const tail=await page.evaluate(()=>{const area=document.querySelector('.message-area');return area.scrollHeight-area.scrollTop-area.clientHeight;});
     assert.ok(tail<=2,`Cannot reach conversation end: ${tail}`);
     // Both endpoints of a multi-message selection must survive window movement.
+    await settleAuditLayout(code=>page.evaluate(code));
     const selectionProbe=await page.evaluate(()=>{
       const texts=[...document.querySelectorAll('.message-area .message-body')].filter(node=>node.firstChild?.nodeType===Node.TEXT_NODE).slice(-4);
       const selection=getSelection();selection.setBaseAndExtent(texts[0].firstChild,0,texts.at(-1).firstChild,texts.at(-1).firstChild.textContent.length);
       const rows=[...document.querySelectorAll('.message-area .message-row:not(.is-window-retained)')];
       const first=rows.indexOf(texts[0].closest('.message-row')),last=rows.indexOf(texts.at(-1).closest('.message-row'));
-      return {text:selection.toString(),rowSpan:Math.abs(last-first)+1};
+      window.auditSelectionEndpoints={anchorNode:selection.anchorNode,anchorOffset:selection.anchorOffset,focusNode:selection.focusNode,focusOffset:selection.focusOffset};
+      return {rowSpan:Math.abs(last-first)+1};
     });
-    result.selected=selectionProbe.text;result.selectedRowSpan=selectionProbe.rowSpan;
+    // selectionchange reveals the existing mobile quick-action button. Sample
+    // after that event, not before its asynchronous layout-only update.
+    await page.waitForFunction(()=>getSelection()?.anchorNode?.parentElement?.closest('.message-row')?.classList.contains('is-text-selected'));
+    await settleAuditLayout(code=>page.evaluate(code));
+    result.selected=await page.evaluate(()=>getSelection().toString());result.selectedRowSpan=selectionProbe.rowSpan;
     assert.ok(result.selected.length>0);
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(250);}
+    await settleAuditLayout(code=>page.evaluate(code));
     assert.equal(await page.evaluate(()=>getSelection().toString()),result.selected,'Windowing changed a multi-message selection');
+    assert.equal(await page.evaluate(()=>{const actual=getSelection(),saved=window.auditSelectionEndpoints;return actual.anchorNode===saved.anchorNode&&actual.anchorOffset===saved.anchorOffset&&actual.focusNode===saved.focusNode&&actual.focusOffset===saved.focusOffset;}),true,'Windowing changed selection endpoints');
     result.selectionWindowRows=await page.locator('.message-row:not(.is-window-retained)').count();
     assert.ok(result.selectionWindowRows<=72+result.selectedRowSpan,
       `Selection retained unrelated invisible history: ${result.selectionWindowRows} rows for a ${result.selectedRowSpan}-row selection`);
@@ -308,7 +323,7 @@ try {
       .locator('[data-action="message-menu"]').evaluate(button=>button.click());
     await page.locator('[data-action="menu-edit"]').click();
     const editor=page.locator('.inline-message-edit-input');
-    await editor.fill('Несохранённое изменение для проверки прокрутки');
+    await replaceEditorText(page,editor,'Несохранённое изменение для проверки прокрутки');
     await editor.evaluate(input=>{window.auditEditor=input;input.setSelectionRange(4,8);});
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=60);await delay(200);}
     assert.equal(await page.evaluate(()=>window.auditEditor.isConnected&&document.activeElement===window.auditEditor),true,'Windowing lost the active editor');
@@ -368,7 +383,7 @@ try {
     await senderPage.locator('.view-card[data-chat-id="3"]').click();
     await senderPage.waitForSelector('.message-row');
     const crossClientBody=`UI delivery ${name} ${Date.now()}`;
-    await page.locator('[data-message-input]').fill(crossClientBody);
+    await replaceEditorText(page,page.locator('[data-message-input]'),crossClientBody);
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(expected=>[...document.querySelectorAll('.message-area .message-body')]
       .filter(node=>node.textContent===expected).length===1,crossClientBody,{timeout:30000});
@@ -454,7 +469,7 @@ try {
       return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
     }),previousVideos,{timeout:30000});
     await page.locator('.message-area .attachment-video .message-media-open').last().click();
-    const videoSelector=name==='mobile'?'[data-media-viewer-video]':'.message-area video';
+    const videoSelector='[data-media-viewer-video]';
     const video=page.locator(videoSelector).last();
     await page.waitForFunction(selector=>{
       const candidates=[...document.querySelectorAll(selector)],candidate=candidates.at(-1);
@@ -673,7 +688,7 @@ try {
     await recoveryPage.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open);
     const anotherFailed=recoveryPage.locator('.message-area .attachment-image.is-unavailable').first();
     const failedId=await anotherFailed.evaluate(node=>node.closest('[data-message-id]').dataset.messageId);
-    await recoveryPage.locator('[data-message-input]').fill('Черновик после восстановления картинки');
+    await replaceEditorText(recoveryPage,recoveryPage.locator('[data-message-input]'),'Черновик после восстановления картинки');
     assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     // Focusing the composer may scroll to the tail; recover an image which is
     // actually visible at the time the network returns.
@@ -711,7 +726,7 @@ try {
     await recoveryPage.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
     await recoveryPage.waitForFunction(()=>document.querySelector('[data-composer-attachments]').hidden && !document.querySelector('[data-message-input]').disabled);
     await recoveryPage.waitForFunction(()=>!document.querySelector('[data-media-viewer]').open);
-    await recoveryPage.locator('[data-message-input]').fill('💕');
+    await replaceEditorText(recoveryPage,recoveryPage.locator('[data-message-input]'),'💕');
     await recoveryPage.locator('[data-action="send"]').click();
     const emoji=recoveryPage.locator('.message-row.is-single-emoji:not([data-message-id^="pending"])').last();
     await emoji.waitFor({timeout:15000});

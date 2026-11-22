@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 function albumHarness() {
   const make = (_tag, className = '') => {
     const classes = new Set(className.split(' '));
@@ -13,10 +13,10 @@ function albumHarness() {
       setAttribute() {}, append(child) { this.children.push(child); },
     };
   };
-  const context = vm.createContext({ make, currentLocale: 'ru', previewableAttachmentKind: type => type.startsWith('video/') ? 'video' : 'image',
+  const context = vm.createContext({ make, getLocale: () => 'ru', previewableAttachmentKind: type => type.startsWith('video/') ? 'video' : 'image',
     messageAttachment: message => Object.assign(make('figure'), { attachment: message.attachment }),
   });
-  const start = source.indexOf('  const mediaAlbumLayout =') >= 0 ? source.indexOf('  const mediaAlbumLayout =') : source.indexOf('  const messageAttachmentAlbum =');
+  const start = source.indexOf('  const mediaAlbumLayout =');
   vm.runInContext(source.slice(start, source.indexOf('  const providerMedia =', start)) + 'globalThis.album=messageAttachmentAlbum;', context);
   return context.album;
 }
@@ -54,4 +54,16 @@ test('mixed albums retain video detection and original attachment ordering', () 
   assert.equal(album.classList.contains('has-video'), true);
   assert.deepEqual(album.children.map(item => Number(item.dataset.albumPosition)), [0, 1, 2, 3, 4]);
   assert.equal(build({ deleted: true, attachments: media }), null);
+});
+
+test('album ratios use only valid dimensions in each row and preserve the fallback', () => {
+  const build = albumHarness();
+  const media = attachments(5);
+  Object.assign(media[0], { width: 400, height: 400 });
+  Object.assign(media[1], { width: 600, height: 400 });
+  media[2].height = 0;
+  media[3].width = 0;
+  delete media[4].width;
+  const album = build({ attachments: media });
+  assert.deepEqual(album.children.map(item => Number(item.style['--album-tile-ratio'])), [1.25, 1.25, 1.25, .88, .88]);
 });

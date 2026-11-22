@@ -28,7 +28,7 @@ function node(tag, {chatId, classes = [], action, parent} = {}) {
 function harness() {
   const navigated = []; let keydown;
   const context = vm.createContext({app: {addEventListener(type, callback) {assert.equal(type, 'keydown'); keydown = callback;}},
-    navigateToChat: id => navigated.push(id), closeSearch() {}});
+    handleMediaPickerKey: () => false, navigateToChat: id => navigated.push(id), closeSearch() {}});
   vm.runInContext(keyboardSource, context);
   const event = (target, key, options = {}) => ({target, key, defaultPrevented: false, isComposing: false,
     preventDefault() {this.defaultPrevented = true;}, ...options});

@@ -22,45 +22,8 @@
   // must not compete with our initial positioning at its newest message.
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
 
-  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'];
-  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', light: 'sun' };
-  const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
-  const applyThemeAttributes = (theme) => {
-    if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();
-    if (theme === 'kda-firestar' && !['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(document.documentElement.dataset.mobileWallpaper)) {
-      // Native startup/recovery must not depend on the early boot script
-      // having painted device preferences before the account theme arrives.
-      let selected = 'evelynn';
-      try { selected = localStorage.getItem('takt.wallpaper.selected') || selected; } catch {}
-      document.documentElement.dataset.mobileWallpaper = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(selected) ? selected : 'evelynn';
-    }
-    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
-    if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
-    else delete document.documentElement.dataset.themeVariant;
-    globalThis.TaktCustomAppearance?.apply?.();
-  };
-  const initialTheme = (() => {
-    try { return normalizeTheme(localStorage.getItem('takt.theme') || 'dark'); }
-    catch { return 'dark'; }
-  })();
-  applyThemeAttributes(initialTheme);
-  const initialThemeMeta = document.querySelector('meta[name="theme-color"]');
-  if (initialThemeMeta) initialThemeMeta.content = document.documentElement.style.getPropertyValue('--native-chrome-bg') || themeMetaColors[initialTheme];
-
-  const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'];
-  const normalizeMessageColor = (value) => messageColorSequence.includes(value) ? value : 'auto';
-  const initialMessageColor = (() => {
-    try { return normalizeMessageColor(localStorage.getItem('takt.message-color') || 'auto'); }
-    catch { return 'auto'; }
-  })();
-  const applyMessageColorAttribute = (color) => {
-    const normalized = normalizeMessageColor(color);
-    if (normalized === 'auto') delete document.documentElement.dataset.messageColor;
-    else document.documentElement.dataset.messageColor = normalized;
-    return normalized;
-  };
-  applyMessageColorAttribute(initialMessageColor);
+  const appearancePreferences = window.TaktAppearancePreferences();
+  const { themeSequence, messageColorSequence, normalizeMessageColor, initialTheme, initialMessageColor } = appearancePreferences;
 
   const appIconUrl = document.querySelector('link[rel="apple-touch-icon"]')?.href
     || document.querySelector('link[rel="icon"]')?.href;
@@ -91,152 +54,7 @@
     try { return localStorage.getItem('takt.locale') === 'en' ? 'en' : 'ru'; }
     catch { return 'ru'; }
   })();
-  const tr = (ru, en) => currentLocale === 'en' ? en : ru;
-  const uiTranslations = new Map([
-    ['Запись голосового сообщения', 'Voice recording'], ['Длительность записи', 'Recording duration'],
-    ['Прослушать запись перед отправкой', 'Listen before sending'],
-    ['Качество', 'Quality'], ['Скорость', 'Speed'], ['Качество видео', 'Video quality'],
-    ['Скорость воспроизведения', 'Playback speed'], ['Позиция видео', 'Video position'],
-    ['Повторить загрузку', 'Retry loading'], ['Полный экран', 'Fullscreen'],
-    ['Такт — анонимный мессенджер без лишнего.', 'Takt is an anonymous messenger without the clutter.'],
-    ['Анонимный мессенджер без лишнего.', 'An anonymous messenger without the clutter.'],
-    ['Основная навигация', 'Main navigation'], ['Чаты', 'Chats'], ['Группы', 'Groups'], ['Ленты', 'Feeds'], ['Звонки', 'Calls'],
-    ['Режим тишины', 'Quiet mode'], ['Сменить тему', 'Change theme'], ['Профиль', 'Profile'], ['Все разговоры', 'All conversations'], ['Входящие', 'Inbox'],
-    ['Загрузка переписок', 'Loading conversations'], ['Загружаем ваши чаты…', 'Loading your chats…'],
-    ['Новый чат', 'New chat'], ['Поиск', 'Search'], ['Требуют внимания', 'Need attention'], ['Остальное может подождать', 'Everything else can wait'],
-    ['Разобрать', 'Review'], ['Фильтр входящих сообщений', 'Inbox filters'], ['Все', 'All'], ['Ответить', 'Reply'], ['Позже', 'Later'],
-    ['Непрочитано одно сообщение', 'One unread message'], ['Новых входящих нет', 'No new messages'],
-    ['Настройки', 'Settings'], ['Закрыть настройки', 'Close settings'], ['Мой профиль', 'My profile'], ['Все настройки', 'All settings'], ['Аккаунт', 'Account'], ['Настройки устройства', 'Device settings'], ['Данные и поддержка', 'Data and support'], ['Корзина диалогов', 'Chat trash'], ['Корзина', 'Trash'],
-    ['Диалоги скрыты только у вас. Их можно восстановить или удалить окончательно.', 'Chats are hidden only for you. You can restore or permanently delete them.'],
-    ['Действия с диалогом', 'Chat actions'], ['Открыть чат', 'Open chat'], ['Открыть профиль', 'Open profile'], ['Пометить непрочитанным', 'Mark as unread'],
-    ['Переместить в корзину', 'Move to trash'], ['Восстановить', 'Restore'], ['Удалить навсегда', 'Delete permanently'],
-    ['Можно спокойно вернуться к своим делам', 'You can calmly return to what you were doing'], ['Назад', 'Back'], ['Позвонить', 'Call'],
-    ['К последнему сообщению', 'Jump to latest message'],
-    ['Действия чата', 'Chat actions'], ['Сегодня', 'Today'], ['Похоже, это просьба', 'Looks like a request'],
-    ['Прислать итоговую таблицу сегодня', 'Send the final spreadsheet today'], ['Ответить позже', 'Reply later'],
-    ['Сохранено на сервере', 'Saved on server'], ['Доставлено, не прочитано', 'Delivered, unread'], ['Воспроизвести', 'Play'], ['Показать расшифровку', 'Show transcript'],
-    ['Фото или видео', 'Photo or video'], ['До 100 МБ на файл', 'Up to 100 MB per file'], ['До 100 МБ', 'Up to 100 MB'], ['Файл', 'File'], ['Голосовое', 'Voice message'],
-    ['Запись с микрофона', 'Record with microphone'], ['GIF и стикеры', 'GIFs and stickers'], ['Каталог GIPHY', 'GIPHY catalog'],
-    ['Оптимизировать фотографии', 'Optimize photos'], ['Высокое качество, меньше размер. Выключите, чтобы отправлять фото без изменений.', 'High quality, smaller files. Turn off to send photos unchanged.'],
-    ['Отпустите файлы, чтобы отправить', 'Drop files to send'],
-    ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
-    ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
-    ['Наборы стикеров', 'Sticker packs'], ['Герои HoTS', 'HoTS heroes'],
-    ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
-    ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
-    ['Поиск сообщений', 'Search messages'], ['Область поиска', 'Search scope'], ['Этот чат', 'This chat'],
-    ['Что вы хотите найти?', 'What do you want to find?'], ['Закрыть', 'Close'], ['Например: отчёт сентябрь', 'For example: September report'],
-    ['Файлы', 'Files'], ['Ссылки', 'Links'], ['Все чаты', 'All chats'],
-    ['Поиск всегда показывает исходные сообщения.', 'Search always links to the original messages.'], ['Поиск доступен только внутри ваших чатов', 'Search is limited to your chats'],
-    ['Когда напомнить?', 'When should we remind you?'], ['Через 30 минут', 'In 30 minutes'], ['точное время рассчитает Такт', 'Takt will calculate the exact time'],
-    ['Вечером', 'This evening'], ['в ближайшие 19:00', 'at the next 7:00 PM'], ['Завтра', 'Tomorrow'], ['в 09:00', 'at 9:00 AM'],
-    ['Когда снова открою Такт', 'When I open Takt again'], ['при следующем входе', 'on your next visit'], ['Личная заметка', 'Private note'],
-    ['видна только вам', 'only you can see it'], ['Например: проверить расходы перед ответом', 'For example: check expenses before replying'],
-    ['Новая переписка', 'New conversation'], ['С кем поговорить?', 'Who do you want to talk to?'], ['Тип чата', 'Chat type'],
-    ['Личный чат', 'Direct chat'], ['Группа', 'Group'], ['Название группы', 'Group name'], ['Например, Команда продукта', 'For example, Product team'],
-    ['Логины участников', 'Member usernames'], ['Начните вводить имя или @логин', 'Enter a name or @username'],
-    ['Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.'], ['Создать чат', 'Create chat'],
-    ['Изменить текст', 'Edit text'], ['Текст', 'Text'], ['Сохранить', 'Save'], ['По исходным сообщениям', 'From original messages'],
-    ['Enter — сохранить · Shift+Enter — новая строка', 'Enter to save · Shift+Enter for a new line'],
-    ['Отменить редактирование', 'Cancel editing'], ['Сохранить изменения', 'Save changes'],
-    ['Кратко о разговоре', 'Conversation summary'], ['Участники', 'Members'], ['@логин нового участника', '@username of new member'],
-    ['Добавить', 'Add'], ['Скопировать приглашение', 'Copy invite link'], ['Выйти из группы', 'Leave group'],
-    ['Модерация группы', 'Group moderation'], ['Жалобы участников и активные приглашения', 'Member reports and active invites'],
-    ['Очередь жалоб', 'Report queue'], ['Приглашения', 'Invites'], ['Пожаловаться на сообщение', 'Report message'],
-    ['Жалоба попадёт администраторам группы. В личном чате она сохранится для модерации сервиса.', 'Group admins will receive this report. In a direct chat it will be saved for service moderation.'],
-    ['Причина', 'Reason'], ['Спам', 'Spam'], ['Мошенничество', 'Scam'], ['Оскорбления или травля', 'Harassment or bullying'], ['Другое', 'Other'],
-    ['Комментарий', 'Comment'], ['необязательно, до 500 символов', 'optional, up to 500 characters'], ['Коротко опишите проблему', 'Briefly describe the issue'],
-    ['Отправить жалобу', 'Send report'],
-    ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
-    ['Безопасность аккаунта', 'Account security'], ['Забыли пароль?', 'Forgot password?'], ['Код восстановления', 'Recovery code'],
-    ['Нужен код, который вы заранее сохранили в настройках безопасности. Если кода нет, но вход сохранился на другом устройстве, создайте код там.', 'Use the code you previously saved in security settings. If you do not have one but are still signed in on another device, create a code there.'],
-    ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
-    ['Защита доступа', 'Access protection'], ['Доступ к аккаунту и чатам проверяется сервером.', 'Access to your account and chats is verified by the server.'],
-    ['Ключ устройства', 'Device key'], ['Для каждого активного сеанса создаётся отдельный ключ устройства.', 'A separate device key is created for every active session.'],
-    ['Шифрование переписки', 'Message encryption'], ['Сквозное шифрование ещё не включено. Не отправляйте данные, которым нужна такая защита.', 'End-to-end encryption is not enabled yet. Do not send data that requires this protection.'],
-    ['Проверить активные сеансы', 'Review active sessions'],
-    ['Звонок', 'Call'], ['Подключение…', 'Connecting…'], ['Аудио', 'Audio'], ['Видео', 'Video'], ['Завершить', 'End'],
-    ['Анонимный мессенджер', 'An anonymous messenger'], ['Войти в Такт', 'Sign in to Takt'],
-    ['Вход', 'Sign in'], ['Регистрация', 'Create account'], ['Ваше имя', 'Your name'], ['Логин', 'Username'], ['Пароль', 'Password'],
-    ['Не меньше 8 символов', 'At least 8 characters'], ['Войти', 'Sign in'], ['Начать новый сеанс', 'Start a new session'],
-    ['Открыть демо без регистрации', 'Open demo without signing up'], ['Установить приложение', 'Install app'], ['Приложение установлено', 'App installed'], ['Уведомления', 'Notifications'], ['Приватность', 'Privacy'],
-    ['Применять тему и цвет сообщений', 'Apply theme and message color'],
-    ['На всех устройствах', 'On all devices'], ['Только на этом устройстве', 'Only on this device'],
-    ['В локальном режиме оформление других устройств не меняется. При выборе всех устройств текущее оформление синхронизируется.', 'Local mode keeps other devices unchanged. Selecting all devices synchronizes the current appearance.'],
-    ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Графит', 'Graphite'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
-    ['Цвет моих сообщений', 'My message color'], ['Применяется ко всем вашим сообщениям.', 'Applies to all your messages.'],
-    ['По теме', 'Theme default'], ['Синий', 'Blue'], ['Фиолетовый', 'Violet'], ['Бирюзовый', 'Teal'], ['Зелёный', 'Green'], ['Коралловый', 'Coral'], ['Графитовый', 'Graphite'],
-    ['Иконка приложения', 'App icon'], ['Фирменная', 'Brand'], ['Глубокая', 'Deep'], ['Воздушная', 'Airy'],
-    ['Иконка изменена', 'App icon changed'], ['Не удалось изменить иконку', 'Could not change the app icon'],
-    ['Иконка на главном экране может обновиться через несколько секунд.', 'The home screen icon may take a few seconds to update.'],
-    ['Ваш профиль', 'Your profile'], ['Настройки профиля', 'Profile settings'], ['Фото профиля', 'Profile photo'],
-    ['Выбрать аватар', 'Choose avatar'], ['Открыть фотографию профиля', 'Open profile photo'], ['JPG, PNG, WebP или GIF · до 4 МБ', 'JPG, PNG, WebP, or GIF · up to 4 MB'],
-    ['GIF сохраняется с анимацией, без кадрирования', 'GIF keeps its animation, without cropping'],
-    ['Выбрать фото', 'Choose photo'], ['Имя', 'Name'], ['О себе', 'About'], ['до 160 символов', 'up to 160 characters'],
-    ['Пара слов о себе', 'A few words about you'], ['Настройки сохранены', 'Settings saved'], ['Аватар удалён', 'Avatar removed'],
-    ['Кадрирование', 'Crop photo'], ['Область кадрирования. Перетаскивайте фотографию или используйте стрелки', 'Crop area. Drag the photo or use the arrow keys'],
-    ['Предпросмотр фотографии профиля', 'Profile photo preview'], ['Перетащите фотографию, чтобы выбрать область', 'Drag the photo to choose the visible area'],
-    ['Масштаб', 'Zoom'], ['Отмена', 'Cancel'], ['Готово', 'Done'],
-    ['Не пропустить важное', 'Do not miss what matters'], ['Проверяем это устройство…', 'Checking this device…'],
-    ['Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.'],
-    ['Включить', 'Enable'], ['Проверка доставки', 'Delivery test'],
-    ['Такт отправит одно системное уведомление на это устройство.', 'Takt will send one system notification to this device.'],
-    ['Отправить тест', 'Send test'], ['Тихие часы', 'Quiet hours'],
-    ['В это время Такт не будет присылать push.', 'Takt will not send push notifications during this time.'],
-    ['С', 'From'], ['До', 'Until'], ['Часовой пояс устройства', 'Device time zone'], ['Текущий чат', 'Current chat'],
-    ['Настройка действует на всех ваших устройствах.', 'This setting applies to all your devices.'],
-    ['Все сообщения', 'All messages'], ['Только упоминания', 'Mentions only'], ['Не уведомлять', 'Mute'],
-    ['Сохранить настройки', 'Save settings'],
-    ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Остаться в текущем аккаунте', 'Stay in current account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
-    ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
-    ['Сводка разговора', 'Conversation excerpts'], ['Фото', 'Photos'],
-    ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
-    ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
-    ['Кэш сейчас', 'Cache now'], ['Считаем…', 'Calculating…'], ['Недоступно', 'Unavailable'],
-    ['Профиль', 'Profile'], ['Переслать сообщение', 'Forward message'], ['Выберите чат', 'Choose a chat'],
-    ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
-    ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'], ['Поиск (Ctrl/⌘+F)', 'Search (Ctrl/⌘+F)'],
-    ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
-    ['Общение', 'Communication'], ['Выход из аккаунта', 'Sign out'],
-    ['Скачать новую версию', 'Download latest version'], ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
-    ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
-    ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],
-    ['Ответ Антону', 'Reply to Anton'], ['Демо:', 'Demo:'], ['· пароль', '· password'],
-  ]);
-  const staticTextNodes = [];
-  const staticAttributes = [];
-
-  const captureStaticTranslations = () => {
-    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        const key = node.nodeValue?.trim();
-        return key && uiTranslations.has(key) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      },
-    });
-    let node;
-    while ((node = walker.nextNode())) {
-      const key = node.nodeValue.trim();
-      staticTextNodes.push({ node, ru: node.nodeValue, en: node.nodeValue.replace(key, uiTranslations.get(key)) });
-    }
-    for (const element of document.querySelectorAll('*')) {
-      for (const name of ['placeholder', 'aria-label', 'title', 'content', 'data-search-query']) {
-        const value = element.getAttribute(name);
-        if (value && uiTranslations.has(value)) staticAttributes.push({ element, name, ru: value, en: uiTranslations.get(value) });
-      }
-    }
-  };
-
-  const applyStaticLocale = () => {
-    document.documentElement.lang = currentLocale;
-    for (const item of staticTextNodes) item.node.nodeValue = currentLocale === 'en' ? item.en : item.ru;
-    for (const item of staticAttributes) item.element.setAttribute(item.name, currentLocale === 'en' ? item.en : item.ru);
-    for (const button of app.querySelectorAll('[data-language-toggle]')) button.textContent = currentLocale === 'en' ? 'Русский' : 'English';
-    for (const label of app.querySelectorAll('[data-language-label]')) label.textContent = currentLocale === 'en' ? 'Русский' : 'English';
-    for (const code of app.querySelectorAll('[data-language-code]')) code.textContent = currentLocale === 'en' ? 'RU' : 'EN';
-  };
-
-  captureStaticTranslations();
-  applyStaticLocale();
+  const { tr, applyStaticLocale } = window.TaktLocalization({ app, getLocale: () => currentLocale });
 
   const list = app.querySelector('[data-inbox-list]');
   const title = app.querySelector('[data-view-title]');
@@ -358,25 +176,7 @@
   const callTitle = app.querySelector('[data-call-title]');
   const callAvatar = app.querySelector('[data-call-avatar]');
   const mediaViewer = app.querySelector('[data-media-viewer]');
-  const mediaViewerStage = app.querySelector('[data-media-viewer-stage]');
-  const mediaViewerImage = app.querySelector('[data-media-viewer-image]');
-  const mediaViewerVideo = app.querySelector('[data-media-viewer-video]');
-  const mediaViewerVideoControls = app.querySelector('[data-media-viewer-video-controls]');
-  const mediaViewerVideoProgress = app.querySelector('[data-viewer-video-progress]');
-  const mediaViewerVideoSpeed = app.querySelector('[data-viewer-video-speed]');
-  const mediaViewerVideoQuality = app.querySelector('[data-viewer-video-quality]');
-  const mediaViewerVideoNotice = app.querySelector('[data-viewer-video-notice]');
-  const mediaViewerVideoRetry = app.querySelector('[data-viewer-video-retry]');
-  const mediaViewerVideoPlay = app.querySelector('[data-viewer-video-play]');
-  const mediaViewerVideoDownload = app.querySelector('[data-viewer-video-download]');
-  const mediaViewerTitle = app.querySelector('[data-media-viewer-title]');
-  const mediaViewerMeta = app.querySelector('[data-media-viewer-meta]');
-  const mediaViewerCounter = app.querySelector('[data-media-viewer-counter]');
-  const mediaViewerHint = app.querySelector('[data-media-viewer-hint]');
   const mediaViewerFavorite = app.querySelector('[data-viewer-favorite]');
-  const mediaViewerOpen = app.querySelector('[data-viewer-open]');
-  const mediaViewerDownload = app.querySelector('[data-viewer-download]');
-  const mediaViewerError = app.querySelector('[data-media-viewer-error]');
   const backdropDismissibleDialogs = [...app.querySelectorAll(
     'dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])',
   )];
@@ -443,37 +243,20 @@
   let cachedStartupRestoreTask = null;
   let startupSessionTask = null;
   let startupViewGeneration = 0;
+  let disputeAnalysis = null;
   let csrfToken = '';
   let hostedAuth = false;
   let authMode = 'login';
   let accountSecurityUI = null;
-  let composerMeasure = null;
+  const composerSizing = window.TaktComposerSizing(messageInput, () => !app.classList.contains('is-locked'));
   let accountSwitchPending = false;
   let toastTimer = 0;
-  let textareaFrame = 0;
   const messageTextLimit = 12000;
   let composerIsComposing = false;
   let composerCompositionEndedAt = 0;
   const composerPreparationStates = new Map();
   let messagePointerGesture = null;
   let conversationSwipeGesture = null;
-  let themeTimer = 0;
-  let themeTransitionToken = 0;
-  let activeThemeTransition = null;
-  let mediaRequestToken = 0;
-  let mediaSearchTimer = 0;
-  let mediaTab = 'emoji';
-  let stickerSource = 'heroes';
-  let emojiGroup = 'recent';
-  let mediaConfig = null;
-  let giphyResults = new Map();
-  let favoriteMedia = new Map();
-  let favoritesLoaded = false;
-  let favoritesUserId = null;
-  let favoriteLoadPromise = null;
-  let favoriteRequestToken = 0;
-  let favoritesAccountVersion = 0;
-  const favoriteMutations = new Set();
   let profilePreviewUrl = '';
   let pendingProfileAvatarFile = null;
   let pendingProfileAvatarCrop = null;
@@ -498,6 +281,7 @@
   // A mounted/session-cached preview never changes shape after decoding or a
   // server refresh. Newly discovered dimensions are used after the next reload.
   const mediaPreviewLayoutCache = new Map();
+  const revealedSpoilers = new Set();
   const reportedMediaDimensions = new Set();
   let pendingConversationViewport = null;
   let conversationFollowsEnd = true;
@@ -527,7 +311,6 @@
   let lastPresenceActivityAt = Date.now();
   const presenceIdleMs = 60_000;
   let typingTimer = 0;
-  let typingExpiryTimer = 0;
   const typingReadConfirmed = new Map();
   const typingReadPending = new Map();
 
@@ -755,8 +538,6 @@
   const outboxMemory = new Map();
   const composerAttachmentDrafts = new Map();
   const composerImagePreparations = new WeakMap();
-  let composerImagePreparationQueue = Promise.resolve();
-  let composerAttachmentLimitError = '';
   const localComposerDrafts = new Map();
   const composerSendLocks = new Set();
   const draftSyncChains = new Map();
@@ -769,15 +550,7 @@
   let outboxRetryAt = 0;
   let outboxFlushRequested = false;
   let lastKnownInboxIds = new Set();
-  let recorder = null;
-  let recordingStream = null;
-  let recordingParts = [];
-  let recordingTimer = 0;
-  let recordingTranscript = '';
   let recordingOwnerEpoch = 0;
-  let recordingPermissionPending = false;
-  let recordingSession = null;
-  let speechRecognition = null;
   let menuMessage = null;
   let menuChatId = null;
   let groupPayload = null;
@@ -790,7 +563,6 @@
     try { return localStorage.getItem('takt.compressUploads') !== 'off'; }
     catch { return true; }
   })();
-  let fileDragDepth = 0;
   if (compressUploadsInput) compressUploadsInput.checked = compressUploads;
   let versionTimer = 0;
   let versionCheckBusy = false;
@@ -806,27 +578,12 @@
   let renderedChatId = null;
   let loadingEarlierMessages = false;
   let earlierMessagesFrame = 0;
-  let viewerItems = [];
-  let viewerIndex = -1;
-  let viewerSource = null;
-  let viewerPointerStart = null;
-  let viewerSuppressClick = false;
-  let viewerClickMedia = null;
-  let viewerScale = 1;
-  let viewerTranslateX = 0;
-  let viewerTranslateY = 0;
-  let viewerGesture = null;
-  let viewerLastTap = null;
-  let viewerPointerType = '';
-  const viewerPointers = new Map();
-  let viewerRenderToken = 0;
   const messagesById = new Map();
   const pinnedMessageIds = new Set();
   let activePinnedMessages = [];
   const manuallyUnreadChats = new Set();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const activeAnimations = new WeakMap();
-  let mobileChatDismissed = false;
 
   const syncNativeSafeArea = () => {
     const bridge = window.TaktNativeInsets;
@@ -843,59 +600,10 @@
   };
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
-  let mobileViewportFrame = 0;
-  let mobileWallpaperWidth = 0;
-  let mobileWallpaperHeight = 0;
-  const syncMobileViewport = () => {
-    mobileViewportFrame = 0;
-    const root = document.documentElement;
-    if (!mobileLayoutPreference.matches) {
-      delete root.dataset.composerKeyboard;
-      for (const name of ['height', 'top', 'bottom']) root.style.removeProperty(`--takt-viewport-${name}`);
-      root.style.removeProperty('--takt-wallpaper-height');
-      mobileWallpaperWidth = mobileWallpaperHeight = 0;
-      return;
-    }
-    const viewport = window.visualViewport;
-    // Pinch zoom must keep the existing layout, rather than shrinking the app
-    // and moving controls away from the point being magnified.
-    if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
-    const layoutHeight = window.innerHeight;
-    if (!Number.isFinite(layoutHeight) || layoutHeight <= 0) return;
-    const visibleHeight = viewport?.height;
-    const height = Number.isFinite(visibleHeight) && visibleHeight > 0
-      ? Math.min(layoutHeight, visibleHeight) : layoutHeight;
-    const offset = Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0;
-    const top = Math.max(0, Math.min(layoutHeight - height, offset));
-    // Android can resize the layout viewport itself when the keyboard opens.
-    // Keep the full wallpaper canvas until the screen width changes.
-    if (window.innerWidth !== mobileWallpaperWidth) {
-      mobileWallpaperWidth = window.innerWidth;
-      mobileWallpaperHeight = 0;
-    }
-    mobileWallpaperHeight = Math.max(mobileWallpaperHeight, layoutHeight);
-    // Works with both visualViewport resizing (browser) and adjustResize (APK).
-    // Focus alone must not compact the UI when a hardware keyboard is in use.
-    const editing = Boolean(document.activeElement?.closest('.composer'));
-    const keyboardOpen = editing && mobileWallpaperHeight - height > 120;
-    root.toggleAttribute('data-composer-keyboard', keyboardOpen);
-    root.style.setProperty('--takt-wallpaper-height', `${mobileWallpaperHeight}px`);
-    root.style.setProperty('--takt-viewport-height', `${height}px`);
-    root.style.setProperty('--takt-viewport-top', `${top}px`);
-    root.style.setProperty('--takt-viewport-bottom', `${Math.max(0, layoutHeight - height - top)}px`);
-  };
-  const scheduleMobileViewport = () => {
-    if (!mobileViewportFrame) mobileViewportFrame = window.requestAnimationFrame(syncMobileViewport);
-  };
-  const syncMobileNavigationHeight = () => {
-    const root = document.documentElement;
-    if (!mobileLayoutPreference.matches) {
-      root.style.removeProperty('--takt-navigation-height');
-      return;
-    }
-    const height = Math.ceil(navRail.getBoundingClientRect().height);
-    if (height > 0) root.style.setProperty('--takt-navigation-height', `${height}px`);
-  };
+  const { setChatPanelOpen, bindMobileLayout } = window.TaktMobileLayout({
+    app, navRail, listPanel, chatPanel, list, mobileLayoutPreference,
+    getChatId: () => activeChatId, syncNativeVisibleConversation,
+  });
   const nativeAppIsForeground = () => {
     try {
       if (window.TaktNativeAppState?.isForeground) return Boolean(window.TaktNativeAppState.isForeground());
@@ -913,37 +621,6 @@
     && !document.querySelector('dialog[open]') && profilePopover.hidden
     && (!mobileLayoutPreference.matches || app.classList.contains('chat-open'))
   );
-  const syncMobilePanelAccessibility = () => {
-    const mobile = mobileLayoutPreference.matches;
-    const chatOpen = mobile && app.classList.contains('chat-open');
-    const setInactive = (panel, inactive) => {
-      if (!panel) return;
-      panel.inert = Boolean(inactive);
-      if (inactive) panel.setAttribute('inert', '');
-      else panel.removeAttribute('inert');
-      if (mobile) panel.setAttribute('aria-hidden', String(Boolean(inactive)));
-      else panel.removeAttribute('aria-hidden');
-    };
-    setInactive(navRail, chatOpen);
-    setInactive(listPanel, chatOpen);
-    setInactive(chatPanel, mobile && !chatOpen);
-  };
-
-  const setChatPanelOpen = (open, { restoreFocus = false, userInitiated = false } = {}) => {
-    const mobile = mobileLayoutPreference.matches;
-    if (mobile && open && mobileChatDismissed && !userInitiated) return false;
-    if (mobile && userInitiated) mobileChatDismissed = !open;
-    app.classList.toggle('chat-open', Boolean(open));
-    syncMobilePanelAccessibility();
-    syncNativeVisibleConversation();
-    if (!open && restoreFocus) {
-      window.requestAnimationFrame(() => {
-        list.querySelector(`[data-chat-id="${Number(activeChatId)}"]`)?.focus({ preventScroll: true });
-      });
-    }
-    return true;
-  };
-
   const {
     loadCosmosPanorama, loadCosmosCatalog, syncCosmosAnimation, resetCosmosParallax,
     updateCosmosParallax, scheduleCosmosResize, pauseCosmosForInteraction, setCosmosWindowFocused,
@@ -1218,81 +895,13 @@
 
   const composerDraftAttachments = (chatId = activeChatId) => composerAttachmentDrafts.get(Number(chatId)) || [];
 
-  const messageTextLength = (value) => Array.from(String(value || '')).length;
-
-  const syncComposerCharacterCount = () => {
-    const count = messageTextLength(messageInput.value);
-    const visible = count >= messageTextLimit - 400;
-    composerCharacterCount.hidden = !visible;
-    composerCharacterCount.textContent = visible ? `${count}/${messageTextLimit}` : '';
-    composerCharacterCount.classList.toggle('is-over-limit', count > messageTextLimit);
-    composerRow.classList.toggle('has-character-count', visible);
-    messageInput.setAttribute('aria-invalid', String(count > messageTextLimit));
-    return count;
-  };
-
-  const syncComposerState = () => {
-    const hasContent = Boolean(messageInput.value.trim() || replyTarget?.id) || composerDraftAttachments().length > 0;
-    const textTooLong = syncComposerCharacterCount() > messageTextLimit;
-    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
-    const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
-    const readOnly = Boolean(chat?.read_only || chat?.feed_key);
-    app.querySelector('.composer')?.classList?.toggle('is-read-only', readOnly);
-    const feedNotice = app.querySelector('[data-feed-notice]');
-    if (feedNotice) {
-      feedNotice.hidden = !readOnly;
-      feedNotice.textContent = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
-        : tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
-    }
-    composerRow.classList.toggle('has-content', hasContent);
-    composerRow.classList.toggle('is-blocked', contactBlocked);
-    const preparing = composerSendLocks.has(composerKey(activeChatId));
-    const pending = localComposerDrafts.get(`${serverState?.current_user?.id}:${Number(activeChatId)}`)?.pendingItems;
-    // Keep the focused Android composer mounted during an in-flight send.
-    // Disabling a textarea dismisses the keyboard and makes the mobile chat
-    // briefly appear to close while the visual viewport is being resized.
-    messageInput.disabled = contactBlocked || readOnly || !cachedStartupLocalReady;
-    composerSpelling?.sync();
-    messageInput.placeholder = contactBlocked
-      ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
-      : tr('Напишите сообщение...', 'Write a message...');
-    sendButton.disabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
-    sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
-    sendButton.setAttribute('aria-busy', String(preparing));
-    app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
-    app.querySelector('.emoji-button')?.toggleAttribute('disabled', messageInput.disabled);
-  };
-
-  const focusComposer = ({ force = false, immediate = false } = {}) => {
-    const apply = () => {
-      if (!activeChatId || document.hidden || messageInput.disabled || !app.classList.contains('chat-open')) return;
-      if (document.querySelector('dialog[open]')) return;
-      const active = document.activeElement;
-      const editingElsewhere = active && active !== document.body && active !== messageInput
-        && active.matches?.('input, textarea, select, [contenteditable="true"]');
-      if (!force && editingElsewhere) return;
-      messageInput.focus({ preventScroll: true });
-    };
-    if (immediate) apply();
-    else {
-      window.requestAnimationFrame(apply);
-      window.setTimeout(apply, 80);
-    }
-  };
-
-  const dismissMobileKeyboard = () => {
-    if (!mobileLayoutPreference.matches) return;
-    const active = document.activeElement;
-    if (active?.matches?.('input, textarea, select, [contenteditable="true"]')) active.blur();
-    messageInput.blur();
-  };
-
-  // A touch on the send control must not move focus away from the composer.
-  // Otherwise Android closes its IME, resizes the WebView, then reopens the IME
-  // when sendMessage focuses the composer again after the async transfer.
-  sendButton.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'touch' && mobileLayoutPreference.matches
-        && document.activeElement === messageInput) event.preventDefault();
+  const { messageTextLength, syncComposerCharacterCount, syncComposerState, focusComposer,
+    dismissMobileKeyboard, syncHotsComposerPreview } = window.TaktComposerControls({
+    app, composerRow, composerCharacterCount, messageInput, messageArea, sendButton, composerSpelling,
+    messageTextLimit, mobileLayoutPreference, tr, make, getChatId: () => activeChatId,
+    getState: () => serverState, getReply: () => replyTarget, isReady: () => cachedStartupLocalReady,
+    composerDraftAttachments, composerSendLocks, composerKey: (chatId) => composerKey(chatId), localComposerDrafts,
+    hasHotsEmoji: (value) => hasHotsEmoji(value), messageBodyElement: (body) => messageBodyElement(body),
   });
 
   const syncTabNotification = () => {
@@ -2624,99 +2233,15 @@
 
   const { formatTime, calendarDateKey, formatConversationDate } = window.TaktDateFormatting({ getLocale: () => currentLocale, tr });
 
-  const formatPresence = (chat) => {
-    if (!chat) return tr('личный чат', 'direct chat');
-    if (chat.saved) return tr('Личные заметки и файлы', 'Private notes and files');
-    if (chat.feed_key) return `${tr('Автоматическая лента', 'Automatic feed')} · ${chat.source_name || (chat.feed_key === 'news' ? 'Коммерсантъ' : 'Пикабу')}`;
-    if (chat.test_companion) return tr('тестовый собеседник · отвечает сразу', 'test contact · replies immediately');
-    if (chat.kind === 'group') {
-      const online = Number(chat.online_count || 0);
-      const members = Number(chat.member_count || 0);
-      return online > 0
-        ? online + ' ' + tr('в сети', 'online') + ' · ' + members + ' ' + tr('участников', 'members')
-        : members + ' ' + tr('участников', 'members');
-    }
-    if (chat.online) return tr('в сети', 'online');
-    if (!chat.last_seen) return tr('не в сети', 'offline');
-    const seen = new Date(chat.last_seen);
-    if (Number.isNaN(seen.getTime())) return tr('не в сети', 'offline');
-    const elapsed = Date.now() - seen.getTime();
-    if (elapsed < 90000) return tr('был(а) в сети только что', 'last seen just now');
-    if (elapsed < 3600000) return tr('был(а) в сети', 'last seen') + ' ' + Math.max(1, Math.round(elapsed / 60000)) + ' ' + tr('мин назад', 'min ago');
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    if (seen < today) {
-      const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-      const day = seen >= yesterday ? tr('вчера', 'yesterday') : new Intl.DateTimeFormat(currentLocale, {
-        day: 'numeric', month: 'short', ...(seen.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-      }).format(seen);
-      return `${tr('был(а) в сети', 'last seen')} ${day} ${tr('в', 'at')} ${formatTime(chat.last_seen)}`;
-    }
-    return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
-  };
-
-  const syncHeaderPresence = (chat) => {
-    const dot = headerAvatar.querySelector('.online-dot');
-    if (!dot) return;
-    const isOnline = chat?.kind === 'direct' && Boolean(chat.online);
-    dot.hidden = !isOnline;
-    headerAvatar.classList.toggle('is-online', isOnline);
-  };
-
-  const activeRemoteTypers = (chatId) => {
-    const entries = remoteTypingByChat.get(Number(chatId));
-    if (!entries) return [];
-    const now = Date.now();
-    for (const [userId, item] of entries) {
-      if (!item.typing || Date.parse(item.expires_at || '') <= now) entries.delete(userId);
-    }
-    if (!entries.size) remoteTypingByChat.delete(Number(chatId));
-    return [...entries.values()];
-  };
-
-  const refreshHeaderStatus = () => {
-    const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
-    if (!chat) { chatPanel.classList.remove('is-peer-composing'); return; }
-    syncHeaderPresence(chat);
-    const typers = activeRemoteTypers(activeChatId);
-    chatPanel.classList.toggle('is-peer-composing', typers.length > 0);
-    const typingNames = chat.kind === 'group'
-      ? typers.slice(0, 2).map((item) => item.name).join(', ') + (typers.length > 2 ? ` +${typers.length - 2}` : '')
-      : chat.title;
-    const typingVerb = typers.length > 1 ? tr('печатают', 'are typing') : tr('печатает', 'is typing');
-    if (typers.length) typingIndicatorLabel.textContent = tr('печатает', 'typing');
-    headerStatus.classList.toggle('is-typing', typers.length > 0);
-    const statusText = typers.length
-      ? (chat.kind === 'group'
-        ? `${typingNames} ${typingVerb}`
-        : tr('печатает', 'typing'))
-      : formatPresence(chat);
-    headerStatus.textContent = statusText;
-    if (typers.length && headerStatus.ownerDocument) {
-      const label = headerStatus.ownerDocument.createElement('span');
-      label.className = 'chat-header-typing-label';
-      label.textContent = statusText;
-      const dots = headerStatus.ownerDocument.createElement('span');
-      dots.className = 'chat-header-typing-dots';
-      dots.setAttribute('aria-hidden', 'true');
-      for (let index = 0; index < 3; index += 1) dots.append(headerStatus.ownerDocument.createElement('i'));
-      headerStatus.replaceChildren(label, dots);
-    }
-  };
-
-  const settleRemoteTyping = (chatId, messages, previousLastId) => {
-    const entries = remoteTypingByChat.get(Number(chatId));
-    if (!entries) return;
-    let changed = false;
-    for (const message of messages) {
-      // History pagination, edits and our own sends do not finish a peer's turn.
-      const typer = entries.get(Number(message.sender_id));
-      if (message.mine || Number(message.id) <= Math.max(previousLastId, Number(typer?.after_message_id || 0))) continue;
-      changed = entries.delete(Number(message.sender_id)) || changed;
-    }
-    if (!entries.size) remoteTypingByChat.delete(Number(chatId));
-    if (changed && Number(chatId) === Number(activeChatId)) refreshHeaderStatus();
-    if (changed && currentView === 'chats') syncChatCardStatus(Number(chatId));
-  };
+  const { formatPresence, activeRemoteTypers, refreshHeaderStatus, settleRemoteTyping, scheduleTypingExpiry, syncOpenChatChrome } =
+    window.TaktConversationPresence({
+      app, chatPanel, headerAvatar, headerName, headerStatus, profileTrigger, typingIndicatorLabel, headerMenu,
+      remoteTypingByChat, tr, formatTime, setAvatar, getLocale: () => currentLocale,
+      getState: () => serverState, getChatId: () => activeChatId, getView: () => currentView,
+      syncChatCardStatus: (id) => syncChatCardStatus(id), syncVisibleChatCardStatuses: () => syncVisibleChatCardStatuses(),
+      conversationCanMarkRead, closeReadInboxItems: (...args) => closeReadInboxItems(...args),
+      syncAppBadge: () => syncAppBadge(), syncTabNotification, syncFeedNotificationControl: (chat) => syncFeedNotificationControl(chat),
+    });
 
   const formatSize = (bytes) => {
     if (!Number.isFinite(bytes)) return '';
@@ -2725,623 +2250,18 @@
     return `${(bytes / 1024 / 1024).toFixed(1)} ${tr('МБ', 'MB')}`;
   };
 
-  // Stable shortcodes are ordinary message text, so drafts, editing, search,
-  // forwarding and the existing outbox keep their original behavior.
-  const hotsCatalog = window.TaktHotsCatalog;
-  const hotsEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
-    const token = `:hots_${hero.id}_${emotion}:`;
-    return [token, {token, hero: hero.id, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
-      url: `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`}];
-  })));
-  const hotsEmojiImage = (emoji) => {
-    const image = make('img', 'hots-emoji');
-    image.src = emoji.url; image.alt = emoji.token; image.title = currentLocale === 'en' ? emoji.en : emoji.ru;
-    image.setAttribute('aria-label', image.title);
-    image.width = 48; image.height = 32; image.decoding = 'async'; image.draggable = false;
-    return image;
-  };
-  const appendHotsText = (node, text) => {
-    let cursor = 0;
-    for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
-      const emoji = hotsEmojis.get(match[0]);
-      if (!emoji) continue;
-      if (match.index > cursor) node.append(document.createTextNode(text.slice(cursor, match.index)));
-      node.append(hotsEmojiImage(emoji)); cursor = match.index + match[0].length;
-    }
-    if (cursor < text.length) node.append(document.createTextNode(text.slice(cursor)));
-  };
-  const hotsSticker = (hero) => ({
-    provider: 'takt', provider_id: `hots-${hero.id}`, kind: 'sticker',
-    url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`) || `/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`,
-    preview_url: window.taktNativeApiResourceUrl?.(`/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`) || `/api/packs/hots/${hero.stickerPack || 'stickers-v1.svg'}#${hero.id}`,
-    title: `${currentLocale === 'en' ? hero.en : hero.ru} · ${hero.emotion}`, width: 512, height: 512,
+  const {
+    appendHotsText, hasHotsEmoji, heroStickerBlob, mediaFavoriteKey, favoriteItem, favoriteItemFromControl,
+    syncFavoriteButtons, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
+    renderMediaPicker, openMediaPicker, handleMediaPickerClick, handleMediaPickerKey, bindMediaPicker,
+  } = window.TaktMediaPicker({
+    app, mediaPicker, mediaSearch, mediaResults, mediaTabs, emojiCategories, stickerSources, giphyAttribution,
+    messageInput, messageMenu, attachmentPopover, mediaViewer, mediaViewerFavorite, mobileLayoutPreference, motionPreference,
+    getLocale: () => currentLocale, getState: () => serverState, getChatId: () => activeChatId,
+    getMenuMessage: () => menuMessage, getViewerItem: () => getViewerItem(),
+    make, tr, iconMarkup, showToast, requestJson, enqueueOutboxItem,
+    dismissMobileKeyboard, showPopover, hidePopover,
   });
-  const heroStickerBlob = async (url) => {
-    // Export only the selected view. Downloading the source SVG would save the
-    // entire atlas and lose the fragment that selected this hero.
-    const image = new Image(); image.src = url; await image.decode();
-    const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
-    canvas.getContext('2d').drawImage(image, 0, 0, 512, 512);
-    return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(tr('Не удалось сохранить стикер', 'Could not save sticker'))), 'image/png'));
-  };
-  const renderHotsResults = () => {
-    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    mediaResults.replaceChildren(); mediaResults.className = 'media-results emoji-sections';
-    mediaResults.append(make('p', 'hots-pack-note', tr('Оригинальные эмодзи из Heroes of the Storm', 'Original Heroes of the Storm emoji')));
-    (hotsCatalog?.heroes || []).forEach((hero) => {
-      const items = [...hotsEmojis.values()].filter((emoji) => emoji.hero === hero.id
-        && (!query || `${emoji.ru} ${emoji.en} ${emoji.token}`.toLocaleLowerCase(currentLocale).includes(query)));
-      if (!items.length) return;
-      const section = make('section', 'emoji-section');
-      section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? hero.en : hero.ru));
-      const grid = make('div', 'emoji-grid');
-      items.forEach((emoji) => {
-        grid.append(emojiFavoriteTile(emoji.token));
-      });
-      section.append(grid); mediaResults.append(section);
-    });
-    if (mediaResults.childElementCount === 1) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
-  };
-  const renderHeroStickers = () => {
-    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    mediaResults.replaceChildren(); mediaResults.className = 'media-results';
-    mediaResults.append(make('p', 'hots-pack-note', tr('Герои HoTS · авторские стикеры Такта', 'HoTS heroes · Takt fan-art stickers')));
-    const grid = make('div', 'hero-sticker-grid');
-    giphyResults = new Map();
-    (hotsCatalog?.heroes || []).filter((hero) => !query || `${hero.ru} ${hero.en} ${hero.emotion}`.toLocaleLowerCase(currentLocale).includes(query)).forEach((hero) => {
-      const button = make('button', 'hero-sticker-option'); button.type = 'button'; button.dataset.heroSticker = hero.id;
-      const label = currentLocale === 'en' ? hero.en : hero.ru;
-      button.setAttribute('aria-label', `${tr('Отправить стикер', 'Send sticker')}: ${label}`);
-      const image = make('img'); image.src = hotsSticker(hero).url; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.width = 128; image.height = 128;
-      const item = favoriteItem(hotsSticker(hero));
-      const key = mediaFavoriteKey(item);
-      giphyResults.set(key, item);
-      const tile = make('div', 'hero-sticker-tile');
-      button.dataset.mediaFavoriteKey = key;
-      button.setAttribute('aria-haspopup', 'menu');
-      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
-      button.append(image, make('span', '', label)); tile.append(button); grid.append(tile);
-    });
-    mediaResults.append(grid);
-    if (!grid.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
-  };
-
-  const emojiGroups = [
-    { id: 'recent', icon: '◷', ru: 'Недавние', en: 'Recent', items: [] },
-    { id: 'faces', icon: '😀', ru: 'Эмоции', en: 'Faces', items: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 🤗 🤔 🫡 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😮 😲 🥱 😴 🤤 😪 😵 🤐 🤢 🤮 🤧 😷 🤒 🤕'.split(' ') },
-    { id: 'gestures', icon: '👋', ru: 'Жесты', en: 'Gestures', items: '👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪'.split(' ') },
-    { id: 'hearts', icon: '❤️', ru: 'Сердца', en: 'Hearts', items: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❤️‍🔥 ❤️‍🩹 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💌 💋 🫂'.split(' ') },
-    { id: 'people', icon: '🧑', ru: 'Люди', en: 'People', items: '👶 🧒 👦 👧 🧑 👱 👨 🧔 👩 🧓 👴 👵 👮 👷 💂 🕵️ 👩‍⚕️ 👨‍🎓 👩‍🏫 👨‍⚖️ 👩‍🌾 👨‍🍳 👩‍🔧 👨‍💻 👩‍🎨 👨‍🚀 👩‍🚒 🧙 🧚 🧛 🧜 🧝 🧞 🧟'.split(' ') },
-    { id: 'animals', icon: '🐶', ru: 'Животные', en: 'Animals', items: '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐻‍❄️ 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐊 🐆 🦓 🦍 🐘 🦒 🦘'.split(' ') },
-    { id: 'food', icon: '🍕', ru: 'Еда', en: 'Food', items: '🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥝 🍅 🥑 🥦 🥕 🌽 🌶️ 🥐 🍞 🧀 🥚 🍳 🥞 🧇 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍝 🍜 🍣 🍱 🍤 🍪 🎂 🍰 🍫 🍿 ☕️ 🧋 🍺 🍷'.split(' ') },
-    { id: 'activity', icon: '⚽️', ru: 'Занятия', en: 'Activity', items: '⚽️ 🏀 🏈 ⚾️ 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🥊 🥋 ⛳️ ⛸️ 🎣 🤿 🎽 🎿 🛷 🥌 🎯 🪁 🛹 🛼 🚴 🏆 🥇 🎮 🎲 🎨 🎭 🎤 🎧 🎸 🎹'.split(' ') },
-    { id: 'travel', icon: '✈️', ru: 'Места', en: 'Travel', items: '🚗 🚕 🚌 🚎 🏎️ 🚓 🚑 🚒 🚚 🚲 🛴 🚨 🚥 🚧 ⚓️ ⛵️ 🚤 🚢 ✈️ 🚀 🛸 🚁 🗺️ 🗿 🗽 🗼 🏰 🏯 🎡 🎢 ⛲️ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏕️ 🌅 🌆 🌃 🌌'.split(' ') },
-    { id: 'objects', icon: '💡', ru: 'Предметы', en: 'Objects', items: '⌚️ 📱 💻 ⌨️ 🖥️ 🖨️ 📷 🎥 📞 📺 📻 ⏰ ⌛️ 💡 🔦 🕯️ 🧯 💸 💳 💎 ⚖️ 🔧 🔨 🛠️ 🧲 🧪 🔬 💊 🩹 🔑 🎁 🎈 🎉 ✉️ 📦 📌 📎 ✏️ 🔍 🔒'.split(' ') },
-    { id: 'symbols', icon: '✨', ru: 'Символы', en: 'Symbols', items: '✨ ⭐️ 🌟 💫 ⚡️ 🔥 💥 ☀️ 🌤️ 🌈 ☁️ ❄️ ☂️ ✅ ☑️ ✔️ ❌ ❗️ ❓ 💯 ♻️ ⚠️ 🚫 🔴 🟠 🟡 🟢 🔵 🟣 ⚫️ ⚪️ 🟤 🔺 🔻 🔸 🔹 ♠️ ♥️ ♦️ ♣️ 🎵 ➕ ➖ ➗'.split(' ') },
-  ];
-  const emojiKeywords = new Map([
-    ['❤️', 'сердце любовь heart love'], ['😂', 'смех слезы laughter tears'], ['🤣', 'смешно rolling laugh'], ['😊', 'улыбка smile happy'],
-    ['😍', 'любовь глаза love eyes'], ['🥰', 'нежность love hearts'], ['😭', 'плач грусть cry sad'], ['😢', 'слеза грусть tear sad'],
-    ['😡', 'злость anger'], ['🤔', 'думаю think'], ['👍', 'да хорошо класс yes good like'], ['👎', 'нет плохо dislike no'],
-    ['🙏', 'спасибо пожалуйста thank please pray'], ['👏', 'аплодисменты clap'], ['👋', 'привет пока hello bye'], ['🔥', 'огонь fire hot'],
-    ['✨', 'блеск магия sparkle magic'], ['🎉', 'праздник party celebration'], ['✅', 'готово да done check'], ['❌', 'нет ошибка no error'],
-    ['💯', 'сто идеально perfect hundred'], ['🚀', 'ракета запуск rocket launch'], ['🎂', 'день рождения birthday cake'], ['☕️', 'кофе coffee'],
-  ]);
-
-  const recentEmoji = () => {
-    try {
-      const value = JSON.parse(localStorage.getItem('takt.emoji.recent') || '[]');
-      return Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 24) : [];
-    } catch { return []; }
-  };
-
-  const rememberEmoji = (emoji) => {
-    try { localStorage.setItem('takt.emoji.recent', JSON.stringify([emoji, ...recentEmoji().filter((item) => item !== emoji)].slice(0, 24))); }
-    catch {}
-  };
-
-  const renderEmojiCategories = () => {
-    if (emojiGroup === 'recent' && !recentEmoji().length) emojiGroup = 'faces';
-    emojiCategories.replaceChildren();
-    emojiGroups.forEach((group) => {
-      if (group.id === 'recent' && !recentEmoji().length) return;
-      const button = make('button', group.id === emojiGroup ? 'is-active' : '', group.icon);
-      button.type = 'button'; button.dataset.emojiGroup = group.id;
-      button.title = currentLocale === 'en' ? group.en : group.ru;
-      button.setAttribute('aria-label', button.title);
-      emojiCategories.append(button);
-    });
-  };
-
-  const renderEmojiResults = () => {
-    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    const groups = emojiGroups.map((group) => {
-      const items = group.id === 'recent' ? (query ? [] : recentEmoji()) : group.items;
-      return { group, items: items.filter((emoji) => !query ||
-        `${emoji} ${group.ru} ${group.en} ${emojiKeywords.get(emoji) || ''}`.toLocaleLowerCase(currentLocale).includes(query)) };
-    }).filter(({ items }) => items.length);
-    mediaResults.replaceChildren();
-    mediaResults.className = 'media-results emoji-sections';
-    if (!groups.length) {
-      mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
-      return;
-    }
-    groups.forEach(({ group, items }) => {
-      const section = make('section', 'emoji-section');
-      section.dataset.emojiSection = group.id;
-      section.append(make('h3', 'emoji-section-title', currentLocale === 'en' ? group.en : group.ru));
-      const grid = make('div', 'emoji-grid');
-      items.forEach((emoji) => {
-        grid.append(emojiFavoriteTile(emoji));
-      });
-      section.append(grid);
-      mediaResults.append(section);
-    });
-    if (!query) mediaResults.scrollTop = 0;
-  };
-
-  const insertEmoji = (emoji) => {
-    const start = messageInput.selectionStart ?? messageInput.value.length;
-    const end = messageInput.selectionEnd ?? start;
-    messageInput.setRangeText(emoji, start, end, 'end');
-    rememberEmoji(emoji);
-    renderEmojiCategories();
-    if (!mobileLayoutPreference.matches) messageInput.focus();
-    if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input'));
-  };
-
-  const giphyRendition = (item, preview = false, kind = mediaTab) => {
-    const images = item?.images || {};
-    const candidates = preview
-      ? motionPreference.matches
-        ? ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'fixed_width_small', 'fixed_width']
-        : ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
-      : kind === 'sticker'
-        ? ['original', 'downsized', 'fixed_width']
-        : ['downsized_medium', 'downsized', 'original'];
-    for (const name of candidates) {
-      const rendition = images[name];
-      const value = rendition?.webp || rendition?.url;
-      if (!preview && kind === 'sticker' && Number(rendition?.webp ? rendition.webp_size : rendition?.size) > 8 * 1024 * 1024) continue;
-      if (typeof value === 'string' && value.startsWith('https://')) return {
-        url: value,
-        width: Number(rendition.width) || null,
-        height: Number(rendition.height) || null,
-      };
-    }
-    return null;
-  };
-
-  const giphyPoster = (item) => {
-    const images = item?.images || {};
-    for (const name of ['downsized_still', 'original_still', 'fixed_width_still', 'fixed_width_small_still', 'fixed_height_small_still']) {
-      const rendition = images[name];
-      const value = rendition?.url;
-      if (Number(rendition?.size) > 1024 * 1024) continue;
-      if (typeof value === 'string' && value.startsWith('https://')) return {
-        url: value, width: Number(rendition.width) || null, height: Number(rendition.height) || null,
-      };
-    }
-    return null;
-  };
-
-  const normalizeGiphyItem = (item, kind) => {
-    const preview = giphyRendition(item, true, kind);
-    const poster = giphyPoster(item) || preview;
-    const media = giphyRendition(item, false, kind);
-    if (!preview?.url || !media?.url || !item?.id) return null;
-    return {
-      id: String(item.id), title: String(item.title || ''), url: media.url, previewUrl: poster.url,
-      catalogPreviewUrl: preview.url, kind, width: media.width || poster.width, height: media.height || poster.height,
-      analytics: item.analytics?.onsent?.url || '',
-    };
-  };
-
-  const mediaFavoriteKey = (item) => {
-    const id = String(item?.provider_id || item?.id || '');
-    if (item?.provider === 'emoji') return `emoji:${encodeURIComponent(id)}`;
-    return id && item?.provider === 'takt' ? `takt:${id}` : id;
-  };
-  const favoriteItem = (item) => ({
-    provider: item.provider === 'emoji' ? 'emoji' : item.provider === 'takt' ? 'takt' : 'giphy',
-    id: String(item.provider_id), title: String(item.title || ''), url: String(item.url || ''),
-    previewUrl: String(item.preview_url || item.url || ''), kind: item.kind === 'emoji' ? 'emoji' : item.kind === 'sticker' ? 'sticker' : 'gif',
-    width: Number(item.width) || null, height: Number(item.height) || null, analytics: '',
-  });
-  const heroFavoriteItem = (key) => {
-    const hero = hotsCatalog?.heroes.find((entry) => key === `takt:hots-${entry.id}`);
-    return hero ? favoriteItem(hotsSticker(hero)) : null;
-  };
-  const emojiFavoriteItem = (value) => {
-    const emoji = hotsEmojis.get(value);
-    if (!emoji && !emojiGroups.some((group) => group.items.includes(value))) return null;
-    return {provider: 'emoji', id: value, kind: 'emoji', title: emoji ? (currentLocale === 'en' ? emoji.en : emoji.ru) : value};
-  };
-  const emojiFavoriteTile = (value) => {
-    const item = emojiFavoriteItem(value);
-    const tile = make('div', 'emoji-tile');
-    const button = make('button', 'emoji-option', value);
-    button.type = 'button'; button.dataset.emojiValue = value;
-    button.setAttribute('aria-label', item?.title || value);
-    const emoji = hotsEmojis.get(value);
-    if (emoji) {const image = hotsEmojiImage(emoji); image.loading = 'lazy'; button.replaceChildren(image);}
-    tile.append(button);
-    if (item) {
-      button.dataset.mediaFavoriteKey = mediaFavoriteKey(item);
-      button.setAttribute('aria-haspopup', 'menu');
-      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
-    }
-    return tile;
-  };
-
-  const favoriteItemFromControl = (control) => {
-    const id = String(control?.dataset.favoriteId || '');
-    if (!id) return null;
-    const known = giphyResults.get(id) || favoriteMedia.get(id);
-    if (known) return known;
-    if (id.startsWith('emoji:')) {
-      try {return emojiFavoriteItem(decodeURIComponent(id.slice(6)));} catch {return null;}
-    }
-    if (id.startsWith('takt:')) return heroFavoriteItem(id);
-    const media = control.closest('.provider-media')?.querySelector('[data-open-media]');
-    if (!media?.dataset.mediaUrl) return null;
-    return {
-      id,
-      title: media.dataset.mediaTitle || 'GIF',
-      url: media.dataset.mediaUrl,
-      previewUrl: media.dataset.mediaPreviewUrl || media.dataset.mediaUrl,
-      kind: media.dataset.mediaKind === 'sticker' ? 'sticker' : 'gif',
-      width: Number(media.dataset.mediaWidth) || null,
-      height: Number(media.dataset.mediaHeight) || null,
-      analytics: '',
-    };
-  };
-
-  const syncFavoriteMessageMenu = () => {
-    if (!menuMessage?.media?.provider_id) return;
-    const label = messageMenu.querySelector('[data-menu-favorite-label]');
-    if (label) label.textContent = favoriteMedia.has(mediaFavoriteKey(menuMessage.media))
-      ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
-  };
-
-  const syncFavoriteButtons = (providerId) => {
-    syncFavoriteMessageMenu();
-    const active = favoriteMedia.has(String(providerId));
-    app.querySelectorAll(`[data-favorite-id="${providerId}"]`).forEach((button) => {
-      button.classList.toggle('is-favorite', active);
-      button.setAttribute('aria-pressed', String(active));
-      button.setAttribute('aria-label', active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites'));
-      button.title = button.getAttribute('aria-label');
-    });
-    if (mediaViewer.open && viewerItems[viewerIndex]?.providerId === String(providerId)) {
-      mediaViewerFavorite.classList.toggle('is-favorite', active);
-      mediaViewerFavorite.setAttribute('aria-pressed', String(active));
-      const label = mediaViewerFavorite.querySelector('span');
-      if (label) label.textContent = active ? tr('В избранном', 'Favorited') : tr('В избранное', 'Add to favorites');
-    }
-  };
-
-  const renderGiphyTiles = (items) => {
-    giphyResults = new Map();
-    mediaResults.replaceChildren();
-    mediaResults.className = `media-results giphy-grid${items.every((item) => item.kind === 'sticker') && items.length ? ' is-stickers' : ''}`;
-    items.forEach((item) => {
-      if (!item?.previewUrl || !item?.url || !item.id) return;
-      const key = mediaFavoriteKey(item);
-      giphyResults.set(key, item);
-      const tile = make('div', `giphy-tile${item.kind === 'sticker' ? ' is-sticker' : ''}`);
-      const button = make('button', 'giphy-option');
-      button.type = 'button'; button.dataset.giphyId = key; button.setAttribute('aria-label', item.title || tr('Отправить', 'Send'));
-      const image = document.createElement('img');
-      image.src = item.catalogPreviewUrl || item.previewUrl; image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
-      if (item.width && item.height) image.style.aspectRatio = `${item.width} / ${item.height}`;
-      button.dataset.mediaFavoriteKey = key;
-      button.setAttribute('aria-haspopup', 'menu');
-      button.setAttribute('aria-keyshortcuts', 'Shift+F10');
-      button.append(image); tile.append(button); mediaResults.append(tile);
-    });
-    if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
-  };
-
-  const renderGiphyResults = (items, kind) => renderGiphyTiles(items.map((item) => normalizeGiphyItem(item, kind)).filter(Boolean));
-
-  const loadFavoriteMedia = (force = false) => {
-    if (favoritesLoaded && !force) return Promise.resolve(favoriteMedia);
-    if (favoriteLoadPromise && !force) return favoriteLoadPromise;
-    const userId = favoritesUserId;
-    const token = ++favoriteRequestToken;
-    const promise = requestJson('/api/media/favorites?include=takt&emoji=1').then((payload) => {
-      if (token !== favoriteRequestToken || userId !== favoritesUserId) return favoriteMedia;
-      const nextFavorites = new Map((payload.favorites || []).map((item) => [mediaFavoriteKey(item), favoriteItem(item)]));
-      favoriteMutations.forEach((id) => {
-        if (favoriteMedia.has(id)) nextFavorites.set(id, favoriteMedia.get(id));
-        else nextFavorites.delete(id);
-      });
-      favoriteMedia = nextFavorites;
-      favoritesLoaded = true;
-      const visibleFavoriteIds = new Set([...app.querySelectorAll('[data-favorite-id]')]
-        .map((button) => button.dataset.favoriteId).filter(Boolean));
-      visibleFavoriteIds.forEach(syncFavoriteButtons);
-      syncFavoriteMessageMenu();
-      if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
-      return favoriteMedia;
-    }).finally(() => {
-      if (favoriteLoadPromise === promise) favoriteLoadPromise = null;
-    });
-    favoriteLoadPromise = promise;
-    return promise;
-  };
-
-  const renderFavoriteResults = () => {
-    const query = mediaSearch.value.trim().toLocaleLowerCase(currentLocale);
-    const items = [...favoriteMedia.values()].filter((item) => !query || `${item.title} ${item.kind} ${item.id}`.toLocaleLowerCase(currentLocale).includes(query));
-    const emojis = items.filter((item) => item.kind === 'emoji');
-    const media = items.filter((item) => item.kind !== 'emoji');
-    renderGiphyTiles(media);
-    const mediaGrid = make('div', 'giphy-grid favorite-media-grid');
-    while (mediaResults.firstChild) mediaGrid.append(mediaResults.firstChild);
-    mediaResults.className = 'media-results favorite-results';
-    if (emojis.length) {
-      const section = make('section', 'emoji-section');
-      section.append(make('h3', 'emoji-section-title', tr('Эмодзи', 'Emoji')));
-      const grid = make('div', 'emoji-grid');
-      emojis.forEach((item) => grid.append(emojiFavoriteTile(item.id)));
-      section.append(grid); mediaResults.append(section);
-    }
-    if (media.length) mediaResults.append(mediaGrid);
-    giphyAttribution.hidden = !media.some((item) => item.provider !== 'takt');
-    if (!items.length) {
-      const empty = make('div', 'media-empty favorite-empty');
-      empty.innerHTML = iconMarkup('star');
-      empty.append(make('strong', '', query ? tr('В избранном ничего не найдено', 'Nothing found in favorites') : tr('Здесь появятся любимые эмодзи, GIF и стикеры', 'Favorite emoji, GIFs and stickers will appear here')));
-      mediaResults.replaceChildren(empty);
-    }
-  };
-
-  const toggleMediaFavorite = async (item) => {
-    if (!item?.id) return;
-    const id = mediaFavoriteKey(item);
-    if (favoriteMutations.has(id)) return;
-    const accountVersion = favoritesAccountVersion;
-    const sameAccount = () => accountVersion === favoritesAccountVersion;
-    try { await loadFavoriteMedia(); }
-    catch (error) { if (sameAccount()) showToast(error.message); return; }
-    if (!sameAccount() || favoriteMutations.has(id)) return;
-    const previous = favoriteMedia.get(id) || null;
-    favoriteMutations.add(id);
-    if (previous) favoriteMedia.delete(id); else favoriteMedia.set(id, item);
-    syncFavoriteButtons(id);
-    if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
-    const provider = item.provider === 'takt' ? 'takt' : 'giphy';
-    const endpoint = item.kind === 'emoji' ? '/api/emoji/favorites' : `/api/media/favorites/${provider}/${encodeURIComponent(item.id)}`;
-    const body = item.kind === 'emoji' ? JSON.stringify({emoji: item.id}) : undefined;
-    try {
-      if (previous) await requestJson(endpoint, { method: 'DELETE', ...(body ? {body} : {}) });
-      else {
-        const payload = await requestJson(endpoint, {
-          method: 'PUT',
-          body: body || JSON.stringify({ kind: item.kind, url: item.url, preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160), width: item.width, height: item.height }),
-        });
-        if (!sameAccount()) return;
-        favoriteMedia.set(id, favoriteItem(payload.favorite));
-      }
-      if (!sameAccount()) return;
-      syncFavoriteButtons(id);
-    } catch (error) {
-      if (!sameAccount()) return;
-      if (previous) favoriteMedia.set(id, previous); else favoriteMedia.delete(id);
-      syncFavoriteButtons(id);
-      if (mediaTab === 'favorite' && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
-      showToast(error.message);
-    } finally { if (sameAccount()) favoriteMutations.delete(id); }
-  };
-
-  const bindMediaFavoriteGestures = () => {
-    const selector = '[data-media-favorite-key]';
-    let hold = null;
-    let menu = null;
-    let trigger = null;
-    let suppressed = null;
-    const clearHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
-    const close = (restoreFocus = false) => {
-      const previous = trigger;
-      menu?.remove(); menu = null; trigger = null;
-      if (restoreFocus && previous?.isConnected && !mediaPicker.hidden) previous.focus({ preventScroll: true });
-    };
-    const open = (control, point = null) => {
-      clearHold(); close();
-      if (!control?.isConnected || mediaPicker.hidden || mediaPicker.dataset.closing) return;
-      const key = control.dataset.mediaFavoriteKey;
-      const item = favoriteItemFromControl({ dataset: { favoriteId: key }, closest: value => control.closest(value) });
-      if (!item) return;
-      const accountVersion = favoritesAccountVersion;
-      trigger = control;
-      menu = make('div', 'media-favorite-menu');
-      menu.setAttribute('role', 'menu');
-      menu.setAttribute('aria-label', tr('Избранное', 'Favorites'));
-      const action = make('button', 'media-favorite-menu-action', favoriteMedia.has(key)
-        ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites'));
-      action.type = 'button'; action.setAttribute('role', 'menuitem');
-      action.addEventListener('click', event => {
-        event.preventDefault(); event.stopPropagation(); close(true);
-        if (accountVersion === favoritesAccountVersion) void toggleMediaFavorite(item);
-      });
-      menu.append(action); app.append(menu);
-      const bounds = control.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
-      const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
-      const size = menu.getBoundingClientRect();
-      const x = point?.x ?? bounds.left;
-      const y = point?.y ?? bounds.top - size.height - 6;
-      menu.style.left = `${Math.max(left + 8, Math.min(x, left + width - size.width - 8))}px`;
-      menu.style.top = `${Math.max(top + 8, Math.min(y, top + height - size.height - 8))}px`;
-      action.focus({ preventScroll: true });
-    };
-    mediaResults.addEventListener('pointerdown', event => {
-      suppressed = null;
-      if (hold) { clearHold(); return; }
-      if (!['touch', 'pen'].includes(event.pointerType) || event.button !== 0 || event.isPrimary === false) return;
-      const control = event.target.closest(selector);
-      if (!control) return;
-      hold = { id: event.pointerId, x: event.clientX, y: event.clientY, control, timer: setTimeout(() => {
-        suppressed = { control, until: Date.now() + 1200 };
-        open(control);
-      }, 480) };
-    }, { passive: true });
-    document.addEventListener('pointermove', event => {
-      if (hold && event.pointerId === hold.id && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) clearHold();
-    }, { passive: true });
-    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, clearHold, { passive: true });
-    mediaResults.addEventListener('click', event => {
-      if (suppressed && Date.now() < suppressed.until && event.target.closest(selector) === suppressed.control) {
-        event.preventDefault(); event.stopImmediatePropagation(); suppressed = null;
-      }
-    }, true);
-    mediaResults.addEventListener('contextmenu', event => {
-      const control = event.target.closest(selector);
-      if (!control) return;
-      event.preventDefault(); event.stopPropagation();
-      if (menu && trigger === control) return;
-      open(control, event.pointerType === 'touch' ? null : { x: event.clientX, y: event.clientY });
-    });
-    mediaResults.addEventListener('keydown', event => {
-      if (!(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
-      const control = event.target.closest(selector);
-      if (!control) return;
-      event.preventDefault(); event.stopPropagation(); open(control);
-    });
-    document.addEventListener('keydown', event => {
-      if (!menu) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(true); }
-      else if (event.key === 'Tab') close(true);
-    }, true);
-    document.addEventListener('pointerdown', event => {
-      if (hold && event.pointerId !== hold.id) clearHold();
-      if (menu && !menu.contains(event.target)) close();
-    }, true);
-    mediaResults.addEventListener('scroll', () => { clearHold(); close(); }, { passive: true });
-    for (const type of ['blur', 'pagehide', 'resize']) window.addEventListener(type, () => { clearHold(); close(); });
-    window.visualViewport?.addEventListener('resize', () => { clearHold(); close(); });
-    new MutationObserver(() => {
-      if (mediaPicker.hidden || mediaPicker.dataset.closing || (trigger && !trigger.isConnected)) { clearHold(); close(); }
-    }).observe(mediaPicker, { attributes: true, attributeFilter: ['hidden', 'data-closing'], childList: true, subtree: true });
-  };
-
-  const loadGiphyResults = async () => {
-    const token = ++mediaRequestToken;
-    const requestedTab = mediaTab;
-    mediaResults.className = 'media-results is-loading';
-    mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем каталог…', 'Loading catalog…')));
-    try {
-      mediaConfig ||= await requestJson('/api/media/config');
-      if (!mediaConfig.enabled) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
-      const query = mediaSearch.value.trim().slice(0, 50);
-      const parameters = new URLSearchParams({ kind: requestedTab === 'sticker' ? 'sticker' : 'gif', lang: currentLocale });
-      if (query) parameters.set('q', query);
-      const data = await requestJson(`/api/media/giphy?${parameters}`);
-      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
-      renderGiphyResults(Array.isArray(data.data) ? data.data : [], requestedTab);
-    } catch (error) {
-      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
-      mediaResults.className = 'media-results';
-      mediaResults.replaceChildren(make('p', 'media-empty', error.message));
-    }
-  };
-
-  const renderMediaPicker = () => {
-    mediaTabs.forEach((tab) => {
-      const active = tab.dataset.mediaTab === mediaTab;
-      tab.classList.toggle('is-active', active);
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-    });
-    const localStickers = mediaTab === 'sticker' && stickerSource === 'heroes';
-    const providerTab = ['gif', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && !localStickers);
-    emojiCategories.hidden = mediaTab !== 'emoji';
-    giphyAttribution.hidden = !providerTab;
-    stickerSources.hidden = mediaTab !== 'sticker';
-    stickerSources.querySelectorAll('[data-sticker-source]').forEach((button) => {
-      const active = button.dataset.stickerSource === stickerSource;
-      button.classList.toggle('is-active', active); button.setAttribute('aria-pressed', String(active));
-    });
-    mediaSearch.placeholder = mediaTab === 'favorite'
-      ? tr('Поиск в избранном', 'Search favorites')
-      : mediaTab === 'sticker' ? tr('Найти стикер', 'Find sticker')
-      : providerTab ? tr('Найти GIF', 'Find GIF') : tr('Найти эмодзи', 'Find emoji');
-    if (mediaTab === 'hots' || localStickers) {
-      ++mediaRequestToken;
-      if (localStickers) renderHeroStickers(); else renderHotsResults();
-    } else if (mediaTab === 'favorite') {
-      ++mediaRequestToken;
-      const requestedTab = mediaTab;
-      mediaResults.className = 'media-results is-loading';
-      mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем избранное…', 'Loading favorites…')));
-      void loadFavoriteMedia().then(() => {
-        if (mediaTab === requestedTab && mediaPicker && !mediaPicker.hidden) renderFavoriteResults();
-      }).catch((error) => {
-        if (mediaTab === requestedTab && mediaPicker && !mediaPicker.hidden) mediaResults.replaceChildren(make('p', 'media-empty', error.message));
-      });
-    } else if (providerTab) void loadGiphyResults();
-    else { ++mediaRequestToken; renderEmojiCategories(); renderEmojiResults(); }
-  };
-
-  const openMediaPicker = (tab = 'emoji') => {
-    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
-    if (chat?.read_only || chat?.feed_key) return;
-    mediaTab = ['emoji', 'hots', 'gif', 'sticker', 'favorite'].includes(tab) ? tab : 'emoji';
-    dismissMobileKeyboard();
-    hidePopover(attachmentPopover);
-    showPopover(mediaPicker);
-    renderMediaPicker();
-    if (!mobileLayoutPreference.matches) window.setTimeout(() => mediaSearch.focus(), 40);
-  };
-
-  const sendGiphyMedia = async (item) => {
-    if (!item || !activeChatId) return;
-    const chatId = Number(activeChatId);
-    const chat = serverState?.chats?.find((entry) => Number(entry.id) === chatId);
-    if (chat?.read_only || chat?.feed_key) return;
-    hidePopover(mediaPicker);
-    const clientId = crypto.randomUUID();
-    const media = {
-      provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
-      preview_url: item.previewUrl || item.url, title: item.title || '', width: item.width, height: item.height,
-    };
-    await enqueueOutboxItem({
-      clientId, userId: Number(serverState.current_user.id), chatId, type: 'media',
-      body: item.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF', media,
-      mediaPayload: {
-        provider: 'giphy', provider_id: item.id, kind: item.kind, url: item.url,
-        preview_url: item.previewUrl || item.url, title: String(item.title || '').slice(0, 160),
-        width: item.width, height: item.height,
-      },
-      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
-    });
-    if (typeof item.analytics === 'string' && /^https:\/\/[^/]*\.giphy\.com\//i.test(item.analytics)) void fetch(item.analytics, { mode: 'no-cors', keepalive: true }).catch(() => {});
-    if (!mobileLayoutPreference.matches) messageInput.focus();
-  };
-
-  const sendHeroSticker = async (id) => {
-    const hero = hotsCatalog?.heroes.find((item) => item.id === id);
-    const chat = serverState?.chats?.find((item) => Number(item.id) === Number(activeChatId));
-    if (!hero || !chat || chat.read_only || chat.feed_key) return;
-    const media = hotsSticker(hero);
-    hidePopover(mediaPicker);
-    await enqueueOutboxItem({
-      clientId: crypto.randomUUID(), userId: Number(serverState.current_user.id), chatId: Number(activeChatId), type: 'media',
-      body: tr('Стикер', 'Sticker'), media, mediaPayload: {provider: 'takt', provider_id: media.provider_id, kind: 'sticker'},
-      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0,
-    });
-    if (!mobileLayoutPreference.matches) messageInput.focus();
-  };
-  const sendCatalogMedia = (item) => {
-    if (item?.provider === 'takt') {
-      const hero = hotsCatalog?.heroes.find((entry) => `hots-${entry.id}` === item.id);
-      return hero ? sendHeroSticker(hero.id) : undefined;
-    }
-    return sendGiphyMedia(item);
-  };
 
   const formatReminder = (value) => {
     if (!value) return '';
@@ -3388,9 +2308,10 @@
       renderNoActiveChat();
     }
     accountSecurityUI?.reset();
-    if (composerMeasure) { composerMeasure.replaceChildren(); composerMeasure.sourceHTML = null; }
+    composerSizing.clear();
     writeComposerJournal.last = null;
     cancelVoiceRecording();
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     outboxSessionPaused = true;
     app.classList.add('is-locked');
     if (!authDialog.open) openAppDialog(authDialog);
@@ -3399,6 +2320,7 @@
 
   const hideAuth = () => {
     app.classList.remove('is-locked');
+    composerSizing.schedule();
     if (authDialog.open) authDialog.close();
     authError.hidden = true;
     window.TaktNativeAppState?.persistSession?.();
@@ -3581,313 +2503,15 @@
     }
   };
 
-  const applyAdaptiveMediaSize = (figure, rawWidth, rawHeight, { sticker = false } = {}) => {
-    if (figure.dataset.mediaSized === 'true') return;
-    const width = Number(rawWidth);
-    const height = Number(rawHeight);
-    const hasNaturalSize = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
-    const image = !sticker && figure.classList.contains('attachment-image');
-    const maxPreviewWidth = sticker ? 240 : image && hasNaturalSize ? 380 : 340;
-    const maxPreviewHeight = sticker ? 280 : image && hasNaturalSize ? 380 : 420;
-    const previewScale = hasNaturalSize
-      ? Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)
-      : 1;
-    const fallbackRatio = figure.classList.contains('attachment-video') ? 16 / 9 : 1;
-    // Keep fractional pixels: rounding a narrow panorama to 1px must not turn
-    // its reserved height into thousands of pixels through the natural ratio.
-    const previewWidth = hasNaturalSize ? Math.max(1, width * previewScale) : maxPreviewWidth;
-    const previewHeight = hasNaturalSize ? Math.max(1, height * previewScale) : maxPreviewWidth / fallbackRatio;
-    const previewRatio = previewWidth / previewHeight;
-    figure.style.setProperty('--media-preview-width', `${previewWidth}px`);
-    figure.dataset.mediaPreviewWidth = String(previewWidth);
-    const bubbleStack = figure.closest('.message-bubble-stack');
-    if (!figure.closest('.message-media-album')) bubbleStack?.style.setProperty('--media-preview-width', `${previewWidth}px`);
-    figure.style.setProperty('--media-aspect-ratio', String(previewRatio));
-    figure.dataset.mediaAspectRatio = String(previewRatio);
-    if (hasNaturalSize) {
-      figure.dataset.mediaNaturalWidth = String(width);
-      figure.dataset.mediaNaturalHeight = String(height);
-    }
-    figure.dataset.mediaSized = 'true';
-  };
-
-  const prepareAdaptiveMedia = (figure, message, options = {}) => {
-    const key = mediaDimensionKey(message);
-    const cached = mediaPreviewLayoutCache.get(key);
-    if (cached) {
-      figure.style.setProperty('--media-preview-width', `${cached.width}px`);
-      figure.style.setProperty('--media-aspect-ratio', String(cached.ratio));
-      figure.dataset.mediaPreviewWidth = String(cached.width);
-      figure.dataset.mediaAspectRatio = String(cached.ratio);
-      figure.dataset.mediaSized = 'true';
-      return;
-    }
-    const dimensions = knownMediaDimensions(message);
-    applyAdaptiveMediaSize(figure, dimensions?.width, dimensions?.height, options);
-    if (key) mediaPreviewLayoutCache.set(key, {
-      width: Number(figure.dataset.mediaPreviewWidth), ratio: Number(figure.dataset.mediaAspectRatio),
-    });
-  };
-
-  const discoverAdaptiveMedia = (figure, message, rawWidth, rawHeight, options = {}) => {
-    // A low-resolution provider thumbnail is not the size of the original.
-    if (!options.preview) learnMediaDimensions(message, rawWidth, rawHeight);
-    figure.dataset.mediaDiscovered = 'true';
-  };
-
-  const attachmentDownloadUrl = (value) => {
-    const url = new URL(value, location.href);
-    if (url.origin === location.origin || (url.protocol === 'takt-api:' && url.hostname === 'localhost')
-      || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost')) url.searchParams.set('download', '1');
-    return url.href;
-  };
-
-  const attachmentUploadState = (attachment) => {
-    const state = String(attachment?.upload_state || '');
-    if (!['queued', 'uploading', 'sent', 'failed'].includes(state)) return null;
-    const progress = Math.max(0, Math.min(99, Number(attachment.upload_progress || 0)));
-    const label = state === 'sent' ? tr('Загружено', 'Uploaded')
-      : state === 'failed' ? tr('Ошибка загрузки', 'Upload failed')
-        : state === 'queued' ? tr('Ожидает загрузки', 'Waiting to upload')
-          : `${tr('Загрузка', 'Uploading')} · ${progress}%`;
-    const badge = make('span', `message-attachment-upload-state is-${state}`, state === 'sent' ? '✓' : state === 'failed' ? '!' : state === 'queued' ? '…' : `${progress}%`);
-    badge.dataset.attachmentUploadState = '';
-    badge.setAttribute('aria-label', label); badge.title = label;
-    return badge;
-  };
-
-  const appendAttachmentUploadState = (element, attachment) => {
-    const badge = attachmentUploadState(attachment);
-    if (badge) element.append(badge);
-    return element;
-  };
-
-  const revealedSpoilers = new Set();
-  const spoilerKey = (attachment) => String(attachment.id || attachment.url || '');
-  const concealedSpoiler = (attachment) => Boolean(attachment?.spoiler && !revealedSpoilers.has(spoilerKey(attachment)));
-  const applyMediaSpoiler = (figure, attachment) => {
-    if (!concealedSpoiler(attachment)) return figure;
-    figure.classList.add('is-spoiler');
-    const open = figure.querySelector('.message-media-open, .shared-preview');
-    if (open) open.disabled = true;
-    const cover = make('button', 'media-spoiler-cover');
-    cover.type = 'button';
-    cover.setAttribute('aria-label', tr('Спойлер. Показать фото', 'Spoiler. Reveal photo'));
-    const label = make('span', 'media-spoiler-label');
-    label.innerHTML = iconMarkup('shield');
-    label.append(make('span', '', tr('Спойлер', 'Spoiler')));
-    cover.append(label);
-    cover.addEventListener('click', (event) => {
-      event.stopPropagation();
-      revealedSpoilers.add(spoilerKey(attachment));
-      if (revealedSpoilers.size > 2048) revealedSpoilers.delete(revealedSpoilers.values().next().value);
-      figure.classList.remove('is-spoiler');
-      if (open) open.disabled = false;
-      figure.classList.add('is-spoiler-revealing');
-      cover.remove();
-      figure.querySelector('.message-media-open, .shared-preview')?.focus({ preventScroll: true });
-    });
-    figure.append(cover);
-    return figure;
-  };
-
-  const appendMediaRetry = (figure, message) => {
-    const retry = make('button', 'media-load-retry', tr('Повторить загрузку', 'Retry loading'));
-    retry.type = 'button';
-    retry.addEventListener('click', (event) => {
-      event.stopPropagation();
-      if (figure.classList.contains('is-preview-retry')) {
-        const image = figure.querySelector('img[data-preview-quality="thumb"]');
-        if (image?.retryClearPreview) {
-          figure.classList.remove('is-preview-retry');
-          image.retryClearPreview();
-          return;
-        }
-      }
-      releaseObservedMedia(figure);
-      figure.querySelectorAll('video').forEach((video) => { video.pause(); video.removeAttribute('src'); video.load(); });
-      const replacement = messageAttachment(message);
-      if (figure.classList.contains('message-media-album-item')) {
-        replacement.classList.add('message-media-album-item');
-        replacement.dataset.albumPosition = figure.dataset.albumPosition;
-        for (const name of ['--album-item-span', '--album-tile-ratio']) {
-          const value = figure.style?.getPropertyValue(name);
-          if (value) replacement.style.setProperty(name, value);
-        }
-      }
-      figure.replaceWith(replacement);
-    });
-    figure.append(retry);
-    return figure;
-  };
-
-  const messageAttachment = (message) => {
-    if (message.deleted || !message.attachment) return null;
-    if (message.attachment.kind === 'voice') {
-      const player = make('div', 'native-voice');
-      const audio = document.createElement('audio');
-      audio.controls = true;
-      audio.preload = 'metadata';
-      audio.src = message.attachment.url;
-      player.append(audio);
-      return appendAttachmentUploadState(player, message.attachment);
-    }
-    const previewKind = previewableAttachmentKind(message.attachment?.content_type);
-    if (previewKind === 'image') {
-      const figure = make('figure', 'message-media attachment-image is-loading');
-      const open = make('button', 'message-media-open');
-      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = attachmentViewUrl(message.attachment);
-      open.dataset.mediaOriginalUrl = message.attachment.url; open.dataset.mediaMime = imageAttachmentType(message.attachment);
-      open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'image';
-      open.dataset.mediaTitle = message.attachment.name || tr('Изображение', 'Image');
-      open.dataset.mediaDownload = message.attachment.name || 'takt-media';
-      open.setAttribute('aria-label', tr('Открыть изображение', 'Open image'));
-      const image = attachmentPreviewImage(message.attachment, 'display', (image) => {
-        figure.classList.remove('is-loading', 'is-unavailable');
-        discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, { preview: true });
-      }, (partial) => {
-        figure.classList.remove('is-loading');
-        figure.classList.add(partial === true ? 'is-preview-retry' : 'is-unavailable');
-      });
-      if (message.attachment.content_type === 'image/gif') {
-        image.dataset.fullMediaUrl = message.attachment.url;
-        image.dataset.previewMediaUrl = attachmentPreviewUrl(message.attachment);
-        if (!mediaFullObserver) { image.dataset.fullMediaVisible = 'true'; loadFullMediaImage(image); }
-        else mediaFullObserver.observe(image);
-      }
-      prepareAdaptiveMedia(figure, message);
-      open.append(image); figure.append(open);
-      return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
-    }
-    if (previewKind === 'video') {
-      const figure = make('figure', 'message-media attachment-video is-loading');
-      const open = make('button', 'message-media-open');
-      open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = attachmentPlaybackUrl(message.attachment);
-      open.dataset.mediaOriginalUrl = message.attachment.url;
-      open.dataset.mediaPreviewUrl = attachmentPreviewUrl(message.attachment); open.dataset.mediaKind = 'video';
-      open.dataset.mediaTitle = message.attachment.name || tr('Видео', 'Video');
-      open.dataset.mediaDownload = message.attachment.name || 'takt-video';
-      open.dataset.mediaMime = message.attachment.content_type || '';
-      open.setAttribute('aria-label', tr('Открыть видео', 'Open video'));
-      const image = attachmentPreviewImage(message.attachment, 'display', () => {
-        figure.classList.remove('is-loading', 'is-unavailable');
-      }, (partial) => {
-        figure.classList.remove('is-loading');
-        figure.classList.add(partial === true ? 'is-preview-retry' : 'is-unavailable');
-      }, (video) => video.addEventListener('loadedmetadata', () =>
-        discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight), { once: true }));
-      prepareAdaptiveMedia(figure, message);
-      const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
-      const caption = make('span', 'video-preview-meta', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
-      caption.title = message.attachment.name || tr('Видео', 'Video');
-      open.append(image, play, caption); figure.append(open);
-      return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
-    }
-    const link = make('a', 'file-card');
-    link.href = attachmentDownloadUrl(message.attachment.url);
-    link.download = message.attachment.name || '';
-    link.addEventListener('click', (event) => {
-      if (!window.TaktNativeDownloads || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      void downloadViewerMedia({ url: message.attachment.url, download: message.attachment.name,
-        mime: message.attachment.content_type, kind: 'file' }, link);
-    });
-    link.innerHTML = `<span>${iconMarkup('file')}</span>`;
-    const copy = make('div');
-    copy.append(make('strong', '', message.attachment.name), make('small', '', formatSize(message.attachment.size)));
-    link.append(copy);
-    return appendAttachmentUploadState(link, message.attachment);
-  };
-
-  const mediaAlbumLayout = (attachments) => {
-    const count = attachments.length;
-    const rows = Math.ceil(count / (count === 4 ? 2 : 3));
-    const perRow = Math.floor(count / rows);
-    const extra = count % rows;
-    const layout = [];
-    let offset = 0;
-    for (let row = 0; row < rows; row++) {
-      const size = perRow + (row < extra ? 1 : 0);
-      const ratios = attachments.slice(offset, offset + size).map(attachment => Number(attachment.width) / Number(attachment.height))
-        .filter(ratio => Number.isFinite(ratio) && ratio > 0);
-      const fallback = count === 2 ? .8 : count === 3 ? .76 : count === 4 ? 1.12 : .88;
-      const ratio = ratios.length ? Math.max(.68, Math.min(1.7, ratios.reduce((sum, value) => sum + value, 0) / ratios.length)) : fallback;
-      for (let item = 0; item < size; item++) layout.push({ span: 6 / size, ratio });
-      offset += size;
-    }
-    return layout;
-  };
-
-  const messageAttachmentAlbum = (message) => {
-    if (message.deleted || !Array.isArray(message.attachments) || message.attachments.length < 2) return null;
-    const album = make('div', `message-media-album media-count-${message.attachments.length}`);
-    const layout = mediaAlbumLayout(message.attachments);
-    album.classList.toggle('has-video', message.attachments.some(attachment => previewableAttachmentKind(attachment.content_type) === 'video'));
-    album.setAttribute('aria-label', currentLocale === 'en'
-      ? `${message.attachments.length} media attachments`
-      : `Медиагруппа: ${message.attachments.length}`);
-    message.attachments.forEach((attachment, index) => {
-      const item = messageAttachment({ ...message, attachment, attachments: [] });
-      if (!item) return;
-      item.classList.add('message-media-album-item');
-      item.dataset.albumPosition = String(index);
-      item.style.setProperty('--album-item-span', String(layout[index].span));
-      item.style.setProperty('--album-tile-ratio', String(layout[index].ratio));
-      album.append(item);
-    });
-    return album.children.length > 1 ? album : null;
-  };
-
-  const providerMedia = (message) => {
-    if (message.deleted || !message.media?.url) return null;
-    const figure = make('figure', `message-media provider-media is-${message.media.kind || 'gif'} is-loading`);
-    const open = make('button', 'message-media-open');
-    open.type = 'button'; open.dataset.openMedia = ''; open.dataset.mediaUrl = message.media.url;
-    open.dataset.mediaPreviewUrl = message.media.preview_url || message.media.url;
-    open.dataset.mediaKind = message.media.kind || 'gif'; open.dataset.providerId = mediaFavoriteKey(message.media);
-    open.dataset.mediaTitle = message.media.title || (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF');
-    if (message.media.width) open.dataset.mediaWidth = message.media.width;
-    if (message.media.height) open.dataset.mediaHeight = message.media.height;
-    open.setAttribute('aria-label', message.media.kind === 'sticker' ? tr('Открыть стикер', 'Open sticker') : tr('Открыть GIF', 'Open GIF'));
-    const image = document.createElement('img');
-    const previewUrl = message.media.preview_url || '';
-    const initialUrl = previewUrl || message.media.url;
-    image.alt = message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF';
-    image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
-    image.addEventListener('load', () => {
-      figure.classList.remove('is-loading', 'is-unavailable');
-      image.hidden = false;
-      figure.querySelector('.media-unavailable')?.remove();
-      discoverAdaptiveMedia(figure, message, image.naturalWidth, image.naturalHeight, {
-        preview: Boolean(previewUrl && image.getAttribute('src') !== message.media.url),
-      });
-    });
-    image.addEventListener('error', () => {
-      figure.classList.remove('is-loading');
-      figure.classList.add('is-unavailable');
-      image.hidden = true;
-      if (!figure.querySelector('.media-unavailable')) figure.append(make('span', 'media-unavailable', message.media.kind === 'sticker'
-        ? tr('Стикер пока не загрузился', 'Sticker is not available yet') : tr('GIF пока не загрузилась', 'GIF is not available yet')));
-    });
-    image.src = initialUrl;
-    prepareAdaptiveMedia(figure, message, { sticker: message.media.kind === 'sticker' });
-    open.append(image);
-    if ((message.media.kind || 'gif') === 'gif' && message.media.provider_id) {
-      const favorite = make('button', 'message-gif-favorite giphy-favorite');
-      favorite.type = 'button'; favorite.dataset.favoriteId = String(message.media.provider_id);
-      favorite.innerHTML = iconMarkup('star');
-      figure.append(open, favorite); syncFavoriteButtons(message.media.provider_id);
-    } else figure.append(open);
-    if (previewUrl && previewUrl !== message.media.url) {
-      image.dataset.fullMediaUrl = message.media.url;
-      image.dataset.previewMediaUrl = previewUrl;
-      if (!motionPreference.matches) {
-        if (message.pending || !mediaFullObserver) { image.dataset.fullMediaVisible = 'true'; loadFullMediaImage(image); }
-        else mediaFullObserver.observe(image);
-      }
-    }
-    return figure;
-  };
+  const { attachmentUploadState, concealedSpoiler, applyMediaSpoiler, messageAttachment,
+    messageAttachmentAlbum, providerMedia, retainMessageMedia } = window.TaktMessageMedia({
+    make, tr, iconMarkup, getLocale: () => currentLocale, formatSize, mediaPreviewLayoutCache, revealedSpoilers,
+    mediaDimensionKey, knownMediaDimensions, learnMediaDimensions, previewableAttachmentKind,
+    attachmentViewUrl, attachmentPreviewUrl, attachmentPlaybackUrl, imageAttachmentType, attachmentPreviewImage,
+    mediaFullObserver, loadFullMediaImage, releaseObservedMedia, motionPreference, mediaFavoriteKey, syncFavoriteButtons,
+    downloadViewerMedia: (...args) => downloadViewerMedia(...args),
+    messageAuthorKey: (message) => messageAuthorKey(message),
+  });
 
   const { mediaItemsIn, mediaItemsInConversation } = window.TaktMediaGallery({
     messageArea, getMessages: () => conversationWindows.get(Number(activeChatId))?.messages, tr,
@@ -3895,350 +2519,17 @@
     mediaFavoriteKey: (media) => mediaFavoriteKey(media),
   });
 
-  const viewerFavoriteItem = () => {
-    const item = viewerItems[viewerIndex];
-    if (!item?.providerId) return null;
-    if (item.providerId.startsWith('takt:')) return heroFavoriteItem(item.providerId);
-    return {
-      id: item.providerId, title: item.title, url: item.url, previewUrl: item.previewUrl,
-      kind: item.kind === 'sticker' ? 'sticker' : 'gif', width: item.width, height: item.height,
-    };
-  };
-
-  const animateViewerMediaFrom = (source, target) => {
-    if (!source || motionPreference.matches) return;
-    const sourceMedia = source.querySelector('img, video');
-    const sourceRect = sourceMedia?.getBoundingClientRect();
-    const targetRect = target?.getBoundingClientRect();
-    if (!sourceRect?.width || !targetRect.width) return;
-    const scale = Math.max(.08, Math.min(1, Math.min(sourceRect.width / targetRect.width, sourceRect.height / targetRect.height)));
-    const sourceX = sourceRect.left + sourceRect.width / 2;
-    const sourceY = sourceRect.top + sourceRect.height / 2;
-    const targetX = targetRect.left + targetRect.width / 2;
-    const targetY = targetRect.top + targetRect.height / 2;
-    playMotion(target, [
-      { opacity: .72, transform: `translate(${sourceX - targetX}px, ${sourceY - targetY}px) scale(${scale})` },
-      { opacity: 1, transform: 'translate(0, 0) scale(1)' },
-    ], { duration: motionValue('--motion-long', 320), easing: easingValue('--ease-enter', 'cubic-bezier(.05, .7, .1, 1)') });
-  };
-
-  const { waitForVideoPlayback, loadVideoQualities, viewerVideoQualities, syncVideoQualitySelect, createViewerVideoPlayback, createViewerVideoControls } = window.TaktVideoPlayback({ requestJson, tr, make, waitForClientOperation });
-  const { sync: syncViewerVideoControls, show: showViewerVideoControls, stopAutohide: stopViewerVideoAutohide } =
-    createViewerVideoControls({
-      viewer: mediaViewer, stage: mediaViewerStage, video: mediaViewerVideo, panel: mediaViewerVideoControls,
-      progress: mediaViewerVideoProgress, speed: mediaViewerVideoSpeed, centerButton: mediaViewerVideoPlay,
-    });
-  let viewerVideoPlayback = null;
-
-  const { streamNativeVideoSource, fetchMacVideoBlobSource, releaseViewerVideoSource, prepareViewerVideoSource } = window.TaktNativeVideoSource({
-    packagedAndroid, packagedMac, isNativeApiResource, getRenderToken: () => viewerRenderToken,
+  const {
+    openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerItem, getViewerSource,
+    toggleViewerVideoPlayback, toggleViewerMute, retryViewerVideo, openViewerVideoFullscreen,
+    downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
+  } = window.TaktMediaViewer({
+    mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
+    tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
+    loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
+    mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation,
+    stopInlinePlayback: () => stopInlinePlayback(),
   });
-
-  const toggleViewerVideoPlayback = () => {
-    if (mediaViewerStage.classList.contains('has-error')) {
-      void viewerVideoPlayback?.retry(); return;
-    }
-    if (mediaViewerVideo.paused) viewerVideoPlayback?.play();
-    else viewerVideoPlayback?.pause();
-    showViewerVideoControls(mediaViewerVideo.paused);
-    syncViewerVideoControls();
-  };
-
-  const { setVideoFullscreenOrientation, openViewerVideoFullscreen, cancelViewerFullscreenTransition } = window.TaktViewerFullscreen({
-    mediaViewer, mediaViewerVideo, packagedAndroid, tr, showToast, playMotion, motionValue, showViewerVideoControls,
-    syncViewerFullscreen: () => syncViewerFullscreen(),
-  });
-
-  const renderMediaViewer = (direction = 0, animateFromSource = false) => {
-    const item = viewerItems[viewerIndex];
-    if (!item) return;
-    const token = ++viewerRenderToken;
-    viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
-    delete mediaViewerVideoControls.dataset.selecting;
-    mediaViewerVideoNotice.hidden = true;
-    mediaViewerVideoRetry.hidden = true;
-    const isVideo = item.kind === 'video';
-    mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
-    mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
-    mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src');
-    releaseViewerVideoSource();
-    mediaViewerStage.classList.add('is-loading');
-    mediaViewerStage.classList.remove('has-error');
-    mediaViewerStage.setAttribute('aria-busy', 'true');
-    mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
-    mediaViewerStage.classList.toggle('is-video', isVideo);
-    mediaViewer.classList.toggle('is-video-viewer', isVideo);
-    mediaViewer.classList.remove('video-controls-hidden');
-    stopViewerVideoAutohide();
-    resetViewerTransform();
-    mediaViewerImage.classList.toggle('is-video-poster', isVideo);
-    if (isVideo) {
-      mediaViewerVideo.poster = item.posterUrl || '';
-      if (item.posterUrl) mediaViewerImage.src = item.posterUrl;
-      else mediaViewerImage.removeAttribute('src');
-      if (item.previewUrl && item.previewUrl !== item.url && item.previewUrl !== item.originalUrl
-        && item.previewUrl !== item.posterUrl) {
-        const poster = new Image(); poster.decoding = 'async';
-        poster.onload = () => {
-          if (token !== viewerRenderToken || !mediaViewer.open) return;
-          // Opening while the chat tile still has its tiny thumbnail should
-          // not stretch that thumbnail across the whole player.
-          mediaViewerVideo.poster = poster.currentSrc || poster.src;
-          if (!mediaViewerImage.hidden) mediaViewerImage.src = poster.currentSrc || poster.src;
-        };
-        loadImageSource(poster, item.previewUrl, { retries: 0 });
-      }
-    }
-    mediaViewerImage.hidden = isVideo ? !item.posterUrl : false;
-    mediaViewerVideo.hidden = !isVideo;
-    mediaViewerVideoControls.hidden = true;
-    mediaViewerVideoPlay.hidden = true;
-    mediaViewerVideoDownload.hidden = !isVideo;
-    mediaViewerError.hidden = true;
-    mediaViewerImage.alt = item.title;
-    mediaViewerTitle.textContent = item.title || tr('Медиа', 'Media');
-    mediaViewerMeta.textContent = item.kind === 'sticker' ? tr('Стикер', 'Sticker') : item.kind === 'gif' ? 'GIF' : isVideo ? tr('Видео', 'Video') : tr('Изображение', 'Image');
-    mediaViewerCounter.textContent = `${viewerIndex + 1} / ${viewerItems.length}`;
-    mediaViewerHint.textContent = mobileLayoutPreference.matches
-      ? tr('Сведите или разведите пальцы, чтобы изменить масштаб', 'Pinch to zoom')
-      : isVideo
-        ? tr('Двойное нажатие — полноэкранный режим', 'Double click for fullscreen')
-        : item.providerId && !item.providerId.startsWith('takt:')
-          ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
-          : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
-    mediaViewerOpen.href = item.originalUrl || item.url;
-    mediaViewerDownload.disabled = Boolean(mediaViewerDownload.dataset.downloadBusy);
-    mediaViewerFavorite.hidden = !item.providerId;
-    if (item.providerId) {
-      mediaViewerFavorite.dataset.favoriteId = item.providerId;
-      syncFavoriteButtons(item.providerId);
-    } else delete mediaViewerFavorite.dataset.favoriteId;
-    const previous = mediaViewer.querySelector('[data-action="viewer-previous"]');
-    const next = mediaViewer.querySelector('[data-action="viewer-next"]');
-    previous.disabled = viewerIndex <= 0; next.disabled = viewerIndex >= viewerItems.length - 1;
-    const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
-    let revealed = false;
-    let attemptedOriginal = false;
-    let attemptedCompatibility = false;
-    const reveal = () => {
-      if (token !== viewerRenderToken) return;
-      if (isVideo) {
-        mediaViewerVideo.hidden = false;
-        mediaViewerImage.hidden = true;
-        mediaViewerVideoControls.hidden = false;
-      }
-      mediaViewerStage.classList.remove('is-loading');
-      mediaViewerStage.setAttribute('aria-busy', 'false');
-      mediaViewerStage.classList.remove('has-error');
-      mediaViewerError.hidden = true;
-      mediaViewerVideoRetry.hidden = true;
-      if (revealed) return;
-      revealed = true;
-      if (animateFromSource && !item.resumeInline && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
-      else if (direction) playMotion(viewerMedia, [
-        { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
-        { opacity: 1, transform: 'translateX(0) scale(1)' },
-      ], { duration: motionValue('--motion-base', 200) });
-    };
-    const showError = (error) => {
-      if (token !== viewerRenderToken) return;
-      if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
-        attemptedOriginal = true;
-        mediaViewerImage.src = item.url;
-        return;
-      }
-      mediaViewerStage.classList.remove('is-loading');
-      mediaViewerStage.classList.add('has-error');
-      mediaViewerStage.setAttribute('aria-busy', 'false');
-      mediaViewerImage.hidden = true;
-      mediaViewerVideo.hidden = true;
-      if (isVideo) mediaViewerVideoNotice.hidden = true;
-      mediaViewerError.textContent = error?.message || tr('Не удалось загрузить медиа', 'Could not load this media');
-      mediaViewerError.hidden = false;
-      mediaViewerVideoRetry.hidden = !isVideo;
-      mediaViewerVideoPlay.hidden = true;
-      showViewerVideoControls(true);
-    };
-    if (isVideo) {
-      let fallbackNotice = '';
-      const syncQualityOptions = (qualities, selected) => {
-        syncVideoQualitySelect(mediaViewerVideoQuality, qualities, selected);
-      };
-      viewerVideoPlayback = createViewerVideoPlayback({ item, video: mediaViewerVideo, initialState: item.playbackState,
-        preferCompatibleSource: packagedAndroid,
-        prepare: (url, signal) => prepareViewerVideoSource({ ...item, url }, token, signal),
-        isCurrent: () => token === viewerRenderToken && mediaViewer.open,
-        onReady: () => {
-          mediaViewerVideoNotice.textContent = fallbackNotice;
-          mediaViewerVideoNotice.hidden = !fallbackNotice;
-          reveal(); syncViewerVideoControls(); showViewerVideoControls();
-        },
-        onError: showError,
-        onBlocked: () => {
-          mediaViewerStage.classList.remove('is-loading');
-          mediaViewerStage.setAttribute('aria-busy', 'false');
-          mediaViewerVideoNotice.textContent = tr('Нажмите ▶, чтобы начать просмотр', 'Press ▶ to start watching');
-          mediaViewerVideoNotice.dataset.autoplayBlocked = 'true';
-          mediaViewerVideoNotice.hidden = false;
-          syncViewerVideoControls(); showViewerVideoControls(true);
-        },
-        onWaiting: (waiting) => {
-          // Playback emits timeupdate repeatedly. Only a buffering transition
-          // should reveal controls or restart their idle timer.
-          if (mediaViewerStage.classList.contains('is-loading') === waiting) return;
-          mediaViewerStage.classList.toggle('is-loading', waiting);
-          mediaViewerStage.setAttribute('aria-busy', String(waiting));
-          syncViewerVideoControls();
-          showViewerVideoControls(waiting);
-        },
-        onOptions: syncQualityOptions,
-        onPreparing: () => {
-          mediaViewerVideoNotice.textContent = tr('Готовим выбранное разрешение…', 'Preparing this resolution…');
-          mediaViewerVideoNotice.hidden = false;
-        },
-        onQuality: (qualities, selected, fallback) => {
-          syncQualityOptions(qualities, selected);
-          delete mediaViewerVideoNotice.dataset.autoplayBlocked;
-          fallbackNotice = fallback
-            ? tr('Более высокое качество не удалось воспроизвести на этом устройстве. Включена совместимая версия.',
-              'Higher quality could not play on this device. A compatible version is now selected.') : '';
-          mediaViewerVideoNotice.textContent = fallbackNotice;
-          mediaViewerVideoNotice.hidden = !fallback;
-          mediaViewerStage.classList.add('is-loading');
-          mediaViewerStage.classList.remove('has-error');
-          mediaViewerStage.setAttribute('aria-busy', 'true');
-          mediaViewerError.hidden = true;
-          mediaViewerVideoRetry.hidden = true;
-          mediaViewerVideo.hidden = false;
-          mediaViewerVideoControls.hidden = false;
-          showViewerVideoControls(true);
-        },
-      });
-      void viewerVideoPlayback.select(item.playbackState?.quality || 'original');
-      delete item.playbackState;
-      syncViewerVideoControls();
-    } else {
-      mediaViewerImage.onload = reveal;
-      mediaViewerImage.onerror = null;
-      loadImageSource(mediaViewerImage, item.previewUrl || item.url, { onError: showError });
-      if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
-    }
-    if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
-      const full = new Image();
-      full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
-      full.addEventListener('load', async () => {
-        if (token !== viewerRenderToken || typeof full.decode !== 'function') return;
-        // A loaded original can still be decoding. Keep the already visible
-        // preview until the replacement is ready to paint; a failed decode
-        // must not discard that usable preview.
-        try { await full.decode(); } catch { return; }
-        if (token !== viewerRenderToken) return;
-        attemptedOriginal = true;
-        mediaViewerImage.src = item.url;
-      }, { once: true });
-      loadImageSource(full, item.url);
-    }
-  };
-
-  const { downloadViewerMedia } = window.TaktMediaDownload({
-    getItem: () => viewerItems[viewerIndex], mediaViewerDownload, mediaViewerVideoDownload,
-    waitForClientOperation, heroStickerBlob, formatSize, showToast, tr,
-  });
-
-  const openMediaViewer = (trigger, playbackState = null, resumeInline = null) => {
-    if (mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
-    const shared = trigger.closest('[data-shared-dialog], [data-peer-profile-results]');
-    viewerItems = shared ? mediaItemsIn(shared) : mediaItemsInConversation();
-    viewerIndex = viewerItems.findIndex((item) => item.trigger === trigger);
-    if (viewerIndex < 0) return;
-    if (playbackState) viewerItems[viewerIndex].playbackState = playbackState;
-    if (resumeInline) {
-      viewerItems[viewerIndex].resumeInline = resumeInline;
-      mediaViewer.dataset.inlineVideoExpanded = 'true';
-    } else delete mediaViewer.dataset.inlineVideoExpanded;
-    stopInlinePlayback();
-    viewerSource = trigger;
-    viewerPointerStart = null; viewerSuppressClick = false;
-    document.body.classList.add('media-viewer-open');
-    openAppDialog(mediaViewer);
-    syncCosmosAnimation();
-    renderMediaViewer(0, true);
-  };
-
-  const openStandaloneMedia = ({ trigger, url, title, download = '' }) => {
-    if (!isAvatarImage(url)) {
-      showToast(tr('Фотография профиля не установлена', 'No profile photo is set'));
-      return;
-    }
-    viewerItems = [{ trigger, url, previewUrl: url, kind: 'image', title, providerId: '', width: null, height: null, download }];
-    delete mediaViewer.dataset.inlineVideoExpanded;
-    viewerIndex = 0;
-    viewerSource = trigger;
-    viewerPointerStart = null; viewerSuppressClick = false;
-    document.body.classList.add('media-viewer-open');
-    openAppDialog(mediaViewer);
-    syncCosmosAnimation();
-    renderMediaViewer(0, true);
-  };
-
-  const navigateMediaViewer = (direction) => {
-    const nextIndex = Math.max(0, Math.min(viewerItems.length - 1, viewerIndex + direction));
-    if (nextIndex === viewerIndex) return;
-    viewerIndex = nextIndex; viewerSource = viewerItems[viewerIndex].trigger;
-    renderMediaViewer(direction);
-  };
-
-  const closeMediaViewer = () => {
-    if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
-    mediaViewer.dataset.closing = 'true';
-    cancelViewerFullscreenTransition();
-    const resumeInline = viewerItems[viewerIndex]?.resumeInline;
-    const playbackState = resumeInline && viewerItems[viewerIndex]?.kind === 'video' ? {
-      time: mediaViewerVideo.currentTime, paused: mediaViewerVideo.paused, rate: mediaViewerVideo.playbackRate,
-      quality: mediaViewerVideoQuality.value, muted: mediaViewerVideo.muted, volume: mediaViewerVideo.volume,
-    } : null;
-    delete mediaViewer.dataset.inlineVideoExpanded;
-    delete mediaViewer.dataset.videoFullscreen;
-    void setVideoFullscreenOrientation(mediaViewerVideo, false);
-    if ((document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell')) {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen;
-      if (exit) void Promise.resolve(exit.call(document)).catch(() => {});
-    }
-    const finish = () => {
-      if (!mediaViewer.open) return;
-      mediaViewer.close(); document.body.classList.remove('media-viewer-open');
-      delete mediaViewer.dataset.closing;
-      mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
-      mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
-      mediaViewerImage.classList.remove('is-video-poster');
-      viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
-      mediaViewerVideo.onloadedmetadata = null;
-      mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
-      mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src'); mediaViewerVideo.load(); mediaViewerVideo.hidden = true;
-      releaseViewerVideoSource();
-      mediaViewerVideoControls.hidden = true;
-      mediaViewerVideoPlay.hidden = true;
-      mediaViewerVideoRetry.hidden = true;
-      mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
-      resetViewerTransform();
-      mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
-      mediaViewer.classList.remove('is-video-viewer', 'video-controls-hidden');
-      stopViewerVideoAutohide();
-      viewerItems.forEach(item => { if (item.ownedPreviewUrl) URL.revokeObjectURL(item.ownedPreviewUrl); });
-      viewerItems = []; viewerIndex = -1; viewerSource = null; ++viewerRenderToken;
-      viewerPointerStart = null; viewerSuppressClick = false;
-      syncCosmosAnimation();
-      if (playbackState) resumeInline(playbackState);
-    };
-    const shell = mediaViewer.querySelector('.media-viewer-shell');
-    const animation = playMotion(shell, playbackState ? [
-      { opacity: 1 }, { opacity: 0 },
-    ] : [
-      { opacity: 1, transform: 'scale(1)' },
-      { opacity: 0, transform: 'scale(.985)' },
-    ], { duration: motionValue('--motion-fast', 120), easing: easingValue('--ease-exit', 'cubic-bezier(.3, 0, .8, .15)') });
-    if (animation) animation.finished.then(finish).catch(finish); else finish();
-  };
 
   const attachmentContentSignature = (attachment) => {
     if (!attachment) return attachment;
@@ -4307,7 +2598,7 @@
   };
 
   const { youtubePreviewTitle, loadYoutubePreview, messageLinkPreview } = window.TaktLinkPreviews({
-    firstMessageUrl, youtubeVideoId, requestJson, loadImageSource, make, tr,
+    firstMessageUrl, youtubeVideoId, requestJson, loadImageSource, make, tr, messageArea,
   });
 
   const youtubeDialog = app.querySelector('[data-youtube-dialog]');
@@ -4538,20 +2829,6 @@
     return paragraph;
   };
 
-  const syncHotsComposerPreview = () => {
-    const composer = composerRow.closest('.composer');
-    let preview = composer.querySelector('[data-hots-composer-preview]');
-    if (messageInput.isRich) { preview?.remove(); return; }
-    const body = messageInput.value;
-    const active = [...body.matchAll(/:hots_[a-z]+_[a-z]+:/g)].some(([token]) => hotsEmojis.has(token));
-    if (!active) { preview?.remove(); return; }
-    if (!preview) {
-      preview = make('div', 'hots-composer-preview'); preview.dataset.hotsComposerPreview = '';
-      composer.querySelector('.composer-row').before(preview);
-    }
-    preview.replaceChildren(make('small', '', tr('Так будет выглядеть сообщение', 'Message preview')), messageBodyElement(body));
-  };
-
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
@@ -4568,57 +2845,13 @@
   });
 
   const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim())
-    || (typeof hotsEmojis !== 'undefined' && hotsEmojis.has(String(value || '').trim()));
+    || (typeof hasHotsEmoji !== 'undefined' && hasHotsEmoji(String(value || '').trim()));
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
     && !message.transcript && !message.reactions?.length && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
-
-  const retainMessageMedia = (currentRow, nextRow, message) => {
-    const sameClient = Boolean(message.client_id && currentRow?.dataset.outboxClientId === message.client_id);
-    if (!currentRow || currentRow.dataset.messageAuthorKey !== messageAuthorKey(message)
-      || (currentRow.dataset.messageId !== String(message.id) && !sameClient)) return;
-    const previous = [...currentRow.querySelectorAll('.message-media > .message-media-open')];
-    const replacements = [...nextRow.querySelectorAll('.message-media > .message-media-open')];
-    if (previous.length !== replacements.length) return;
-    replacements.forEach((button, index) => {
-      const old = previous[index], figure = button.parentElement;
-      if (old.dataset.mediaKind !== button.dataset.mediaKind
-        || old.parentElement.classList.contains('is-spoiler') !== figure.classList.contains('is-spoiler')
-        // Upload names are limited to 240 characters by the server. The same
-        // confirmed client/album position must keep its local frame even when
-        // that harmless normalization changes the displayed title.
-        || (old.dataset.mediaUrl !== button.dataset.mediaUrl && (!sameClient
-          || String(old.dataset.mediaTitle || '').slice(0, 240) !== String(button.dataset.mediaTitle || '').slice(0, 240)))) return;
-      const frame = old.querySelector('.attachment-preview-retained')
-        || old.querySelector('img.attachment-preview-upgrade') || old.querySelector('img');
-      const image = button.querySelector('img');
-      if (!image || !frame?.complete || !frame.naturalWidth) return;
-      // Move the decoded node itself: its local Blob URL may be revoked as soon
-      // as the send is acknowledged. Never reuse it for another message/author.
-      mediaFullObserver?.unobserve(frame);
-      delete frame.dataset.fullMediaUrl; delete frame.dataset.fullMediaVisible;
-      frame.classList.remove('attachment-preview-upgrade'); frame.classList.add('attachment-preview-retained');
-      frame.style.opacity = '1'; frame.setAttribute('aria-hidden', 'true'); button.append(frame);
-      figure.classList.remove('is-loading', 'is-unavailable');
-      const retire = async () => {
-        const ready = button.querySelector('img:not(.attachment-preview-retained):not(.attachment-preview-upgrade)');
-        if (!ready || (ready.dataset.previewQuality === 'thumb' && ready.dataset.fullMediaVisible !== 'true')) return;
-        try { await ready.decode?.(); } catch { return; }
-        if (frame.parentElement !== button || !ready.naturalWidth) return;
-        image.removeEventListener('load', retire);
-        button.removeEventListener('takt-preview-ready', retire);
-        frame.style.opacity = '0';
-        window.setTimeout(() => { if (frame.parentElement === button) frame.remove(); },
-          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
-      };
-      image.addEventListener('load', retire);
-      button.addEventListener('takt-preview-ready', retire);
-      if (image.complete && image.naturalWidth) void retire();
-    });
-  };
 
   const retainMessageAvatar = (currentRow, nextRow, message) => {
     const current = currentRow?.querySelector?.(':scope > .message-author-avatar');
@@ -5381,21 +3614,6 @@
     else presenceInactiveTimer = window.setTimeout(publishInactive, 1200);
   };
 
-  const scheduleTypingExpiry = () => {
-    window.clearTimeout(typingExpiryTimer);
-    const expiries = [];
-    for (const entries of remoteTypingByChat.values()) {
-      for (const item of entries.values()) expiries.push(Date.parse(item.expires_at || '') || Date.now());
-    }
-    if (!expiries.length) return;
-    typingExpiryTimer = window.setTimeout(() => {
-      for (const chat of serverState?.chats || []) activeRemoteTypers(chat.id);
-      if (currentView === 'chats') syncVisibleChatCardStatuses();
-      refreshHeaderStatus();
-      scheduleTypingExpiry();
-    }, Math.max(60, Math.min(...expiries) - Date.now() + 50));
-  };
-
   const { applyRealtimeReceipt, removeConversationMessage } = window.TaktRealtimeMessages({
     messageArea, messagesById, conversationCache, pinnedMessageIds, syncMessageRowState,
     releaseObservedMedia, syncPinnedMessages, renderMessages,
@@ -5678,37 +3896,6 @@
     messageArea.replaceChildren(placeholder);
   };
 
-  const syncOpenChatChrome = (chat, { markRead = conversationCanMarkRead(chat?.id), readThrough = Number(chat?.last_message_id || 0) } = {}) => {
-    if (!chat) return;
-    const stateChat = serverState?.chats.find((item) => Number(item.id) === Number(chat.id));
-    if (stateChat) {
-      Object.assign(stateChat, { ...stateChat, ...chat });
-      if (markRead && Number(stateChat.last_message_id || 0) <= readThrough) stateChat.unread_count = 0;
-    }
-    if (markRead) {
-      closeReadInboxItems(Number(chat.id), readThrough);
-      void syncAppBadge();
-      syncTabNotification();
-    }
-    headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`;
-    setAvatar(headerAvatar, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
-    headerName.textContent = chat.title;
-    profileTrigger.disabled = Boolean(chat.saved || chat.feed_key);
-    profileTrigger.setAttribute('aria-label', chat.saved
-      ? tr('Избранное', 'Saved Messages')
-      : tr('Открыть профиль собеседника', 'Open contact profile'));
-    app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved || chat.feed_key);
-    syncFeedNotificationControl(chat);
-    headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved || chat.feed_key);
-    headerMenu.querySelector('[data-action="summary"]').hidden = Boolean(chat.saved);
-    const presenceChat = { ...stateChat, ...chat };
-    syncHeaderPresence(presenceChat);
-    headerStatus.textContent = formatPresence(presenceChat);
-    refreshHeaderStatus();
-    app.querySelector('[data-group-action]').hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
-    chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
-  };
-
   const clearNativeReadNotifications = (chatId, readThrough) => {
     const bridge = nativeFcmBridge();
     if (bridge?.supportsReadSync?.() !== true) return;
@@ -5721,6 +3908,7 @@
   };
 
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     syncPinnedMessages([]);
     chatPanel.classList.remove('is-peer-composing');
     if (chatPanel.finishClose) return;
@@ -5753,6 +3941,7 @@
   const closeActiveConversation = (swipeOffset = 0) => {
     globalThis.TaktMessageSelection?.reset();
     if (!activeChatId) return;
+    if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     const closingChatId = activeChatId;
     swipeCloseInteractionDeadline = Number(swipeOffset) > 0 ? Date.now() + 1000 : 0;
     stopTyping(activeChatId);
@@ -5793,6 +3982,7 @@
     if (!userInitiated && chatNavigationToken) return;
     chatPanel.finishClose?.();
     chatId = Number(chatId);
+    if (Number(activeChatId) !== chatId && typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
       && (userInitiated || !manuallyUnreadChats.has(chatId));
@@ -6303,6 +4493,7 @@
     preserveAcknowledgedDrafts(nextState);
     preserveAcknowledgedNotificationModes(nextState);
     const listChanged = previousSignature !== listStateSignature(nextState);
+    if (serverState?.current_user?.id !== nextState.current_user?.id && typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close();
     serverState = nextState;
     void startupCache?.save(nextState).catch(() => {});
     void flushDeferredChatNotifications();
@@ -6359,11 +4550,7 @@
     // enabling writes, let any in-flight restoration of local drafts settle.
     if (!cachedStartupLocalReady && cachedStartupRestoreTask) await waitForClientOperation(cachedStartupRestoreTask).catch(() => {});
     if (!ownsBoot()) return;
-    if (favoritesUserId !== state.current_user.id) {
-      ++favoritesAccountVersion; favoriteMutations.clear();
-      ++favoriteRequestToken; favoriteLoadPromise = null;
-      favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = state.current_user.id;
-    }
+    setMediaFavoritesAccount(state.current_user.id);
     // Restore the selected snapshot first; the remaining optional cache must
     // not hold realtime or the UI behind a slow archive/media-metadata read.
     // Drafts and the durable outbox still finish before enabling the composer.
@@ -6417,398 +4604,24 @@
     syncHotsComposerPreview: () => syncHotsComposerPreview(),
   });
 
-  const compressImageForUpload = async (file, enabled = compressUploads) => {
-    const type = String(file?.type || '').toLowerCase();
-    // Screenshots and already optimized/animated formats keep their exact bytes.
-    // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
-    if (!enabled || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
-    let bitmap;
-    try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-    catch {
-      try { bitmap = await createImageBitmap(file); }
-      catch { return file; }
-    }
-    try {
-      const longest = Math.max(bitmap.width, bitmap.height);
-      const scale = Math.min(1, 3072 / Math.max(1, longest));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d', { alpha: true });
-      if (!context) return file;
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', .9));
-      if (!blob || blob.size >= file.size * .92) return file;
-      const baseName = String(file.name || `image-${Date.now()}`).replace(/\.[^.]+$/, '').slice(0, 190) || `image-${Date.now()}`;
-      return new File([blob], `${baseName}.webp`, { type: 'image/webp', lastModified: file.lastModified || Date.now() });
-    } finally { bitmap.close?.(); }
-  };
+  const { prepareAttachmentForUpload, uploadAttachment, uploadAttachmentAlbum } = window.TaktAttachmentUpload({
+    normalizedImageFile, enqueueOutboxItem, tr, showToast, formatSize, getCompression: () => compressUploads,
+    getChatId: () => activeChatId, getUserId: () => serverState?.current_user?.id, getRecordingEpoch: () => recordingOwnerEpoch,
+  });
 
-  const encodeUploadPreviews = async (source, width, height) => {
-    const result = {};
-    for (const [name, size, quality] of [['preview', 1280, .88], ['thumbnail', 160, .76]]) {
-      const scale = Math.min(1, size / Math.max(width, height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) continue;
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
-      if (blob?.size <= 512 * 1024) result[name] = blob;
-      canvas.width = canvas.height = 0;
-    }
-    return result;
-  };
-  const readUploadMediaDimensions = async (file) => {
-    const type = String(file?.type || '').toLowerCase();
-    if (type.startsWith('image/') && type !== 'image/svg+xml') {
-      let bitmap;
-      try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-      catch {
-        try { bitmap = await createImageBitmap(file); }
-        catch { return null; }
-      }
-      const dimensions = { width: bitmap.width, height: bitmap.height };
-      try { Object.assign(dimensions, await encodeUploadPreviews(bitmap, bitmap.width, bitmap.height)); }
-      catch { /* A preview must never prevent sending the original. */ }
-      finally { bitmap.close?.(); }
-      return dimensions;
-    }
-    if (!type.startsWith('video/')) return null;
-    const url = URL.createObjectURL(file);
-    try {
-      return await new Promise((resolve) => {
-        const video = document.createElement('video');
-        let settled = false;
-        const finish = (value) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          video.pause(); video.removeAttribute('src'); video.load();
-          resolve(value);
-        };
-        const dimensions = () => video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null;
-        const timer = window.setTimeout(() => finish(dimensions()), 4000);
-        video.preload = 'auto'; video.muted = true; video.playsInline = true;
-        const capture = async () => {
-          if (settled) return;
-          const size = dimensions();
-          try { finish({ ...size, ...await encodeUploadPreviews(video, size.width, size.height) }); }
-          catch { finish(size); }
-        };
-        video.addEventListener('loadeddata', () => {
-          if (settled) return;
-          // The very first frame is often a black fade-in. Seek within the clip
-          // before making the bounded poster; the original upload is unchanged.
-          const seek = Number.isFinite(video.duration) ? Math.min(.5, video.duration / 4) : 0;
-          if (seek > 0) {
-            video.addEventListener('seeked', () => { void capture(); }, { once: true });
-            try { video.currentTime = seek; return; } catch { /* Capture the first available frame. */ }
-          }
-          void capture();
-        }, { once: true });
-        video.addEventListener('error', () => finish(null), { once: true });
-        video.src = url;
-      });
-    } finally { URL.revokeObjectURL(url); }
-  };
+  const { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
+    warmComposerImages, syncComposerAttachmentCount } = window.TaktComposerAttachments({
+    app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates,
+    composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
+    tr, getLocale: () => currentLocale, getChatId: () => activeChatId, getCompression: () => compressUploads,
+    make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, persistDraft,
+    durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, prepareAttachmentForUpload, androidBlobStorage,
+    mobileLayoutPreference, dismissMobileKeyboard, focusComposer,
+  });
 
-  const prepareAttachmentForUpload = async (file, kind = 'file', transcript = '', compression, { quiet = false } = {}) => {
-    if (!file) return null;
-    file = normalizedImageFile(file);
-    let uploadFile = file;
-    if (kind === 'image') {
-      try { uploadFile = await compressImageForUpload(file, compression); }
-      catch { uploadFile = file; }
-    }
-    const uploadLimit = 100 * 1024 * 1024;
-    if (uploadFile.size > uploadLimit) {
-      if (!quiet) showToast(tr('Файл больше 100 МБ', 'The file is larger than 100 MB'));
-      return null;
-    }
-    if (!quiet && uploadFile !== file) {
-      showToast(`${tr('Изображение сжато', 'Image compressed')}: ${formatSize(file.size)} → ${formatSize(uploadFile.size)}`, { tone: 'success' });
-    }
-    const dimensions = kind === 'voice' ? null : await readUploadMediaDimensions(uploadFile);
-    const fileName = uploadFile.name || `voice-${Date.now()}.webm`;
-    return {
-      clientId: crypto.randomUUID(), file: uploadFile, fileName,
-      fileType: uploadFile.type || 'application/octet-stream', fileSize: uploadFile.size,
-      width: dimensions?.width || null, height: dimensions?.height || null,
-      preview: dimensions?.preview || null, thumbnail: dimensions?.thumbnail || null,
-      kind, transcript,
-    };
-  };
-
-  const uploadAttachment = async (file, kind = 'file', transcript = '', targetChatId = activeChatId, messageContext = {}) => {
-    const chatId = Number(targetChatId);
-    const userId = Number(messageContext.userId || serverState?.current_user?.id);
-    if (!file || !chatId || !userId || Number(serverState?.current_user?.id) !== userId) return false;
-    const prepared = await prepareAttachmentForUpload(file, kind, transcript, messageContext.compression);
-    if (!prepared || Number(serverState?.current_user?.id) !== userId
-      || messageContext.cancelled?.()
-      || (messageContext.recordingEpoch != null && messageContext.recordingEpoch !== recordingOwnerEpoch)) return false;
-    await enqueueOutboxItem({
-      ...prepared, userId, chatId, type: 'attachment',
-      body: messageContext.body || (kind === 'voice' ? tr('Голосовое сообщение', 'Voice message') : prepared.fileName),
-      reply: messageContext.reply || null,
-      createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
-    });
-    return true;
-  };
-
-  const uploadAttachmentAlbum = async (stagedAttachments, targetChatId = activeChatId, messageContext = {}) => {
-    const chatId = Number(targetChatId);
-    const userId = Number(serverState?.current_user?.id);
-    if (!chatId || !userId || stagedAttachments.length < 2) return false;
-    const attachments = [];
-    for (const attachment of stagedAttachments) {
-      const prepared = await prepareAttachmentForUpload(attachment.file, attachment.kind, '', attachment.compression);
-      if (prepared) attachments.push({ ...prepared, spoiler: Boolean(attachment.spoiler) });
-    }
-    if (Number(serverState?.current_user?.id) !== userId) return false;
-    if (attachments.length < 2) {
-      if (attachments[0]) await enqueueOutboxItem({
-        ...attachments[0], userId, chatId, type: 'attachment',
-        body: messageContext.body || attachments[0].fileName, reply: messageContext.reply || null,
-        createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
-      });
-      return Boolean(attachments[0]);
-    }
-    await enqueueOutboxItem({
-      clientId: crypto.randomUUID(), userId, chatId, type: 'album',
-      body: messageContext.body || (currentLocale === 'en' ? `Media · ${attachments.length}` : `Медиа · ${attachments.length}`),
-      reply: messageContext.reply || null,
-      attachments, createdAt: new Date().toISOString(), status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
-    });
-    return true;
-  };
-
-  const dragHasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
-  const dropCompression = (event) => {
-    const bounds = attachmentDropZone.getBoundingClientRect();
-    const inside = event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
-    if (!inside) return null;
-    return bounds.width <= 520 ? event.clientY < bounds.top + bounds.height / 2 : event.clientX < bounds.left + bounds.width / 2;
-  };
-  const showAttachmentDropZone = (event = null) => {
-    if (!activeChatId || messageInput.disabled || !attachmentDropZone) return;
-    attachmentDropZone.hidden = false;
-    attachmentDropZone.setAttribute('aria-hidden', 'false');
-    const area = messageArea.getBoundingClientRect(), panel = chatPanel.getBoundingClientRect();
-    attachmentDropZone.style.top = `${Math.max(8, area.top - panel.top + 8)}px`;
-    attachmentDropZone.style.bottom = `${Math.max(8, panel.bottom - area.bottom + 8)}px`;
-    attachmentDropZone.classList.toggle('is-stacked', attachmentDropZone.getBoundingClientRect().width <= 520);
-    const compression = event ? dropCompression(event) : null;
-    attachmentDropZone.querySelectorAll('[data-drop-compress]').forEach(choice => choice.classList.toggle('is-active', compression !== null && String(compression) === choice.dataset.dropCompress));
-    chatPanel.classList.add('is-dragging-files');
-  };
-  const hideAttachmentDropZone = () => {
-    fileDragDepth = 0;
-    if (!attachmentDropZone) return;
-    attachmentDropZone.hidden = true;
-    attachmentDropZone.setAttribute('aria-hidden', 'true');
-    chatPanel.classList.remove('is-dragging-files');
-  };
-  const releaseComposerAttachment = (attachment) => {
-    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
-  };
-
-  const warmComposerImages = (chatId, attachments) => {
-    const owner = composerKey(chatId);
-    for (const attachment of attachments) {
-      if (attachment.kind !== 'image') continue;
-      const compression = attachment.compression ?? compressUploads;
-      if (composerImagePreparations.get(attachment.file)?.compression === compression) continue;
-      // Start detaching picker bytes before the draft is saved. Prepare one
-      // display image at a time to bound the number of decoded bitmaps.
-      const source = durableBlobCopy(attachment.file).catch((error) =>
-        attachmentStorageUnavailable(error) ? attachment.file : null);
-      const preparation = { compression, pending: true, failed: false };
-      composerImagePreparations.set(attachment.file, preparation);
-      preparation.promise = composerImagePreparationQueue.then(async () => {
-        if (!composerDraftAttachments(chatId).some(({ file }) => file === attachment.file)
-          || owner !== composerKey(chatId)) return null;
-        const file = await source;
-        if (!file) return null;
-        let prepared = await prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
-        if (!prepared) return null;
-        if (androidBlobStorage) {
-          try { prepared = await durableAttachmentCopy(prepared); }
-          catch (error) { if (!attachmentStorageUnavailable(error)) throw error; }
-        }
-        if (prepared.file !== attachment.file) preparedComposerUploadBlobs.add(prepared.file);
-        if (prepared.preview) preparedComposerUploadBlobs.add(prepared.preview);
-        if (prepared.thumbnail) preparedComposerUploadBlobs.add(prepared.thumbnail);
-        return prepared;
-      }).catch(() => null).then((prepared) => {
-        preparation.pending = false;
-        preparation.failed = !prepared;
-        if (owner === composerKey(activeChatId)) syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
-        return prepared;
-      });
-      composerImagePreparationQueue = preparation.promise.catch(() => null);
-    }
-  };
-
-  const syncComposerAttachmentCount = (chatId, attachments) => {
-    if (!composerAttachmentCount) return;
-    const key = composerKey(chatId);
-    if (composerAttachmentLimitError === key && attachments.length < composerAttachmentLimit) composerAttachmentLimitError = '';
-    const limitError = composerAttachmentLimitError === key;
-    const images = attachments.filter(({ kind, file }) => kind === 'image' || file?.type?.startsWith('image/'));
-    const usage = `${attachments.length} / ${composerAttachmentLimit}`;
-    const label = images.length === attachments.length
-      ? `${tr('Фото', 'Photos')}: ${usage}`
-      : `${images.length ? `${tr('Фото', 'Photos')}: ${images.length} · ` : ''}${tr('Вложения', 'Attachments')}: ${usage}`;
-    const pending = images.filter(({ file }) => composerImagePreparations.get(file)?.pending).length;
-    const failed = images.filter(({ file }) => composerImagePreparations.get(file)?.failed).length;
-    let text = attachments.length ? label : '';
-    if (limitError) text += ` · ${tr('Лишние файлы не добавлены', 'Extra files were not attached')}`;
-    else if (pending) text += ` · ${tr('Подготовка', 'Preparing')}: ${pending}`;
-    else if (failed) text += ` · ${tr('Не удалось подготовить', 'Could not prepare')}: ${failed}`;
-    composerAttachmentCount.hidden = !attachments.length;
-    composerAttachmentCount.classList.toggle('is-error', limitError || Boolean(failed && !pending));
-    if (composerAttachmentCount.textContent !== text) composerAttachmentCount.textContent = text;
-  };
-
-  const renderComposerAttachments = (chatId = activeChatId) => {
-    const retry = app.querySelector('[data-composer-retry]');
-    if (retry?.dataset.retryKey && retry.dataset.retryKey !== composerKey(chatId)) {
-      app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', '');
-      retry.hidden = true;
-    }
-    const attachments = chatId ? composerDraftAttachments(chatId) : [];
-    composerAttachments.hidden = !attachments.length;
-    warmComposerImages(chatId, attachments);
-    syncComposerAttachmentCount(chatId, attachments);
-    const totalSize = attachments.reduce((sum, attachment) => sum + Number(attachment.file?.size || 0), 0);
-    const preparation = composerPreparationStates.get(composerKey(chatId));
-    const summary = make('div', 'composer-attachments-summary');
-    summary.append(
-      make('strong', '', currentLocale === 'en' ? `${attachments.length} file${attachments.length === 1 ? '' : 's'}` : `Файлов: ${attachments.length}`),
-      make('small', '', preparation
-        ? `${tr('Подготовка', 'Preparing')} ${Math.max(1, preparation.index)}/${preparation.total}`
-        : formatSize(totalSize)),
-    );
-    if (preparation) {
-      const cancel = make('button', '', tr('Отменить', 'Cancel'));
-      cancel.type = 'button'; cancel.dataset.cancelComposerPreparation = '';
-      cancel.disabled = preparation.cancelled;
-      summary.append(cancel);
-    }
-    const previews = attachments.map((attachment, index) => {
-      const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
-      preview.classList.toggle('is-preparing', Boolean(preparation && preparation.index === index + 1));
-      preview.classList.toggle('is-prepared', Boolean(preparation && preparation.completed > index));
-      if (attachment.previewUrl) {
-        const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
-        visual.src = attachment.previewUrl;
-        if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
-        else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
-        if (attachment.kind === 'image') {
-          const open = make('button', 'composer-attachment-preview');
-          open.type = 'button'; open.dataset.previewComposerAttachment = attachment.id;
-          open.setAttribute('aria-label', `${tr('Посмотреть изображение', 'Preview image')}: ${visual.alt}`);
-          open.append(visual); preview.append(open);
-        } else preview.append(visual);
-        if (visual instanceof HTMLVideoElement) prepareVideoThumbnail(visual);
-      } else {
-        preview.innerHTML = `${iconMarkup('file')}<small></small>`;
-        preview.querySelector('small').textContent = attachment.file.name || tr('Файл', 'File');
-      }
-      const remove = make('button', 'composer-attachment-remove');
-      remove.innerHTML = iconMarkup('close');
-      remove.type = 'button'; remove.dataset.removeComposerAttachment = attachment.id;
-      remove.setAttribute('aria-label', tr('Убрать вложение', 'Remove attachment'));
-      preview.title = attachment.file.name;
-      if (attachment.kind === 'image') {
-        const spoiler = make('button', 'composer-spoiler-toggle', tr('Спойлер', 'Spoiler'));
-        spoiler.type = 'button'; spoiler.dataset.toggleSpoiler = attachment.id;
-        spoiler.setAttribute('aria-pressed', String(Boolean(attachment.spoiler)));
-        spoiler.disabled = Boolean(preparation);
-        preview.classList.toggle('has-spoiler', Boolean(attachment.spoiler));
-        preview.append(spoiler);
-      }
-      preview.append(remove);
-      return preview;
-    });
-    composerAttachments.replaceChildren(...(preparation ? [summary] : []), ...previews);
-    syncComposerState();
-  };
-
-  const clearComposerAttachments = (chatId = activeChatId) => {
-    const key = Number(chatId);
-    const attachments = composerAttachmentDrafts.get(key) || [];
-    attachments.forEach(releaseComposerAttachment);
-    composerAttachmentDrafts.delete(key);
-    if (key === Number(activeChatId)) renderComposerAttachments(key);
-  };
-
-  const composerAttachmentLimit = 20;
-  const stageComposerFiles = (files, { asFile = false, compression } = {}) => {
-    const chatId = Number(activeChatId);
-    if (!chatId || messageInput.disabled) return false;
-    const current = composerDraftAttachments(chatId);
-    const available = Math.max(0, composerAttachmentLimit - current.length);
-    const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
-    const oversized = candidates.filter((file) => {
-      const type = String(file.type || '').toLowerCase();
-      if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
-      return file.size > 100 * 1024 * 1024;
-    });
-    if (oversized.length) showToast(`${tr('Не добавлены слишком большие файлы', 'Files exceed the size limit')}: ${oversized.map((file) => file.name).join(', ')}. ${tr('До 100 МБ на файл.', 'Up to 100 MB per file.')}`);
-    const eligible = candidates.filter((file) => !oversized.includes(file));
-    const accepted = eligible.slice(0, available);
-    if (eligible.length > accepted.length) {
-      composerAttachmentLimitError = composerKey(chatId);
-      showToast(tr(
-        `Лимит — ${composerAttachmentLimit} вложений. Лишние файлы не добавлены.`,
-        `The limit is ${composerAttachmentLimit} attachments. Extra files were not attached.`,
-      ), { tone: 'error' });
-      if (!accepted.length) syncComposerAttachmentCount(chatId, current);
-    }
-    if (!accepted.length) return false;
-    const additions = accepted.map((file) => {
-      const type = String(file.type || '').toLowerCase();
-      const kind = asFile ? 'file' : type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
-      // Start copying picker-backed bytes before draft database I/O or preview decoding.
-      if (androidBlobStorage) void durableBlobCopy(file).catch(() => {});
-      return {
-        id: crypto.randomUUID(), file, kind, compression,
-        previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
-      };
-    });
-    composerAttachmentDrafts.set(chatId, [...current, ...additions]);
-    renderComposerAttachments(chatId);
-    void persistDraft(chatId).catch(() => {});
-    if (mobileLayoutPreference.matches) dismissMobileKeyboard();
-    else focusComposer({ force: true, immediate: true });
-    return true;
-  };
-
-  const pasteClipboardFiles = (event) => {
-    const files = [...(event.clipboardData?.items || [])]
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile()).filter(Boolean);
-    if (!files.length) return false;
-    event.preventDefault();
-    const normalized = [];
-    for (const [index, source] of files.entries()) {
-      const extension = source.type.split('/')[1]?.replace('jpeg', 'jpg') || 'bin';
-      const file = source.name
-        ? source
-        : new File([source], `clipboard-${Date.now()}-${index + 1}.${extension}`, { type: source.type || 'application/octet-stream' });
-      normalized.push(file);
-    }
-    stageComposerFiles(normalized);
-    return true;
-  };
+  const { pasteClipboardFiles } = window.TaktAttachmentIntake({
+    attachmentDropZone, chatPanel, messageArea, messageInput, stageComposerFiles, getChatId: () => activeChatId,
+  });
 
   const copyMessageToClipboard = async (message) => {
     if (!message) return;
@@ -6844,189 +4657,10 @@
     showToast(tr('Сообщение скопировано', 'Message copied'));
   };
 
-  const startRecording = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      showToast(tr('Запись голоса не поддерживается этим браузером', 'Voice recording is not supported by this browser')); return;
-    }
-    // Keep the existing second-tap fast-send, always to the original chat.
-    if (recordingSession) { if (['recording', 'review'].includes(recordingSession.status)) void sendVoiceRecording(); return; }
-    if (recordingPermissionPending) return;
-    const chatId = Number(activeChatId), userId = Number(serverState?.current_user?.id), epoch = recordingOwnerEpoch;
-    if (!chatId || !userId) return;
-    const chat = serverState.chats?.find(item => Number(item.id) === chatId);
-    const session = {chatId, userId, epoch, title: chat?.title || chat?.display_name || tr('Чат', 'Chat'),
-      status: 'permission', parts: [], transcript: '', startedAt: 0, duration: 0, stream: null, recorder: null, recognition: null};
-    recordingSession = session;
-    recordingPermissionPending = true;
-    renderVoiceRecording();
-    try {
-      session.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!voiceRecordingIsCurrent(session)) {
-        releaseVoiceMicrophone(session); return;
-      }
-      recordingStream = session.stream;
-      const ownedRecorder = new MediaRecorder(session.stream);
-      session.recorder = ownedRecorder; recorder = ownedRecorder;
-      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (Recognition) {
-        const recognition = new Recognition(); session.recognition = recognition; speechRecognition = recognition;
-        recognition.lang = currentLocale === 'en' ? 'en-US' : 'ru-RU';
-        recognition.continuous = true;
-        recognition.interimResults = false;
-        recognition.addEventListener('result', (event) => {
-          for (let index = event.resultIndex; index < event.results.length; index += 1) {
-            if (event.results[index].isFinal) session.transcript += `${event.results[index][0].transcript.trim()} `;
-          }
-        });
-        try { recognition.start(); } catch { session.recognition = null; speechRecognition = null; }
-      }
-      ownedRecorder.addEventListener('dataavailable', (event) => { if (!session.cancelled && event.data.size) session.parts.push(event.data); });
-      ownedRecorder.addEventListener('stop', () => {
-        releaseVoiceMicrophone(session);
-        if (!voiceRecordingIsCurrent(session)) { session.parts.length = 0; return; }
-        const blob = new Blob(session.parts, {type: ownedRecorder.mimeType || 'audio/webm'});
-        session.parts.length = 0;
-        if (!blob.size) {
-          cancelVoiceRecording(); showToast(tr('Запись пустая. Попробуйте ещё раз.', 'The recording is empty. Please try again.')); return;
-        }
-        const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
-        session.file = new File([blob], `voice-${Date.now()}.${extension}`, {type: blob.type});
-        session.previewUrl = URL.createObjectURL(blob);
-        session.status = 'review';
-        renderVoiceRecording();
-        if (session.focusReview) app.querySelector('[data-voice-preview]')?.focus();
-        if (session.intent === 'send') void sendVoiceRecording();
-      });
-      ownedRecorder.addEventListener('error', () => {
-        if (!voiceRecordingIsCurrent(session)) return;
-        cancelVoiceRecording(); showToast(tr('Не удалось записать голос. Попробуйте ещё раз.', 'Could not record your voice. Please try again.'));
-      });
-      ownedRecorder.start();
-      session.startedAt = Date.now(); session.status = 'recording';
-      session.timer = window.setTimeout(() => {
-        if (recordingSession === session) stopVoiceRecording('review');
-      }, 120000);
-      recordingTimer = session.timer;
-      session.clock = window.setInterval(() => {
-        if (!voiceRecordingIsCurrent(session)) { if (recordingSession === session) cancelVoiceRecording(); return; }
-        renderVoiceRecording();
-      }, 1000);
-      renderVoiceRecording();
-    } catch {
-      releaseVoiceMicrophone(session);
-      if (recordingSession === session) {
-        cancelVoiceRecording(); showToast(tr('Не удалось начать запись. Проверьте доступ к микрофону.', 'Could not start recording. Check microphone access.'));
-      }
-    }
-    finally { if (!recordingSession || recordingSession === session) recordingPermissionPending = false; }
-  };
-
-  const voiceRecordingIsCurrent = (session) => Boolean(session && recordingSession === session && !session.cancelled
-    && session.epoch === recordingOwnerEpoch && session.userId === Number(serverState?.current_user?.id));
-
-  const releaseVoiceMicrophone = (session) => {
-    window.clearTimeout(session.timer);
-    window.clearInterval(session.clock);
-    if (session.startedAt && !session.duration) session.duration = Math.min(120, Math.max(0, (Date.now() - session.startedAt) / 1000));
-    try { session.recognition?.stop(); } catch {}
-    session.recognition = null;
-    if (session.stream && !session.tracksStopped) {
-      session.tracksStopped = true;
-      session.stream.getTracks().forEach(track => track.stop());
-    }
-    if (recorder === session.recorder) { recorder = null; recordingStream = null; speechRecognition = null; recordingTimer = 0; }
-  };
-
-  const renderVoiceRecording = () => {
-    const panel = app.querySelector('[data-voice-recording]');
-    if (!panel) return;
-    const session = recordingSession;
-    panel.hidden = !session;
-    if (!session) return;
-    panel.dataset.state = session.status;
-    panel.querySelector('[data-voice-destination]').textContent = session.title;
-    const elapsed = Math.min(120, Math.floor(session.duration || (session.startedAt ? (Date.now() - session.startedAt) / 1000 : 0)));
-    panel.querySelector('[data-voice-time]').textContent = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
-    const status = session.status === 'permission' ? tr('Доступ к микрофону…', 'Microphone access…')
-      : session.status === 'recording' ? tr('Идёт запись', 'Recording') : session.status === 'stopping' ? tr('Завершаем запись…', 'Finishing recording…')
-      : session.status === 'sending' ? tr('Сохраняем для отправки…', 'Saving to send…') : tr('Можно прослушать', 'Ready to listen');
-    const statusLabel = panel.querySelector('[data-voice-status]');
-    if (statusLabel.textContent !== status) statusLabel.textContent = status;
-    const stop = panel.querySelector('[data-voice-stop]'), send = panel.querySelector('[data-voice-send]');
-    stop.hidden = session.status !== 'recording';
-    stop.textContent = tr('Прослушать', 'Review');
-    stop.setAttribute('aria-label', tr('Остановить запись и прослушать', 'Stop recording and review'));
-    send.disabled = !['recording', 'review'].includes(session.status);
-    send.textContent = tr('Отправить', 'Send');
-    const cancel = panel.querySelector('[data-voice-cancel]');
-    cancel.disabled = session.status === 'sending';
-    cancel.textContent = tr('Отмена', 'Cancel');
-    const preview = panel.querySelector('[data-voice-preview]');
-    preview.hidden = !session.previewUrl;
-    if (session.previewUrl && preview.src !== session.previewUrl) preview.src = session.previewUrl;
-  };
-
-  const cancelVoiceRecording = () => {
-    const session = recordingSession;
-    if (!session) return;
-    session.cancelled = true; recordingSession = null; recordingPermissionPending = false;
-    if (session.recorder?.state === 'recording') { try { session.recorder.stop(); } catch {} }
-    releaseVoiceMicrophone(session);
-    session.parts.length = 0;
-    const preview = app.querySelector('[data-voice-preview]');
-    if (preview) { preview.pause(); preview.removeAttribute('src'); preview.load(); }
-    if (session.previewUrl) URL.revokeObjectURL(session.previewUrl);
-    renderVoiceRecording();
-  };
-
-  const stopVoiceRecording = (intent = 'review') => {
-    const session = recordingSession;
-    if (!voiceRecordingIsCurrent(session)) { cancelVoiceRecording(); return; }
-    if (session.status !== 'recording') return;
-    session.focusReview = intent === 'review' && document.activeElement === app.querySelector('[data-voice-stop]');
-    session.intent = intent; session.status = 'stopping';
-    renderVoiceRecording();
-    try { session.recorder.stop(); }
-    catch { cancelVoiceRecording(); return; }
-    // Stop tracks immediately; the final dataavailable/stop events may arrive later.
-    releaseVoiceMicrophone(session);
-  };
-
-  const sendVoiceRecording = async () => {
-    const session = recordingSession;
-    if (!voiceRecordingIsCurrent(session)) { cancelVoiceRecording(); return; }
-    if (session.status === 'recording') { stopVoiceRecording('send'); return; }
-    if (session.status !== 'review' || !session.file) return;
-    session.status = 'sending'; renderVoiceRecording();
-    app.querySelector('[data-voice-preview]')?.pause();
-    try {
-      const queued = await uploadAttachment(session.file, 'voice', session.transcript.trim(), session.chatId,
-        {userId: session.userId, recordingEpoch: session.epoch, cancelled: () => !voiceRecordingIsCurrent(session)});
-      if (recordingSession !== session) return;
-      if (queued) cancelVoiceRecording();
-      else { session.status = 'review'; renderVoiceRecording(); }
-    } catch (error) {
-      if (recordingSession === session) { session.status = 'review'; renderVoiceRecording(); showToast(error.message); }
-    }
-  };
-
-  app.querySelector('[data-voice-recording]')?.addEventListener('click', (event) => {
-    if (event.target.closest('[data-voice-cancel]')) cancelVoiceRecording();
-    if (event.target.closest('[data-voice-stop]')) stopVoiceRecording('review');
-    if (event.target.closest('[data-voice-send]')) void sendVoiceRecording();
+  const { startRecording, cancelVoiceRecording } = window.TaktVoiceRecording({
+    app, tr, showToast, uploadAttachment, getChatId: () => activeChatId,
+    getState: () => serverState, getEpoch: () => recordingOwnerEpoch, getLocale: () => currentLocale,
   });
-  app.querySelector('[data-voice-recording]')?.addEventListener('keydown', (event) => {
-    // Let the audio element handle Space/seek keys without the global type-to-compose shortcut.
-    if (event.target.closest('audio')) event.stopPropagation();
-  });
-  window.addEventListener('pagehide', () => cancelVoiceRecording());
-  if (window.ResizeObserver) {
-    const voicePanel = app.querySelector('[data-voice-recording]');
-    const voiceComposer = app.querySelector('.composer');
-    if (voicePanel && voiceComposer) new ResizeObserver(([entry]) => {
-      voicePanel.style.setProperty('--voice-composer-height', `${Math.ceil(entry.target.getBoundingClientRect().height)}px`);
-    }).observe(voiceComposer);
-  }
 
   const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
     method: 'PATCH', body: JSON.stringify({ status, note, remind_at: remindAt })
@@ -7067,7 +4701,7 @@
     globalThis.TaktTextFormatting?.reset();
     globalThis.TaktMessageSelection?.reset();
     invalidatePeerProfilePages();
-    if (mediaViewer.open && viewerSource?.closest('[data-shared-dialog], [data-peer-profile-dialog]')) closeMediaViewer();
+    if (mediaViewer.open && getViewerSource()?.closest('[data-shared-dialog], [data-peer-profile-dialog]')) closeMediaViewer();
     resetSharedMaterials();
     resetPeerProfile();
   };
@@ -7093,8 +4727,28 @@
     getState: () => serverState, getActiveChatId: () => activeChatId,
     onChatMenu: chatId => { menuChatId = chatId; }, onMessageMenu: message => { menuMessage = message; },
     showPopover, hidePopover, showReplyTarget, scheduleDraftSave, hasSelectedTextWithin,
-    isEditableOwnMessage: message => isEditableOwnMessage(message), isFavoriteMedia: media => favoriteMedia.has(mediaFavoriteKey(media)),
+    isEditableOwnMessage: message => isEditableOwnMessage(message), isFavoriteMedia: media => Boolean(getFavoriteMedia(mediaFavoriteKey(media))),
     mobileLayoutPreference, clearMobileMessageSelection, dismissMobileKeyboard, tr,
+  });
+  disputeAnalysis = window.TaktDisputeUI?.createController({
+    dialog: app.querySelector('[data-dispute-dialog]'), privacy: window.TaktDisputePrivacy,
+    context: () => serverState?.current_user?.id && activeChatId ? `${serverState.current_user.id}/${activeChatId}` : null,
+    candidates: () => [...messageArea.querySelectorAll('.message-row[data-message-id]')]
+      .map((row) => messagesById.get(String(row.dataset.messageId)))
+      .filter((message) => message && !message.deleted && !message.pending && !message.failed
+        && message.kind !== 'system' && typeof message.body === 'string' && message.body.trim()
+        && !(message.media && /^(?:GIF|Стикер|Sticker)$/i.test(message.body.trim()))
+        && !(message.voice && /^(?:Голосовое сообщение|Voice message|Аудио|Audio)$/i.test(message.body.trim())))
+      .map((message) => ({ id: message.id, kind: message.kind, body: message.body, sender: message.sender,
+        sender_id: message.sender_id, sender_username: message.sender_username || message.username })),
+    people: () => {
+      const chat = serverState?.chats.find((item) => Number(item.id) === Number(activeChatId));
+      const people = [serverState?.current_user, ...(chat?.members || []),
+        ...[...messagesById.values()].map((message) => ({ id: message.sender_id, name: message.sender, username: message.sender_username || message.username }))]
+        .filter(Boolean).map((person) => ({ id: person.id, name: person.display_name || person.name, username: person.username }));
+      return [...new Map(people.map((person) => [JSON.stringify([person.id, person.name, person.username]), person])).values()];
+    },
+    request: requestJson, openDialog: openAppDialog, tr,
   });
 
   const toggleReaction = async (messageId, emoji) => {
@@ -7409,123 +5063,12 @@
     }, realtime.realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
-  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar'].includes(document.documentElement.dataset.themeVariant)
-    ? document.documentElement.dataset.themeVariant
-    : normalizeTheme(document.documentElement.dataset.theme));
-
-  const themeLabel = (theme) => ({
-    dark: tr('Тёмная', 'Dark'),
-    graphite: tr('Графит', 'Graphite'),
-    cosmos: tr('Космос', 'Cosmos'),
-    'kda-firestar': 'KDA FIRESTAR',
-    light: tr('Светлая', 'Light'),
-  })[normalizeTheme(theme)];
-
-  const setThemePickerOpen = (open, { restoreFocus = false } = {}) => {
-    if (!themeControl || !themePicker) return;
-    if (!open && restoreFocus) themeToggle?.focus({ preventScroll: true });
-    else if (!open && themeControl.contains(document.activeElement)) document.activeElement.blur();
-    themeControl.classList.toggle('is-open', open);
-    themeToggle?.setAttribute('aria-expanded', String(open));
-  };
-
-  const syncThemeControls = () => {
-    const theme = currentTheme();
-    const label = globalThis.TaktCustomAppearance?.name?.() || themeLabel(theme);
-    const description = tr(
-      `Тема: ${label}. Нажмите, чтобы выбрать оформление`,
-      `Theme: ${label}. Click to choose an appearance`,
-    );
-    if (themeToggle) {
-      themeToggle.dataset.currentTheme = theme;
-      themeToggle.setAttribute('aria-label', description);
-      themeToggle.title = description;
-    }
-    if (themeToggleIcon) themeToggleIcon.setAttribute('href', `#icon-${themeIcons[theme]}`);
-    for (const node of themeLabels) node.textContent = label;
-    for (const choice of [...themeChoices, ...mobileThemeChoices]) {
-      const active = (choice.dataset.themeChoice || choice.dataset.mobileThemeChoice) === theme;
-      choice.classList.toggle('is-active', active);
-      choice.setAttribute('aria-checked', String(active));
-    }
-  };
-
-  const setTheme = (requestedTheme, { animate = true, persist = true, sync = true } = {}) => {
-    const root = document.documentElement;
-    const nextTheme = normalizeTheme(requestedTheme);
-    const previousTheme = currentTheme();
-    // The visual transition applies on the next frame. A color chosen before
-    // that callback must still save the newly requested theme.
-    currentTheme.requested = nextTheme;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    const transitionToken = ++themeTransitionToken;
-    const applyTheme = () => {
-      if (transitionToken !== themeTransitionToken) return;
-      applyThemeAttributes(nextTheme);
-      if (nextTheme === 'cosmos') {
-        if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
-        void loadCosmosCatalog(); syncCosmosAnimation();
-      } else resetCosmosParallax();
-      if (themeMeta) themeMeta.content = root.style.getPropertyValue('--native-chrome-bg') || themeMetaColors[nextTheme];
-      syncThemeControls();
-    };
-    const finishThemeTransition = () => {
-      if (transitionToken !== themeTransitionToken) return;
-      root.classList.remove('theme-transitioning', 'theme-gradient-transition');
-      window.clearTimeout(themeTimer);
-      if (nextTheme === 'cosmos') syncCosmosAnimation();
-    };
-
-    window.clearTimeout(themeTimer);
-    try { activeThemeTransition?.skipTransition?.(); } catch {}
-    activeThemeTransition = null;
-    root.classList.remove('theme-gradient-transition');
-    if (!animate || previousTheme === nextTheme) {
-      root.classList.remove('theme-transitioning');
-      applyTheme();
-    } else {
-      root.classList.add('theme-transitioning');
-      if (typeof document.startViewTransition === 'function' && !motionPreference.matches) {
-        root.classList.add('theme-gradient-transition');
-        const transition = document.startViewTransition(applyTheme);
-        activeThemeTransition = transition;
-        // Superseding an animation rejects ready even when finished resolves.
-        // Observe that expected cancellation without removing the reveal.
-        transition.ready.catch(() => {});
-        transition.finished.catch(() => {}).finally(() => {
-          if (activeThemeTransition === transition) activeThemeTransition = null;
-          finishThemeTransition();
-        });
-        themeTimer = window.setTimeout(finishThemeTransition, 620);
-      } else {
-        applyTheme();
-        themeTimer = window.setTimeout(finishThemeTransition, motionPreference.matches ? 20 : 300);
-      }
-    }
-    if (persist) {
-      try { localStorage.setItem('takt.theme', nextTheme); } catch {}
-    }
-    if (sync && previousTheme !== nextTheme) scheduleAppearanceSave({ desired: { ...currentAppearance(), theme: nextTheme }, fields: ['theme'] });
-  };
-
-  const syncMessageColorControls = () => {
-    const color = normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto');
-    for (const choice of messageColorChoices) {
-      const active = choice.dataset.messageColorChoice === color;
-      choice.classList.toggle('is-active', active);
-      choice.setAttribute('aria-checked', String(active));
-    }
-  };
-
-  const setMessageColor = (requestedColor, { persist = true, sync = true } = {}) => {
-    const previousColor = normalizeMessageColor(document.documentElement.dataset.messageColor || 'auto');
-    const color = applyMessageColorAttribute(requestedColor);
-    syncMessageColorControls();
-    if (persist) {
-      try { localStorage.setItem('takt.message-color', color); } catch {}
-    }
-    if (sync && previousColor !== color) scheduleAppearanceSave({ fields: ['message_color'] });
-  };
+  const { currentTheme, setThemePickerOpen, syncThemeControls, setTheme, setMessageColor } = window.TaktAppearanceControls({
+    ...appearancePreferences, tr, themeControl, themePicker, themeToggle, themeToggleIcon, themeLabels, themeChoices,
+    mobileThemeChoices, messageColorChoices, mobileLayoutPreference, motionPreference, loadCosmosPanorama, loadCosmosCatalog,
+    syncCosmosAnimation, resetCosmosParallax, currentAppearance: () => currentAppearance(),
+    scheduleAppearanceSave: (options) => scheduleAppearanceSave(options),
+  });
 
   const { currentAppearance, scheduleAppearanceSave, syncAppearanceFromState, resetAppearanceSync } = window.TaktAppearanceSync({
     getState: () => serverState, currentTheme, normalizeMessageColor, themeSequence, messageColorSequence,
@@ -7828,11 +5371,10 @@
         suspendYoutubePlayback();
 
         realtime.realtimeRunning = false; realtime.realtimeAbort?.abort(); resetStateSynchronization();
-        serverState = null; csrfToken = ''; void syncAppBadge(0); ++favoriteRequestToken; favoriteLoadPromise = null;
+        serverState = null; csrfToken = ''; void syncAppBadge(0);
         resetAppearanceSync();
         clearConversationViewCache(); conversationCache.clear(); conversationRenderStart.clear(); conversationWindows.clear(); conversationDirty.clear(); mediaDimensionCache.clear(); resetConversationCacheOwner();
-        ++favoritesAccountVersion; favoriteMutations.clear();
-        favoriteMedia.clear(); favoritesLoaded = false; favoritesUserId = null;
+        setMediaFavoritesAccount(null);
         optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear(); renderedChatId = null;
         composerAttachmentDrafts.forEach((attachments) => attachments.forEach(releaseComposerAttachment)); composerAttachmentDrafts.clear();
         localComposerDrafts.clear(); invalidateComposerRestore(true);
@@ -7954,6 +5496,8 @@
     if (action === 'menu-forward') { if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); }
     if (action === 'menu-later') { openLater(target); closeFloatingMenus(); }
     if (action === 'menu-copy') { if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); }
+    if (action === 'menu-dispute-analysis') { const id = menuMessage?.id; closeFloatingMenus(); disputeAnalysis?.open(id); }
+    if (action === 'dispute-analysis') { closeFloatingMenus(); disputeAnalysis?.open(); }
     if (action === 'menu-pin' && menuMessage) {
       void updatePinnedMessage(menuMessage, !pinnedMessageIds.has(String(menuMessage.id)));
     }
@@ -7979,7 +5523,7 @@
     }
     if (action === 'menu-report') openReportMessage();
     if (action === 'menu-favorite' && menuMessage?.media?.provider_id) {
-      const stored = favoriteMedia.get(mediaFavoriteKey(menuMessage.media));
+      const stored = getFavoriteMedia(mediaFavoriteKey(menuMessage.media));
       const item = stored || favoriteItem(menuMessage.media);
       closeFloatingMenus(); void toggleMediaFavorite(item);
     }
@@ -8014,8 +5558,8 @@
     if (action === 'viewer-favorite') { const item = viewerFavoriteItem(); if (item) void toggleMediaFavorite(item); }
     if (action === 'viewer-download') void downloadViewerMedia();
     if (action === 'viewer-toggle-play') toggleViewerVideoPlayback();
-    if (action === 'viewer-toggle-mute') { mediaViewerVideo.muted = !mediaViewerVideo.muted; syncViewerVideoControls(); }
-    if (action === 'viewer-video-retry') void viewerVideoPlayback?.retry();
+    if (action === 'viewer-toggle-mute') toggleViewerMute();
+    if (action === 'viewer-video-retry') retryViewerVideo();
     if (action === 'viewer-video-fullscreen') openViewerVideoFullscreen();
     if (action === 'create-invite') void requestJson(`/api/chats/${activeChatId}/invites`, { method: 'POST' }).then((data) => navigator.clipboard.writeText(`${location.origin}${data.url}`).then(() => {
       showToast(tr('Приглашение скопировано', 'Invite link copied'));
@@ -8060,8 +5604,7 @@
       const attachment = composerDraftAttachments().find(item => item.id === composerPreview.dataset.previewComposerAttachment);
       if (attachment?.kind === 'image') {
         const url = URL.createObjectURL(attachment.file);
-        openStandaloneMedia({ trigger: composerPreview, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name });
-        viewerItems[0].ownedPreviewUrl = url;
+        openStandaloneMedia({ trigger: composerPreview, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name, ownsUrl: true });
       }
       return;
     }
@@ -8110,7 +5653,7 @@
         event.stopPropagation();
         return;
       }
-      if (mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
+      if (event.shiftKey && mediaTrigger.dataset.mediaKind === 'video' && mediaTrigger.closest('.message-row') && !mobileLayoutPreference.matches) {
         const url = safeInlineVideoUrl(new URL(mediaTrigger.dataset.mediaUrl, window.location.href).href);
         if (url) { clearYoutubePlayer(); playYoutubeCard(mediaTrigger.closest('figure') || mediaTrigger, url, true); }
       } else openMediaViewer(mediaTrigger);
@@ -8223,34 +5766,7 @@
         fileInput.click();
       }
     }
-    const mediaTabButton = event.target.closest('[data-media-tab]');
-    if (mediaTabButton) {
-      mediaTab = mediaTabButton.dataset.mediaTab;
-      mediaSearch.value = '';
-      renderMediaPicker();
-    }
-    const stickerSourceButton = event.target.closest('[data-sticker-source]');
-    if (stickerSourceButton) {
-      stickerSource = stickerSourceButton.dataset.stickerSource === 'giphy' ? 'giphy' : 'heroes';
-      mediaSearch.value = ''; renderMediaPicker();
-    }
-    const heroStickerButton = event.target.closest('[data-hero-sticker]');
-    if (heroStickerButton) void sendHeroSticker(heroStickerButton.dataset.heroSticker);
-    const emojiCategory = event.target.closest('[data-emoji-group]');
-    if (emojiCategory) {
-      emojiGroup = emojiCategory.dataset.emojiGroup;
-      mediaSearch.value = '';
-      renderEmojiCategories();
-      renderEmojiResults();
-      const section = [...mediaResults.querySelectorAll('[data-emoji-section]')]
-        .find((item) => item.dataset.emojiSection === emojiGroup);
-      if (section) mediaResults.scrollTop = section.getBoundingClientRect().top
-        - mediaResults.getBoundingClientRect().top + mediaResults.scrollTop;
-    }
-    const emojiOption = event.target.closest('[data-emoji-value]');
-    if (emojiOption) insertEmoji(emojiOption.dataset.emojiValue);
-    const giphyOption = event.target.closest('[data-giphy-id]');
-    if (giphyOption) void sendCatalogMedia(giphyResults.get(giphyOption.dataset.giphyId));
+    handleMediaPickerClick(event);
     const person = event.target.closest('[data-person-username]');
     if (person) addPerson(person.dataset.personUsername);
   });
@@ -8350,7 +5866,7 @@
 
   app.addEventListener('keydown', (event) => {
     const focusedChatCard = event.target.closest?.('.view-card[data-chat-id]:not(.is-saved)');
-    if (focusedChatCard && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+    if (!event.defaultPrevented && !event.isComposing && focusedChatCard && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       event.preventDefault();
       openChatCardMenu(focusedChatCard);
       return;
@@ -8383,16 +5899,7 @@
       launcherIconChoices[nextIndex].focus();
       return;
     }
-    const mediaTabButton = event.target.closest?.('[data-media-tab]');
-    if (mediaTabButton && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault();
-      const currentIndex = mediaTabs.indexOf(mediaTabButton);
-      const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? mediaTabs.length - 1
-        : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + mediaTabs.length) % mediaTabs.length;
-      const nextTab = mediaTabs[nextIndex];
-      mediaTab = nextTab.dataset.mediaTab; mediaSearch.value = ''; renderMediaPicker(); nextTab.focus();
-      return;
-    }
+    if (handleMediaPickerKey(event)) return;
     const card = event.target.closest?.('.inbox-card[data-chat-id], .view-card[data-chat-id]');
     // Structural chat ids on message rows/editors are not navigation controls.
     // Native buttons retain their own keyboard activation and click handling.
@@ -8521,60 +6028,10 @@
     }
   });
 
-  mediaSearch.addEventListener('input', () => {
-    window.clearTimeout(mediaSearchTimer);
-    mediaSearchTimer = window.setTimeout(() => {
-      if (mediaTab === 'hots') renderHotsResults();
-      else if (mediaTab === 'sticker' && stickerSource === 'heroes') renderHeroStickers();
-      else if (mediaTab === 'emoji') renderEmojiResults();
-      else if (mediaTab === 'favorite') renderFavoriteResults();
-      else void loadGiphyResults();
-    }, ['emoji', 'hots', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && stickerSource === 'heroes') ? 80 : 360);
-  });
-  bindMediaFavoriteGestures();
-  mediaResults.addEventListener('scroll', () => {
-    if (mediaTab !== 'emoji' || mediaSearch.value.trim()) return;
-    const sections = [...mediaResults.querySelectorAll('[data-emoji-section]')];
-    const top = mediaResults.getBoundingClientRect().top + 12;
-    const visible = sections.filter((section) => section.getBoundingClientRect().top <= top).at(-1) || sections[0];
-    if (!visible || emojiGroup === visible.dataset.emojiSection) return;
-    emojiGroup = visible.dataset.emojiSection;
-    emojiCategories.querySelectorAll('[data-emoji-group]').forEach((button) => {
-      button.classList.toggle('is-active', button.dataset.emojiGroup === emojiGroup);
-    });
-  }, { passive: true });
+  bindMediaPicker();
   messageInput.addEventListener('input', () => {
     syncHotsComposerPreview();
-    window.cancelAnimationFrame(textareaFrame);
-    textareaFrame = window.requestAnimationFrame(() => {
-      // Reuse an isolated measuring element. Measuring the live editor can
-      // include selection/spelling geometry and prevent it shrinking again.
-      if (!composerMeasure) {
-        composerMeasure = messageInput.cloneNode(false);
-        composerMeasure.removeAttribute('data-message-input'); composerMeasure.removeAttribute('id');
-        composerMeasure.setAttribute('aria-hidden', 'true'); composerMeasure.tabIndex = -1;
-        composerMeasure.inert = true;
-        if (messageInput.isRich) composerMeasure.setAttribute('contenteditable', 'false');
-        Object.assign(composerMeasure.style, { position: 'fixed', visibility: 'hidden', pointerEvents: 'none', height: '0', minHeight: '0', maxHeight: 'none', contain: 'layout style' });
-        messageInput.parentElement.append(composerMeasure);
-      }
-      composerMeasure.style.width = `${messageInput.getBoundingClientRect().width}px`;
-      if (messageInput.isRich) {
-        const html = messageInput.innerHTML;
-        if (composerMeasure.sourceHTML !== html) {
-          const paragraph = messageInput.childNodes.length === 1 && messageInput.firstChild;
-          if (paragraph?.nodeName === 'P' && !paragraph.attributes.length && paragraph.childNodes.length === 1 && paragraph.firstChild.nodeType === 3) {
-            if (composerMeasure.childNodes.length !== 1 || composerMeasure.firstChild.nodeName !== 'P') composerMeasure.replaceChildren(document.createElement('p'));
-            composerMeasure.firstChild.textContent = paragraph.textContent;
-          } else composerMeasure.innerHTML = html;
-          composerMeasure.sourceHTML = html;
-        }
-      } else composerMeasure.value = messageInput.value;
-      const height = composerMeasure.scrollHeight;
-      const nextHeight = `${Math.min(120, height)}px`;
-      if (messageInput.style.height !== nextHeight) messageInput.style.height = nextHeight;
-      messageInput.style.overflowY = height > 120 ? 'auto' : 'hidden';
-    });
+    composerSizing.schedule();
     syncComposerState();
     if (isApplyingComposerDraft()) return;
     scheduleDraftSave();
@@ -8626,37 +6083,6 @@
     syncComposerAttachmentCount(activeChatId, attachments);
     try { localStorage.setItem('takt.compressUploads', compressUploads ? 'on' : 'off'); } catch {}
   });
-  const fileDropSurface = document;
-  fileDropSurface.addEventListener('dragenter', (event) => {
-    if (!dragHasFiles(event)) return;
-    event.preventDefault();
-    fileDragDepth += 1;
-    showAttachmentDropZone(event);
-  });
-  fileDropSurface.addEventListener('dragover', (event) => {
-    if (!dragHasFiles(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    showAttachmentDropZone(event);
-  });
-  fileDropSurface.addEventListener('dragleave', (event) => {
-    if (!fileDragDepth) return;
-    fileDragDepth = Math.max(0, fileDragDepth - 1);
-    if (!fileDragDepth) hideAttachmentDropZone();
-  });
-  fileDropSurface.addEventListener('drop', (event) => {
-    if (!dragHasFiles(event)) return;
-    event.preventDefault();
-    const files = [...(event.dataTransfer?.files || [])];
-    const compression = attachmentDropZone.hidden ? undefined : dropCompression(event);
-    hideAttachmentDropZone();
-    if (files.length) stageComposerFiles(files, {compression: compression ?? undefined});
-  });
-  document.addEventListener('dragstart', event => {
-    if (event.target.closest?.('.provider-media.is-sticker, [data-media-kind="sticker"], .hero-sticker-option, .hots-emoji')) event.preventDefault();
-  });
-  document.addEventListener('dragend', hideAttachmentDropZone);
-  window.addEventListener('blur', hideAttachmentDropZone);
   messageArea.addEventListener('wheel', (event) => {
     if (event.deltaY < 0) releaseConversationEnd();
   }, { passive: true });
@@ -8911,284 +6337,6 @@
   window.addEventListener('takt-native-back', (event) => {
     if (handleNativeBack()) event.preventDefault();
   });
-  const viewerMediaElement = () => mediaViewerVideo.hidden ? mediaViewerImage : mediaViewerVideo;
-  const clampViewerScale = (value) => Math.max(1, Math.min(4, Number(value) || 1));
-  const clampViewerTranslation = (scale, x, y) => {
-    const rect = mediaViewerStage.getBoundingClientRect?.() || { width: 0, height: 0 };
-    const maxX = Math.max(0, Number(rect.width || 0) * (scale - 1) / 2);
-    const maxY = Math.max(0, Number(rect.height || 0) * (scale - 1) / 2);
-    return {
-      x: Math.max(-maxX, Math.min(maxX, Number(x) || 0)),
-      y: Math.max(-maxY, Math.min(maxY, Number(y) || 0)),
-    };
-  };
-  const applyViewerTransform = (scale, x = viewerTranslateX, y = viewerTranslateY) => {
-    viewerScale = clampViewerScale(scale);
-    const translation = clampViewerTranslation(viewerScale, x, y);
-    viewerTranslateX = viewerScale === 1 ? 0 : translation.x;
-    viewerTranslateY = viewerScale === 1 ? 0 : translation.y;
-    [mediaViewerImage, mediaViewerVideo].forEach((media) => {
-      media.style?.setProperty('--viewer-scale', String(viewerScale));
-      media.style?.setProperty('--viewer-x', `${viewerTranslateX}px`);
-      media.style?.setProperty('--viewer-y', `${viewerTranslateY}px`);
-    });
-    const zoomed = viewerScale > 1.001;
-    mediaViewerStage.classList.toggle('is-zoomed', zoomed);
-    mediaViewerImage.setAttribute('aria-pressed', String(zoomed));
-    mediaViewerImage.setAttribute('aria-label', zoomed ? tr('Уменьшить медиа', 'Zoom out') : tr('Увеличить медиа', 'Zoom in'));
-  };
-  const resetViewerTransform = () => {
-    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
-    mediaViewerVideo.getAnimations?.().forEach((animation) => animation.cancel());
-    viewerPointers.clear();
-    viewerGesture = null;
-    viewerLastTap = null;
-    viewerPointerStart = null;
-    viewerSuppressClick = false;
-    viewerClickMedia = null;
-    mediaViewerStage.classList.remove('is-interacting');
-    applyViewerTransform(1, 0, 0);
-  };
-  const toggleViewerZoom = (event = null) => {
-    if (viewerScale > 1.001) {
-      applyViewerTransform(1, 0, 0);
-      return;
-    }
-    const rect = mediaViewerStage.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
-    const pointX = Number.isFinite(event?.clientX) ? event.clientX : rect.left + rect.width / 2;
-    const pointY = Number.isFinite(event?.clientY) ? event.clientY : rect.top + rect.height / 2;
-    applyViewerTransform(2, (rect.left + rect.width / 2 - pointX), (rect.top + rect.height / 2 - pointY));
-  };
-  // object-fit: contain leaves clickable letterboxing INSIDE the media element.
-  // Hit-test the painted pixels, not just event.target or the element's box.
-  const viewerPointHitsMedia = (event, media) => {
-    if (event.detail === 0) return true; // Keyboard activation has no pointer position.
-    const width = media.naturalWidth || media.videoWidth;
-    const height = media.naturalHeight || media.videoHeight;
-    const rect = media.getBoundingClientRect();
-    if (!width || !height || !rect.width || !rect.height) return false;
-    const scale = Math.min(rect.width / width, rect.height / height);
-    const left = rect.left + (rect.width - width * scale) / 2;
-    const top = rect.top + (rect.height - height * scale) / 2;
-    return event.clientX >= left && event.clientX <= left + width * scale
-      && event.clientY >= top && event.clientY <= top + height * scale;
-  };
-  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
-  mediaViewer.addEventListener('click', (event) => {
-    const pressedMedia = viewerClickMedia;
-    viewerClickMedia = null;
-    if (viewerSuppressClick) { viewerSuppressClick = false; return; }
-    if (viewerControlTarget(event.target)) return;
-    if ((event.target === mediaViewerImage || pressedMedia === mediaViewerImage) && viewerPointHitsMedia(event, mediaViewerImage)) {
-      if (mediaViewer.classList.contains('is-video-viewer')) { toggleViewerVideoPlayback(); return; }
-      if (viewerPointerType !== 'touch') toggleViewerZoom(event);
-      return;
-    }
-    if ((event.target === mediaViewerVideo || pressedMedia === mediaViewerVideo) && viewerPointHitsMedia(event, mediaViewerVideo)) {
-      if (mobileLayoutPreference.matches) {
-        if (mediaViewerVideo.paused || mediaViewer.classList.contains('video-controls-hidden')) showViewerVideoControls();
-        else mediaViewer.classList.add('video-controls-hidden');
-      }
-      else toggleViewerVideoPlayback();
-      return;
-    }
-    closeMediaViewer();
-  });
-  mediaViewerVideo.addEventListener('dblclick', (event) => {
-    if (viewerPointerType === 'touch') { event.preventDefault(); return; }
-    if (mediaViewer.open && viewerPointHitsMedia(event, mediaViewerVideo)) openViewerVideoFullscreen();
-  });
-  ['loadedmetadata', 'timeupdate', 'progress', 'ratechange', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {
-    mediaViewerVideo.addEventListener(eventName, syncViewerVideoControls);
-  });
-  mediaViewerVideo.addEventListener('play', () => showViewerVideoControls());
-  mediaViewerVideo.addEventListener('pause', () => showViewerVideoControls(true));
-  mediaViewerVideo.addEventListener('playing', () => {
-    if (mediaViewerVideoNotice.dataset.autoplayBlocked) {
-      mediaViewerVideoNotice.hidden = true; delete mediaViewerVideoNotice.dataset.autoplayBlocked;
-    }
-    showViewerVideoControls();
-  });
-  mediaViewerVideoControls.addEventListener('focusin', () => showViewerVideoControls(true));
-  mediaViewerVideoControls.addEventListener('focusout', () => window.setTimeout(() => showViewerVideoControls(), 0));
-  mediaViewerVideoControls.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('select')) mediaViewerVideoControls.dataset.selecting = 'true';
-    showViewerVideoControls(true);
-  });
-  mediaViewerVideoControls.addEventListener('pointerup', () => showViewerVideoControls());
-  mediaViewerVideoControls.addEventListener('change', () => { delete mediaViewerVideoControls.dataset.selecting; showViewerVideoControls(); });
-  mediaViewerVideoControls.addEventListener('focusout', () => { delete mediaViewerVideoControls.dataset.selecting; });
-  const syncViewerFullscreen = () => {
-    const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
-    const hadDomFullscreen = mediaViewer.dataset.domVideoFullscreen === 'true';
-    if (expanded) {
-      mediaViewer.dataset.domVideoFullscreen = 'true';
-      mediaViewer.dataset.videoFullscreen = 'true';
-    }
-    else delete mediaViewer.dataset.domVideoFullscreen;
-    if (!expanded && (!packagedAndroid || hadDomFullscreen)) {
-      delete mediaViewer.dataset.videoFullscreen;
-      void setVideoFullscreenOrientation(mediaViewerVideo, false);
-    }
-    // Escape can be consumed by the browser before the dialog sees a key.
-    // An inline expansion is one viewing surface, so leave both layers together.
-    if (!expanded && hadDomFullscreen && !packagedAndroid && mediaViewer.open
-      && mediaViewer.dataset.inlineVideoExpanded === 'true' && mediaViewer.dataset.closing !== 'true') closeMediaViewer();
-    const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
-    const label = expanded || mediaViewer.dataset.videoFullscreen === 'true' ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
-    button.setAttribute('aria-label', label); button.title = label;
-    button.querySelector('use').setAttribute('href', expanded || mediaViewer.dataset.videoFullscreen === 'true' ? '#icon-close' : '#icon-expand');
-    if (mediaViewer.open) showViewerVideoControls();
-  };
-  document.addEventListener('fullscreenchange', syncViewerFullscreen);
-  document.addEventListener('webkitfullscreenchange', syncViewerFullscreen);
-  mediaViewerVideo.addEventListener('loadedmetadata', () => {
-    if (mediaViewer.open && mediaViewer.dataset.videoFullscreen === 'true') void setVideoFullscreenOrientation(mediaViewerVideo, true);
-  });
-  mediaViewer.addEventListener('pointermove', (event) => {
-    // A touch tap can emit a tiny pointermove before click. Treating that as
-    // mouse activity reveals the controls first, so the following click hides
-    // them immediately. Touch visibility is controlled by the click itself.
-    if (event.pointerType === 'touch') return;
-    if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
-  }, { passive: true });
-  mediaViewerVideoQuality.addEventListener('change', () => {
-    void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
-  });
-  mediaViewerVideoSpeed.addEventListener('change', () => {
-    const rate = Number(mediaViewerVideoSpeed.value) || 1;
-    if (viewerVideoPlayback) viewerVideoPlayback.setRate(rate);
-    else mediaViewerVideo.playbackRate = rate;
-    showViewerVideoControls();
-  });
-  mediaViewerVideoProgress.addEventListener('input', () => {
-    if (!Number.isFinite(mediaViewerVideo.duration) || mediaViewerVideo.duration <= 0) return;
-    mediaViewerVideo.currentTime = (Number(mediaViewerVideoProgress.value) / 1000) * mediaViewerVideo.duration;
-    syncViewerVideoControls();
-  });
-  mediaViewerImage.addEventListener('keydown', (event) => {
-    if (!['Enter', ' '].includes(event.key)) return;
-    event.preventDefault(); toggleViewerZoom();
-  });
-  mediaViewer.addEventListener('pointerdown', (event) => {
-    viewerSuppressClick = false;
-    viewerClickMedia = null;
-    viewerPointerType = event.pointerType || 'mouse';
-    if (event.button !== 0 || viewerControlTarget(event.target)) {
-      viewerSuppressClick = true;
-      return;
-    }
-    const inStage = mediaViewerStage.contains(event.target);
-    const activeViewerMedia = viewerMediaElement();
-    const pointer = {
-      x: event.clientX, y: event.clientY, id: event.pointerId, moved: false,
-      startX: event.clientX, startY: event.clientY, inStage,
-      mediaHit: event.target === activeViewerMedia && viewerPointHitsMedia(event, activeViewerMedia),
-      media: activeViewerMedia,
-      startScale: viewerScale, startTranslateX: viewerTranslateX, startTranslateY: viewerTranslateY,
-    };
-    viewerPointers.set(event.pointerId, pointer);
-    if (event.isPrimary !== false) viewerPointerStart = pointer;
-    mediaViewer.setPointerCapture?.(event.pointerId);
-    if (viewerPointers.size >= 2) {
-      const [first, second] = [...viewerPointers.values()].slice(0, 2);
-      const middle = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
-      const rect = mediaViewerStage.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
-      viewerGesture = {
-        pinching: true,
-        distance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
-        scale: viewerScale, x: viewerTranslateX, y: viewerTranslateY, middle,
-        center: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
-      };
-      viewerSuppressClick = true;
-      mediaViewerStage.classList.add('is-interacting');
-    }
-  });
-  mediaViewer.addEventListener('pointermove', (event) => {
-    const pointer = viewerPointers.get(event.pointerId);
-    if (!pointer) return;
-    pointer.x = event.clientX; pointer.y = event.clientY;
-    if (Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) > 8) pointer.moved = true;
-    if (viewerGesture?.pinching && viewerPointers.size >= 2) {
-      const [first, second] = [...viewerPointers.values()].slice(0, 2);
-      const distance = Math.max(1, Math.hypot(second.x - first.x, second.y - first.y));
-      const middle = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
-      const scale = clampViewerScale(viewerGesture.scale * distance / viewerGesture.distance);
-      const contentX = (viewerGesture.middle.x - viewerGesture.center.x - viewerGesture.x) / viewerGesture.scale;
-      const contentY = (viewerGesture.middle.y - viewerGesture.center.y - viewerGesture.y) / viewerGesture.scale;
-      applyViewerTransform(
-        scale,
-        middle.x - viewerGesture.center.x - contentX * scale,
-        middle.y - viewerGesture.center.y - contentY * scale,
-      );
-      viewerSuppressClick = true;
-      event.preventDefault();
-      return;
-    }
-    if (viewerScale > 1.001 && viewerPointers.size === 1 && pointer.inStage) {
-      applyViewerTransform(
-        pointer.startScale,
-        pointer.startTranslateX + pointer.x - pointer.startX,
-        pointer.startTranslateY + pointer.y - pointer.startY,
-      );
-      if (pointer.moved) {
-        viewerSuppressClick = true;
-        mediaViewerStage.classList.add('is-interacting');
-        event.preventDefault();
-      }
-    }
-  }, { passive: false });
-  mediaViewer.addEventListener('pointerup', (event) => {
-    const pointer = viewerPointers.get(event.pointerId);
-    if (!pointer) return;
-    const dx = event.clientX - pointer.startX; const dy = event.clientY - pointer.startY;
-    const moved = pointer.moved || Math.hypot(dx, dy) > 8;
-    const inStage = pointer.inStage;
-    const wasPinching = Boolean(viewerGesture?.pinching);
-    viewerClickMedia = !moved && inStage && pointer.mediaHit ? pointer.media : null;
-    viewerPointers.delete(event.pointerId);
-    mediaViewer.releasePointerCapture?.(event.pointerId);
-    if (viewerPointerStart?.id === event.pointerId) viewerPointerStart = null;
-    if (!viewerPointers.size) mediaViewerStage.classList.remove('is-interacting');
-    if (wasPinching) {
-      viewerClickMedia = null;
-      viewerSuppressClick = true;
-      if (viewerPointers.size === 1) {
-        const remaining = [...viewerPointers.values()][0];
-        remaining.startX = remaining.x; remaining.startY = remaining.y;
-        remaining.startScale = viewerScale;
-        remaining.startTranslateX = viewerTranslateX; remaining.startTranslateY = viewerTranslateY;
-      } else viewerGesture = null;
-      return;
-    }
-    const touchTap = viewerPointerType === 'touch' && !moved && inStage && pointer.mediaHit;
-    if (touchTap) {
-      const now = performance.now();
-      if (viewerLastTap && now - viewerLastTap.time < 320
-        && Math.hypot(event.clientX - viewerLastTap.x, event.clientY - viewerLastTap.y) < 28) {
-        toggleViewerZoom(event);
-        viewerLastTap = null;
-        viewerSuppressClick = true;
-        return;
-      }
-      viewerLastTap = { time: now, x: event.clientX, y: event.clientY };
-    }
-    if (moved) viewerSuppressClick = true;
-    if (!inStage || viewerScale > 1.001 || viewerControlTarget(event.target)) return;
-    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-      navigateMediaViewer(dx < 0 ? 1 : -1);
-    } else if (dy > 90 && Math.abs(dy) > Math.abs(dx) * 1.4) {
-      closeMediaViewer();
-    }
-  });
-  mediaViewer.addEventListener('pointercancel', (event) => {
-    viewerPointers.delete(event.pointerId);
-    viewerPointerStart = null;
-    viewerGesture = null;
-    viewerSuppressClick = true;
-    viewerClickMedia = null;
-    mediaViewerStage.classList.remove('is-interacting');
-  });
   window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
   window.addEventListener('resize', scheduleCosmosResize, { passive: true });
   window.addEventListener('resize', syncNativeSafeArea, { passive: true });
@@ -9197,19 +6345,7 @@
   window.addEventListener('focus', () => checkNativeAppUpdate());
   window.addEventListener('online', () => checkNativeAppUpdate());
   document.addEventListener('visibilitychange', () => checkNativeAppUpdate());
-  window.addEventListener('takt-native-insets', scheduleMobileViewport);
-  window.addEventListener('resize', scheduleMobileViewport, { passive: true });
-  window.addEventListener('orientationchange', scheduleMobileViewport, { passive: true });
-  window.visualViewport?.addEventListener('resize', scheduleMobileViewport, { passive: true });
-  window.visualViewport?.addEventListener('scroll', scheduleMobileViewport, { passive: true });
-  document.addEventListener('focusin', scheduleMobileViewport);
-  document.addEventListener('focusout', scheduleMobileViewport);
-  mobileLayoutPreference.addEventListener?.('change', scheduleMobileViewport);
-  syncMobileViewport();
-  window.addEventListener('resize', syncMobileNavigationHeight, { passive: true });
-  mobileLayoutPreference.addEventListener?.('change', syncMobileNavigationHeight);
-  if (typeof ResizeObserver === 'function') new ResizeObserver(syncMobileNavigationHeight).observe(navRail);
-  syncMobileNavigationHeight();
+  bindMobileLayout();
   document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
   window.addEventListener('blur', () => setCosmosWindowFocused(false));
   window.addEventListener('focus', () => setCosmosWindowFocused(true));
@@ -9217,8 +6353,6 @@
   app.addEventListener('input', pauseCosmosForInteraction, { passive: true });
   document.addEventListener('visibilitychange', syncCosmosAnimation);
   motionPreference.addEventListener?.('change', () => { resetCosmosParallax(); syncCosmosAnimation(); syncConnectionBrandAnimation(); });
-  mobileLayoutPreference.addEventListener?.('change', syncMobilePanelAccessibility);
-  syncMobilePanelAccessibility();
   themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
   themeControl?.addEventListener('mouseleave', () => {
     if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);

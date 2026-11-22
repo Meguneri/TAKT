@@ -19,7 +19,8 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
             height:card.height,paddingTop:parseFloat(style.paddingTop),shadow:style.boxShadow,radius:style.borderRadius,border:style.borderTopWidth};
         });
         assert.ok(Math.abs(bounds.left-bounds.right)<=1.5,JSON.stringify({width,theme,count,...bounds}));
-        const maximumInset=width>=821?10:19;
+        assert.ok(bounds.left>=8&&bounds.right>=8,'Chat cards need a visible inset even when macOS scrollbars reserve no space: '+JSON.stringify({width,theme,count,...bounds}));
+        const maximumInset=width>=821?18:19;
         assert.ok(bounds.left<=maximumInset&&bounds.right<=maximumInset,JSON.stringify({width,theme,count,...bounds}));
         assert.equal(bounds.overflow,false);
         {

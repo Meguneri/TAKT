@@ -127,7 +127,7 @@ for (const nextUserId of [1, 2]) {
       remoteTypingByChat: new Map(), typingReadConfirmed: new Map(), typingReadPending: new Map(),
       typingIndicatorLabel: {textContent: ''}, chatPanel: {classList: {remove() {}}},
       peerProfileUser: {id: 3}, peerProfileDialog: {open: true, close() {this.open = false;}, querySelector: () => entry},
-      mediaViewer: {open: true}, viewerSource: {closest: () => true}, closeMediaViewer() {closedMedia++;},
+      mediaViewer: {open: true}, getViewerSource: () => ({closest: () => true}), closeMediaViewer() {closedMedia++;},
     });
     vm.runInContext(peerProfile.slice(peerProfile.indexOf('  const resetPeerProfile ='), peerProfile.indexOf('  const getPeerAvatarDetails =')) +
       'globalThis.resetPeerProfile = resetPeerProfile;', context);

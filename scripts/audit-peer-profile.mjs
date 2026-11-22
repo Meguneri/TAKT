@@ -86,8 +86,8 @@ try{
     assert.equal(await dialog.locator('[data-peer-profile-results] .shared-media-kind').count(),6);
     assert.equal(await dialog.locator('[data-peer-profile-results] img[loading="eager"]').count(),6);
     assert.deepEqual(await geometry(page),before,`${name}: opening profile must not alter the app layout, wallpaper, history or draft`);
-    const pane=await shell.evaluate(node=>{const r=node.getBoundingClientRect(),style=getComputedStyle(node);return{x:r.x,y:r.y,width:r.width,height:r.height,background:style.backgroundColor,blur:style.backdropFilter,horizontalOverflow:node.scrollWidth>node.clientWidth+1};});
-    assert.equal(pane.horizontalOverflow,false);assert.ok(pane.x>=0&&pane.y>=0&&pane.x+pane.width<=width+1&&pane.y+pane.height<=height+1,JSON.stringify(pane));assert.match(pane.blur,/blur/);
+    const pane=await shell.evaluate(node=>{const r=node.getBoundingClientRect(),style=getComputedStyle(node);return{x:r.x,y:r.y,width:r.width,height:r.height,background:style.backgroundColor,blur:style.backdropFilter,horizontalOverflow:node.scrollWidth>node.clientWidth+1,scrollWidth:node.scrollWidth,clientWidth:node.clientWidth,overflowing:[...node.querySelectorAll('*')].filter(item=>{const b=item.getBoundingClientRect();return b.right>r.right+1||b.left<r.left-1;}).slice(0,10).map(item=>({tag:item.tagName,classes:item.className,left:item.getBoundingClientRect().left,right:item.getBoundingClientRect().right,width:item.getBoundingClientRect().width}))};});
+    assert.equal(pane.horizontalOverflow,false,JSON.stringify(pane));assert.ok(pane.x>=0&&pane.y>=0&&pane.x+pane.width<=width+1&&pane.y+pane.height<=height+1,JSON.stringify(pane));assert.match(pane.blur,/blur/);
     assert.ok(await dialog.locator('[data-peer-profile-avatar]').evaluate(node=>node.getBoundingClientRect().width)>=84,'Avatar is larger than the old 72px');
     await page.screenshot({path:resolve(output,`${name}-profile.png`)});
     await dialog.locator('[data-peer-profile-kind="files"]').click();await dialog.locator('[data-shared-download]').first().waitFor();

@@ -14,6 +14,10 @@ const gallerySource = readFileSync(new URL('../static/js/media-gallery.js', impo
 const linksSource = readFileSync(new URL('../static/js/message-links.js', import.meta.url), 'utf8');
 const previewsSource = readFileSync(new URL('../static/js/link-previews.js', import.meta.url), 'utf8');
 const inlineSource = readFileSync(new URL('../static/js/inline-video.js', import.meta.url), 'utf8');
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
+const localizationSource = readFileSync(new URL('../static/js/localization.js', import.meta.url), 'utf8');
+const appearanceControls = readFileSync(new URL('../static/js/appearance-controls.js', import.meta.url), 'utf8');
 const menusSource = readFileSync(new URL('../static/js/conversation-menus.js', import.meta.url), 'utf8');
 const inlineEditSource = readFileSync(new URL('../static/js/inline-message-edit.js', import.meta.url), 'utf8');
 const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
@@ -69,7 +73,7 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
   assert.match(css, /\.message-area \{ padding: 24px clamp\(24px, 1\.8vw, 36px\); \}/);
   assert.match(css, /\.message-area \{ padding: 12px 10px; \}/);
   assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 17px; \}/);
-  assert.match(script, /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
+  assert.match(presenceSource, /for \(let index = 0; index < 3; index \+= 1\) dots\.append/);
   assert.match(css, /\.chat-person > span\.is-typing \{ display: inline-flex; align-items: center;/);
   assert.match(css, /\.chat-person \.chat-header-typing-dots \{ flex: none; display: inline-flex; align-items: center;/);
   assert.match(css, /@keyframes takt-header-typing-dot/);
@@ -79,8 +83,8 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
   assert.match(css, /\.view-card-copy > \.chat-card-status\.is-typing, \.chat-person span\.is-typing \{ color: var\(--primary\); font-weight: 750; \}/);
 });
 test('sending keeps the Android composer enabled and preserves text typed during upload', () => {
-  assert.match(script, /messageInput\.disabled = contactBlocked \|\| readOnly \|\| !cachedStartupLocalReady;/);
-  assert.match(script, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
+  assert.match(composerControlsSource, /messageInput\.disabled = contactBlocked \|\| readOnly \|\| !isReady\(\);/);
+  assert.match(composerControlsSource, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
   assert.match(sendSource, /const sendingBody = messageInput\.value;/);
   assert.match(sendSource, /const remaining = composerTextAfterSend\(messageInput\.value, sendingBody\);/);
   const context = vm.createContext({ window: {} });
@@ -151,7 +155,8 @@ test('saved chat stays first but uses a compact unmarked card without descriptio
     formatTime: () => '',
     Date,
   });
-  vm.runInContext(`${section('  const formatPresence =', '  const syncHeaderPresence =')}
+  vm.runInContext(`const getLocale = () => currentLocale;
+    ${section('  const formatPresence =', '  const syncHeaderPresence =', presenceSource)}
     globalThis.formatPresence = formatPresence;`, context);
 
   assert.equal(context.formatPresence({ saved: true, kind: 'direct' }), 'Личные заметки и файлы');
@@ -160,7 +165,7 @@ test('saved chat stays first but uses a compact unmarked card without descriptio
   assert.match(listSource, /if \(chat\.saved\) \{\s*copy\.append\(heading\);/);
   assert.doesNotMatch(listSource, /chat\.saved\s*\?\s*tr\('Сохраняйте важное'/);
   assert.match(listSource, /menu\.hidden = Boolean\(chat\.saved\)/);
-  assert.match(script, /profileTrigger\.disabled = Boolean\(chat\.saved \|\| chat\.feed_key\)/);
+  assert.match(presenceSource, /profileTrigger\.disabled = Boolean\(chat\.saved \|\| chat\.feed_key\)/);
   assert.match(menusSource, /if \(chat\?\.saved\) return;/);
   assert.match(script, /const ownMessage = Number\(event\.payload\?\.sender_id\) === Number\(serverState\.current_user\?\.id\)/);
   assert.match(css, /\.avatar\.is-saved/);
@@ -183,11 +188,17 @@ const nativeDeliverySection = (start, end) => {
   assert.ok(from >= 0 && to > from, 'Missing native delivery section');
   return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
 };
-const section = (start, end) => {
-  const from = script.indexOf(start);
-  const to = script.indexOf(end, from);
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+const viewerSource = readFileSync(new URL('../static/js/media-viewer.js', import.meta.url), 'utf8');
+const mobileLayoutSource = readFileSync(new URL('../static/js/mobile-layout.js', import.meta.url), 'utf8');
+const composerControlsSource = readFileSync(new URL('../static/js/composer-controls.js', import.meta.url), 'utf8');
+const presenceSource = readFileSync(new URL('../static/js/conversation-presence.js', import.meta.url), 'utf8');
+const section = (start, end, source = script) => {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing client section: ${start}`);
-  return script.slice(from, to);
+  return source.slice(from, to);
 };
 
 test('chat card actions stay a compact menu and remain inside the viewport at text zoom', () => {
@@ -329,7 +340,7 @@ function mediaHarness() {
   vm.runInContext(`
     ${section('  const mediaDimensionKey =', '  const { openConversationDatabase,')}
     ${section('  const knownMediaDimensions =', '  const checkForUpdate =')}
-    ${section('  const applyAdaptiveMediaSize =', '  const messageAttachment =')}
+    ${section('  const applyAdaptiveMediaSize =', '  const messageAttachment =', messageMedia)}
     ${section('  const attachmentContentSignature =', '  const { safeMessageUrl, extractMessageLinks,')}
     ${section('  const messageBodyElement =', '  const isCompactMessage =')}
     globalThis.api = { prepareAdaptiveMedia, discoverAdaptiveMedia, messageSignature };
@@ -795,7 +806,7 @@ test('viewer constrains media and uses a bounded transform for gesture zoom', ()
   vm.runInContext(`let viewerScale = 1, viewerTranslateX = 0, viewerTranslateY = 0;
     let viewerGesture = null, viewerLastTap = null, viewerPointerStart = null, viewerSuppressClick = false;
     const viewerPointers = new Map();
-    ${section('  const viewerMediaElement =', '  // object-fit: contain leaves')}
+    ${section('  const viewerMediaElement =', '  // object-fit: contain leaves', viewerSource)}
     toggleViewerZoom();`, context);
   assert.equal(styles['--viewer-scale'], '2');
   assert.equal(classes.has('is-zoomed'), true);
@@ -808,7 +819,7 @@ test('macOS native video uses a complete authenticated blob while other clients 
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
-  assert.match(section('  const renderMediaViewer =', '  const { downloadViewerMedia }'), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
+  assert.match(section('  const renderMediaViewer =', '  const { downloadViewerMedia }', viewerSource), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
   assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
 });
@@ -846,7 +857,7 @@ test('only the Android app hides gallery arrows and keeps swipe navigation', () 
   assert.match(nativeTransport, /dataset\.nativePlatform = \/Android\/i\.test\(navigator\.userAgent\) \? 'android'/);
   assert.match(css, /html\[data-native-platform="android"\] \.media-viewer-nav \{ display: none; \}/);
   assert.doesNotMatch(css, /html\[data-app-shell="native"\] \.media-viewer-nav \{ display: none; \}/);
-  assert.match(script, /navigateMediaViewer\(dx < 0 \? 1 : -1\)/);
+  assert.match(viewerSource, /navigateMediaViewer\(dx < 0 \? 1 : -1\)/);
 });
 
 function viewerHarness({ mobile = false } = {}) {
@@ -892,7 +903,7 @@ function viewerHarness({ mobile = false } = {}) {
     let viewerScale = 1, viewerTranslateX = 0, viewerTranslateY = 0;
     let viewerGesture = null, viewerLastTap = null, viewerPointerType = '';
     const viewerPointers = new Map();
-    ${section('  const viewerMediaElement =', "  window.addEventListener('pointermove', updateCosmosParallax")}
+    ${section('  const viewerMediaElement =', '  const getViewerItem =', viewerSource)}
     globalThis.hit = viewerPointHitsMedia;
     globalThis.setZoom = () => applyViewerTransform(2, 0, 0);`, context);
   const emit = (name, target, x, y, extra = {}) => listeners.get(`viewer:${name}`)?.({
@@ -935,7 +946,8 @@ test('viewer hit testing handles mobile layouts, unloaded media and keyboard act
   h.image.getBoundingClientRect = () => ({ left: 52, top: 66, width: 286, height: 650 });
   assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 70 }, h.image), false);
   assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 390 }, h.image), true);
-  assert.equal(h.hit({ detail: 0, clientX: 0, clientY: 0 }, h.image), true);
+  assert.equal(h.hit({ type: 'click', detail: 0, clientX: 0, clientY: 0 }, h.image), true);
+  assert.equal(h.hit({ type: 'pointermove', detail: 0, clientX: 0, clientY: 0 }, h.image), false);
   h.image.naturalWidth = 0;
   assert.equal(h.hit({ detail: 1, clientX: 195, clientY: 390 }, h.image), false);
 });
@@ -1228,8 +1240,10 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   const list = { querySelector: () => ({ focus: () => { focusCount += 1; } }) };
   const window = { matchMedia: () => preference, requestAnimationFrame: (callback) => callback() };
   const context = vm.createContext({ app, navRail, listPanel, chatPanel, list, window, syncNativeVisibleConversation: () => {} });
-  vm.runInContext(`let activeChatId = 42, mobileChatDismissed = false;
-    ${section('  const mobileLayoutPreference =', '\n  const {')}
+  vm.runInContext(`let mobileChatDismissed = false;
+    const getChatId = () => 42;
+    const mobileLayoutPreference = window.matchMedia('');
+    ${section('  const syncMobilePanelAccessibility =', '  const bindMobileLayout =', mobileLayoutSource)}
     globalThis.api = { syncMobilePanelAccessibility, setChatPanelOpen };`, context);
 
   context.api.syncMobilePanelAccessibility();
@@ -1272,7 +1286,7 @@ test('Cosmos defers resizing behind media and restores the scene on close, inclu
 });
 
 test('media previews defer offscreen images and avoid preloading full video files', () => {
-  const attachments = section('  const messageAttachment =', '  const { mediaItemsIn, mediaItemsInConversation }');
+  const attachments = section('  const messageAttachment =', '  const retainMessageMedia =', messageMedia);
   assert.doesNotMatch(attachments, /loading = 'eager'|preload = 'auto'/);
   const previews = mediaPreviews;
   assert.match(previews, /image.loading = 'lazy'/);
@@ -1500,7 +1514,7 @@ test('old persisted offsets are discarded when reading storage after an upgrade'
 
 test('native restoration is disabled at startup and pageshow rechecks the end', () => {
   const window = { history: { scrollRestoration: 'auto' } };
-  const startup = section('  const app =', '  const themeSequence =');
+  const startup = section('  const app =', '  const appearancePreferences =');
   vm.runInNewContext(`(() => { ${startup} })();`, { window, document: { querySelector: () => ({}) } });
   assert.equal(window.history.scrollRestoration, 'manual');
   const h = viewportHarness();
@@ -1569,7 +1583,7 @@ test('desktop app badges follow unread messages and clear after reading', async 
   await context.syncAppBadge();
   await context.syncAppBadge(0);
   assert.deepEqual(browserBadges, [5, 0]);
-  assert.match(section('  const syncOpenChatChrome =', '  const renderNoActiveChat ='), /void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
+  assert.match(section('  const syncOpenChatChrome =', '  return { formatPresence', presenceSource), /void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
   assert.match(script, /action === 'mark-chat-unread'[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
 
@@ -1796,7 +1810,7 @@ test('background tabs neither stay online nor mark a preloaded mobile chat as re
   assert.match(script, /const presenceSurfaceActive = \(\) => !document\.hidden && nativeAppIsForeground\(\)[\s\S]*hasNativeAppStateBridge\(\) \|\| document\.hasFocus\(\)/);
   assert.match(script, /const presenceRecentlyActive = \(now = Date\.now\(\)\) => now - lastPresenceActivityAt < presenceIdleMs/);
   assert.match(script, /const presenceWindowActive = \(\) => presenceSurfaceActive\(\) && presenceRecentlyActive\(\)/);
-  assert.match(section('  const conversationCanMarkRead =', '  const syncMobilePanelAccessibility ='), /presenceWindowActive\(\) && conversationFollowsEnd/);
+  assert.match(section('  const conversationCanMarkRead =', '  const {', script), /presenceWindowActive\(\) && conversationFollowsEnd/);
   assert.match(script, /body: JSON\.stringify\(\{ active, presence_id: presenceId \}\)/);
   assert.match(script, /\['pointerdown', 'keydown', 'wheel'\]/);
   assert.match(script, /takt-native-app-state/);
@@ -2288,9 +2302,10 @@ test('notification toggle always unlocks after failure, prevents duplicate click
 });
 
 test('deleted messages cannot render stale attachments, albums, voice or provider media', () => {
-  const context = vm.createContext({});
+  const context = vm.createContext({ window: {} });
   vm.runInContext(`
-    ${section('  const messageAttachment =', '  const { mediaItemsIn, mediaItemsInConversation }')}
+    ${messageMedia}
+    const { messageAttachment, messageAttachmentAlbum, providerMedia } = window.TaktMessageMedia({});
     globalThis.renderers = [messageAttachment, messageAttachmentAlbum, providerMedia];
   `, context);
   for (const kind of ['image', 'video', 'file', 'voice']) {
@@ -2732,7 +2747,7 @@ test('native Android back closes the top app surface before leaving the root scr
     setChatPanelOpen: (open) => calls.push(`chat:${open}`),
     window: { addEventListener: (name, callback) => listeners.set(name, callback) },
   });
-  vm.runInContext(`${section('  const handleNativeBack =', '  const toggleViewerZoom =')}
+  vm.runInContext(`${section('  const handleNativeBack =', "  window.addEventListener('pointermove', updateCosmosParallax")}
     globalThis.handleNativeBack = handleNativeBack;`, context);
 
   mediaViewer.open = true;
@@ -2933,7 +2948,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   assert.match(androidActivity, /CustomEvent\('takt-native-back'/);
   assert.match(androidActivity, /getRootWindowInsets\(webView\)\?\.isVisible\(WindowInsetsCompat\.Type\.ime\(\)\)/);
   assert.match(androidActivity, /hideSoftInputFromWindow\(webView\.windowToken, 0\)/);
-  assert.match(script, /sendButton\.addEventListener\('pointerdown',[\s\S]*?document\.activeElement === messageInput\) event\.preventDefault\(\)/);
+  assert.match(composerControlsSource, /sendButton\.addEventListener\('pointerdown',[\s\S]*?document\.activeElement === messageInput\) event\.preventDefault\(\)/);
   assert.match(androidActivity, /WindowInsetsCompat\.Type\.systemBars\(\) or WindowInsetsCompat\.Type\.displayCutout\(\)/);
   assert.doesNotMatch(androidActivity, /setPadding\(/);
   assert.match(androidActivity, /nativeInsetsBridge\.update\(safeArea, resources\.displayMetrics\.density\)/);
@@ -3011,7 +3026,7 @@ function mobileViewportHarness() {
     window: { innerWidth: 390, innerHeight: 844, visualViewport: { height: 844, offsetTop: 0, scale: 1 },
       requestAnimationFrame: (callback) => { frames.push(callback); return frames.length; } },
   });
-  vm.runInContext(`${section('  let mobileViewportFrame =', '  const nativeAppIsForeground =')}
+  vm.runInContext(`${section('  let mobileViewportFrame =', '  const syncMobileNavigationHeight =', mobileLayoutSource)}
     globalThis.api = { syncMobileViewport, scheduleMobileViewport };`, context);
   return { ...context.api, values, frames, window: context.window, mobile: context.mobileLayoutPreference, document: context.document };
 }
@@ -3094,10 +3109,10 @@ test('viewport updates coalesce and tolerate missing or transient invalid measur
 });
 
 test('mobile media tools never summon the keyboard without tapping a text field', () => {
-  assert.match(script, /const dismissMobileKeyboard = \(\) => \{/);
-  assert.match(section('  const openMediaPicker =', '  const sendGiphyMedia ='), /dismissMobileKeyboard\(\);[\s\S]*if \(!mobileLayoutPreference\.matches\) window\.setTimeout\(\(\) => mediaSearch\.focus\(\), 40\)/);
-  assert.match(section('  const stageComposerFiles =', '  const pasteClipboardFiles ='), /if \(mobileLayoutPreference\.matches\) dismissMobileKeyboard\(\);\s*else focusComposer/);
-  assert.match(script, /if \(!mobileLayoutPreference\.matches\) messageInput\.focus\(\)/);
+  assert.match(composerControlsSource, /const dismissMobileKeyboard = \(\) => \{/);
+  assert.match(section('  const openMediaPicker =', '  const sendGiphyMedia =', mediaPickerSource), /dismissMobileKeyboard\(\);[\s\S]*if \(!mobileLayoutPreference\.matches\) window\.setTimeout\(\(\) => mediaSearch\.focus\(\), 40\)/);
+  assert.match(attachmentsSource, /if \(mobileLayoutPreference\.matches\) dismissMobileKeyboard\(\);\s*else focusComposer/);
+  assert.match(mediaPickerSource, /if \(!mobileLayoutPreference\.matches\) messageInput\.focus\(\)/);
 });
 
 test('tapping a mobile message opens a touch-sized action sheet without stealing media controls', () => {
@@ -3174,7 +3189,7 @@ test('media downloads use Android DownloadManager and force attachment responses
   assert.match(downloadSource, /window\.TaktDownloads\?\.download\?\./);
   assert.match(downloadSource, /navigator\.canShare\(\{ files: \[file\] \}\)/);
   assert.match(downloadSource, /URL\.revokeObjectURL\(objectUrl\), 60000/);
-  assert.match(script, /url\.searchParams\.set\('download', '1'\)/);
+  assert.match(messageMedia, /url\.searchParams\.set\('download', '1'\)/);
 });
 
 test('phone chats use a compact header and right-aligned own messages', () => {
@@ -3222,7 +3237,7 @@ test('phone profile and settings open with stable symmetric chrome', () => {
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \{ width: 100%; text-align: center; pointer-events: none; \}/);
   assert.match(css, /\.settings-dialog-header \.settings-dialog-copy \.eyebrow \{ display: none; \}/);
   assert.match(css, /\.settings-dialog-header > button \{ position: absolute; right: 12px; top: 50%; transform: translateY\(-50%\); \}/);
-  assert.match(css, /dialog:not\(\.media-viewer\) \.dialog-shell:not\(\.settings-shell\) > \.dialog-header \{[^}]*position: sticky;/);
+  assert.match(css, /dialog:not\(\.media-viewer\):where\(:not\(\.is-app-fullscreen\)\) \.dialog-shell:not\(\.settings-shell\) > \.dialog-header \{[^}]*position: sticky;/);
   assert.doesNotMatch(css, /dialog:not\(\.media-viewer\) \.dialog-shell > \.dialog-header \{[^}]*position: sticky;/);
   assert.match(css, /@media \(max-width: 360px\) \{[\s\S]*?\.settings-dialog-header \.settings-header-mark \{ display: none; \}/);
   assert.match(css, /dialog\.peer-profile-dialog \{ overflow: hidden; \}/);
@@ -3238,7 +3253,7 @@ test('privacy opens a real security dialog and links to active sessions', () => 
 });
 
 test('theme changes keep the diagonal reveal without forcing viewport geometry', () => {
-  const source = section('  const setTheme =', '  const syncMessageColorControls =');
+  const source = appearanceControls;
   assert.match(source, /document\.startViewTransition\(applyTheme\)/);
   assert.match(source, /activeThemeTransition\?\.skipTransition\?\.\(\)/);
   assert.match(source, /if \(transitionToken !== themeTransitionToken\) return;[\s\S]*?applyThemeAttributes\(nextTheme\)/);
@@ -3274,13 +3289,13 @@ test('phone video taps alternate control visibility without changing playback', 
   assert.equal(h.controlsShown(), 1);
   assert.equal(h.classes.has('video-controls-hidden'), true);
   assert.equal(h.counts.played, 0);
-  assert.match(script, /mediaViewer\.addEventListener\('pointermove', \(event\) => \{\s*\/\/[\s\S]*?if \(event\.pointerType === 'touch'\) return;/);
+  assert.match(viewerSource, /mediaViewer\.addEventListener\('pointermove', \(event\) => \{\s*\/\/[\s\S]*?if \(event\.pointerType === 'touch'\) return;/);
 });
 
 test('graphite is a complete persisted theme on desktop and mobile', () => {
-  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'\]/);
-  assert.match(script, /graphite: tr\('Графит', 'Graphite'\)/);
-  assert.match(script, /\['cosmos', 'graphite', 'kda-firestar'\]\.includes\(theme\)/);
+  assert.match(appearanceControls, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'\]/);
+  assert.match(appearanceControls, /graphite: tr\('Графит', 'Graphite'\)/);
+  assert.match(appearanceControls, /\['cosmos', 'graphite', 'kda-firestar'\]\.includes\(theme\)/);
   assert.match(html, /data-theme-choice="graphite"/);
   assert.match(html, /data-mobile-theme-choice="graphite"/);
   assert.match(css, /data-theme-variant="graphite"\] \{[\s\S]*?--bg: #090a0c;[\s\S]*?--surface-solid: #171a1f;/);
@@ -3294,13 +3309,13 @@ test('message color setting updates every outgoing bubble and persists', () => {
   const values = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite'];
   for (const value of values) assert.match(html, new RegExp(`data-message-color-choice="${value}"`));
   assert.match(html, /class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений"/);
-  assert.match(script, /localStorage\.getItem\('takt\.message-color'\)/);
-  assert.match(script, /localStorage\.setItem\('takt\.message-color', color\)/);
+  assert.match(appearanceControls, /localStorage\.getItem\('takt\.message-color'\)/);
+  assert.match(appearanceControls, /localStorage\.setItem\('takt\.message-color', color\)/);
   assert.match(appearanceSync, /requestJson\('\/api\/preferences\/appearance', \{/);
   assert.match(script, /syncAppearanceFromState\(nextState\.appearance\)/);
   assert.match(appearanceSync, /setTheme\(remoteTheme, \{ animate: false, persist: true, sync: false \}\)/);
   assert.match(appearanceSync, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
-  assert.match(script, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
+  assert.match(appearanceControls, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
   assert.match(script, /if \(action === 'set-message-color'\) setMessageColor\(target\.dataset\.messageColorChoice\)/);
   assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\) \.message-bubble/);
   for (const value of values.slice(1)) {
@@ -3314,15 +3329,17 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(css, /color: var\(--chosen-message-foreground\);[\s\S]*?box-shadow: var\(--chosen-message-shadow\);/);
   assert.match(css, /\.message-row\.outgoing:not\(\.is-failed\) \.message-link \{ color: var\(--chosen-message-link\);/);
 
+  let choiceUpdates = 0;
   const choices = values.map((value) => ({
     dataset: { messageColorChoice: value },
     classList: { active: false, toggle(_name, active) { this.active = active; } },
-    setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name]; },
+    setAttribute(name, value) { this[name] = value; choiceUpdates++; },
   }));
   const writes = [];
   const context = {
     document: { documentElement: { dataset: {} } },
-    messageColorChoices: choices,
+    window: {}, themeChoices: [], mobileThemeChoices: [], messageColorChoices: choices,
     localStorage: { setItem: (...args) => writes.push(args) },
     normalizeMessageColor: (value) => values.includes(value) ? value : 'auto',
   };
@@ -3332,19 +3349,21 @@ test('message color setting updates every outgoing bubble and persists', () => {
     else context.document.documentElement.dataset.messageColor = normalized;
     return normalized;
   };
-  const source = section('  const syncMessageColorControls =', '  const { currentAppearance, scheduleAppearanceSave');
-  vm.runInNewContext(`${source}; globalThis.setMessageColorForTest = setMessageColor;`, context);
+  vm.runInNewContext(appearanceControls + 'globalThis.setMessageColorForTest = window.TaktAppearanceControls(globalThis).setMessageColor;', context);
   context.setMessageColorForTest('violet', { sync: false });
   assert.equal(context.document.documentElement.dataset.messageColor, 'violet');
   assert.deepEqual([...writes[0]], ['takt.message-color', 'violet']);
   assert.equal(choices.find((choice) => choice.dataset.messageColorChoice === 'violet').classList.active, true);
+  const initialUpdates = choiceUpdates;
+  context.setMessageColorForTest('violet', { sync: false });
+  assert.equal(choiceUpdates, initialUpdates, 'An unchanged scheme must not rewrite accessibility attributes');
   context.setMessageColorForTest('auto', { sync: false });
   assert.equal(context.document.documentElement.dataset.messageColor, undefined);
 });
 
 test('media favorites update in place without confirmation noise or closing the picker', () => {
-  const favoriteMutation = section('  const toggleMediaFavorite = async', '  const loadGiphyResults = async');
-  const favoriteLoad = section('  const loadFavoriteMedia =', '  const renderFavoriteResults =');
+  const favoriteMutation = section('  const toggleMediaFavorite = async', '  const loadGiphyResults = async', mediaPickerSource);
+  const favoriteLoad = section('  const loadFavoriteMedia =', '  const renderFavoriteResults =', mediaPickerSource);
   const outsideClick = section("  document.addEventListener('click', (event) => {", "  document.addEventListener('keydown', (event) => {");
   assert.doesNotMatch(favoriteMutation, /Убрано из избранного|Сохранено в избранное|Removed from favorites|Added to favorites/);
   assert.match(favoriteMutation, /if \(mediaTab === 'favorite' && mediaPicker && !mediaPicker\.hidden\) renderFavoriteResults\(\)/);
@@ -3387,7 +3406,7 @@ test('native settings report current site data and bounded media-cache use', asy
 });
 
 test('sent GIF messages expose a hover favorite action without affecting other media', () => {
-  const providerMedia = section('  const providerMedia = (message) => {', '  const { mediaItemsIn, mediaItemsInConversation }');
+  const providerMedia = section('  const providerMedia = (message) => {', '  const retainMessageMedia =', messageMedia);
   const favoriteClick = section("    const favoriteButton = event.target.closest('.giphy-favorite[data-favorite-id]');", "    const mediaTrigger = event.target.closest('[data-open-media]');");
   assert.match(providerMedia, /\(message\.media\.kind \|\| 'gif'\) === 'gif' && message\.media\.provider_id/);
   assert.match(providerMedia, /make\('button', 'message-gif-favorite giphy-favorite'\)/);
@@ -3462,17 +3481,17 @@ test('phone attachment videos open the fullscreen viewer with compact playback c
   const clickSource = section("    const mediaTrigger = event.target.closest('[data-open-media]');", "    const summarySource = event.target.closest('[data-summary-message-id]');");
   assert.match(clickSource, /mediaKind === 'video'[\s\S]*?!mobileLayoutPreference\.matches/);
   assert.match(clickSource, /else openMediaViewer\(mediaTrigger\)/);
-  assert.match(script, /if \(mediaViewerVideo\.paused\) viewerVideoPlayback\?\.play\(\)/);
-  assert.match(script, /createViewerVideoControls\(\{/);
+  assert.match(viewerSource, /if \(mediaViewerVideo\.paused\) viewerVideoPlayback\?\.play\(\)/);
+  assert.match(viewerSource, /createViewerVideoControls\(\{/);
   assert.match(videoPlayback, /autohideTimer = window\.setTimeout/);
   assert.match(html, /data-viewer-video-speed/);
   assert.match(html, /data-viewer-video-download/);
   assert.match(css, /\.media-viewer\.is-video-viewer \.media-viewer-shell \{[\s\S]*?grid-template: minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
   assert.match(gallerySource, /const poster = trigger\.querySelector\('img\.video-thumbnail'\)/);
   assert.match(gallerySource, /posterUrl: poster\?\.currentSrc \|\| poster\?\.src/);
-  assert.match(script, /mediaViewerVideo\.poster = item\.posterUrl \|\| ''/);
-  assert.match(script, /mediaViewerVideo\.hidden = !isVideo;\s*mediaViewerVideoControls\.hidden = true;\s*mediaViewerVideoPlay\.hidden = true;/);
-  assert.match(script, /if \(isVideo\) \{\s*mediaViewerVideo\.hidden = false;\s*mediaViewerImage\.hidden = true;\s*mediaViewerVideoControls\.hidden = false;/);
+  assert.match(viewerSource, /mediaViewerVideo\.poster = item\.posterUrl \|\| ''/);
+  assert.match(viewerSource, /mediaViewerVideo\.hidden = !isVideo;\s*mediaViewerVideoControls\.hidden = true;\s*mediaViewerVideoPlay\.hidden = true;/);
+  assert.match(viewerSource, /if \(isVideo\) \{\s*mediaViewerVideo\.hidden = false;\s*mediaViewerImage\.hidden = true;\s*mediaViewerVideoControls\.hidden = false;/);
   assert.match(css, /\.media-viewer\.is-video-viewer\[open\] > \.media-viewer-shell \{ animation: none; \}/);
   assert.match(css, /\.media-viewer\.video-controls-hidden \.media-viewer-video-controls \{ opacity: 0; pointer-events: none;/);
   assert.match(html, /data-action="viewer-toggle-play" data-viewer-video-play[\s\S]*?data-viewer-center-play-icon/);
@@ -3492,7 +3511,7 @@ test('the interface polish package keeps status and controls attached to their s
   assert.match(html, /class="profile-popover profile-popover-compact"/);
   assert.match(html, /data-action="settings"[^>]*>[\s\S]*?Все настройки/);
   assert.match(script, /if \(action === 'settings'\) \{[\s\S]*?closeFloatingMenus\(\); openAppDialog\(settingsDialog\);\s*\}/);
-  assert.match(script, /\['Мой профиль', 'My profile'\], \['Все настройки', 'All settings'\]/);
+  assert.match(localizationSource, /\['Мой профиль', 'My profile'\], \['Все настройки', 'All settings'\]/);
   assert.match(css, /\.settings-shell \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(html, /class="profile-popover-close"[^>]*data-action="close-profile-popover"/);
   assert.match(html, /class="settings-section-label">Аккаунт</);
@@ -3622,7 +3641,7 @@ test('phone Cosmos uses a local portrait photograph and an opaque chat surface',
   assert.match(css, /url\('\.\.\/images\/cosmos-mobile-nebula\.png'\)/);
   assert.match(css, /background-size: cover, cover/);
   assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.32; \}/);
-  assert.match(script, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
+  assert.match(appearanceControls, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
 });
 
 test('private app downloads exchange a URL fragment for a no-store session', () => {
@@ -3640,11 +3659,11 @@ test('composer previews cluster without figure margins and albums form a compact
   assert.match(css, /\.composer-attachment \{[^}]*margin: 0;/);
   assert.match(css, /\.message-media-album \{[^}]*gap: 2px;/);
   assert.match(css, /\.message-row\.has-media \.message-bubble\.has-media-album \{ --media-inset: 3px; padding-bottom: 5px; \}/);
-  assert.match(script, /media-count-\$\{message\.attachments\.length\}/);
+  assert.match(messageMedia, /media-count-\$\{message\.attachments\.length\}/);
   assert.match(script, /attachment\.matches\?\.\('\.message-media-album'\)\) bubble\.classList\.add\('has-media-album'\)/);
-  assert.match(script, /body: messageContext\.body \|\|/);
-  assert.match(script, /reply: messageContext\.reply \|\| null/);
-  assert.match(script, /`Медиа · \$\{attachments\.length\}`/);
+  assert.match(uploadSource, /body: messageContext\.body \|\|/);
+  assert.match(uploadSource, /reply: messageContext\.reply \|\| null/);
+  assert.match(uploadSource, /`Медиа · \$\{attachments\.length\}`/);
   assert.match(script, /const isGeneratedAlbumBody = \(message, body\) => \{/);
   assert.match(script, /return \/\^\(\?:Медиа\|Media\)\(\?: · \\d\+\)\?\$\/\.test\(normalized\)/);
   assert.match(script, /isGeneratedAlbumBody\(message, visibleBody\)/);
@@ -3653,9 +3672,9 @@ test('composer previews cluster without figure margins and albums form a compact
 });
 
 test('all uploads share a practical 100 MB per-file limit', () => {
-  assert.match(script, /const uploadLimit = 100 \* 1024 \* 1024/);
-  assert.match(script, /return file\.size > 100 \* 1024 \* 1024/);
-  assert.match(script, /Файл больше 100 МБ/);
+  assert.match(uploadSource, /const uploadLimit = 100 \* 1024 \* 1024/);
+  assert.match(attachmentsSource, /return file\.size > 100 \* 1024 \* 1024/);
+  assert.match(uploadSource, /Файл больше 100 МБ/);
   assert.match(html, /До 100 МБ на файл/);
 });
 
@@ -3768,10 +3787,10 @@ test('native updates preserve the bottom button without automatically opening a 
 
 test('photo spoilers use a strong image blur without animated decorative backgrounds', () => {
   assert.match(css, /\.message-media\.is-spoiler \.message-media-open\s*\{[^}]*filter:\s*blur\(32px\)/);
-  assert.match(section('  const applyMediaSpoiler =', '  const appendMediaRetry ='), /make\('span', 'media-spoiler-label'\)/);
+  assert.match(section('  const applyMediaSpoiler =', '  const appendMediaRetry =', messageMedia), /make\('span', 'media-spoiler-label'\)/);
   assert.match(css, /\.media-spoiler-label \{[^}]*background:#110d1c78;[^}]*opacity:\.8;/);
   assert.doesNotMatch(css, /@keyframes spoiler-(?:drift|sheen)/);
-  const spoiler = section('  const applyMediaSpoiler =', '  const appendMediaRetry =');
+  const spoiler = section('  const applyMediaSpoiler =', '  const appendMediaRetry =', messageMedia);
   assert.match(spoiler, /open\.disabled = true/);
   assert.match(spoiler, /open\.disabled = false/);
   assert.match(spoiler, /cover\.setAttribute\('aria-label'/);
@@ -3957,14 +3976,14 @@ test('desktop settings detect the installed shell and keep the current version v
 test('uploaded videos use a compatible playback stream while downloads keep the original', () => {
   assert.match(imageSources, /const attachmentPlaybackUrl =/);
   assert.match(imageSources, /url\.searchParams\.set\('playback', '1'\)/);
-  assert.match(script, /open\.dataset\.mediaUrl = attachmentPlaybackUrl\(message\.attachment\)/);
-  assert.match(script, /open\.dataset\.mediaOriginalUrl = message\.attachment\.url/);
+  assert.match(messageMedia, /open\.dataset\.mediaUrl = attachmentPlaybackUrl\(message\.attachment\)/);
+  assert.match(messageMedia, /open\.dataset\.mediaOriginalUrl = message\.attachment\.url/);
   assert.match(downloadSource, /new URL\(item\.originalUrl \|\| item\.url, location\.href\)/);
   assert.match(inlineSource, /const mediaTrigger = card\.matches\?\.\('\[data-open-media\]'\) \? card : card\.querySelector\?\.\('\[data-open-media\]'\)/);
   assert.match(inlineSource, /safeMessageUrl\(new URL\(mediaTrigger\.dataset\.mediaOriginalUrl, window\.location\.href\)\.href\) \|\| url/);
   assert.match(inlineSource, /let selectedQuality = initialPlaybackState\?\.quality \|\| 'original'/);
   assert.match(inlineSource, /void inlinePlayback.select\(selectedQuality\)/);
-  assert.match(script, /void viewerVideoPlayback.select\(item\.playbackState\?\.quality \|\| 'original'\)/);
+  assert.match(viewerSource, /void viewerVideoPlayback.select\(item\.playbackState\?\.quality \|\| 'original'\)/);
 });
 
 test('short native update dialog does not create a transient mobile scroll container', () => {
@@ -4033,7 +4052,7 @@ test('Ctrl+F and Command+F open message search in the active chat on every clien
   const keyHandler = section("  document.addEventListener('keydown', (event) => {", "  document.addEventListener('visibilitychange',");
   assert.match(keyHandler, /isMessageSearchShortcut\(event\)[\s\S]*?event\.preventDefault\(\);[\s\S]*?openSearch\(messageSearchChatScope\(activeChatId\)\);[\s\S]*?return;/);
   assert.match(html, /data-action="search"[^>]*aria-keyshortcuts="Control\+F Meta\+F"/);
-  assert.match(script, /\['Поиск \(Ctrl\/⌘\+F\)', 'Search \(Ctrl\/⌘\+F\)'\]/);
+  assert.match(localizationSource, /\['Поиск \(Ctrl\/⌘\+F\)', 'Search \(Ctrl\/⌘\+F\)'\]/);
 });
 
 test('the floating conversation date is contained by the message stage instead of covering the header', () => {
@@ -4077,7 +4096,7 @@ test('every member can pin messages and the shared compact banner follows realti
 });
 
 test('attachment staging silently persists drafts and preserves save failure reporting', () => {
-  const staging = section('  const stageComposerFiles =', '  const pasteClipboardFiles =');
+  const staging = attachmentsSource;
   assert.match(staging, /persistDraft\(chatId\)/);
   assert.doesNotMatch(staging, /status\.hidden = false|Saving attachments on this device/);
   assert.match(draftsSource, /const showComposerSaveError =/);

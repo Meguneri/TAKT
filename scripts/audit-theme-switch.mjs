@@ -44,7 +44,15 @@ try {
     assert.notEqual(results[0].read,results[1].read,'KDA read status must use its own palette');
     assert.notEqual(results[1].read,results[1].sent,'Read and unread must remain distinct');
     assert.equal(results[1].read,results[3].read,'Repeat selection preserves KDA palette');
-    report.scenarios.push({width,results});await context.close();
+    const language = page.locator('[data-action="language"]').last();
+    const chats = page.locator('[data-view="chats"]').first();
+    await language.evaluate(button => button.click());
+    assert.equal(await chats.getAttribute('aria-label'), 'Chats');
+    await page.reload();
+    assert.equal(await chats.getAttribute('aria-label'), 'Chats');
+    await language.evaluate(button => button.click());
+    assert.equal(await chats.getAttribute('aria-label'), 'Чаты');
+    report.scenarios.push({width,results,localeRestored:true});await context.close();
   }
   assert.deepEqual(report.errors,[]);
 }finally{writeFileSync(resolve(output,'report.json'),JSON.stringify(report,null,2));await browser?.close();server.stdin.end();console.log(output);}
