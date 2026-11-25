@@ -7,6 +7,7 @@
   <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)"></script>
   <script src="{{ url_for('static', filename='js/wallpaper-preferences.js') }}?v=__RELEASE_VERSION__"></script>
   <script src="{{ url_for('static', filename='js/custom-appearance.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/aestryon-theme.js') }}?v=__RELEASE_VERSION__"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -88,6 +89,7 @@
     <symbol id="icon-cloud-off" viewBox="0 0 24 24"><path d="m3 3 18 18M8 8a5 5 0 0 0 0 10h9M10 5a6 6 0 0 1 8 5h1a4 4 0 0 1 2.8 6.8"/></symbol>
   </svg>
   <div class="messenger-app is-booting" id="messenger-app" aria-busy="true" data-release="__RELEASE_VERSION__">
+    <div class="aestryon-wallpaper" data-aestryon-wallpaper aria-hidden="true"></div>
     <div class="app-shell">
       <div class="mac-window-toolbar" data-tauri-drag-region aria-hidden="true"></div>
       <div class="app-boot-screen" data-boot-screen role="status" aria-label="Загрузка переписок">
@@ -123,6 +125,7 @@
               <button type="button" role="menuitemradio" aria-checked="false" data-action="set-theme" data-theme-choice="cosmos"><span class="theme-swatch theme-swatch-cosmos"><svg class="ui-icon"><use href="#icon-stars"/></svg></span><span>Космос</span></button>
               <button type="button" role="menuitemradio" aria-checked="false" data-action="set-theme" data-theme-choice="light"><span class="theme-swatch theme-swatch-light"><svg class="ui-icon"><use href="#icon-sun"/></svg></span><span>Светлая</span></button>
               <button type="button" role="menuitemradio" aria-checked="false" data-action="set-theme" data-theme-choice="kda-firestar"><span class="theme-swatch theme-swatch-kda-firestar"><svg class="ui-icon"><use href="#icon-stars"/></svg></span><span>KDA FIRESTAR</span></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-action="set-theme" data-theme-choice="aestryon"><span class="theme-swatch theme-swatch-aestryon"><svg class="ui-icon"><use href="#icon-image"/></svg></span><span>Aestryon</span></button>
             </div>
           </div>
           <button class="user-avatar" type="button" data-action="profile" aria-label="Профиль">АС<span class="online-dot" aria-hidden="true"></span></button>
@@ -205,6 +208,7 @@
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
             <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden data-chat-notifications aria-label="Уведомления чата" title="Уведомления чата"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
+            <button class="icon-button aestryon-original-desktop" type="button" data-action="open-aestryon-original" aria-label="Оригинал обоев" title="Оригинал обоев" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-image"/></svg></button>
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
@@ -806,6 +810,7 @@
           <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="cosmos"><svg class="ui-icon"><use href="#icon-stars"/></svg><span>Космос</span></button>
           <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="light"><svg class="ui-icon"><use href="#icon-sun"/></svg><span>Светлая</span></button>
           <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="kda-firestar"><svg class="ui-icon"><use href="#icon-stars"/></svg><span>KDA FIRESTAR</span></button>
+          <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="aestryon"><svg class="ui-icon"><use href="#icon-image"/></svg><span>Aestryon</span></button>
         </div>
       </div>
       <fieldset class="wallpaper-settings" data-wallpaper-settings><legend>Фон KDA FIRESTAR</legend><label class="wallpaper-rotation"><span>Чередовать при запуске</span><input type="checkbox" role="switch" aria-label="Чередовать фон при запуске"><span class="wallpaper-switch" aria-hidden="true"></span></label><label class="wallpaper-selection"><span>Изображение</span><select aria-label="Фон KDA FIRESTAR"></select></label><small>Выбор изображения отключает чередование. Применяется только к теме KDA FIRESTAR.</small></fieldset>
@@ -878,6 +883,7 @@
     </div>
 
     <div class="header-menu" hidden data-header-menu>
+      <button class="aestryon-original-mobile" type="button" data-action="open-aestryon-original" hidden>Оригинал обоев</button>
       <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
       <button type="button" data-action="search-chat">Поиск в этом чате</button>
       <button type="button" data-action="summary">Сводка разговора</button>

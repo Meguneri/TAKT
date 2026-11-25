@@ -106,3 +106,36 @@ test('Worker rejects invalid field masks without changing account preferences',a
     assert.equal(f.current(),undefined);assert.equal(f.events().length,0);
   }finally{f.close();}
 });
+
+test('Aestryon only serves approved safe artwork of the requested orientation', async () => {
+  const cdn = 'https://w.wallhaven.cc/';
+  const valid = {source: 'wallhaven', rating: 'g', width: 750, height: 1000, image: cdn + 'portrait.jpg', original: cdn + 'full.png'};
+  const requests = [];
+  const jpeg = Uint8Array.of(255, 216, 255, 1);
+  const context = vm.createContext({
+    URL, AbortSignal, TextDecoder, btoa,
+    json: (data, status = 200) => ({data, status}),
+    async fetch(url, options) {
+      requests.push(url);
+      assert.equal(options.redirect, 'error');
+      if (requests.length === 1) return Response.json({nsfw: false, items: [
+        {...valid, rating: 's', image: cdn + 'suggestive.jpg'},
+        {...valid, nsfw: true, image: cdn + 'explicit.jpg'},
+        {...valid, image: 'https://elsewhere.test/avatar.jpg'},
+        {...valid, width: 1920, height: 1080, image: cdn + 'wide.jpg'},
+        valid,
+      ]});
+      return new Response(jpeg, {headers: {'content-type': 'image/jpeg'}});
+    },
+  });
+  const start = source.indexOf('const aestryonSources =');
+  vm.runInContext(source.slice(start, source.indexOf('async function spotifyLinkPreview', start)) +
+    '\nglobalThis.wallpaper = aestryonWallpaper;', context);
+  assert.equal((await context.wallpaper('other')).status, 400);
+  const result = await context.wallpaper('mobile');
+  assert.equal(result.status, 200);
+  assert.equal(result.data.original, valid.original);
+  assert.deepEqual(Buffer.from(result.data.image, 'base64'), Buffer.from(jpeg));
+  await context.wallpaper('mobile');
+  assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', valid.image]);
+});

@@ -22,9 +22,9 @@
   // must not compete with our initial positioning at its newest message.
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
 
-  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'];
-  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', light: 'sun' };
+  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'];
+  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', aestryon: '#161a27', light: '#f4f6fb' };
+  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aestryon: 'image', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const applyThemeAttributes = (theme) => {
     if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();
@@ -35,8 +35,8 @@
       try { selected = localStorage.getItem('takt.wallpaper.selected') || selected; } catch {}
       document.documentElement.dataset.mobileWallpaper = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(selected) ? selected : 'evelynn';
     }
-    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
-    if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
+    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(theme) ? 'dark' : theme;
+    if (['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
     globalThis.TaktCustomAppearance?.apply?.();
   };
@@ -121,7 +121,7 @@
     ['Отпустите файлы, чтобы отправить', 'Drop files to send'],
     ['Эмодзи, GIF и стикеры', 'Emoji, GIFs and stickers'], ['Тип содержимого', 'Content type'], ['Эмодзи', 'Emoji'], ['Стикеры', 'Stickers'], ['Избранное', 'Favorites'],
     ['Найти эмодзи', 'Find emoji'], ['Поиск эмодзи, GIF и стикеров', 'Search emoji, GIFs and stickers'], ['Категории эмодзи', 'Emoji categories'],
-    ['Наборы стикеров', 'Sticker packs'], ['Герои HoTS', 'HoTS heroes'],
+    ['Оригинал обоев', 'Wallpaper original'], ['Наборы стикеров', 'Sticker packs'], ['Герои HoTS', 'HoTS heroes'],
     ['Вложение', 'Attachment'], ['Напишите сообщение…', 'Write a message…'],
     ['Сообщение', 'Message'], ['Эмодзи', 'Emoji'], ['Отправить', 'Send'], ['Поиск по вашей истории', 'Search your history'],
     ['Поиск сообщений', 'Search messages'], ['Область поиска', 'Search scope'], ['Этот чат', 'This chat'],
@@ -1033,6 +1033,12 @@
   };
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
+  const aestryonTheme = window.TaktAestryonTheme?.create({
+    root: document.documentElement,
+    layer: app.querySelector('[data-aestryon-wallpaper]'),
+    controls: app.querySelectorAll('[data-action="open-aestryon-original"]'),
+    mobile: mobileLayoutPreference,
+  });
   let mobileViewportFrame = 0;
   let mobileWallpaperWidth = 0;
   let mobileWallpaperHeight = 0;
@@ -13544,7 +13550,7 @@
     }, realtimeConnected ? (document.hidden ? 60000 : 15000) : (document.hidden ? 10000 : 2500));
   };
 
-  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar'].includes(document.documentElement.dataset.themeVariant)
+  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(document.documentElement.dataset.themeVariant)
     ? document.documentElement.dataset.themeVariant
     : normalizeTheme(document.documentElement.dataset.theme));
 
@@ -13553,6 +13559,7 @@
     graphite: tr('Графит', 'Graphite'),
     cosmos: tr('Космос', 'Cosmos'),
     'kda-firestar': 'KDA FIRESTAR',
+    aestryon: tr('Aestryon · экспериментальная', 'Aestryon · experimental'),
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];
 
@@ -13597,6 +13604,7 @@
     const applyTheme = () => {
       if (transitionToken !== themeTransitionToken) return;
       applyThemeAttributes(nextTheme);
+      aestryonTheme?.setActive(root.dataset.themeVariant === 'aestryon');
       if (nextTheme === 'cosmos') {
         if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
         void loadCosmosCatalog(); syncCosmosAnimation();
@@ -14416,6 +14424,16 @@
     if (action === 'inline-edit-cancel') cancelInlineMessageEdit({ restoreFocus: true });
     if (action === 'menu-delete') void deleteSelectedMessage();
     if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
+    if (action === 'open-aestryon-original') {
+      const url = aestryonTheme?.original();
+      if (!url) return;
+      hidePopover(headerMenu);
+      const invoke = window.__TAURI__?.core?.invoke;
+      if (typeof invoke === 'function') {
+        void invoke('open_external_url', { url }).catch(() => showToast(tr('Не удалось открыть оригинал', 'Could not open the original')));
+      } else window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (action === 'chat-menu') { headerMenu.hidden ? positionPopover(headerMenu, target) : hidePopover(headerMenu); }
     if (action === 'summary' || action === 'refresh-summary') void openSummary();
     if (action === 'group-info') void openGroup();

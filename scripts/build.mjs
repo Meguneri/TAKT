@@ -52,6 +52,7 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replaceAll("{{ url_for('static', filename='js/wallpaper-preferences.js') }}", '/assets/js/wallpaper-preferences.js')
   .replaceAll("{{ url_for('static', filename='js/custom-appearance.js') }}", '/assets/js/custom-appearance.js')
+  .replaceAll("{{ url_for('static', filename='js/aestryon-theme.js') }}", '/assets/js/aestryon-theme.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
   .replaceAll("{{ url_for('static', filename='js/call-controller.js') }}", '/assets/js/call-controller.js')
@@ -107,6 +108,7 @@ await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js
 await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
 await cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
 await cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
+await cp(resolve(root, 'static/js/aestryon-theme.js'), resolve(dist, 'assets/js/aestryon-theme.js'));
 await cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
 await cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
 await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
@@ -162,6 +164,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
     ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
     ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
+    ['js/aestryon-theme.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
     ['js/call-controller.js', 'text/javascript; charset=utf-8'],

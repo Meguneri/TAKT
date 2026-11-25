@@ -114,7 +114,7 @@ const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
-const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']);
+const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']);
 const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
@@ -2413,6 +2413,88 @@ async function youtubeLinkPreviewMetadata(videoId) {
     : json({ error: 'Название видео недоступно' }, 502);
 }
 
+const aestryonSources = new Map([
+  ['konachan', ['s', 'konachan.net']],
+  ['yandere', ['s', 'files.yande.re']],
+  ['safebooru', ['general', 'safebooru.org']],
+  ['wallhaven', ['g', 'w.wallhaven.cc']],
+]);
+const aestryonWallpapers = new Map();
+
+function aestryonImageUrl(value, host) {
+  if (typeof value !== 'string' || value.length > 2048 || /[\s\\]/.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return url.origin === `https://${host}` && !url.username && !url.password && !url.search && !url.hash
+      && /\.(?:jpe?g|png|webp)$/i.test(url.pathname) ? url.href : '';
+  } catch { return ''; }
+}
+
+async function fetchAestryonBytes(url, limit) {
+  const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(4000)});
+  if (!response.ok || !response.body) throw Error('Aestryon upstream unavailable');
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw Error('Aestryon response exceeds limit');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+  return {bytes, type: response.headers.get('content-type')?.split(';')[0]};
+}
+
+async function loadAestryonWallpaper(layout) {
+  const feed = await fetchAestryonBytes('https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', 256 * 1024);
+  if (feed.type !== 'application/json') return null;
+  const catalog = JSON.parse(new TextDecoder().decode(feed.bytes));
+  if (catalog?.nsfw !== false || !Array.isArray(catalog.items)) return null;
+  let attempts = 0;
+  for (const item of catalog.items.slice(0, 48)) {
+    const [rating, host] = aestryonSources.get(item?.source) || [];
+    if (!host || rating !== item.rating || (Object.hasOwn(item, 'nsfw') && item.nsfw !== false)) continue;
+    const {width, height} = item;
+    if (![width, height].every(value => Number.isInteger(value) && value > 0 && value <= 8192) || width * height > 24_000_000) continue;
+    if (layout === 'desktop' ? width * 9 < height * 16 : width * 4 > height * 3) continue;
+    const image = aestryonImageUrl(item.image, host);
+    const original = aestryonImageUrl(item.original, host);
+    if (!image || !original) continue;
+    if (++attempts > 3) break;
+    try {
+      const {bytes, type} = await fetchAestryonBytes(image, 4 * 1024 * 1024);
+      const signature = String.fromCharCode(...bytes.subarray(0, 12));
+      const raster = (type === 'image/jpeg' && signature.startsWith('\xff\xd8\xff'))
+        || (type === 'image/png' && signature.startsWith('\x89PNG\r\n\x1a\n'))
+        || (type === 'image/webp' && signature.startsWith('RIFF') && signature.slice(8) === 'WEBP');
+      if (!raster) continue;
+      const binary = [];
+      for (let offset = 0; offset < bytes.length; offset += 16384) {
+        binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
+      }
+      return {image: btoa(binary.join('')), type, original};
+    } catch { /* The next safe image may still be available. */ }
+  }
+  return null;
+}
+
+async function aestryonWallpaper(layout) {
+  if (!['desktop', 'mobile'].includes(layout)) return json({error: 'Unknown wallpaper layout'}, 400);
+  const cached = aestryonWallpapers.get(layout);
+  let art = cached?.art;
+  if (!cached || Date.now() >= cached.expires) {
+    art = await loadAestryonWallpaper(layout).catch(() => null);
+    aestryonWallpapers.set(layout, {art, expires: Date.now() + (art ? 300_000 : 30_000)});
+  }
+  return art ? json(art, 200, {'cache-control': 'public, max-age=120'})
+    : json({error: 'Aestryon temporarily unavailable'}, 503, {'cache-control': 'no-store'});
+}
+
 async function spotifyLinkPreview(id, cover = false) {
   if(!/^[A-Za-z0-9]{22}$/.test(id))return json({error:'Трек не найден'},404);
   const get=async(url,limit)=>{
@@ -3850,6 +3932,7 @@ async function handleRequest(request, env, context) {
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (request.method === 'GET' && url.pathname === '/api/version') return json({ release: RELEASE_VERSION });
+      if (request.method === 'GET' && url.pathname === '/api/appearance/aestryon') return aestryonWallpaper(url.searchParams.get('layout'));
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
       if (request.method === 'GET' && url.pathname === '/api/session') {
         const user = await currentUser(request, env.DB);

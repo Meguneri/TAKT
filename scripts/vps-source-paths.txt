@@ -14,6 +14,7 @@ takt_account.py
 takt_feeds.py
 takt_hero_packs.py
 takt_spotify.py
+takt_aestryon.py
 static
 templates
 scripts/takt-data.py

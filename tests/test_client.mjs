@@ -3192,9 +3192,9 @@ test('phone video taps alternate control visibility without changing playback', 
 });
 
 test('graphite is a complete persisted theme on desktop and mobile', () => {
-  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'\]/);
+  assert.match(script, /const themeSequence = \[[^\]]*'graphite'/);
   assert.match(script, /graphite: tr\('Графит', 'Graphite'\)/);
-  assert.match(script, /\['cosmos', 'graphite', 'kda-firestar'\]\.includes\(theme\)/);
+  assert.match(script, /\[[^\]]*'graphite'[^\]]*\]\.includes\(theme\)/);
   assert.match(html, /data-theme-choice="graphite"/);
   assert.match(html, /data-mobile-theme-choice="graphite"/);
   assert.match(css, /data-theme-variant="graphite"\] \{[\s\S]*?--bg: #090a0c;[\s\S]*?--surface-solid: #171a1f;/);

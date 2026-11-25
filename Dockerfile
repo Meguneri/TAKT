@@ -27,6 +27,7 @@ COPY takt_account.py ./
 COPY takt_feeds.py ./
 COPY takt_hero_packs.py ./
 COPY takt_spotify.py ./
+COPY takt_aestryon.py ./
 COPY scripts/takt-data.py ./scripts/takt-data.py
 COPY scripts/export-operational-metrics.py ./scripts/export-operational-metrics.py
 COPY scripts/repair-image-attachments.py ./scripts/repair-image-attachments.py

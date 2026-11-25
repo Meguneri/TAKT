@@ -2754,6 +2754,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-picker' in page.data
     assert b'data-theme-choice="graphite"' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
+    assert b'data-theme-choice="aestryon"' in page.data
+    assert b'data-mobile-theme-choice="aestryon"' in page.data
     assert b'data-message-color-choice="auto"' in page.data
     assert b'data-message-color-choice="graphite"' in page.data
     assert b'data-cosmos-parallax' in page.data
@@ -2936,7 +2938,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "theme-gradient-transition" in script
     assert "document.startViewTransition" in script
     assert "root.classList.add('theme-transitioning')" in script
-    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']" in script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']" in script
     assert "setThemePickerOpen" in script
     assert "action === 'set-theme'" in script
     assert "action === 'set-message-color'" in script

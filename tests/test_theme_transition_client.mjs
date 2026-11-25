@@ -26,6 +26,7 @@ test('rapid theme changes handle skipped readiness while preserving animated tra
     } },
     window: { clearTimeout() {}, setTimeout: () => 1 },
     normalizeTheme: value => value,
+    aestryonTheme: null,
     currentTheme: () => root.dataset.theme,
     applyThemeAttributes: value => { root.dataset.theme = value; },
     resetCosmosParallax() {}, syncThemeControls() {},

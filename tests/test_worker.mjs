@@ -1050,6 +1050,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(customAppearanceScript.status, 200);
   assert.match(customAppearanceScript.headers.get('content-type'), /javascript/);
   assert.equal(await customAppearanceScript.text(), readFileSync(new URL('../static/js/custom-appearance.js', import.meta.url), 'utf8'));
+  const aestryonScript = await worker.fetch(new Request('https://takt.test/assets/js/aestryon-theme.js'), {});
+  assert.equal(aestryonScript.status, 200);
+  assert.equal(await aestryonScript.text(), readFileSync(new URL('../static/js/aestryon-theme.js', import.meta.url), 'utf8'));
   const mobileSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-mobile.svg'), {});
   assert.equal(mobileSkyResponse.status, 200);
   assert.equal(mobileSkyResponse.headers.get('content-type'), 'image/svg+xml');
@@ -1143,7 +1146,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(script, /const state =/);
   assert.doesNotMatch(script, /Messages, important items, and files/);
   assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
-  assert.match(script, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'light'\]/);
+  assert.match(script, /const themeSequence = \[[^\]]*'aestryon'/);
   assert.match(script, /setThemePickerOpen/);
   assert.match(script, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
   assert.match(script, /action === 'set-theme'/);
