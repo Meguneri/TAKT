@@ -12,6 +12,6 @@ INSERT INTO user_appearance_settings SELECT user_id,theme,message_color,updated_
 DROP TABLE user_appearance_settings_v40;
 --> statement-breakpoint
 INSERT OR IGNORE INTO schema_migrations(version,name,applied_at)
-VALUES(41,'0041_aestryon_theme',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+VALUES(42,'0042_aestryon_theme',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 --> statement-breakpoint
-PRAGMA user_version = 41;
+PRAGMA user_version = 42;
