@@ -1032,11 +1032,15 @@
 
   const mobileLayoutPreference = window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
   let mobileViewportFrame = 0;
+  let mobileWallpaperWidth = 0;
+  let mobileWallpaperHeight = 0;
   const syncMobileViewport = () => {
     mobileViewportFrame = 0;
     const root = document.documentElement;
     if (!mobileLayoutPreference.matches) {
       for (const name of ['height', 'top', 'bottom']) root.style.removeProperty(`--takt-viewport-${name}`);
+      root.style.removeProperty('--takt-wallpaper-height');
+      mobileWallpaperWidth = mobileWallpaperHeight = 0;
       return;
     }
     const viewport = window.visualViewport;
@@ -1050,6 +1054,14 @@
       ? Math.min(layoutHeight, visibleHeight) : layoutHeight;
     const offset = Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0;
     const top = Math.max(0, Math.min(layoutHeight - height, offset));
+    // Android can resize the layout viewport itself when the keyboard opens.
+    // Keep the full wallpaper canvas until the screen width changes.
+    if (window.innerWidth !== mobileWallpaperWidth) {
+      mobileWallpaperWidth = window.innerWidth;
+      mobileWallpaperHeight = 0;
+    }
+    mobileWallpaperHeight = Math.max(mobileWallpaperHeight, layoutHeight);
+    root.style.setProperty('--takt-wallpaper-height', `${mobileWallpaperHeight}px`);
     root.style.setProperty('--takt-viewport-height', `${height}px`);
     root.style.setProperty('--takt-viewport-top', `${top}px`);
     root.style.setProperty('--takt-viewport-bottom', `${Math.max(0, layoutHeight - height - top)}px`);
@@ -9388,36 +9400,55 @@
     } catch { /* typing is intentionally best-effort */ }
   };
 
-  const confirmReadWhileComposing = (chatId) => {
-    const targetChatId = Number(chatId);
-    if (!conversationCanMarkRead(targetChatId)) return Promise.resolve(false);
-    if (manuallyUnreadChats.has(targetChatId)) return Promise.resolve(false);
-    const chat = serverState?.chats.find((item) => Number(item.id) === targetChatId);
-    const userId = Number(serverState?.current_user?.id);
-    const latestId = Number(chat?.last_message_id || 0);
-    if (!userId || !latestId || Number(chat?.last_sender_id) === userId) return Promise.resolve(false);
-    const key = `${userId}:${targetChatId}`;
-    if (Number(typingReadConfirmed.get(key) || 0) >= latestId) return Promise.resolve(true);
-    if (typingReadPending.has(key)) return typingReadPending.get(key);
-    chat.unread_count = 0;
-    closeReadInboxItems(targetChatId, latestId);
-    syncActiveConversationCard(targetChatId, { markRead: true });
+  const acknowledgeConversationRead = (chatId, through, userId) => {
+    if (!through || Number(serverState?.current_user?.id) !== userId || manuallyUnreadChats.has(chatId)) return false;
+    const key = `${userId}:${chatId}`;
+    if ((typingReadConfirmed.get(key)?.through || 0) > through) return true;
+    typingReadConfirmed.set(key, { through, sequence: stateRequestSequence });
+    const chat = serverState.chats.find((item) => Number(item.id) === chatId);
+    if (chat && Number(chat.last_message_id || 0) <= through) {
+      chat.unread_count = 0;
+      const card = list.querySelector(`[data-chat-id="${chatId}"]`);
+      card?.classList.remove('has-unread');
+      card?.querySelector('.view-card-count')?.remove();
+    }
+    closeReadInboxItems(chatId, through);
     void syncAppBadge();
     syncTabNotification();
-    // A typing signal is not proof of reading on its own. Only the visible end
-    // of this conversation may confirm it, using the existing read endpoint.
+    clearNativeReadNotifications(chatId, through);
+    return true;
+  };
+
+  const confirmConversationRead = (targetChatId, latestId, userId) => {
+    if (Number(serverState?.current_user?.id) !== userId || manuallyUnreadChats.has(targetChatId)) return Promise.resolve(false);
+    const key = `${userId}:${targetChatId}`;
+    if ((typingReadConfirmed.get(key)?.through || 0) >= latestId) return Promise.resolve(true);
+    const previous = typingReadPending.get(key);
+    if (previous) return previous.then((confirmed) => confirmed && confirmConversationRead(targetChatId, latestId, userId));
+    const chat = serverState.chats.find((item) => Number(item.id) === targetChatId);
+    if (chat && Number(activeChatId) === targetChatId && Number(chat.last_message_id || 0) <= latestId) {
+      chat.unread_count = 0;
+      closeReadInboxItems(targetChatId, latestId);
+      syncActiveConversationCard(targetChatId, { markRead: true });
+      void syncAppBadge();
+      syncTabNotification();
+    }
     const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}&limit=1`, { cache: 'no-store' })
-      .then(() => {
-        if (Number(serverState?.current_user?.id) !== userId) return false;
-        // The response summary can already contain a message that arrived
-        // after the read transaction. Confirm only the ID known at request start.
-        typingReadConfirmed.set(key, Math.max(latestId, Number(typingReadConfirmed.get(key) || 0)));
-        return true;
-      })
+      .then(() => acknowledgeConversationRead(targetChatId, latestId, userId))
       .catch(() => false)
       .finally(() => { if (typingReadPending.get(key) === pending) typingReadPending.delete(key); });
     typingReadPending.set(key, pending);
     return pending;
+  };
+
+  const confirmReadWhileComposing = (chatId) => {
+    const targetChatId = Number(chatId);
+    if (!conversationCanMarkRead(targetChatId) || Number(renderedChatId) !== targetChatId) return Promise.resolve(false);
+    const userId = Number(serverState?.current_user?.id);
+    // The painted history can already contain a newer message than /api/state.
+    let latestId = 0;
+    for (const id of messagesById.keys()) latestId = Math.max(latestId, Number(id) || 0);
+    return userId && latestId ? confirmConversationRead(targetChatId, latestId, userId) : Promise.resolve(false);
   };
 
   const stopTyping = (chatId = localTypingChatId) => {
@@ -9669,18 +9700,7 @@
         continue;
       }
       if (event.kind === 'read' && Number(event.payload?.user_id) === Number(serverState.current_user?.id)) {
-        const readChatId = Number(event.chat_id);
-        const readThrough = Number(event.payload?.last_read_message_id || 0);
-        const readChat = serverState.chats.find((chat) => Number(chat.id) === readChatId);
-        if (readChat && Number(readChat.last_message_id || 0) <= readThrough) {
-          readChat.unread_count = 0;
-          closeReadInboxItems(readChatId, readThrough);
-          const readCard = list.querySelector(`[data-chat-id="${readChatId}"]`);
-          readCard?.classList.remove('has-unread');
-          readCard?.querySelector('.view-card-count')?.remove();
-          void syncAppBadge();
-          syncTabNotification();
-        }
+        acknowledgeConversationRead(Number(event.chat_id), Number(event.payload.last_read_message_id || 0), Number(event.payload.user_id));
       }
       if (event.kind === 'chat' && event.payload?.action === 'draft-changed') {
         const draftChatId = Number(event.chat_id);
@@ -9940,18 +9960,19 @@
   };
 
   const composerJournalKey = (key) => `takt.composer.text.${key}`;
-  const invalidBlobStorageError = (error) => error?.code === 'INVALID_LOCAL_FILE'
-    || /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
+  const invalidBlobStorageError = (error) => /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
   const quotaStorageError = (error) => error?.name === 'QuotaExceededError'
     || /(?:quota|disk is full|not enough space|insufficient storage)/i.test(String(error?.message || ''));
-  const composerStorageErrorCopy = (error) => invalidBlobStorageError(error)
-    ? tr('Android не смог прочитать выбранный файл. Удалите его из черновика и выберите заново — текст сохранён.', 'Android could not read the selected file. Remove it from the draft and choose it again — the text is retained.')
-    : quotaStorageError(error)
+  const attachmentStorageUnavailable = (error) => error?.code === 'LOCAL_BLOB_STAGING_FAILED'
+    || invalidBlobStorageError(error) || quotaStorageError(error);
+  const composerStorageErrorCopy = (error) => error?.code === 'INVALID_LOCAL_FILE'
+    ? tr('Не удалось прочитать выбранный файл. Уберите его из черновика и прикрепите локальную копию. Текст сохранён.', 'Could not read the selected file. Remove it from the draft and attach a local copy. Your text is retained.')
+    : quotaStorageError(error) || quotaStorageError(error?.cause)
       ? tr('Недостаточно места для сохранения файла. Очистите кэш или освободите место и повторите.', 'Not enough space to save the file. Clear the cache or free some space and retry.')
       : tr('Черновик не сохранён на устройстве. Нажмите «Повторить».', 'Draft not saved on this device. Press Retry.');
   const volatileAttachmentTransfer = (snapshot, error) => Boolean(
     snapshot?.pendingItems?.some((item) => ['attachment', 'album'].includes(item.type))
-    && (invalidBlobStorageError(error) || quotaStorageError(error))
+    && attachmentStorageUnavailable(error)
   );
   let volatileAttachmentWarningShown = false;
   const showVolatileAttachmentWarning = (sending = true) => {
@@ -10034,16 +10055,28 @@
       // simultaneous snapshots allocate at most one 1 MiB input byte buffer.
       copy = durableBlobCopyChain.then(async () => {
         const parts = [];
-        if (value.size <= durableBlobChunkSize) {
-          const bytes = await value.arrayBuffer();
-          if (bytes.byteLength !== value.size) throw new Error('InvalidBlob size mismatch');
-          parts.push(bytes);
-        } else {
+        const read = async (blob) => {
+          try {
+            const bytes = await blob.arrayBuffer();
+            if (bytes.byteLength !== blob.size) throw new Error('Source file size changed');
+            return bytes;
+          } catch (cause) {
+            const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }), { cause });
+            error.code = 'INVALID_LOCAL_FILE';
+            throw error;
+          }
+        };
+        if (value.size <= durableBlobChunkSize) parts.push(await read(value));
+        else {
           for (let offset = 0; offset < value.size; offset += durableBlobChunkSize) {
             const chunk = value.slice(offset, Math.min(value.size, offset + durableBlobChunkSize));
-            const bytes = await chunk.arrayBuffer();
-            if (bytes.byteLength !== chunk.size) throw new Error('InvalidBlob size mismatch');
-            parts.push(await durableBlobChunk(bytes));
+            const bytes = await read(chunk);
+            try { parts.push(await durableBlobChunk(bytes)); }
+            catch (cause) {
+              const error = new Error('Local attachment staging failed', { cause });
+              error.code = 'LOCAL_BLOB_STAGING_FAILED';
+              throw error;
+            }
           }
         }
         const options = { type: value.type || 'application/octet-stream' };
@@ -10052,11 +10085,8 @@
           : new Blob(parts, options);
         durableBlobCopies.set(detached, Promise.resolve(detached));
         return detached;
-      }).catch((cause) => {
+      }).catch((error) => {
         durableBlobCopies.delete(value);
-        const error = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
-        error.cause = cause;
-        error.code = 'INVALID_LOCAL_FILE';
         throw error;
       });
       durableBlobCopyChain = copy.then(() => undefined, () => undefined);
@@ -10064,23 +10094,23 @@
     }
     return copy;
   };
-  const durableAttachmentCopy = async (attachment) => {
+  const durableAttachmentCopy = async (attachment, copyBlob = durableBlobCopy) => {
     if (!attachment) return attachment;
     return {
       ...attachment,
-      file: await durableBlobCopy(attachment.file, attachment.fileName || attachment.file?.name || ''),
-      preview: await durableBlobCopy(attachment.preview),
-      thumbnail: await durableBlobCopy(attachment.thumbnail),
+      file: await copyBlob(attachment.file, attachment.fileName || attachment.file?.name || ''),
+      preview: await copyBlob(attachment.preview),
+      thumbnail: await copyBlob(attachment.thumbnail),
     };
   };
-  const durableOutboxCopy = async (item) => item?.type === 'album'
-    ? { ...item, attachments: await Promise.all((item.attachments || []).map(durableAttachmentCopy)) }
-    : durableAttachmentCopy(item);
+  const durableOutboxCopy = async (item, copyBlob = durableBlobCopy) => item?.type === 'album'
+    ? { ...item, attachments: await Promise.all((item.attachments || []).map((attachment) => durableAttachmentCopy(attachment, copyBlob))) }
+    : durableAttachmentCopy(item, copyBlob);
   const durableComposerSnapshot = async (snapshot) => ({
     ...snapshot,
-    attachments: await Promise.all((snapshot.attachments || []).map(durableAttachmentCopy)),
+    attachments: await Promise.all((snapshot.attachments || []).map((attachment) => durableAttachmentCopy(attachment))),
     pendingItems: snapshot.pendingItems
-      ? await Promise.all(snapshot.pendingItems.map(durableOutboxCopy))
+      ? await Promise.all(snapshot.pendingItems.map((item) => durableOutboxCopy(item)))
       : snapshot.pendingItems,
   });
   const writeComposerJournal = (snapshot) => {
@@ -10143,27 +10173,11 @@
         });
         await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
       };
-      let record = androidBlobStorage ? await durableComposerSnapshot(snapshot) : snapshot;
+      const record = androidBlobStorage ? await durableComposerSnapshot(snapshot) : snapshot;
       try { await write(record); }
       catch (error) {
-        if (record === snapshot && invalidBlobStorageError(error)) {
-          record = await durableComposerSnapshot(snapshot);
-          try { await write(record); }
-          catch (retryError) {
-            if (invalidBlobStorageError(retryError)) {
-              const localError = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
-              localError.cause = retryError;
-              localError.code = 'INVALID_LOCAL_FILE';
-              throw localError;
-            }
-            throw retryError;
-          }
-        } else if (invalidBlobStorageError(error)) {
-          const localError = new Error(composerStorageErrorCopy({ code: 'INVALID_LOCAL_FILE' }));
-          localError.cause = error;
-          localError.code = 'INVALID_LOCAL_FILE';
-          throw localError;
-        } else throw error;
+        if (record !== snapshot || !invalidBlobStorageError(error)) throw error;
+        await write(await durableComposerSnapshot(snapshot));
       }
     });
     composerWriteChains.set(snapshot.key, pending);
@@ -10248,7 +10262,7 @@
         app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
       }
     } catch (error) {
-      if (snapshot.attachments?.length && (invalidBlobStorageError(error) || quotaStorageError(error))) {
+      if (snapshot.attachments?.length && attachmentStorageUnavailable(error)) {
         const current = localComposerDrafts.get(snapshot.key);
         if (current?.revision === snapshot.revision) localComposerDrafts.set(snapshot.key, { ...current, volatileAttachments: true });
         showVolatileAttachmentWarning(false);
@@ -10579,6 +10593,8 @@
     chatPanel.finishClose?.();
     chatId = Number(chatId);
     focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
+    const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
+      && (userInitiated || !manuallyUnreadChats.has(chatId));
     const previousChatId = activeChatId;
     const chatChanged = Number(renderedChatId) !== chatId;
     const requestToken = ++chatRequestToken;
@@ -10620,10 +10636,10 @@
         writeConversationViewport({ userId: Number(serverState?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
       }
       messageArea.setAttribute('aria-busy', 'true');
-      syncActiveConversationCard(chatId, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
+      syncActiveConversationCard(chatId, { markRead: shouldMarkRead() });
       // Show the header/composer before measuring a cached conversation.
       chatPanel.classList.remove('has-no-chat');
-      if (stateChat) syncOpenChatChrome(stateChat, { markRead: !focusMessageId && conversationCanMarkRead(chatId) });
+      if (stateChat) syncOpenChatChrome(stateChat, { markRead: shouldMarkRead() });
       const cached = conversationCache.get(chatId);
       const summaryBase = cached || (stateChat?.last_message_id
         ? { chat: stateChat, messages: [], next_before: null, focus_message_id: 0 } : null);
@@ -10655,7 +10671,8 @@
     conversationWarmControllers.forEach((controller) => controller.abort());
     foregroundHistoryRequests += 1;
     try {
-      const markRead = !focusMessageId && conversationCanMarkRead(chatId);
+      const markRead = shouldMarkRead();
+      const readUserId = Number(serverState?.current_user?.id);
       const readStartedThrough = markRead ? Number(serverState?.chats.find((chat) => Number(chat.id) === chatId)?.last_message_id || 0) : 0;
       if (markRead) manuallyUnreadChats.delete(chatId);
       if (markRead && readStartedThrough) {
@@ -10668,6 +10685,11 @@
       }
       const requestBase = `/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`;
       const readQuery = markRead ? `&through=${readStartedThrough}` : '';
+      const confirmHistoryRead = (result) => {
+        // A committed read still applies if the user has already left this chat.
+        if (markRead) acknowledgeConversationRead(chatId, readStartedThrough, readUserId);
+        return result;
+      };
       const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
       const confirmedCached = (cachedBeforeRequest?.messages || []).filter((message) => !message.provisional);
       const newestCachedId = latestConfirmedMessageId(confirmedCached);
@@ -10677,14 +10699,14 @@
         && !conversationDirty.has(chatId) && !cachedBeforeRequest?.focus_message_id;
       let payload = null;
       if (canFetchDelta) {
-        const delta = await requestStartupJson(`${requestBase}&after=${deltaStartId}&limit=80&complete=1${readQuery}`);
+        const delta = await requestStartupJson(`${requestBase}&after=${deltaStartId}&limit=80&complete=1${readQuery}`).then(confirmHistoryRead);
         if (requestToken !== chatRequestToken) return;
         if (!delta.next_after && delta.messages.length
             && Number(delta.messages.at(-1)?.id || 0) >= expectedLatestId) {
           payload = mergeHistoryDelta(cachedBeforeRequest, delta, deltaStartId);
         }
       }
-      if (!payload) payload = await requestStartupJson(`${requestBase}&limit=80${readQuery}${focusMessageId ? `&focus=${focusMessageId}` : ''}`);
+      if (!payload) payload = await requestStartupJson(`${requestBase}&limit=80${readQuery}${focusMessageId ? `&focus=${focusMessageId}` : ''}`).then(confirmHistoryRead);
       if (requestToken !== chatRequestToken) return;
       activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
@@ -10702,12 +10724,6 @@
       rememberConversation(payload);
       if (chatChanged) pinnedHistorySettled = true;
       syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
-      if (markRead) {
-        const key = `${Number(serverState?.current_user?.id)}:${chatId}`;
-        typingReadConfirmed.set(key, Math.max(Number(typingReadConfirmed.get(key) || 0),
-          readStartedThrough));
-        clearNativeReadNotifications(chatId, readStartedThrough);
-      }
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
       if (!focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
@@ -11499,6 +11515,22 @@
     return true;
   };
 
+  const preserveAcknowledgedReads = (nextState, requestSequence) => {
+    const userId = Number(nextState.current_user?.id);
+    for (const chat of nextState.chats || []) {
+      const key = `${userId}:${Number(chat.id)}`;
+      const confirmed = typingReadConfirmed.get(key);
+      if (!confirmed || Number(chat.last_message_id || 0) > confirmed.through) continue;
+      if (requestSequence <= confirmed.sequence) chat.unread_count = 0;
+      else if (chat.unread_count) typingReadConfirmed.delete(key);
+    }
+    for (const item of nextState.inbox || []) {
+      const confirmed = typingReadConfirmed.get(`${userId}:${Number(item.chat_id)}`);
+      if (confirmed && requestSequence <= confirmed.sequence && item.status === 'active'
+          && Number(item.message_id || 0) <= confirmed.through) item.status = 'done';
+    }
+  };
+
   const loadState = async (renderCurrent = true) => {
     const requestSequence = beginStateRequest();
     const nextState = await requestStartupJson('/api/state');
@@ -11518,6 +11550,7 @@
     // A snapshot can arrive ahead of the event stream. It must not acknowledge
     // unseen messages, receipts or calls while that stream is running/retrying.
     if (!realtimeRunning) realtimeCursor = Math.max(realtimeCursor, nextEventCursor);
+    preserveAcknowledgedReads(nextState, requestSequence);
     const activeChatIsVisible = conversationCanMarkRead(activeChatId);
     let acknowledgeVisibleChat = 0;
     if (activeChatIsVisible && !manuallyUnreadChats.has(Number(activeChatId))) {
@@ -11638,7 +11671,11 @@
         preparation.index = index + 1; preparation.completed = index; preparation.phase = 'preparing';
         if (Number(activeChatId) === snapshot.chatId) renderComposerAttachments(snapshot.chatId);
       }
-      const item = await waitForClientOperation(prepareAttachmentForUpload(attachment.file, attachment.kind, '', attachment.compression), 30000);
+      const item = await waitForClientOperation((async () => {
+        const detached = androidBlobStorage ? durableBlobCopies.get(attachment.file) : null;
+        const file = detached ? await detached.catch(() => attachment.file) : attachment.file;
+        return prepareAttachmentForUpload(file, attachment.kind, '', attachment.compression);
+      })(), 30000);
       if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
       item.spoiler = Boolean(attachment.spoiler);
       prepared.push(item);
@@ -11656,6 +11693,19 @@
       status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
     }));
   };
+  const prepareAndroidOutboxFiles = (items, transfer) => {
+    if (!androidBlobStorage) return items;
+    const copyBlob = async (blob, fileName) => {
+      try { return await durableBlobCopy(blob, fileName); }
+      catch (error) {
+        if (!attachmentStorageUnavailable(error)) throw error;
+        // The original can be streamed by the uploader if scratch storage fails.
+        transfer.volatileTransfer = true;
+        return blob;
+      }
+    };
+    return Promise.all(items.map((item) => durableOutboxCopy(item, copyBlob)));
+  };
   const finishComposerTransfer = async (snapshot, beforeRender = null) => {
     const items = snapshot.pendingItems;
     if (!items?.length) return;
@@ -11664,8 +11714,8 @@
     // The Android composer already detached picker-backed Files for its own
     // database. Reuse those verified copies in the outbox as well; otherwise
     // an InvalidBlob-prone original can survive into the native upload path.
-    const additions = androidBlobStorage
-      ? await Promise.all(pendingAdditions.map(durableOutboxCopy)) : pendingAdditions;
+    const additions = androidBlobStorage && !snapshot.volatileTransfer
+      ? await prepareAndroidOutboxFiles(pendingAdditions, snapshot) : pendingAdditions;
     // A previous send may finish while this transfer is in progress. Its
     // flush must not discover a new photo before that photo can be painted.
     await Promise.all(additions.map(prepareOutboxPreviewFrames));
@@ -11747,7 +11797,7 @@
       await waitForClientOperation((draftSyncChains.get(snapshot.key) || Promise.resolve()).catch(() => {}));
       if (!snapshot.pendingItems) {
         if (Number(activeChatId) === chatId) renderComposerAttachments(chatId);
-        const items = await prepareComposerItems(snapshot, preparation);
+        const items = await prepareAndroidOutboxFiles(await prepareComposerItems(snapshot, preparation), preparation);
         if (preparation.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
         const clearRevision = crypto.randomUUID();
         items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
@@ -11760,9 +11810,10 @@
         const editing = localComposerDrafts.get(snapshot.key) || snapshot;
         snapshot = { ...snapshot, sentAttachmentIds: snapshot.attachments.map(item => item.id), attachments: [],
           editingDraft: composerEditingDraft(editing), recoveredDraft: composerFollowingDraft(editing, snapshot), pendingItems: items, clearRevision,
+          volatileTransfer: preparation.volatileTransfer,
           updatedAt: Math.max(Date.now(), snapshot.updatedAt + 1, editing.updatedAt + 1) };
         if (Number(serverState?.current_user?.id) === userId) localComposerDrafts.set(snapshot.key, snapshot);
-        try { await writeComposerRecord(snapshot); }
+        try { if (!snapshot.volatileTransfer) await writeComposerRecord(snapshot); }
         catch (error) {
           if (!volatileAttachmentTransfer(snapshot, error)) throw error;
           snapshot = { ...snapshot, volatileTransfer: true };
@@ -11783,7 +11834,7 @@
       });
     } catch (error) {
       if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else { showComposerSaveError(error); showToast(invalidBlobStorageError(error) || quotaStorageError(error) ? composerStorageErrorCopy(error) : error.message); }
+      else { showComposerSaveError(error); showToast(attachmentStorageUnavailable(error) ? composerStorageErrorCopy(error) : error.message); }
     }
     finally {
       if (composerPreparationStates.get(snapshot.key) === preparation) composerPreparationStates.delete(snapshot.key);
@@ -14705,6 +14756,7 @@
       const chatId = Number(menuChatId); closeChatCardMenu();
       if (chatId) void requestJson(`/api/chats/${chatId}/unread`, { method: 'POST' }).then(() => {
         manuallyUnreadChats.add(chatId);
+        typingReadConfirmed.delete(`${Number(serverState?.current_user?.id)}:${chatId}`);
         const chat = serverState?.chats.find((item) => Number(item.id) === chatId);
         if (chat) chat.unread_count = Math.max(1, Number(chat.unread_count || 0));
         void syncAppBadge();

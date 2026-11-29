@@ -2459,12 +2459,18 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .32; }
   /* Keep the quiet edge nebula in each moving surface, with a dark reading centre. */
   html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
-  html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel {
+  html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel::before {
     background-color: #080814;
     background-image: linear-gradient(180deg, rgba(8, 6, 20, .12), rgba(8, 6, 20, .08) 48%, rgba(8, 6, 20, .24)), url('../images/cosmos-mobile-nebula.png');
     background-size: cover, cover;
     background-position: center, center;
     background-repeat: no-repeat;
+  }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel { background: #080814; isolation: isolate; }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel::before {
+    content: ""; position: absolute; z-index: -1; pointer-events: none;
+    inset: calc(-1 * var(--takt-viewport-top, 0px)) 0 auto;
+    height: calc(var(--takt-wallpaper-height, 100lvh) - var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) - var(--takt-mobile-safe-bottom, 0px));
   }
   html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card) {
@@ -2472,17 +2478,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .message-quick-actions butt
     touch-action: manipulation;
     transition: none;
   }
-  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active, .is-pressed) {
-    background: transparent; border-color: transparent; box-shadow: none; transform: none; transition: none;
-  }
-  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(.is-active, .is-pressed) {
-    background: color-mix(in srgb, var(--blue) 14%, transparent);
-    border-color: color-mix(in srgb, var(--blue) 38%, transparent);
-  }
-  html .messenger-app .list-panel .view-card.is-active {
-    box-shadow: inset 3px 0 0 color-mix(in srgb, #8c63e8 82%, transparent);
-  }
-  html .messenger-app .list-panel :is(.inbox-card, .view-card).is-active::before { display: none; }
+  html .messenger-app .list-panel :is(.inbox-card, .view-card):is(:hover, :active, .is-active, .is-pressed) { transform: none; transition: none; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card):focus-visible {
     outline: 2px solid var(--primary); outline-offset: -2px;
   }
@@ -4165,9 +4161,13 @@ html .app-choice-dialog {
 .app-choice-list button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .app-choice-list button:disabled { opacity: .45; cursor: default; }
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  html .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
+    margin: 6px 2px; padding: 12px; border: 1px solid var(--line); border-radius: 18px;
+    background: color-mix(in srgb, var(--surface-solid) 70%, transparent); box-shadow: none;
+  }
   html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
-    margin: 6px 2px; padding: 12px; border: 1px solid color-mix(in srgb, var(--wallpaper-ink) 16%, transparent);
-    border-radius: 18px; background: color-mix(in srgb, #100e19 70%, transparent); box-shadow: none;
+    border-color: color-mix(in srgb, var(--wallpaper-ink) 16%, transparent);
+    background: color-mix(in srgb, #100e19 70%, transparent);
   }
   html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card):is(:hover, :focus-visible, .is-active) {
     background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent);
@@ -4197,6 +4197,9 @@ html .app-choice-dialog {
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel::before {
     content: ""; position: absolute; z-index: -1; pointer-events: none;
     inset: calc(-1 * var(--takt-native-safe-top, env(safe-area-inset-top, 0px))) calc(-1 * var(--takt-native-safe-right, env(safe-area-inset-right, 0px))) calc(-1 * var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px))) calc(-1 * var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
+    top: calc(-1 * (var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) + var(--takt-viewport-top, 0px)));
+    bottom: auto;
+    height: var(--takt-wallpaper-height, 100lvh);
     background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {
@@ -4311,7 +4314,11 @@ html .wallpaper-settings select { width: 100%; min-width: 0; min-height: 44px; p
 .wallpaper-settings small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) { .wallpaper-switch, .wallpaper-switch::after { transition: none; } }
 
-html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card).is-active { box-shadow: inset 3px 0 var(--wallpaper-accent); }
+html[data-theme] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active {
+  background: var(--soft-blue); border-color: var(--line-strong);
+  box-shadow: inset 3px 0 var(--blue);
+}
+html[data-theme] .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active::before { display: none; }
 
 .mobile-theme-options > div [data-mobile-theme-choice="kda-firestar"] { grid-column: 1 / -1; }
 .appearance-scope { display: grid; gap: 8px; padding: 12px 0; font-size: 13px; }

@@ -86,7 +86,7 @@ test('large albums use bounded detached reads and survive a real IndexedDB reloa
         const count=await new Promise((resolve,reject)=>{const request=staging.transaction('chunks').objectStore('chunks').count();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
         return{unreadable,quota,size:retried.size,afterQuota:afterQuota.size,count};
       });
-      assert.deepEqual(recovery,{unreadable:'INVALID_LOCAL_FILE',quota:'INVALID_LOCAL_FILE',size:3*1024*1024,afterQuota:3*1024*1024,count:0});
+      assert.deepEqual(recovery,{unreadable:'INVALID_LOCAL_FILE',quota:'LOCAL_BLOB_STAGING_FAILED',size:3*1024*1024,afterQuota:3*1024*1024,count:0});
       await context.close();
     }
   } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }

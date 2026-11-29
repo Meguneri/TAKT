@@ -81,7 +81,10 @@ async function receiver(layout, holdEvents = false) {
     const url = new URL(response.url());
     if (response.status() !== 200) return;
     try {
-      if (url.pathname === '/api/chats/1/messages') pages.push({ url: url.pathname + url.search, payload: await response.json() });
+      // A read confirmation also uses this endpoint but is not a history page.
+      if (url.pathname === '/api/chats/1/messages' && url.searchParams.get('limit') !== '1') {
+        pages.push({ url: url.pathname + url.search, payload: await response.json() });
+      }
       if (url.pathname === '/api/events') events.push(...(await response.json()).events);
     } catch { /* Aborted requests are expected at lifecycle boundaries. */ }
   });
