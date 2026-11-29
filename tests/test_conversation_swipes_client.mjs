@@ -1,9 +1,15 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { conversationLifecycleSection, lifecycleBindings } from './helpers/conversation-lifecycle-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const script = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const script = messengerAssemblySource;
+const motionSource = readFileSync(new URL('../static/js/messenger-motion.js', import.meta.url), 'utf8');
+const linkInteractionsSource = readFileSync(new URL('../static/js/message-link-interactions.js', import.meta.url), 'utf8');
+const composerReplySource = readFileSync(new URL('../static/js/composer-reply.js', import.meta.url), 'utf8');
+const gestures = readFileSync(new URL('../static/js/conversation-gestures.js', import.meta.url), 'utf8');
 const stylesheet = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const section = (start, end) => {
   const from = script.indexOf(start);
@@ -22,7 +28,8 @@ function conversationGestureHarness({ mobile = true, rowClasses = [], readOnly =
       dataset: Object.fromEntries(Object.entries(attributes).filter(([key]) => key.startsWith('data-'))
         .map(([key, value]) => [key.slice(5).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase()), value])),
       classList: {
-        add: name => names.add(name), remove: name => names.delete(name), contains: name => names.has(name),
+        add: (...values) => values.forEach(name => names.add(name)),
+        remove: (...values) => values.forEach(name => names.delete(name)), contains: name => names.has(name),
         toggle(name, force) { if (force ?? !names.has(name)) names.add(name); else names.delete(name); },
       },
       style: { setProperty: (name, value) => styles.set(name, value), removeProperty: name => styles.delete(name) },
@@ -65,20 +72,19 @@ function conversationGestureHarness({ mobile = true, rowClasses = [], readOnly =
   const message = { id: 42, body: 'Reply to the source', reply: { id: 17, body: 'Earlier message' } };
   const context = vm.createContext({
     messageArea: area, app: element('main', ['chat-open']), chatPanel: element('section'),
-    mobileLayoutPreference: { matches: mobile }, activeChatId: 7,
-    serverState: { chats: [{ id: 7, read_only: readOnly }] },
-    conversationSwipeGesture: null, messagePointerGesture: null,
-    messagesById: new Map([['42', message]]), window: { innerWidth: mobile ? 390 : 1280 },
-    showReplyTarget: target => replied.push(target), closeActiveConversation: offset => closed.push(offset),
-    releaseConversationEnd() {}, cancelPendingMobileMessageTap() {},
+    mobileLayoutPreference: { matches: mobile }, getActiveChatId: () => 7,
+    canReplyInChat: () => !readOnly, window: { innerWidth: mobile ? 390 : 1280 },
+    replyToRow: row => { if (row?.dataset.messageId === '42') replied.push(message); },
+    closeActiveConversation: offset => closed.push(offset),
+    releaseConversationEnd() {}, cancelPendingMobileMessageTap() {}, pressMobileMessage() {},
     make: (tag, name) => element(tag, [name]), iconMarkup: () => '',
     jumpToReplySource: (id, target) => jumped.push({ id, target }),
   });
-  vm.runInContext(section('  const isSwipeGeneratedPreviewClick =', "  app.addEventListener('click', (event) => {"), context);
-  vm.runInContext(section('  const blockingConversationSwipeControl =', "  messageArea.addEventListener('keydown'"), context);
-  vm.runInContext(`globalThis.clickQuote = (target) => { const action = target.dataset.action;
-    ${section("    if (action === 'jump-reply') {", "    if (action === 'toggle-reply-preview') {")}
-  };`, context);
+  vm.runInContext(`${gestures}
+    globalThis.gestures = window.TaktConversationGestures(globalThis);
+    globalThis.gestures.bindConversationGestures();`, context);
+  vm.runInContext(`${composerReplySource}
+    globalThis.clickQuote = window.TaktComposerReply({ jumpToReplySource }).jumpToQuotedMessage;`, context);
   const emit = (type, target = quoteText, options = {}) => {
     const event = { target, clientX: 180, clientY: 180, pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0, detail: 1,
       defaultPrevented: false, stopped: false, immediateStopped: false,
@@ -100,8 +106,8 @@ function conversationGestureHarness({ mobile = true, rowClasses = [], readOnly =
 test('a swipe starting on nested reply quote text replies to the containing message', () => {
   const h = conversationGestureHarness();
   h.emit('pointerdown');
-  assert.ok(h.context.conversationSwipeGesture, 'The nested quote button must not block the message swipe');
   h.emit('pointermove', h.quoteText, { clientX: 110, clientY: 183 });
+  assert.equal(h.row.classList.contains('is-reply-swiping'), true, 'The nested quote button must not block the message swipe');
   h.emit('pointerup', h.quoteText, { clientX: 110, clientY: 183 });
   assert.deepEqual(h.replied, [h.message], 'Reply to message 42, not its quoted source 17');
   assert.deepEqual(h.closed, []);
@@ -185,6 +191,17 @@ test('read-only feeds prevent reply swipes while retaining back navigation and s
   assert.deepEqual(vertical.closed, []);
 });
 
+test('a back swipe from the screen edge can start over an interactive control', () => {
+  const h = conversationGestureHarness();
+  const control = h.element('button');
+  h.stack.append(control);
+  h.emit('pointerdown', control, { clientX: 20 });
+  h.emit('pointermove', control, { clientX: 120 });
+  h.emit('pointerup', control, { clientX: 120 });
+  assert.deepEqual(h.closed, [100]);
+  assert.deepEqual(h.replied, []);
+});
+
 test('short or cancelled reply quote swipes restore the row without triggering an action', () => {
   for (const cancelled of [false, true]) {
     const h = conversationGestureHarness();
@@ -192,7 +209,6 @@ test('short or cancelled reply quote swipes restore the row without triggering a
     h.emit('pointermove', h.quoteText, { clientX: cancelled ? 110 : 148, clientY: 183 });
     assert.equal(h.row.classList.contains('is-reply-swiping'), true);
     h.emit(cancelled ? 'pointercancel' : 'pointerup');
-    assert.equal(h.context.conversationSwipeGesture, null);
     assert.equal(h.row.classList.contains('is-reply-swiping'), false);
     assert.equal(h.row.classList.contains('is-reply-ready'), false);
     assert.deepEqual(h.replied, []);
@@ -217,24 +233,22 @@ test('reply quote mouse clicks and desktop touch keep their established behavior
 });
 
 test('conversation swipe classifier keeps vertical reading and separates back from reply', () => {
-  const context = vm.createContext({});
-  vm.runInContext(`${section('  const classifyConversationSwipe =', '  const resetConversationSwipe =')}
-    globalThis.classify = classifyConversationSwipe;`, context);
-
-  assert.equal(context.classify({ mode: 'back', dx: 92, dy: 18 }), 'back');
-  assert.equal(context.classify({ mode: 'back', dx: -120, dy: 4 }), null);
-  assert.equal(context.classify({ mode: 'back', dx: 50, dy: 4 }), null);
-  assert.equal(context.classify({ mode: 'message', dx: 92, dy: 12 }), 'back');
-  assert.equal(context.classify({ mode: 'message', dx: -62, dy: 12 }), 'reply');
-  assert.equal(context.classify({ mode: 'message', dx: 50, dy: 4 }), null);
-  assert.equal(context.classify({ mode: 'message', dx: -50, dy: 4 }), null);
-  assert.equal(context.classify({ mode: 'message', dx: -90, dy: 82 }), null);
+  for (const [readOnly, dx, dy, expected] of [
+    [true, 92, 18, 'back'], [true, -120, 4, null], [true, 50, 4, null],
+    [false, 92, 12, 'back'], [false, -62, 12, 'reply'], [false, 50, 4, null],
+    [false, -50, 4, null], [false, -90, 82, null],
+  ]) {
+    const h = conversationGestureHarness({ readOnly });
+    h.emit('pointerdown');
+    h.emit('pointermove', h.quoteText, { clientX: 180 + dx, clientY: 180 + dy });
+    h.emit('pointerup');
+    assert.equal(h.closed.length ? 'back' : h.replied.length ? 'reply' : null, expected);
+  }
 });
 
 test('media preview is a full swipe surface while nested message controls stay protected', () => {
-  const context = vm.createContext({});
-  vm.runInContext(`${section('  const blockingConversationSwipeControl =', '  const classifyConversationSwipe =')}
-    globalThis.blockingControl = blockingConversationSwipeControl;`, context);
+  const context = vm.createContext({ window: {} });
+  vm.runInContext(gestures.replace('window.TaktConversationGestures =', 'globalThis.blockingControl = blockingConversationSwipeControl; window.TaktConversationGestures ='), context);
   const row = {};
   const mediaButton = { matches: selector => selector === '[data-open-media]', closest: () => row };
   const youtubeCard = { matches: selector => selector === 'a.message-link-preview', closest: () => row };
@@ -255,55 +269,85 @@ test('selection guard cannot abort a touch gesture when a browser range is stale
   const context = vm.createContext({
     window: { getSelection: () => ({ isCollapsed: false, toString: () => 'stale', rangeCount: 1, getRangeAt: () => { throw new Error('detached range'); } }) },
   });
-  vm.runInContext(`${section('  const hasSelectedTextWithin =', '  const clearMobileMessageSelection =')}
-    globalThis.hasSelection = hasSelectedTextWithin;`, context);
+  vm.runInContext(`${linkInteractionsSource}
+    globalThis.hasSelection = window.TaktMessageLinkInteractions(globalThis).hasSelectedTextWithin;`, context);
 
   assert.equal(context.hasSelection({}), false);
 });
 
 test('reply swipe suppresses its own preview click but not later keyboard activation', () => {
-  const row = {};
-  const context = vm.createContext({
-    mobileLayoutPreference: { matches: true },
-    messagePointerGesture: { row, moved: true },
-  });
-  vm.runInContext(`${section('  const isSwipeGeneratedPreviewClick =', "  app.addEventListener('click', (event) => {")}
-    globalThis.suppress = isSwipeGeneratedPreviewClick;`, context);
-  assert.equal(context.suppress({ detail: 1 }, row), true, 'the synthetic click after a touch swipe stays blocked');
-  assert.equal(context.suppress({ detail: 0 }, row), false, 'Enter must open the still-focused media or link');
-  assert.equal(context.suppress({ detail: 1 }, {}), false, 'a different message remains interactive');
-  context.messagePointerGesture.moved = false;
-  assert.equal(context.suppress({ detail: 1 }, row), false, 'a normal tap still opens media');
+  const h = conversationGestureHarness();
+  const suppress = h.context.gestures.isSwipeGeneratedPreviewClick;
+  h.emit('pointerdown');
+  assert.equal(h.context.gestures.allowsMobileMessageTap(h.row), true);
+  h.emit('pointermove', h.quoteText, { clientX: 110 });
+  assert.equal(h.context.gestures.allowsMobileMessageTap(h.row), false);
+  assert.equal(suppress({ detail: 1 }, h.row), true, 'the synthetic click after a touch swipe stays blocked');
+  assert.equal(suppress({ detail: 0 }, h.row), false, 'Enter must open the still-focused media or link');
+  assert.equal(suppress({ detail: 1 }, {}), false, 'a different message remains interactive');
+  h.emit('pointerup');
+  h.emit('pointerdown');
+  assert.equal(suppress({ detail: 1 }, h.row), false, 'a normal tap still opens media');
 });
 
 test('mobile conversation gestures preserve controls and dispatch immediate actions', () => {
-  const handlers = section("  messageArea.addEventListener('pointerdown'", "  document.addEventListener('paste'");
+  const handlers = gestures;
   assert.match(handlers, /pointerType !== 'touch'/);
-  assert.match(script, /blockingConversationSwipeControl[\s\S]*button, a, input, textarea, select, video, audio/);
+  assert.match(handlers, /swipeControlSelector = 'button, a, input, textarea, select, video, audio/);
   assert.match(handlers, /\? row : null/);
   assert.match(handlers, /gesture\.dx < 0 && gesture\.mode === 'message'/);
-  assert.match(handlers, /mode: replyRow && !fromEdge && canReply \? 'message' : 'back'/);
+  assert.match(handlers, /availableRow && !fromEdge && canReplyInChat\(chatId\)/);
+  assert.match(handlers, /mode: canReply \? 'message' : 'back'/);
   assert.match(handlers, /messageArea\.addEventListener\('pointerup'/);
-  assert.match(handlers, /showReplyTarget\(message/);
+  assert.match(handlers, /replyToRow\(row\)/);
   assert.match(handlers, /closeActiveConversation\(Math.min\(gesture.dx/);
   assert.match(stylesheet, /\.message-area \{[^}]*touch-action: pan-y/);
   assert.match(stylesheet, /\.message-row\.is-reply-swiping \.message-bubble-stack/);
   assert.match(stylesheet, /\.messenger-app\.chat-open\.is-chat-back-swiping \.chat-panel/);
-  const clickHandlers = section("  app.addEventListener('click'", "  let pressedChatCard = null;");
-  assert.match(clickHandlers, /mediaTrigger\.closest\('\.message-row\[data-message-id\]'\)/);
-  assert.match(clickHandlers, /isSwipeGeneratedPreviewClick\(event, mediaRow\)[\s\S]*event\.preventDefault\(\)/);
-  assert.match(clickHandlers, /swipedPreview = event\.target\.closest\('\[data-open-media\], a\.message-link-preview'\)/);
-  assert.match(clickHandlers, /isSwipeGeneratedPreviewClick\(event, swipedPreviewRow\)[\s\S]*event\.stopImmediatePropagation\(\)/);
+  const clickHandlers = readFileSync(new URL('../static/js/messenger-interactions.js', import.meta.url), 'utf8');
+  assert.match(clickHandlers, /mediaTrigger = event\.target\.closest\('\[data-open-media\]'\)/);
+  assert.match(clickHandlers, /swipedPreview = mediaTrigger \|\| event\.target\.closest\('a\.message-link-preview'\)/);
+  assert.match(clickHandlers, /isSwipeGeneratedPreviewClick\(event, swipedPreview\.closest\('\.message-row\[data-message-id\]'\)\)[\s\S]*event\.preventDefault\(\);[\s\S]*event\.stopImmediatePropagation\(\)/);
 });
 
 test('the first distinct chat-card tap after swipe-close opens on pointerup', () => {
-  const cardHandlers = section('  let pressedChatCard = null;', '  const placeUpdateIndicator =');
-  assert.match(cardHandlers, /list\.addEventListener\('pointerup'/);
-  assert.match(cardHandlers, /Date\.now\(\) > swipeCloseInteractionDeadline/);
-  assert.match(cardHandlers, /void navigateToChat\(chatId\)/);
-  assert.match(cardHandlers, /fastActivatedChatCard = \{ chatId, x: event\.clientX, y: event\.clientY, until:/);
-  assert.match(cardHandlers, /app\.addEventListener\('click',[\s\S]*Math\.hypot\(event\.clientX - activation\.x, event\.clientY - activation\.y\)[\s\S]*event\.stopImmediatePropagation\(\);[\s\S]*\}, true\)/);
-  assert.match(script, /swipeCloseInteractionDeadline = Number\(swipeOffset\) > 0 \? Date\.now\(\) \+ 1000 : 0/);
+  const callbacks = new Map(), navigation = [];
+  const eventTarget = name => ({
+    addEventListener(type, callback, options) { callbacks.set(`${name}:${type}`, { callback, options }); },
+  });
+  const card = { dataset: { chatId: '7' }, classList: { add() {}, remove() {} } };
+  const event = { isPrimary: true, button: 0, pointerType: 'touch', clientX: 80, clientY: 90,
+    target: { closest: selector => selector.startsWith('.inbox-card') ? card : null },
+    preventDefault() { this.prevented = true; },
+    stopImmediatePropagation() { this.stopped = true; },
+  };
+  card.matches = () => false;
+  let now = 100;
+  const context = vm.createContext({
+    app: eventTarget('app'), list: eventTarget('list'), document: eventTarget('document'),
+    window: { clearTimeout() {} }, Date: { now: () => now },
+    mobileLayoutPreference: { matches: true }, navigateToChat: id => navigation.push(id),
+  });
+  vm.runInContext(`${gestures}
+    globalThis.noteClose = window.TaktChatCardGestures(globalThis).noteConversationClose;`, context);
+  const emit = (type, detail = event) => callbacks.get(type).callback(detail);
+  emit('list:pointerdown'); emit('list:pointerup'); emit('document:pointerup');
+  assert.deepEqual(navigation, [], 'ordinary taps still use their click event');
+  context.noteClose(128);
+  emit('list:pointerdown'); emit('list:pointerup'); emit('document:pointerup');
+  assert.deepEqual(navigation, [7]);
+  assert.equal(callbacks.get('app:click').options, true);
+  const followupClick = { ...event };
+  emit('app:click', followupClick);
+  assert.ok(followupClick.prevented && followupClick.stopped, 'consume the compatibility click once');
+  const nextClick = { ...event };
+  emit('app:click', nextClick);
+  assert.equal(nextClick.prevented, undefined, 'the next click is independent');
+  context.noteClose(128);
+  now += 1001;
+  emit('list:pointerdown'); emit('list:pointerup');
+  assert.deepEqual(navigation, [7], 'the early activation expires');
+  assert.match(conversationLifecycleSection('  const closeActiveConversation =', '  const openChat ='), /noteConversationClose\(swipeOffset\)/);
   assert.match(stylesheet, /\.list-panel :is\(\.inbox-card, \.view-card\) \{[^}]*touch-action: manipulation/);
 });
 
@@ -317,7 +361,7 @@ test('mobile close continues as one compositor slide instead of morphing the who
     easingValue: (name, fallback) => name === '--ease-panel-exit' ? 'smooth-panel-exit' : fallback,
     playMotion: (_element, keyframes, options) => { motions.push({ keyframes, options }); return {}; },
   });
-  vm.runInContext(`${section('  const animateConversationClose =', '  const animateMessage =')}
+  vm.runInContext(`${motionSource.slice(motionSource.indexOf('  const animateConversationClose ='), motionSource.indexOf('  const animateMessage ='))}
     globalThis.closeMotion = animateConversationClose;`, context);
 
   context.closeMotion(7, 0);
@@ -346,11 +390,11 @@ test('a new navigation cancels collapse and its stale completion cannot hide the
     mobileLayoutPreference:{matches:true},motionPreference:{matches:false},motionValue:()=>320,
     animateConversationClose: () => ({cancel:()=>calls.push('cancel'),addEventListener:(_,fn)=>{onFinish=fn;}}),
     window:{setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}},
-    stopTyping(){},persistDraft:async()=>{},clearConversationViewport(){},syncActiveConversationCard(){},
+    noteConversationClose(){},stopTyping(){},persistDraft:async()=>{},clearConversationViewport(){},syncActiveConversationCard(){},
     setChatPanelOpen:open=>calls.push(open),cacheConversationView:()=>calls.push('cache'),
     renderNoActiveChat:()=>calls.push('empty'),
   });
-  vm.runInContext(`${section('  const closeActiveConversation =', '  const openChat =')}
+  vm.runInContext(`${lifecycleBindings}${conversationLifecycleSection('  const closeActiveConversation =', '  const openChat =')}
     closeActiveConversation();`, context);
   assert.equal(context.activeChatId,null);
   assert.deepEqual(calls,[false], 'Navigation must be released before animation completes');

@@ -17,10 +17,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py ./
 COPY takt_maintenance.py ./
-COPY takt_release.py ./
+COPY takt_release.py takt_downloads.py takt_conversation_reads.py takt_attachment_routes.py takt_state_routes.py ./
 COPY takt_search.py ./
 COPY takt_media.py ./
-COPY takt_realtime.py ./
+COPY takt_realtime.py takt_realtime_routes.py ./
 COPY takt_push_delivery.py ./
 COPY takt_push_queue.py ./
 COPY takt_account.py ./

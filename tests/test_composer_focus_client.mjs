@@ -56,3 +56,46 @@ test('background restoration leaves a card already focused for keyboard navigati
   assert.equal(h.calls(),0);assert.equal(h.document.activeElement,card);
   h.context.focus({force:true,immediate:true});assert.equal(h.calls(),1);
 });
+
+test('typing leaves the rich editor editability alone until the active chat actually changes it', () => {
+  const controls = readFileSync(new URL('../static/js/composer-controls.js', import.meta.url), 'utf8');
+  const window = {};
+  vm.runInNewContext(controls, { window });
+  const values = new Map();
+  let disabled = false, disabledWrites = 0, placeholder = '', placeholderWrites = 0;
+  const messageInput = {
+    value: '', isRich: true,
+    hasAttribute: key => values.has(key),
+    setAttribute: (key, value) => values.set(key, value),
+    get disabled() { return disabled; },
+    set disabled(value) { disabledWrites++; disabled = value; values.set('aria-disabled', String(value)); },
+    get placeholder() { return placeholder; },
+    set placeholder(value) { placeholderWrites++; placeholder = value; },
+  };
+  const classes = { toggle() {} };
+  const composerRow = { classList: classes };
+  const composerCharacterCount = { hidden: true, textContent: '', classList: classes };
+  const chat = { id: 1 };
+  const { syncComposerState } = window.TaktComposerControls({
+    app: { querySelector: () => null }, composerRow, composerCharacterCount, messageInput,
+    sendButton: { addEventListener() {}, setAttribute() {} }, getReply: () => null,
+    getChatId: () => 1, getState: () => ({ current_user: { id: 7 }, chats: [chat] }),
+    isReady: () => true, tr: (_ru, en) => en, messageTextLimit: 12000, composerDraftAttachments: () => [],
+    composerSendLocks: new Set(), composerKey: () => '7:1', localComposerDrafts: new Map(),
+  });
+  syncComposerState();
+  for (const text of ['a', 'ab', 'abc']) {
+    messageInput.value = text;
+    syncComposerState();
+  }
+  assert.equal(disabledWrites, 1);
+  assert.equal(placeholderWrites, 1);
+  chat.read_only = true;
+  syncComposerState();
+  assert.equal(disabled, true);
+  assert.equal(disabledWrites, 2);
+  chat.read_only = false;
+  syncComposerState();
+  assert.equal(disabled, false);
+  assert.equal(disabledWrites, 3);
+});

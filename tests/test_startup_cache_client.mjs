@@ -1,3 +1,4 @@
+import { clientRequestsSource, clientSessionSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -130,7 +131,7 @@ const lateResponseHarness = () => {
     // Deliberately ignore AbortSignal, as a native transport can do while decoding its response.
     fetch: async () => ({ ok: false, status: 401, headers: new Headers(), json: () => { bodyStarted(); return body; } }),
   });
-  vm.runInContext(section('  const requestJson =', '  const flushOperationalMetrics =') + '\nglobalThis.request = requestJson;', context);
+  vm.runInContext('const session = globalThis; const getDevicePublicKey = () => globalThis.devicePublicKey;\n' + workflowSection(clientRequestsSource, "  let passwordChange =", "  const startupJsonRequests =") + '\nglobalThis.request = requestJson;', context);
   return { context, bodyReady, release: data => releaseBody(data), locks: () => locks };
 };
 
@@ -158,8 +159,20 @@ test('a late revoked-session response from account A cannot lock newly authentic
   assert.equal((await h.context.request('/api/session')).user_id, 2, 'Current-generation requests still work');
 });
 
+test('a stale transport failure does not mark the next session offline', async () => {
+  const h = lateResponseHarness();
+  let rejectFetch, failures = 0;
+  h.context.fetch = () => new Promise((_resolve, reject) => { rejectFetch = reject; });
+  h.context.TaktConnectionStatus = { failure: () => { failures++; } };
+  const pending = h.context.request('/api/state');
+  h.context.startupViewGeneration++;
+  rejectFetch(new Error('Connection closed'));
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(failures, 0);
+});
+
 test('cached cold startup opens the local list and finishes its boot screen without awaiting a server', async () => {
-  assert.ok(source.includes('const restoreCachedStartup ='), 'Independent local startup exists');
+  assert.ok(clientSessionSource.includes('const restoreCachedStartup ='), 'Independent local startup exists');
   const calls = [];
   const context = vm.createContext({ serverState: null, cachedStartupPending: false, outboxSessionPaused: false,
     startupViewGeneration: 0, cachedStartupRestoreTask: null, activeChatId: null, pendingConversationViewport: null,
@@ -172,7 +185,7 @@ test('cached cold startup opens the local list and finishes its boot screen with
     hydrateConversationCache: async () => calls.push('history'), waitForClientOperation: promise => promise,
     openChat: async () => {}, syncAttentionIndicator() {}, syncTabNotification() {}, syncStartupConnection() {},
   });
-  vm.runInContext(section('  const restoreCachedStartup =', '  const establishFrontendSession =') + '\nglobalThis.restore = restoreCachedStartup;', context);
+  vm.runInContext(workflowStateBindings + workflowSection(clientSessionSource, "  const restoreCachedStartup =", "  const establishFrontendSession =") + '\nglobalThis.restore = restoreCachedStartup;', context);
   await context.restore();
   assert.ok(calls.includes('ready')); assert.ok(calls.includes('history')); assert.ok(calls.includes('drafts'));
   assert.equal(context.cachedStartupPending, true); assert.equal(context.outboxSessionPaused, true);

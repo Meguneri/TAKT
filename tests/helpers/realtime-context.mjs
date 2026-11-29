@@ -25,3 +25,32 @@ const { applyRealtimeReceipt, removeConversationMessage } = window.TaktRealtimeM
   getPinnedMessages: () => activePinnedMessages,
   rememberConversation: (...args) => rememberConversation(...args),
 });`;
+
+const realtimeEffects = readFileSync(new URL('../../static/js/realtime-message-effects.js', import.meta.url), 'utf8');
+export const realtimeEventRouter = realtimeEffects + readFileSync(new URL('../../static/js/realtime-event-router.js', import.meta.url), 'utf8');
+
+export const initRealtimePreview = 'globalThis.window ||= {};' + realtimeEventRouter + `
+const applyRealtimeMessagePreview = window.TaktRealtimeMessagePreview({
+  ...globalThis, getState: () => serverState, getChatId: () => activeChatId, getRenderedChatId: () => renderedChatId,
+  mergeLatestChatSummary: (...args) => mergeLatestChatSummary(...args),
+  rememberConversation: (...args) => rememberConversation(...args),
+});`;
+
+export const initEventRouter = 'globalThis.window ||= {};' + realtimeEventRouter + `
+const createEventRouter = window.TaktRealtimeEventRouter;
+const handleRealtimeEvents = (...events) => createEventRouter({
+  ...globalThis, getState: () => serverState, getChatId: () => activeChatId, getRenderedChatId: () => renderedChatId,
+  getView: () => currentView, getPinnedMessages: () => activePinnedMessages, getCall: () => currentCall,
+  isPinterestActive: () => pinterestActive, getCommittedEventCursor: () => globalThis.stateCommittedEventCursor,
+  setLatestTabSender: (value) => { globalThis.latestTabSender = value; },
+  scheduleRealtimeRefresh: (...args) => scheduleRealtimeRefresh(...args),
+  chatMessageNotificationAllowed: (...args) => chatMessageNotificationAllowed(...args),
+  applyChatNotificationMode: (...args) => applyChatNotificationMode(...args),
+  notificationModeCursors: typeof notificationModeCursors === 'undefined' ? new Map() : notificationModeCursors,
+  deferredChatNotifications: typeof deferredChatNotifications === 'undefined' ? new Map() : deferredChatNotifications,
+  notificationModeKey: (...args) => notificationModeKey(...args),
+  applyRealtimeMessagePreview: (...args) => applyRealtimeMessagePreview(...args),
+  presenceSurfaceActive: () => presenceSurfaceActive(),
+  showNativeNotification: (...args) => showNativeNotification(...args),
+  playIncomingRealtimeSound: () => playIncomingRealtimeSound(),
+})(...events);`;

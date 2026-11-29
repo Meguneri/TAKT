@@ -60,7 +60,7 @@
   };
   const plain = (nodes, options={}) => nodes.map(node=>node.type==='spoiler'&&options.hideSpoilers
     ? (options.hiddenLabel||'Скрытый текст') : node.children?plain(node.children,options):node.text||'').join('');
-  const render = (parent,value,appendPlain=(node,text)=>node.append(document.createTextNode(text)),options={}) => {
+  const renderParsed = (parent,nodes,appendPlain=(node,text)=>node.append(document.createTextNode(text)),options={}) => {
     const append=(target,nodes,inLink=false)=>nodes.forEach(item=>{
       if(item.type==='text'){if(inLink)target.append(document.createTextNode(item.text));else appendPlain(target,item.text);return;}
       if(options.summary&&item.type==='spoiler'){appendPlain(target,options.hiddenLabel||'Скрытый текст');return;}
@@ -72,8 +72,9 @@
       if(item.children)append(content,item.children,inLink||item.type==='link');else content.textContent=item.text;
       target.append(node);
     });
-    append(parent,parse(value));return parent;
+    append(parent,nodes);return parent;
   };
+  const render = (parent,value,appendPlain,options) => renderParsed(parent,parse(value),appendPlain,options);
   const transform = (value,start,end,kind,href='') => {
     const selected=value.slice(start,end), delimiters={bold:'**',italic:'*',underline:'__',strike:'~~',spoiler:'||',code:'`',pre:'```'};
     let replacement=selected, inset=0, selectionEnd, from=start, to=end;
@@ -280,7 +281,7 @@
     },true);
     return controller;
   };
-  window.TaktTextFormatting={parse,plain,render,transform,bind,safeLink,closeMenu,
+  window.TaktTextFormatting={parse,plain,render,renderParsed,transform,bind,safeLink,closeMenu,
     nativeSelectionAvailable(){const input=document.activeElement;if(!selected(input)||(input.isRich&&!input.contains(window.getSelection?.()?.anchorNode))){nativeSelection=null;return false;}nativeSelection=capture(bindings.get(input));return true;},
     applyNativeSelection(kind){const range=nativeSelection;if(!Object.hasOwn(labels,kind)||!valid(range)||document.activeElement!==range.input||!selected(range.input))return false;nativeSelection=null;const current={...range,start:range.input.selectionStart,end:range.input.selectionEnd};return kind==='link'?range.controller.chooseLink(current):range.controller.apply(kind,'',current);},
     reset(){bindingEpoch++;nativeSelection=null;const controller=bindings.get(document.activeElement);if(controller){controller.suppressAuto=true;window.clearTimeout(controller.selectionTimer);}closeMenu();for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}

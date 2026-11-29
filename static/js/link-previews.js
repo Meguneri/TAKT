@@ -90,27 +90,37 @@ window.TaktLinkPreviews = ({
       card.dataset.spotifyUnavailable = 'true';
     }
   };
+  const observedSpotifyCards = new WeakSet();
   const spotifyObserver = messageArea && typeof IntersectionObserver === 'function' && typeof MutationObserver === 'function'
     ? new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting || !messageArea.contains(entry.target)) continue;
         spotifyObserver.unobserve(entry.target);
+        observedSpotifyCards.delete(entry.target);
         void loadSpotifyCard(entry.target);
       }
     }, { rootMargin: '160px' }) : null;
   if (spotifyObserver) {
-    const syncSpotifyNode = (node) => {
-      const sync = (card) => {
-        if (!messageArea.contains(card)) spotifyObserver.unobserve(card);
-        else if (!card.dataset.spotifyState) spotifyObserver.observe(card);
-      };
-      if (node.matches?.(spotifySelector)) sync(node);
-      node.querySelectorAll?.(spotifySelector).forEach(sync);
-    };
     new MutationObserver((records) => {
+      const roots = new Set();
       for (const record of records) {
-        record.removedNodes.forEach(syncSpotifyNode);
-        record.addedNodes.forEach(syncSpotifyNode);
+        record.removedNodes.forEach((node) => roots.add(node));
+        record.addedNodes.forEach((node) => roots.add(node));
+      }
+      const cards = new Set();
+      for (const root of roots) {
+        if (root.matches?.(spotifySelector)) cards.add(root);
+        root.querySelectorAll?.(spotifySelector).forEach((card) => cards.add(card));
+      }
+      for (const card of cards) {
+        const observed = observedSpotifyCards.has(card);
+        if (!messageArea.contains(card)) {
+          if (observed) spotifyObserver.unobserve(card);
+          observedSpotifyCards.delete(card);
+        } else if (!observed && !card.dataset.spotifyState) {
+          spotifyObserver.observe(card);
+          observedSpotifyCards.add(card);
+        }
       }
     }).observe(messageArea, { childList: true, subtree: true });
   }

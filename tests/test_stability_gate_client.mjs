@@ -361,9 +361,9 @@ test('desktop release wrappers pass the updater public key to the Tauri bundler'
 });
 
 test('legacy macOS fallback never offers the Windows installer', () => {
-  const client = read('../static/js/messenger.js');
+  const client = read('../static/js/client-platform.js');
   assert.match(client, /const packagedMac = packagedDesktop/);
-  assert.match(client, /if \(packagedMac\) \{[\s\S]*?status: 'manual'[\s\S]*?return;[\s\S]*?\/api\/app-updates\/windows/);
+  assert.match(read('../static/js/app-update-ui.js'), /if \(packagedMac\) \{[\s\S]*?status: 'manual'[\s\S]*?return;[\s\S]*?\/api\/app-updates\/windows/);
 });
 
 test('package publisher verifies hashes and stages files inside the persistent container volume', () => {

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
 const template = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const closeSymbol = template.match(/<symbol id="icon-close"[^>]*>[\s\S]*?<\/symbol>/)?.[0];
 assert.ok(closeSymbol, 'Use the application close icon.');

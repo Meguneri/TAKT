@@ -57,6 +57,26 @@ try {
     report.scenarios.push({width,platform,reuse});
     assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
     assert.equal(reuse.avatarScans,0,'Unchanged chat lists must skip the avatar scan');
+    const chatCard = page.locator('.view-card[data-chat-id="1"]');
+    const online = await chatCard.evaluate(card => {
+      window.auditedChatCard = { copy: card.querySelector('.view-card-copy'), avatar: card.querySelector('.avatar') };
+      return card.querySelector('.online-dot').hidden;
+    });
+    await page.route('**/api/state*', async route => {
+      const response = await route.fetch();
+      const state = await response.json();
+      state.chats.find(chat => Number(chat.id) === 1).online = online;
+      await route.fulfill({ response, json: state });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(expected => document.querySelector('.view-card[data-chat-id="1"] .online-dot')?.hidden === !expected, online);
+    assert.ok(await chatCard.evaluate(card => {
+      const retained = card.querySelector('.view-card-copy') === window.auditedChatCard.copy
+        && card.querySelector('.avatar') === window.auditedChatCard.avatar;
+      delete window.auditedChatCard;
+      return retained;
+    }), 'An online status update must retain the preview and avatar nodes');
+    await page.unrouteAll({ behavior: 'wait' });
     await page.route('**/api/state*',async route=>{
       const response=await route.fetch();const state=await response.json();
       const chat=state.chats.find(chat=>Number(chat.id)===1);

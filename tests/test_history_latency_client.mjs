@@ -1,3 +1,4 @@
+import { conversationLifecycleSection } from './helpers/conversation-lifecycle-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -11,7 +12,7 @@ const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end
 
 test('a recent page never leaves an invisible gap behind an older cached page',()=>{
   const context=vm.createContext({compareMessagesChronologically:(left,right)=>left.id-right.id,Map,Number});
-  vm.runInContext(historySource.slice(historySource.indexOf('  const mergeHistoryPage ='), historySource.indexOf('  const mergeLatestChatSummary ='))+'globalThis.merge=mergeHistoryPage;',context);
+  vm.runInContext(historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.indexOf('  const mergeLatestChatSummary ='))+'globalThis.merge=mergeHistoryPage;',context);
   const page=(ids,next_before)=>({chat:{id:1},messages:ids.map(id=>({id})),next_before,focus_message_id:0});
   const old=page([1,2,3],1),recent=page([100,101,102],100);
   assert.deepEqual(Array.from(context.merge(old,recent).messages,message=>message.id),[100,101,102]);
@@ -27,7 +28,7 @@ test('a recent page never leaves an invisible gap behind an older cached page',(
 });
 
 test('open, warm and older-history reads request bounded message pages',()=>{
-  const open=section('  const openChat =','  const syncCurrentUserUI =');
+  const open=conversationLifecycleSection('  const openChat =', '  return { syncActiveConversationCard');
   assert.match(open,/const requestBase = `\/api\/chats\/\$\{chatId\}\/messages\$\{markRead \? '\?read=1' : '\?peek=1'\}`/);
   assert.match(open,/requestStartupJson\(`\$\{requestBase\}&limit=80/);
   assert.match(open,/requestStartupJson\(`\$\{requestBase\}&after=\$\{deltaStartId\}&limit=80&complete=1/);
@@ -37,7 +38,7 @@ test('open, warm and older-history reads request bounded message pages',()=>{
 
 test('an overnight delta joins cached history only if it reaches the newest messages',()=>{
   const context=vm.createContext({compareMessagesChronologically:(left,right)=>left.id-right.id,Map,Number});
-  vm.runInContext(historySource.slice(historySource.indexOf('  const mergeHistoryDelta ='), historySource.indexOf('  const mergeLatestChatSummary ='))+'globalThis.merge=mergeHistoryDelta;',context);
+  vm.runInContext(historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.indexOf('  const mergeLatestChatSummary ='))+'globalThis.merge=mergeHistoryDelta;',context);
   const old={chat:{id:1},messages:[{id:1},{id:2},{id:100,provisional:true}],next_before:1,focus_message_id:0};
   const complete={chat:{id:1,last_message_id:100},messages:[{id:3},{id:100}],next_after:null};
   const merged=context.merge(old,complete,2);
@@ -54,7 +55,7 @@ test('background warming does not compete with an active history request',()=>{
   const warm=cacheSource.slice(cacheSource.indexOf('  const warmConversationCache ='), cacheSource.indexOf('  const scheduleConversationWarm ='));
   assert.match(warm,/if \(getForegroundRequests\(\) > 0\) return/);
   assert.match(warm,/for \(const chatId of candidates\)/);
-  assert.match(section('  const openChat =','  const navigateToChat ='),/suspendConversationWarm\(\)/);
+  assert.match(conversationLifecycleSection('  const openChat =', '  return { syncActiveConversationCard'),/suspendConversationWarm\(\)/);
 });
 
 test('a cancelled warm request cannot commit if its response still arrives', async () => {
@@ -81,4 +82,32 @@ test('a cancelled warm request cannot commit if its response still arrives', asy
   resolveRequest({chat: {id: 2}, messages: [{id: 10}]});
   await new Promise(setImmediate);
   assert.equal(conversationCache.size, 0);
+});
+
+test('ordered history pages replace overlapping messages without sorting and older snapshots retain canonical order', () => {
+  const window = {};
+  vm.runInNewContext(historySource, { window });
+  let comparisons = 0;
+  const { mergeHistoryPage } = window.TaktConversationHistory({
+    compareMessagesChronologically: (a, b) => {
+      comparisons++;
+      return (a.sort_id || Number(a.id)) - (b.sort_id || Number(b.id));
+    },
+  });
+  const page = messages => ({ chat: { id: 1 }, messages, next_before: messages[0]?.id });
+  const current = page(Array.from({ length: 500 }, (_, index) => ({ id: index + 100, body: 'cached' })));
+  const received = page(Array.from({ length: 80 }, (_, index) => ({ id: index + 575, body: 'fetched' })));
+  const merged = mergeHistoryPage(current, received);
+  assert.equal(merged.messages.length, 555);
+  assert.equal(merged.messages[474], current.messages[474]);
+  assert.equal(merged.messages[475], received.messages[0]);
+  assert.equal(merged.messages.at(-1), received.messages.at(-1));
+  assert.equal(merged.next_before, 100);
+  assert.equal(comparisons, 0);
+  const legacy = page([{ id: '5', body: 'old' }, { id: 8, sort_id: 3 }, { id: 2 }]);
+  const replacement = { id: 5, body: 'edited' };
+  const normalized = mergeHistoryPage(legacy, page([replacement, { id: 6 }]));
+  assert.deepEqual(Array.from(normalized.messages, message => Number(message.id)), [2, 8, 5, 6]);
+  assert.equal(normalized.messages[2], replacement);
+  assert.ok(comparisons > 0);
 });

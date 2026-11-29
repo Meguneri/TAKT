@@ -1,0 +1,144 @@
+/* KDA FIRESTAR is an explicit, complete palette; other themes stay independent. */
+html[data-theme="dark"][data-theme-variant="kda-firestar"] {
+  /* A complete palette also exists before/without boot's device attribute. */
+  --wallpaper-image: url('../images/wallpaper-evelynn.png');
+  --wallpaper-ink: #ffc1d8; --wallpaper-surface: #21101e; --wallpaper-accent: #c75c8c;
+  --bg: var(--wallpaper-surface); --surface-solid: var(--wallpaper-surface);
+  --surface: color-mix(in srgb, var(--wallpaper-surface) 88%, transparent);
+  --text: #fff4f8; --muted: color-mix(in srgb, var(--wallpaper-ink) 62%, #aaa0aa); --faint: #a18e9a;
+  --blue: var(--wallpaper-accent); --primary: var(--wallpaper-ink); --blue-dark: var(--wallpaper-ink);
+  --soft: color-mix(in srgb, var(--wallpaper-ink) 8%, var(--wallpaper-surface));
+  --soft-blue: color-mix(in srgb, var(--wallpaper-accent) 23%, var(--wallpaper-surface));
+  --line: color-mix(in srgb, var(--wallpaper-ink) 20%, transparent); --line-strong: color-mix(in srgb, var(--wallpaper-ink) 34%, transparent);
+  --navy: var(--text); --message-author: var(--wallpaper-ink); --message-author-mine: #ffe0ec;
+  --message-receipt-sent: #e7c890;
+  --message-receipt-read: #ffb4d6;
+  --message-author-shadow: 0 1px 3px #100710c0;
+  --scrollbar-thumb: color-mix(in srgb, var(--wallpaper-accent) 65%, transparent);
+  --scrollbar-thumb-hover: var(--wallpaper-ink); --scrollbar-thumb-active: var(--wallpaper-ink); --scrollbar-track: #170d1720;
+  --native-chrome-bg: var(--wallpaper-surface);
+  --viewer-backdrop: #100810ee; --viewer-shell: var(--surface); --viewer-header: linear-gradient(var(--surface-solid), transparent);
+  --viewer-control: var(--soft); --viewer-control-hover: var(--soft-blue); --viewer-control-border: var(--line);
+  --viewer-control-text: var(--text); --viewer-muted: var(--muted); --viewer-video-controls: var(--surface-solid);
+}
+html[data-theme-variant="kda-firestar"] body {
+  background: linear-gradient(#10081099, #100810bc), var(--wallpaper-image) center / cover no-repeat var(--wallpaper-surface);
+}
+html[data-theme-variant="kda-firestar"] .app-shell { background: transparent; border-color: var(--line); backdrop-filter: none; }
+html[data-theme-variant="kda-firestar"] :is(.nav-rail, .list-panel, .chat-panel, .chat-header, .list-header, .composer) { background: var(--surface); border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.message-area, .rail-nav, .rail-bottom) { background: transparent; border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.brand-mark, .user-avatar, .quiet-mode, .composer-row, .message-author-avatar, .context-card, .attention-summary, .search-answer, .filter-chip.is-active, .quick-actions .primary-mini) { background: var(--soft); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"] :is(.theme-picker, .chat-card-menu, .message-menu, .header-menu, .profile-popover, .attachment-popover, .media-picker, .dialog-shell, .auth-shell, .peer-profile-shell) { background: var(--surface-solid); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card):is(.is-active, :hover), html[data-theme-variant="kda-firestar"] .space-card { background: var(--soft-blue); border-color: var(--line-strong); }
+html[data-theme-variant="kda-firestar"] :is(.rail-button, .theme-picker button) { color: var(--muted); }
+html[data-theme-variant="kda-firestar"] .rail-button.is-active { color: var(--text); background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.pinned-message-bar, .message-quote) { background: color-mix(in srgb, var(--wallpaper-surface) 90%, transparent); border-color: var(--line); }
+html[data-theme-variant="kda-firestar"] :is(.message-quote strong, .pinned-message-icon, .pinned-message-copy small) { color: var(--wallpaper-ink); }
+html[data-theme-variant="kda-firestar"] .message-quote::before { background: var(--wallpaper-accent); }
+html[data-theme-variant="kda-firestar"] .message-row:not(.outgoing):not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: color-mix(in srgb, var(--wallpaper-surface) 82%, transparent); border-color: var(--line); color: var(--text); }
+html[data-theme-variant="kda-firestar"]:not([data-message-color]) .message-row.outgoing:not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: linear-gradient(145deg, color-mix(in srgb, var(--wallpaper-accent) 62%, transparent), color-mix(in srgb, var(--wallpaper-surface) 85%, transparent)); border-color: var(--line-strong); color: var(--text); }
+html[data-theme-variant="kda-firestar"] .message-meta { color: var(--muted); }
+html[data-theme-variant="kda-firestar"] .send-button { background: var(--wallpaper-accent); color: #fff; box-shadow: none; }
+.theme-swatch-kda-firestar { background: linear-gradient(135deg, #d787a5, #5e193a); color: #fff4f8; }
+/* Accent-bearing controls share the wallpaper palette, including dark-mode
+   fallbacks. Photo contents and semantic failure/online colors stay intact. */
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.avatar-blue, .avatar-lilac, .avatar-peach, .avatar-mint, .avatar.is-saved, .user-avatar, .message-author-avatar, .profile-avatar-preview, .call-avatar) {
+  color: var(--wallpaper-ink); background: color-mix(in srgb, var(--wallpaper-ink) 27%, var(--wallpaper-surface)); border-color: var(--line-strong);
+}
+html[data-theme="dark"][data-theme-variant="kda-firestar"] .profile-popover header .user-avatar { color: var(--wallpaper-ink); background: var(--soft-blue); }
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.message-menu-trigger, .message-reply-trigger, .icon-button) {
+  color: var(--wallpaper-ink); background: var(--surface-solid); border-color: var(--line-strong);
+}
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.message-menu-trigger, .message-reply-trigger, .icon-button):is(:hover, :focus-visible) { background: var(--soft-blue); border-color: var(--wallpaper-accent); }
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.view-card-count, .important-shortcut b, .rail-button b) {
+  color: var(--wallpaper-surface); background: var(--wallpaper-ink); border-color: var(--line-strong); box-shadow: 0 2px 8px #0003; text-shadow: none;
+}
+html[data-theme="dark"][data-theme-variant="kda-firestar"] .view-card.has-quiet-unread .view-card-count { color: var(--muted); background: var(--soft); box-shadow: none; }
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.attach-button, .emoji-button) { color: var(--muted); }
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.member-row, .session-row, .summary-source, .private-note textarea, .form-field textarea, .form-field select, .member-add input) { background: var(--soft); }
+html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(button, input, textarea, select):focus-visible { outline-color: var(--wallpaper-ink); }
+/* A normal-size switch and stacked chooser replace the oversized native fieldset. */
+html .wallpaper-settings { display: grid; align-self: start; gap: 14px; padding: 14px; margin: 8px 0; min-width: 0; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; line-height: 1.4; }
+.wallpaper-settings legend { padding: 0 5px; font-size: 12px; font-weight: 650; color: var(--muted); }
+html .wallpaper-settings .wallpaper-rotation { position: relative; display: grid; grid-template-columns: minmax(0,1fr) 40px; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+html .wallpaper-rotation input[type="checkbox"] { position: absolute; right: 0; width: 40px; min-width: 40px; height: 24px; opacity: 0; }
+.wallpaper-switch { width: 40px; height: 24px; border-radius: 12px; background: var(--line-strong); transition: background-color 160ms ease; pointer-events: none; }
+.wallpaper-switch::after { content: ''; display: block; width: 18px; height: 18px; margin: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0004; transition: transform 160ms ease; }
+.wallpaper-rotation input:checked + .wallpaper-switch { background: var(--blue); }
+.wallpaper-rotation input:checked + .wallpaper-switch::after { transform: translateX(16px); }
+.wallpaper-rotation input:focus-visible + .wallpaper-switch { outline: 2px solid var(--primary); outline-offset: 3px; }
+html .wallpaper-settings .wallpaper-selection { display: grid; gap: 7px; }
+html .wallpaper-settings select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--soft); color: var(--text); font: inherit; }
+.wallpaper-settings small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) { .wallpaper-switch, .wallpaper-switch::after { transition: none; } }
+
+html[data-theme] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active {
+  background: var(--soft-blue); border-color: var(--line-strong);
+  box-shadow: inset 3px 0 var(--blue);
+}
+html[data-theme] .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active::before { display: none; }
+
+.mobile-theme-options > div [data-mobile-theme-choice="kda-firestar"] { grid-column: 1 / -1; }
+.appearance-scope { display: grid; gap: 8px; padding: 12px 0; font-size: 13px; }
+.appearance-scope select { width: 100%; min-height: 44px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--soft); color: var(--text); font: inherit; }
+.appearance-scope small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.personal-appearance { display: grid; grid-column: 1 / -1; gap: 12px; min-width: 0; margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; }
+.personal-appearance legend { color: var(--muted); padding: 0 5px; }
+.personal-appearance p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.personal-appearance label { display: grid; gap: 7px; min-width: 0; }
+.personal-appearance :is(select, input[type="text"], button) { min-width: 0; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 11px; padding: 8px 10px; background: var(--soft); color: var(--text); font: inherit; }
+.personal-appearance select { width: 100%; }
+.personal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.personal-actions button { flex: 1 1 120px; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.personal-actions button:disabled { opacity: .45; cursor: default; }
+.personal-editor { display: grid; gap: 12px; }
+.personal-appearance [hidden] { display: none; }
+.personal-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.personal-colors input { width: 100%; height: 44px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); cursor: pointer; }
+.personal-appearance input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--blue); }
+.personal-preview { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.personal-preview span { padding: 10px; border-radius: 12px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.personal-preview span:nth-of-type(2) { margin-left: 20px; border: 1px solid var(--preview-accent); }
+.personal-preview b { color: var(--preview-accent); }
+.personal-preview small { font-size: 11px; line-height: 1.5; }
+/* A personal theme uses its own solid canvas unless an image is selected. */
+html[data-custom-theme][data-theme][data-theme-variant] { --wallpaper-image: none; }
+html[data-custom-theme][data-theme][data-theme-variant] body,
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app,
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app::before,
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app .chat-panel::before { background: var(--wallpaper-surface); }
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card):not(.is-active):not(:hover) { background: color-mix(in srgb, var(--surface-solid) 88%, transparent); }
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app .send-button { color: var(--personal-on-accent); }
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app .rail-button.is-active { color: var(--text); }
+html[data-custom-theme][data-theme][data-theme-variant] .messenger-app :is(.list-header, .chat-header) { background: var(--surface); }
+html[data-personal-wallpaper][data-theme] .message-author { width: fit-content; max-width: 100%; padding: 2px 6px; border-radius: 6px; background: var(--surface); text-shadow: none; }
+/* One image plane per viewport: no stretched thumbnails or double dimming. */
+html[data-personal-wallpaper][data-theme][data-theme-variant] body,
+html[data-personal-wallpaper][data-theme] body { background: var(--bg); }
+html[data-personal-wallpaper][data-theme][data-mobile-wallpaper] .messenger-app { background: linear-gradient(rgb(0 0 0 / var(--personal-wallpaper-dim)), rgb(0 0 0 / var(--personal-wallpaper-dim))), var(--personal-wallpaper) center / cover no-repeat var(--bg); }
+html[data-personal-wallpaper][data-theme] .messenger-app :is(.app-shell, .chat-panel, .message-area) { background: transparent; }
+html[data-personal-wallpaper][data-theme][data-theme-variant] .messenger-app::before,
+html[data-personal-wallpaper][data-theme][data-theme-variant] .messenger-app .chat-panel::before { background: linear-gradient(rgb(0 0 0 / var(--personal-wallpaper-dim)), rgb(0 0 0 / var(--personal-wallpaper-dim))), var(--personal-wallpaper) center / cover no-repeat var(--bg); }
+html[data-personal-wallpaper][data-theme] .cosmos-parallax { visibility: hidden; }
+@media (min-width: 821px) {
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.jpg'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-desktop-wallpaper])[data-mobile-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.jpg'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="evelynn"] { --wallpaper-image: url('../images/kda-desktop-evelynn.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="evelynn-allout"] { --wallpaper-image: url('../images/kda-desktop-evelynn-allout.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kaisa"] { --wallpaper-image: url('../images/kda-desktop-kaisa.jpg'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="ahri"] { --wallpaper-image: url('../images/kda-desktop-ahri.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="ahri-baddest"] { --wallpaper-image: url('../images/kda-desktop-ahri-baddest.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="akali"] { --wallpaper-image: url('../images/kda-desktop-akali.jpg'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="akali-metro"] { --wallpaper-image: url('../images/kda-desktop-akali-metro.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-allout"] { --wallpaper-image: url('../images/kda-desktop-kda-allout.jpg'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-rooftop"] { --wallpaper-image: url('../images/kda-desktop-kda-rooftop.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="nebula"] { --wallpaper-image: radial-gradient(ellipse at 80% 20%, #46346d, #181026 55%, #090713); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="milky-way"] { --wallpaper-image: url('../images/cosmos-real-sky-6000.webp'); }
+  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="stars"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); }
+  html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .chat-panel { background: transparent; }
+  html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .chat-header { background: color-mix(in srgb, var(--wallpaper-surface) 70%, transparent); }
+  html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .list-panel { background: color-mix(in srgb, var(--wallpaper-surface) 76%, transparent); }
+}
+

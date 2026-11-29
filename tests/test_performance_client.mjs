@@ -131,11 +131,11 @@ test('windowing keeps every cached album and provider item in the media gallery'
 });
 
 test('gallery lookup stays linear when many messages share the same media URL', () => {
-  let rowLookups = 0;
+  let rowLookups = 0, posterLookups = 0;
   const media = { url: 'https://giphy.test/full', kind: 'gif' };
   const messages = Array.from({ length: 240 }, (_, index) => ({ id: index + 1, media }));
   const triggers = messages.map(({ id }) => ({
-    dataset: { mediaUrl: media.url, mediaKind: 'gif' }, querySelector: () => null,
+    dataset: { mediaUrl: media.url, mediaKind: 'gif' }, querySelector: () => { posterLookups++; return null; },
     closest(selector) {
       if (selector !== '.message-row') return null;
       rowLookups++;
@@ -147,6 +147,7 @@ test('gallery lookup stays linear when many messages share the same media URL', 
   vm.runInContext(gallerySource + 'globalThis.items = window.TaktMediaGallery(globalThis).mediaItemsInConversation();', context);
   assert.deepEqual(Array.from(context.items, item => item.trigger), triggers);
   assert.equal(rowLookups, messages.length);
+  assert.equal(posterLookups, 0);
 });
 
 test('only a selected Cosmos theme eagerly loads its original panorama', () => {

@@ -8,7 +8,7 @@ import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const catalog = JSON.parse(read('static/packs/hots/catalog.json'));
-const source = read('static/js/messenger.js');
+const source = read('static/js/message-rows.js');
 const picker = read('static/js/media-picker.js');
 const packBlock = picker.slice(picker.indexOf('  const hotsCatalog ='), picker.indexOf('  const emojiGroups ='));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

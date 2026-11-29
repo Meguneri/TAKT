@@ -20,7 +20,7 @@ test('Python IDN snapshot matches the client and Worker zones', () => {
 });
 
 test('Worker and client use the same link parser', () => {
-  const workerParser = worker.slice(worker.indexOf('  const trimMessageUrl ='), worker.indexOf('async function sharedMessages('));
+  const workerParser = worker.slice(worker.indexOf('  const trimMessageUrl ='), worker.indexOf('const { messages, sharedMessages } = createConversationReads('));
   assert.equal(workerParser.trim().replace(/\r/g, ''), parser.trim().replace(/\r/g, ''));
 });
 

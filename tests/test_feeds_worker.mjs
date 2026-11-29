@@ -1,3 +1,5 @@
+import { createStateRoute } from '../worker/state-route.mjs';
+import { createRealtimePoll } from '../worker/realtime-poll.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,7 +8,8 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
-const helpers = source.slice(source.indexOf('const AUTOMATIC_FEEDS ='), source.indexOf('const callEventLabel ='));
+const feedSources = readFileSync(new URL('../worker/feed-sources.mjs', import.meta.url), 'utf8').split('\nexport {')[0];
+const helpers = source.slice(source.indexOf('const supportsFeeds ='), source.indexOf('const callEventLabel ='));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const schema = readFileSync(new URL('../app.py', import.meta.url), 'utf8').split('SCHEMA = """')[1].split('"""')[0];
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -52,7 +55,7 @@ function fixture(extra = {}) {
       return { args: [], bind(...args) { this.args = args; return this; },
         async first() { return statement.get(...this.args) || null; },
         async all() { return { results: statement.all(...this.args) }; },
-        async run() { const result = statement.run(...this.args); return { meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } }; } };
+        async run() { if (/^\s*SELECT\b/i.test(sql) || sql.includes('RETURNING')) return this.all(); const result = statement.run(...this.args); return { meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } }; } };
     },
     async batch(statements) {
       sqlite.exec('BEGIN');
@@ -64,8 +67,9 @@ function fixture(extra = {}) {
     textEncoder: new TextEncoder(),
     sha256Hex: async (bytes) => Buffer.from(await webcrypto.subtle.digest('SHA-256', bytes)).toString('hex'),
     emitChatEvent: async () => {}, chatForUser: async (_db, row) => row,
-    ensureSavedChat: async () => {}, reactivateDueInbox: async () => {}, appearanceForUser: async () => ({}),
+    createStateRoute, ensureSavedChat: async () => {}, reactivateDueInbox: async () => {}, appearanceForUser: async () => ({}),
     chatSummaryBatch: async () => new Map(), systemEventLabel: () => null, providerMediaFromBody: () => null,
+    realtimeEvents: createRealtimePoll({ json, recordDeliveryLatencyBatch: async () => {} }).realtimeEvents,
     recordDeliveryLatencyBatch: async () => {},
     isMember: async (_db, chatId, userId) => Boolean(sqlite.prepare('SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=? AND trashed_at IS NULL AND removed_at IS NULL').get(chatId, userId)),
     messageSql: (where) => `SELECT m.*, u.username, u.display_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE ${where}`,
@@ -77,9 +81,11 @@ function fixture(extra = {}) {
         sqlite.prepare('DELETE FROM message_fanout_pending WHERE message_id=?').run(message.id);
       }
     }, ...extra });
-  vm.runInContext(`${helpers}
-    ${section('const eventPayload = ', 'async function updatePresence(')}
-    ${section('async function state(', 'const trimMessageUrl =')}
+  vm.runInContext(`${feedSources}
+    ${helpers}
+    ${section('const eventPayload = ', 'const { boundedRealtimeEvents } =')}
+    const state = createStateRoute({ ensureSavedChat, reactivateDueInbox, appearanceForUser, chatSummaryBatch, chatForUser,
+      systemEventLabel, providerMediaFromBody, feedCatalog, json });
     ${section('async function trashedChats(', 'async function trashChat(')}
     ${section('async function search(', 'async function handleRequest(')}
     globalThis.api = { ensureFeedChats, feedCatalog, subscribeFeed, supportsFeeds, state, realtimeEvents, trashedChats, search,
@@ -87,6 +93,42 @@ function fixture(extra = {}) {
     feedImageType, refreshAutomaticFeed, feedMutationGuard };`, ctx);
   return { sqlite, db, ctx, api: ctx.api, close: () => sqlite.close() };
 }
+
+test('state reuses one chat summary for inbox reminders and call history', async () => {
+  const enriched = [];
+  const f = fixture({
+    chatForUser: async (_db, row) => {
+      enriched.push(row.id);
+      return { ...row, title: 'Enriched title', avatar: 'Profile avatar' };
+    },
+  });
+  try {
+    f.sqlite.exec(`INSERT INTO chats(id,title,kind,avatar,created_at) VALUES(10,'Raw title','direct','','now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(10,1);
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at,read_at) VALUES
+        (21,10,1,'first','now',NULL),(22,10,1,'second','now','read-latest');
+      WITH RECURSIVE items(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM items WHERE id < 20)
+      INSERT INTO inbox_items(user_id,chat_id,kind,status,created_at)
+      SELECT 1,10,'later','later','now' FROM items;
+      WITH RECURSIVE items(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM items WHERE id < 8)
+      INSERT INTO calls(id,chat_id,initiator_id,mode,status,created_at)
+      SELECT 'call-' || id,10,1,'audio','ended','now' FROM items;`);
+    const prepared = [], batchSizes = [];
+    const prepare = f.db.prepare;
+    f.db.prepare = sql => { prepared.push(sql); return prepare(sql); };
+    const batch = f.db.batch;
+    f.db.batch = statements => { batchSizes.push(statements.length); return batch(statements); };
+    const state = await (await f.api.state(f.db, { id: 1 })).json();
+    assert.deepEqual(enriched, [10]);
+    assert.deepEqual(batchSizes, [5]);
+    assert.equal(state.chats[0].last_sent_message_id, 22);
+    assert.equal(state.chats[0].last_sent_read_at, 'read-latest');
+    assert.equal(state.inbox.length, 20);
+    assert.equal(state.calls.length, 8);
+    assert.ok([...state.inbox, ...state.calls].every(item => item.title === 'Enriched title' && item.avatar === 'Profile avatar'));
+    assert.ok(prepared.every(sql => !sql.includes('SELECT * FROM chats WHERE id = ?')));
+  } finally { f.close(); }
+});
 
 test('feed capability is an exact feature token and old state keeps ordinary chats while hiding feed data', async () => {
   const f = fixture();
@@ -273,6 +315,21 @@ test('RSS parsing retains Russian text, source attribution, newest-eight limit a
     assert.throws(() => f.api.parseFeedRss('<!DOCTYPE rss><rss/>', 'news'), /invalid feed/);
     const cp1251 = new Uint8Array([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
     assert.equal(f.api.decodeFeedDocument(cp1251, new Headers({ 'content-type': 'text/html; charset=windows-1251' })), 'Привет');
+  } finally { f.close(); }
+});
+
+test('RSS keeps the newest duplicate before applying the result limit', () => {
+  const f = fixture();
+  try {
+    const feed = newsRss(16)
+      .replace('/doc/101?', '/doc/100?')
+      .replace('/doc/103?', '/doc/102?');
+    const result = f.api.parseFeedRss(feed, 'news');
+    assert.equal(result.length, 8);
+    assert.deepEqual(Array.from(result, item => item.source_url.match(/\d+$/)[0]),
+      ['100', '102', '104', '105', '106', '107', '108', '109']);
+    assert.match(result[0].title, /0 &/);
+    assert.match(result[1].title, /2 &/);
   } finally { f.close(); }
 });
 

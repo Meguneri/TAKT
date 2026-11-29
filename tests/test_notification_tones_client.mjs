@@ -1,3 +1,4 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -87,7 +88,7 @@ test('selected tone reaches both Windows notification commands without bypassing
 });
 
 test('superseded audio does not produce a second classic tone; genuine playback failure falls back once',async()=>{
-  const messenger=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+  const messenger=messengerAssemblySource;
   const a=soundSource.indexOf('  const playSound ='),b=soundSource.indexOf('  return { unlockSounds',a);
   let notes=0,error=Object.assign(new Error('superseded'),{name:'AbortError'});
   const param={setValueAtTime(){},exponentialRampToValueAtTime(){}};

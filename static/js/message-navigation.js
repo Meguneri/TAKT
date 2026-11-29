@@ -3,7 +3,7 @@
 
 window.TaktMessageNavigation = ({
   app, messageArea, motionPreference, releaseConversationEnd, getActiveChatId, getRenderedChatId,
-  getCachedFocus, isNavigating, openChat, showToast, tr,
+  getCachedFocus, isNavigating, openChat, showToast, tr, isPinterestActive, closePinterestSpace,
 }) => {
   const historyActions = app.querySelector('[data-history-actions]');
   const resultsReturn = app.querySelector('[data-history-return-context]');
@@ -96,7 +96,14 @@ window.TaktMessageNavigation = ({
     return openChat(chatId, false, true, true, messageId);
   };
 
-  return { focusConversationMessage, jumpToReplySource, navigateToSource,
+  const navigateToChat = (chatId, preserveScroll = false) => {
+    if (isPinterestActive()) closePinterestSpace();
+    clearSearchFocus();
+    setSourceResultsContext(null);
+    return openChat(chatId, preserveScroll, true, true);
+  };
+
+  return { focusConversationMessage, jumpToReplySource, navigateToSource, navigateToChat,
     isSearchSource, syncHistoryActions, getSourceResultsContext, setSourceResultsContext, clearSearchFocus };
 };
 })();

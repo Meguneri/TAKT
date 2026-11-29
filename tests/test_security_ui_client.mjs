@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../static/js/client-session.js',import.meta.url),'utf8');
 const template=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const sizingSource=readFileSync(new URL('../static/js/composer-sizing.js',import.meta.url),'utf8');
@@ -17,17 +17,18 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  await page.setContent(`<style>${css}</style><main class="messenger-app"><button data-action="account-security">Security</button>${dialog}</main>`);
  await page.addScriptTag({content:`
  const app=document.querySelector('.messenger-app'),authDialog=app.querySelector('[data-auth-dialog]'),authForm=app.querySelector('[data-auth-form]'),authError=app.querySelector('[data-auth-error]'),demoAuth=app.querySelector('[data-demo-auth]');
- let hostedAuth=false,csrfToken='',authMode='register',outboxSessionPaused=false,accountSecurityUI=null;
+ const session={hostedAuth:false,csrfToken:'',authMode:'register',outboxSessionPaused:false,cachedStartupPending:false,startupViewGeneration:0};
  ${sizingSource}
  const draftHost=document.createElement('div'), draftInput=document.createElement('textarea');
  draftInput.value='Private draft';draftHost.append(draftInput);app.append(draftHost);
  const composerSizing=window.TaktComposerSizing(draftInput,()=>!app.classList.contains('is-locked'));
  const writeComposerJournal=()=>{};writeComposerJournal.last={value:'Private draft'};
- let startupViewGeneration=0,cachedStartupPending=false,stateRequestSequence=0,stateCommittedSequence=0;const startupCache=null;
+ const startupCache=null, invalidateStateRequests=()=>{}, resetAccountSecurity=()=>{}, closeDisputeAnalysis=()=>{};
+ const resetJournalDeduplication=()=>{writeComposerJournal.last=null;};
  const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{},cancelVoiceRecording=()=>{},cancelStartupJson=()=>{};
  const requestStartupJson=async()=>({authenticated:false,hosted_auth:false,session_revoked:true,demo_available:false});
  ${section('  const showAuth =','  const handleStartupFailure =')}
- ${section('  const setAuthMode =','  const syncAttentionIndicator =')}
+ ${section('  const setAuthMode =','  const bootAuthenticated =')}
  globalThis.start=establishFrontendSession;globalThis.setMode=setAuthMode;
  `});
  assert.equal(await page.evaluate(async()=>{

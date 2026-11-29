@@ -1,4 +1,6 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
+import { realtimeEventRouter } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Blob, File } from 'node:buffer';
@@ -6,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
 const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
 const intakeSource = readFileSync(new URL('../static/js/attachment-intake.js', import.meta.url), 'utf8');
 const attachmentsSection = (a, b) => attachmentsSource.slice(attachmentsSource.indexOf(a), attachmentsSource.indexOf(b, attachmentsSource.indexOf(a)));
@@ -60,7 +62,8 @@ test('a compact draft event schedules state refresh without applying a partial c
   const h = harness(); h.context.messageInput.value = 'complete previous draft';
   h.context.events = [{kind:'chat',id:33,chat_id:7,payload:{action:'draft-changed',requires_history:true,body:'partial'}}];
   vm.runInContext(`let refreshState = false; for (const event of events) {
-    ${section("      if (event.kind === 'chat' && event.payload?.action === 'draft-changed')", "      if (event.kind === 'chat' && event.payload?.action === 'message-deleted')")}
+    ${realtimeEventRouter.slice(realtimeEventRouter.indexOf("      if (event.kind === 'chat' && event.payload?.action === 'draft-changed')"),
+      realtimeEventRouter.indexOf("      if (event.kind === 'chat' && event.payload?.action === 'message-deleted')"))}
   } globalThis.refreshed = refreshState;`, h.context);
   assert.equal(h.context.messageInput.value,'complete previous draft');
   assert.equal(h.context.refreshed,true);
@@ -300,7 +303,7 @@ test('the composer accepts twenty photos across selections and queues one ordere
     persistDraft: async () => {},
     showToast: (message, options) => { notices.push(message); tones.push(options?.tone); },
   });
-  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  return { releaseComposerAttachment')
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  const attachmentControlSelector =')
     + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
   const files = Array.from({ length: 22 }, (_, index) =>
     new File([String(index)], `photo-${index}.jpg`, { type: 'image/jpeg' }));
@@ -363,7 +366,7 @@ test('Android starts reading a selected file before draft storage can invalidate
     mobileLayoutPreference: { matches: false },
     persistDraft: context.api.persistDraft,
   });
-  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  return { releaseComposerAttachment')
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  const attachmentControlSelector =')
     + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
   assert.equal(context.stageComposerFiles([file]), true);
   await context.api.sendMessage();

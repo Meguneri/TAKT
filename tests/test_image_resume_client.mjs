@@ -1,3 +1,4 @@
+import { clientRefreshSource, workflowStateBindings } from './helpers/client-workflows.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -46,7 +47,7 @@ test('foreground image recovery starts even when a previous state refresh is sti
  const context=vm.createContext({cachedStartupPending:false,serverState:{current_user:{id:1}},presenceSurfaceActive:()=>true,
   retryVisibleImages:()=>retries++,restartRealtime(){},schedulePoll(){},scheduleOutboxFlush(){},activeChatId:0,
   loadState:()=>pending,checkConnection(){}});
- const start=source.indexOf('  let foregroundSyncTask =');
- vm.runInContext(source.slice(start,source.indexOf("  document.addEventListener('visibilitychange',",start))+'globalThis.resume=resumeForegroundSync;',context);
+ const start=clientRefreshSource.indexOf('  let foregroundSyncTask =');
+ vm.runInContext(workflowStateBindings + clientRefreshSource.slice(start,clientRefreshSource.indexOf('  return { poll',start))+'globalThis.resume=resumeForegroundSync;',context);
  context.resume();context.resume();assert.equal(retries,2);
 });

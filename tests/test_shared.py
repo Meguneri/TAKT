@@ -42,6 +42,29 @@ def test_shared_pagination_excludes_deleted_and_enforces_membership(tmp_path):
     db.close()
 
 
+def test_shared_links_only_hydrate_matching_messages(tmp_path):
+    from app import get_db
+
+    app, client, db, _, ids, _ = seed_history(tmp_path)
+    try:
+        db.execute("UPDATE messages SET body = 'Version 2.0' WHERE chat_id = 1 AND id > ?", (ids[-4],))
+        db.commit()
+        statements = []
+        with app.app_context():
+            connection = get_db()
+            connection.set_trace_callback(statements.append)
+            first = client.get("/api/chats/1/shared?kind=links&limit=2").get_json()
+            connection.set_trace_callback(None)
+        assert [message["id"] for message in first["messages"]] == [ids[-4], ids[-5]]
+        scan = next(query for query in statements if "LIMIT 501" in query)
+        assert "SELECT m.id, m.body" in scan and "attachments_json" not in scan
+        hydration = [query for query in statements if "attachments_json" in query]
+        assert len(hydration) == 1
+        assert f"m.id IN ({ids[-4]}, {ids[-5]})" in hydration[0]
+    finally:
+        db.close()
+
+
 def test_shared_classifies_mixed_albums_legacy_files_and_provider_media(tmp_path):
     app, client, db, user_id, ids, stamp = seed_history(tmp_path)
     attachments = []

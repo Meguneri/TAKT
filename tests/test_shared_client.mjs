@@ -1,3 +1,4 @@
+import { conversationLifecycleSection, lifecycleBindings } from './helpers/conversation-lifecycle-context.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -159,7 +160,7 @@ function focusedChatHarness() {
     app: {querySelector: () => null}, messageArea, motionPreference:{matches:false},
     releaseConversationEnd, openChat: (...args) => openChat(...args),
   });
-  ${section('  const openChat =', '  const { focusConversationMessage,')} globalThis.openChat = openChat;`, context);
+  ${lifecycleBindings}${conversationLifecycleSection('  const openChat =', '  return { syncActiveConversationCard')} globalThis.openChat = openChat;`, context);
   return { context, requests, cache, rendered, scrolls, laterLoads, focusClasses, reads };
 }
 
@@ -219,15 +220,21 @@ test('compact media distinguish every preview type without exposing provider wir
 
 test('summary source navigation loads exact historical context instead of searching only the latest page', async () => {
   const calls = []; let closed = false;
-  const context = createMediaContext({event: {target: {closest: () => ({dataset: {chatId: '7', summaryMessageId: '42'}})}},
+  const listeners = new Map();
+  const interactionsSource = readFileSync(new URL('../static/js/messenger-interactions.js', import.meta.url), 'utf8');
+  const target = { closest: selector => selector === '[data-summary-message-id]' ? { dataset: { chatId: '7', summaryMessageId: '42' } } : null };
+  const context = createMediaContext({
+    app: {addEventListener: (type, callback) => listeners.set(type, callback)}, handleComposerAttachmentClick: () => false,
     closeSummary() {closed = true;}, activeChatId: 7,
-    openChat: async (...args) => {calls.push(args); return null;}});
+    openChat: async (...args) => {calls.push(args); return null;},
+  });
   context.window = {clearTimeout() {}};
   vm.runInContext(navigationSource, context);
   context.navigateToSource = context.window.TaktMessageNavigation({app: {querySelector: () => null},
     openChat: context.openChat}).navigateToSource;
-  vm.runInContext(`globalThis.click = () => { ${section('    const summarySource =', '    const reaction =')} };`, context);
-  context.click(); await new Promise(setImmediate);
+  vm.runInContext(interactionsSource + 'window.TaktMessengerInteractions(globalThis).bindMessengerInteractions();', context);
+  listeners.get('click')({ target });
+  await new Promise(setImmediate);
   assert.equal(closed, true);
   assert.deepEqual(calls, [[7, false, true, true, 42]]);
 });

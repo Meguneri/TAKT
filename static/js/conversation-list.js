@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktConversationList = ({
-  list, getState, getCurrentView, getLocale, getNavigationEpoch, getActiveChatId,
+  app, list, getState, getCurrentView, getLocale, getNavigationEpoch, getActiveChatId,
   make, makeAvatar, tr, formatTime, formatPresence, activeRemoteTypers, iconMarkup, chatCardMediaPreview,
   captureListAvatars, reuseListAvatar, syncAttentionIndicator, requestJson, loadState, navigateToChat, showToast,
 }) => {
@@ -83,128 +83,11 @@ window.TaktConversationList = ({
   };
   const chatShownInChats = (chat) => !chat.feed_key || feedShownInChats(chat.feed_key);
 
-  const renderChats = () => {
-    const activeChatId = getActiveChatId();
-    list.removeAttribute('aria-busy');
-    syncAttentionIndicator();
-    list.hidden = false;
-    const chats = (getState()?.chats || []).filter(chatShownInChats);
-    const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')]
-      .map((card) => [String(card.dataset.chatId), card]));
-    let retainedAvatars;
-    if (!chats.length) {
-      const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>${tr('Пока нет чатов', 'No chats yet')}</strong><p>${tr('Нажмите кнопку нового чата сверху и найдите человека по логину.', 'Use the new chat button above to find someone by username.')}</p>`;
-      list.replaceChildren(empty);
-      return;
-    }
-    const cards = chats.map((chat) => {
-      const listStatus = chat.saved ? null : chatListStatus(chat);
-      const existing = existingCards.get(String(chat.id));
-      const updatedTime = chat.saved ? '' : formatTime(chat.updated_at);
-      const signature = JSON.stringify([chat, listStatus, getLocale(), updatedTime]);
-      const className = `view-card${chat.saved ? ' is-saved' : ''}${chat.id === activeChatId ? ' is-active' : ''}${chat.unread_count ? ' has-unread' : ''}${chat.feed_key || chat.notification_mode === 'muted' ? ' has-quiet-unread' : ''}${listStatus?.typing ? ' is-peer-composing' : ''}`;
-      if (existing?.dataset.chatRenderSignature === signature && existing.className === className) return existing;
-      const card = make('article', className);
-      card.dataset.chatRenderSignature = signature;
-      card.tabIndex = 0;
-      card.dataset.chatId = chat.id;
-      if (Number(chat.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
-      card.dataset.kind = chat.kind;
-      retainedAvatars ||= captureListAvatars('.view-card');
-      const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
-      if (!chat.saved) {
-        const onlineDot = make('span', 'online-dot'); onlineDot.hidden = chat.kind !== 'direct' || !chat.online; onlineDot.setAttribute('aria-hidden', 'true'); avatar.append(onlineDot);
-      }
-      const copy = make('div', 'view-card-copy');
-      const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', chat.title));
-      if (chat.saved) {
-        copy.append(heading);
-      } else {
-        heading.append(make('time', '', updatedTime));
-        const preview = chatCardMediaPreview(chat, chat.feed_key ? tr('Ожидаем свежую подборку', 'Waiting for fresh posts') : tr('Начните разговор', 'Start a conversation'));
-        const presence = make('small', 'chat-card-status'); presence.dataset.chatStatus = '';
-        renderChatCardStatus(presence, listStatus);
-        copy.append(heading, preview, presence);
-      }
-      card.append(avatar, copy);
-      if (chat.unread_count) {
-        const count = make('b', 'view-card-count', String(chat.unread_count));
-        count.setAttribute('aria-label', `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`);
-        count.title = tr('Непрочитанные сообщения', 'Unread messages');
-        heading.append(count);
-      }
-      const menu = make('button', 'view-card-menu-button');
-      menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = chat.id;
-      menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
-      menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
-      menu.innerHTML = iconMarkup('more');
-      menu.hidden = Boolean(chat.saved);
-      card.append(menu);
-      if (!existing) return card;
-      existing.dataset.chatRenderSignature = signature;
-      // Retain the card node across state refreshes so its typing glow can
-      // transition in either direction instead of popping on a new element.
-      existing.className = card.className;
-      existing.tabIndex = card.tabIndex;
-      existing.dataset.kind = card.dataset.kind;
-      if (Number(chat.id) === Number(activeChatId)) existing.setAttribute('aria-current', 'true');
-      else existing.removeAttribute('aria-current');
-      existing.replaceChildren(...card.childNodes);
-      return existing;
-    });
-    cards.forEach((card, index) => {
-      if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
-    });
-    while (list.children.length > cards.length) list.lastElementChild.remove();
-  };
-
-  const renderSpaces = () => {
-    const activeChatId = getActiveChatId();
-    list.removeAttribute('aria-busy');
-    list.hidden = false;
-    const spaces = (getState()?.chats || []).filter((chat) => chat.kind === 'group' && !chat.feed_key);
-    let retainedAvatars;
-    const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')].map(card => [String(card.dataset.chatId), card]));
-    if (!spaces.length) {
-      const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
-      list.replaceChildren(empty); return;
-    }
-    const cards = spaces.map((space) => {
-      const signature = JSON.stringify([space, getLocale()]);
-      const existing = existingCards.get(String(space.id));
-      const className = `view-card${space.id === activeChatId ? ' is-active' : ''}`;
-      if (existing?.dataset.spaceRenderSignature === signature) {
-        if (existing.className !== className) existing.className = className;
-        const current = Number(space.id) === Number(activeChatId);
-        if (current !== existing.hasAttribute('aria-current')) {
-          if (current) existing.setAttribute('aria-current', 'true');
-          else existing.removeAttribute('aria-current');
-        }
-        return existing;
-      }
-      const card = make('article', className);
-      card.dataset.spaceRenderSignature = signature;
-      card.tabIndex = 0; card.dataset.chatId = space.id;
-      if (Number(space.id) === Number(activeChatId)) card.setAttribute('aria-current', 'true');
-      retainedAvatars ||= captureListAvatars('.view-card');
-      const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
-      const copy = make('div', 'view-card-copy');
-      const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
-      copy.append(heading, chatCardMediaPreview(space, tr('Начните обсуждение', 'Start a discussion')));
-      const menu = make('button', 'view-card-menu-button');
-      menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;
-      menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
-      menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
-      menu.innerHTML = iconMarkup('more');
-      card.append(avatar, copy, menu); return card;
-    });
-    cards.forEach((card, index) => { if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null); });
-    while (list.children.length > cards.length) list.lastElementChild.remove();
-  };
+  const { renderChats, renderSpaces } = window.TaktConversationCards({
+    list, getState, getActiveChatId, getLocale, make, tr, iconMarkup, formatTime,
+    chatCardMediaPreview, captureListAvatars, reuseListAvatar, syncAttentionIndicator,
+    chatShownInChats, chatListStatus, renderChatCardStatus,
+  });
 
   const renderFeeds = () => {
     const activeChatId = getActiveChatId();
@@ -312,6 +195,16 @@ window.TaktConversationList = ({
     });
   };
 
-  return { renderChats, renderSpaces, renderFeeds, renderCalls, syncChatCardStatus, syncVisibleChatCardStatuses, setFeedShownInChats, subscribeFeed };
+  const bindFeedVisibility = () => {
+    app.addEventListener('change', (event) => {
+      const choice = event.target.closest('[data-feed-show-in-chats]');
+      if (!choice) return;
+      if (!setFeedShownInChats(choice.dataset.feedShowInChats, choice.checked)) {
+        showToast(tr('Выбор сохранится только до закрытия приложения.', 'This choice will last until the app closes.'));
+      }
+    });
+  };
+
+  return { renderChats, renderSpaces, renderFeeds, renderCalls, syncChatCardStatus, syncVisibleChatCardStatuses, setFeedShownInChats, subscribeFeed, bindFeedVisibility };
 };
 })();

@@ -264,5 +264,48 @@
     root.addEventListener?.('pagehide', close);
     return Object.freeze({ open, close });
   };
-  root.TaktDisputeUI = Object.freeze({ createController });
+  const createChatController = ({ app, messageArea, messagesById, getState, getActiveChatId, request, openDialog, tr }) => {
+    const candidates = () => {
+      const entries = [];
+      for (const row of messageArea.querySelectorAll('.message-row[data-message-id]')) {
+        const message = messagesById.get(String(row.dataset.messageId));
+        if (!message || message.deleted || message.pending || message.failed || message.kind === 'system'
+          || typeof message.body !== 'string') continue;
+        const body = message.body.trim();
+        if (!body || (message.media && /^(?:GIF|Стикер|Sticker)$/i.test(body))
+          || (message.voice && /^(?:Голосовое сообщение|Voice message|Аудио|Audio)$/i.test(body))) continue;
+        entries.push({
+          id: message.id, kind: message.kind, body: message.body, sender: message.sender,
+          sender_id: message.sender_id, sender_username: message.sender_username || message.username,
+        });
+      }
+      return entries;
+    };
+
+    const people = () => {
+      const state = getState();
+      const chatId = Number(getActiveChatId());
+      const chat = state?.chats.find((item) => Number(item.id) === chatId);
+      const identities = new Map();
+      const add = ({ id, name, username }) => identities.set(JSON.stringify([id, name, username]), { id, name, username });
+      for (const person of [state?.current_user, ...(chat?.members || [])]) {
+        if (person) add({ id: person.id, name: person.display_name || person.name, username: person.username });
+      }
+      for (const message of messagesById.values()) {
+        add({ id: message.sender_id, name: message.sender, username: message.sender_username || message.username });
+      }
+      return [...identities.values()];
+    };
+
+    const context = () => {
+      const userId = getState()?.current_user?.id;
+      const chatId = getActiveChatId();
+      return userId && chatId ? `${userId}/${chatId}` : null;
+    };
+    return createController({
+      dialog: app.querySelector('[data-dispute-dialog]'), privacy: root.TaktDisputePrivacy,
+      candidates, people, context, request, openDialog, tr,
+    });
+  };
+  root.TaktDisputeUI = Object.freeze({ createController, createChatController });
 })(globalThis);

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+const conversationCommandsSource = readFileSync(new URL('../static/js/conversation-commands.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
 const paginationSource = readFileSync(new URL('../static/js/conversation-pagination.js', import.meta.url), 'utf8');
@@ -16,7 +17,7 @@ const dateHarness = () => {
   return context;
 };
 const stylesheet = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const historyControlsSource = readFileSync(new URL('../static/js/conversation-history-controls.js', import.meta.url), 'utf8');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const payload = (ids, next_before = null, focus_message_id = 0) => ({ chat: { id: 7 }, messages: ids.map((id) => ({ id, created_at: String(id).padStart(8, '0') })), next_before, focus_message_id });
 
@@ -75,7 +76,7 @@ function historyHarness() {
   context.getNavigationEpoch = () => context.historyNavigationEpoch;
   context.getActiveChatId = () => context.activeChatId;
   context.setLoadingEarlier = value => { context.loadingEarlierMessages = value; };
-  vm.runInContext(`${historySource.slice(historySource.indexOf('  const mergeHistoryPage ='), historySource.lastIndexOf('\n  return {'))}
+  vm.runInContext(`${historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.lastIndexOf('\n  return {'))}
     ${paginationSource.slice(paginationSource.indexOf('  const loadEarlierHistory ='), paginationSource.lastIndexOf('\n  return {'))} globalThis.api = { mergeHistoryPage, mergeFocusedHistoryPage, loadEarlierHistory, loadLaterHistory };`, context);
   return { context, cache, requests, renders, restored };
 }
@@ -161,12 +162,11 @@ test('a failed newer page remains retryable without discarding the source', asyn
 });
 
 test('scrolling toward the end of focused history fetches more without marking a partial page as the end', () => {
-  const scroll=section("  messageArea.addEventListener('scroll',", "  document.addEventListener('paste',");
-  assert.match(scroll, /syncConversationScrollIntent\(remaining, focusedCursor\)/);
+  assert.match(historyControlsSource, /syncConversationScrollIntent\(remaining, focusedCursor\)/);
   const viewport = readFileSync(new URL('../static/js/conversation-viewport.js', import.meta.url), 'utf8');
   assert.match(viewport, /!focusedCursor && remaining <= 2\) setFollowsEnd\(true\)/);
-  assert.match(scroll, /focusedCursor && remaining <= 180\) void loadLaterHistory\(Number\(activeChatId\)\)/);
-  assert.match(source, /if \(action === 'load-later-messages'\) \{ void loadLaterHistory\(Number\(activeChatId\)\); return; \}/);
+  assert.match(historyControlsSource, /focusedCursor && remaining <= 180\) void loadLaterHistory\(chatId\)/);
+  assert.match(conversationCommandsSource, /'load-later-messages': \(\) => \{ void loadLaterHistory\(Number\(navigation\.activeChatId\)\); return; \}/);
 });
 
 test('background refresh keeps loaded history, updates overlapping messages and retains its cursor', () => {
@@ -352,4 +352,41 @@ test('search jumps to a mounted result without fetching and removes its highligh
   assert.equal(actions.hidden, false);
   assert.equal(returnButton.hidden, false);
   assert.equal(navigation.isSearchSource(7, 41), false);
+});
+
+
+test('queued history scrolling neither repeats work per frame nor changes a newly opened chat', () => {
+  const frames = [];
+  const requests = [];
+  let epoch = 0;
+  let chatId = 7;
+  let listener;
+  const window = { requestAnimationFrame: (callback) => frames.push(callback) };
+  const noop = () => {};
+  vm.runInNewContext(historyControlsSource, { window });
+  const { bindHistoryScroll } = window.TaktConversationHistoryControls({
+    getChatId: () => chatId, getNavigationEpoch: () => epoch, followsEnd: () => false,
+    messageArea: {
+      scrollHeight: 1000, scrollTop: 20, clientHeight: 500,
+      addEventListener: (_type, callback) => { listener = callback; },
+      querySelector: () => ({ disabled: false, dataset: {} }),
+    },
+    dateScrollIndicator: {}, conversationCache: new Map([[7, {}], [8, {}]]),
+    conversationRenderStart: new Map([[7, 0], [8, 0]]), isLoadingEarlier: () => false,
+    loadEarlierHistory: (id) => requests.push(id),
+    scheduleConversationWindow: noop, syncConversationScrollIntent: noop, scheduleConversationViewportCapture: noop,
+    syncConversationJumpBottom: noop, syncConversationDateIndicator: noop,
+  });
+  bindHistoryScroll();
+  listener();
+  listener();
+  assert.equal(frames.length, 2, 'one date update and one history reveal are queued');
+  const oldReveal = frames.pop();
+  chatId = 8;
+  epoch += 1;
+  oldReveal();
+  assert.deepEqual(requests, []);
+  listener();
+  frames.pop()();
+  assert.deepEqual(requests, [8]);
 });

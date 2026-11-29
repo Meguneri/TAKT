@@ -17,19 +17,20 @@ window.TaktRealtimeMessages = ({
       messagesById.set(String(message.id), updated);
       syncMessageRowState(messageArea.querySelector(`[data-message-id="${message.id}"]`), updated, chatKind);
     };
-    const syncCachedReceipts = (matches, changes) => {
-      const cached = conversationCache.get(chatId);
+    const syncCachedReceipts = (cached, matches, changes, watermark = null) => {
       if (!cached) return;
-      let changed = false;
-      const messages = cached.messages.map((message) => {
-        if (!message.mine || !matches(message)) return message;
+      const previous = cached.messages;
+      let messages = previous;
+      for (let index = 0; index < previous.length; index++) {
+        const message = previous[index];
+        if (!message.mine || !matches(message)) continue;
         const deliveredAt = message.delivered_at || changes.delivered_at || null;
         const readAt = message.read_at || changes.read_at || null;
-        if (deliveredAt === message.delivered_at && readAt === message.read_at) return message;
-        changed = true;
-        return { ...message, delivered_at: deliveredAt, read_at: readAt };
-      });
-      if (changed) rememberConversation({ ...cached, messages }, { persist: false });
+        if (deliveredAt === message.delivered_at && readAt === message.read_at) continue;
+        if (messages === previous) messages = previous.slice();
+        messages[index] = { ...message, delivered_at: deliveredAt, read_at: readAt };
+      }
+      if (messages !== previous || watermark) rememberConversation({ ...cached, ...watermark, messages }, { persist: false });
     };
     const deliveredMessageId = Number(payload.message_id || 0);
     if ((event.kind === 'delivery' || (event.kind === 'read' && !payload.last_read_message_id)) && deliveredMessageId) {
@@ -37,7 +38,7 @@ window.TaktRealtimeMessages = ({
       if (message?.mine && payload.delivered_at && message.delivered_at !== payload.delivered_at) {
         syncReceipt(message, { delivered_at: payload.delivered_at });
       }
-      if (payload.delivered_at) syncCachedReceipts((candidate) => Number(candidate.id) === deliveredMessageId,
+      if (payload.delivered_at) syncCachedReceipts(conversationCache.get(chatId), (candidate) => Number(candidate.id) === deliveredMessageId,
         { delivered_at: payload.delivered_at });
       return;
     }
@@ -47,11 +48,10 @@ window.TaktRealtimeMessages = ({
     // A peer can read the realtime preview before our send request returns.
     // Retain that bounded receipt even if the confirmed message is not here yet.
     const cached = conversationCache.get(chatId) || { chat: stateChat || { id: chatId, kind: chatKind }, messages: [] };
-    if (readThrough > Number(cached.peer_read_through || 0)) {
-      rememberConversation({ ...cached, peer_read_through: readThrough, peer_read_at: payload.read_at }, { persist: false });
-    }
-    syncCachedReceipts((candidate) => Number(candidate.id) <= readThrough,
-      { delivered_at: payload.read_at, read_at: payload.read_at });
+    const watermark = readThrough > Number(cached.peer_read_through || 0)
+      ? { peer_read_through: readThrough, peer_read_at: payload.read_at } : null;
+    syncCachedReceipts(cached, (candidate) => Number(candidate.id) <= readThrough,
+      { delivered_at: payload.read_at, read_at: payload.read_at }, watermark);
     if (stateChat?.last_sent_message_id && Number(stateChat.last_sent_message_id) <= readThrough) {
       stateChat.last_sent_read_at ||= payload.read_at;
     }

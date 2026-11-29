@@ -1,0 +1,119 @@
+(() => {
+'use strict';
+
+window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPreference, mobileLayoutPreference }) => {
+  const activeAnimations = new WeakMap();
+
+  const motionValue = (name, fallback) => {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (!value) return fallback;
+    if (value.endsWith('ms')) return Number.parseFloat(value) || fallback;
+    if (value.endsWith('s')) return (Number.parseFloat(value) || 0) * 1000 || fallback;
+    return fallback;
+  };
+
+  const easingValue = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+  const playMotion = (element, keyframes, options = {}) => {
+    if (!element || document.hidden || app.classList.contains('is-initializing') || motionPreference.matches || typeof element.animate !== 'function') return null;
+    activeAnimations.get(element)?.cancel();
+    const animation = element.animate(keyframes, {
+      duration: options.duration ?? motionValue('--motion-short', 160),
+      easing: options.easing ?? easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)'),
+      ...options,
+    });
+    activeAnimations.set(element, animation);
+    const clear = () => { if (activeAnimations.get(element) === animation) activeAnimations.delete(element); };
+    animation.addEventListener('finish', clear, { once: true });
+    animation.addEventListener('cancel', clear, { once: true });
+    return animation;
+  };
+
+  const animateCollection = (element = list) => {
+    if (motionPreference.matches || document.hidden || app.classList.contains('is-initializing')) return;
+    // Animate only the visible first few cards, and only at explicit navigation
+    // call sites. Background updates and long lists keep their settled geometry.
+    const bounds = element.getBoundingClientRect();
+    const cards = [];
+    for (let index = 0; index < Math.min(element.children.length, 12); index++) {
+      const card = element.children[index];
+      const rect = card.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      if (rect.bottom > bounds.top && rect.height > 0) cards.push(card);
+      if (cards.length === 6) break;
+    }
+    const timing = { duration: motionValue('--motion-reveal', 240), easing: easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)') };
+    cards.forEach((card, index) => playMotion(card, [
+      { opacity: .35, transform: 'translateY(7px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { ...timing, delay: index * 22, fill: 'backwards' }));
+  };
+
+  const animateConversation = () => {
+    // Mobile already moves the entire panel and preserves interactive back swipes.
+    if (mobileLayoutPreference.matches) return;
+    playMotion(messageArea, [
+      { opacity: .55, transform: 'translateY(6px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: motionValue('--motion-surface', 300) });
+    playMotion(app.querySelector('.chat-profile-trigger'), [
+      { opacity: .5, transform: 'translateY(3px)' },
+      { opacity: 1, transform: 'translateY(0)' },
+    ], { duration: motionValue('--motion-reveal', 240) });
+  };
+
+  const animateConversationClose = (_chatId, swipeOffset = 0) => {
+    if (!mobileLayoutPreference.matches || motionPreference.matches || document.hidden) return null;
+    const panel = chatPanel.getBoundingClientRect();
+    if (!panel.width || !panel.height) return null;
+    const startX = Math.max(0, Math.min(Number(swipeOffset) || 0, panel.width));
+    const endX = panel.width + 16;
+    const progress = startX / panel.width;
+    const baseDuration = motionValue('--motion-surface', 300);
+    const duration = Math.max(110, Math.round(baseDuration * Math.max(.35, 1 - progress)));
+    return playMotion(chatPanel, [
+      { transform: `translate3d(${startX}px, 0, 0)`, opacity: 1 },
+      { transform: `translate3d(${endX}px, 0, 0)`, opacity: 1 },
+    ], { duration, easing: easingValue('--ease-panel-exit', 'cubic-bezier(.32, 0, .2, 1)'), fill: 'both' });
+  };
+
+  const animateMessage = (row, incoming = false, timing = {}) => playMotion(row, [
+    { opacity: 0, transform: `translateY(8px) translateX(${incoming ? '-3px' : '3px'}) scale(.985)` },
+    { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
+  ], { ...timing, duration: timing.duration ?? motionValue('--motion-reveal', 240) });
+
+  const animateMessages = (rows) => {
+    if (!rows.length || motionPreference.matches || document.hidden || app.classList.contains('is-initializing')) return;
+    const bounds = messageArea.getBoundingClientRect();
+    // A history response can add an entire window of rows. Read all geometry
+    // before starting effects, and animate only messages the user can see.
+    const visibleRows = rows.filter((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    });
+    const timing = { duration: motionValue('--motion-reveal', 240), easing: easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)') };
+    visibleRows.forEach((row) => animateMessage(row, row.classList.contains('incoming'), timing));
+  };
+
+  const brandMark = app.querySelector('.brand-mark .takt-brand');
+  let brandMessageTimer = 0;
+  const animateBrandMessage = () => {
+    if (document.hidden || motionPreference.matches || brandMessageTimer) return;
+    if (!brandMark) return;
+    brandMark.classList.add('is-message');
+    brandMessageTimer = window.setTimeout(() => {
+      brandMark.classList.remove('is-message'); brandMessageTimer = 0;
+    }, 1100);
+  };
+  const syncBrandVisibility = () => {
+    app.classList.toggle('brand-motion-paused', document.hidden);
+    if (document.hidden) {
+      window.clearTimeout(brandMessageTimer); brandMessageTimer = 0;
+      brandMark?.classList.remove('is-message');
+    }
+  };
+
+  return { motionValue, easingValue, playMotion, animateCollection, animateConversation,
+    animateConversationClose, animateMessage, animateMessages, animateBrandMessage, syncBrandVisibility, cancelMotion: (element) => activeAnimations.get(element)?.cancel() };
+};
+})();

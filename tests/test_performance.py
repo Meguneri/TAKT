@@ -32,7 +32,7 @@ def test_search_enriches_repeated_chat_once_without_changing_results(tmp_path, m
 def test_static_compression_preserves_cache_validation_and_byte_ranges(tmp_path):
     app = app_module.create_app({'TESTING': True, 'DATABASE': str(tmp_path / 'static.sqlite3'), 'UPLOAD_FOLDER': str(tmp_path / 'uploads')})
     client = app.test_client()
-    url = '/static/js/messenger.js?v=test'
+    url = '/static/js/media-previews.js?v=test'
     raw = client.get(url)
     compressed = client.get(url, headers={'Accept-Encoding': 'gzip'})
     assert compressed.headers.get('Content-Encoding') == 'gzip'
@@ -82,6 +82,22 @@ def test_chat_state_batches_enrichment_and_preserves_direct_chat_fields(tmp_path
             chat = connection.execute("INSERT INTO chats(kind,title,avatar,accent,created_at) VALUES('group',?,'G','blue','2026-09-07T00:00:00+00:00')", (f'Performance {index}',)).lastrowid
             connection.execute("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,1,'admin','2026-09-07T00:00:00+00:00')", (chat,))
             connection.execute("INSERT INTO messages(chat_id,sender_id,body,kind,created_at) VALUES(?,1,'Test','text','2026-09-07T00:00:00+00:00')", (chat,))
+        connection.executemany(
+            "INSERT INTO inbox_items(user_id,chat_id,kind,status,created_at,note) VALUES(1,1,'later','later','now',?)",
+            [(f'Reminder {i}',) for i in range(20)],
+        )
+        connection.executemany(
+            "INSERT INTO calls(id,chat_id,initiator_id,mode,status,created_at) VALUES(?,1,1,'audio','ended','now')",
+            [(f'performance-call-{i}',) for i in range(8)],
+        )
+    enriched = []
+    serialize = app_module.chat_for_user
+
+    def traced_chat(connection, row, user_id, summaries=None):
+        enriched.append(int(row["id"]))
+        return serialize(connection, row, user_id, summaries)
+
+    monkeypatch.setattr(app_module, 'chat_for_user', traced_chat)
     statements = []
     original = app_module.get_db
     def traced():
@@ -96,4 +112,11 @@ def test_chat_state_batches_enrichment_and_preserves_direct_chat_fields(tmp_path
     initial_direct = next(chat for chat in initial['chats'] if chat['id'] == 1)
     current_direct = next(chat for chat in result['chats'] if chat['id'] == 1)
     assert current_direct == initial_direct
+    assert enriched.count(1) == 1
+    assert len([item for item in result["inbox"] if item["chat_id"] == 1 and item["status"] == "later"]) == 20
+    assert len([item for item in result["calls"] if item["id"].startswith("performance-call-")]) == 8
+    assert all(
+        item["title"] == current_direct["title"] and item["avatar"] == current_direct["avatar"]
+        for item in result["inbox"] + result["calls"] if item["chat_id"] == 1
+    )
     assert len([sql for sql in statements if sql.lstrip().upper().startswith('SELECT')]) < 60

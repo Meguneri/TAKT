@@ -126,18 +126,24 @@ try {
     // points; this hook never appears in the production bundle.
     await page.addInitScript(() => { window.__feedNotificationAudit = { sound: 0, native: 0 }; });
     for (const [file, signature, counter] of [
-      ['messenger', 'const playIncomingRealtimeSound = () => {', 'sound'],
+      ['realtime-event-router', '  return () => {\n    if (!desktopNativeSoundSupported())', 'sound'],
+      ['realtime-sync', null, null],
       ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
     ]) {
       await page.route(`**/static/js/${file}.js?*`, async route => {
         const response = await route.fetch();
         let script = await response.text();
-        assert.ok(script.includes(signature), `Missing notification entry point in ${file}`);
-        script = script.replace(signature, `${signature} window.__feedNotificationAudit.${counter}++;`);
-        if (file === 'messenger') {
-          const end = script.lastIndexOf('})();');
-          assert.ok(end > 0);
-          script = script.slice(0, end) + 'window.__feedNotificationAudit.incoming = handleRealtimeEvents;\n' + script.slice(end);
+        if (signature) {
+          const brace = signature.indexOf('{');
+          assert.ok(script.replaceAll('\r\n', '\n').includes(signature), 'Missing notification entry point in '+file);
+          script = script.replaceAll('\r\n', '\n').replace(signature,
+            signature.slice(0, brace + 1) + ' window.__feedNotificationAudit.' + counter + '++;' + signature.slice(brace + 1));
+        }
+        if (file === 'realtime-sync') {
+          const marker = '  return {';
+          const output = script.lastIndexOf(marker);
+          assert.ok(output > 0);
+          script = script.slice(0, output) + '  window.__feedNotificationAudit.incoming = handleRealtimeEvents;\n' + script.slice(output);
         }
         await route.fulfill({ response, body: script });
       });

@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = source.slice(source.indexOf('  const motionValue ='), source.indexOf('  const { readConversationViewport,'));
+const source = readFileSync(new URL('../static/js/messenger-motion.js', import.meta.url), 'utf8');
+
 
 function harness({ reduced = false, mobile = false, initializing = false, hidden = false } = {}) {
   const played = [];
@@ -22,9 +22,9 @@ function harness({ reduced = false, mobile = false, initializing = false, hidden
   const list = node(0, 400), messageArea = node(), header = node();
   list.children = Array.from({ length: 100 }, (_, i) => node(i * 50));
   const context = vm.createContext({ document: { hidden, documentElement: {} }, app: { classList: { contains: () => initializing }, querySelector: () => header },
-    motionPreference: { matches: reduced }, mobileLayoutPreference: { matches: mobile }, activeAnimations: new WeakMap(),
+    window: {}, motionPreference: { matches: reduced }, mobileLayoutPreference: { matches: mobile }, activeAnimations: new WeakMap(),
     getComputedStyle: () => ({ getPropertyValue: () => '' }), list, messageArea });
-  vm.runInContext(section + 'globalThis.api = { playMotion, animateCollection, animateConversation, animateMessage, animateMessages };', context);
+  vm.runInContext(source + 'globalThis.api = window.TaktMessengerMotion(globalThis);', context);
   return { ...context.api, context, played, list, messageArea, node };
 }
 
@@ -52,11 +52,13 @@ test('repeated motion cancels the previous animation without retaining finished 
   const h = harness(), row = h.node();
   h.animateMessage(row); h.animateMessage(row);
   assert.equal(h.played[0].animation.cancelled, true);
-  assert.equal(h.context.activeAnimations.get(row), h.played[1].animation);
   h.played[0].animation.finish();
-  assert.equal(h.context.activeAnimations.get(row), h.played[1].animation);
-  h.played[1].animation.finish();
-  assert.equal(h.context.activeAnimations.has(row), false);
+  h.cancelMotion(row);
+  assert.equal(h.played[1].animation.cancelled, true);
+  h.animateMessage(row);
+  h.played[2].animation.finish();
+  h.cancelMotion(row);
+  assert.equal(h.played[2].animation.cancelled, false);
   assert.equal(h.played[1].options.fill, undefined);
 });
 

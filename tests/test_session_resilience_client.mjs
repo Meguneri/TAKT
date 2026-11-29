@@ -1,3 +1,4 @@
+import { clientRequestsSource, workflowSection } from './helpers/client-workflows.mjs';
 import { initRealtime } from './helpers/realtime-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,8 +57,9 @@ test('manual album retry preserves already confirmed photos',async()=>{
   {clientId:'photo-2',uploadState:'failed',uploadProgress:35},
  ]};
  const context=vm.createContext({cancelledUploadIds:new Set(),serverState:{current_user:{id:1}},
-  listOutboxItems:async()=>[item],putOutboxItem:async()=>{},renderOutboxItem(){},scheduleOutboxFlush(){}});
- vm.runInContext(section('  const retryOutboxItem =','  const cancelOutboxItem =')+'globalThis.retry=retryOutboxItem;',context);
+  listOutboxItems:async()=>[item],putOutboxItem:async()=>{},renderOutboxItem(){},window:{clearTimeout(){},setTimeout:()=>1}});
+ const queueSource = readFileSync(new URL('../static/js/outbox-queue.js', import.meta.url), 'utf8');
+ vm.runInContext(queueSource + 'globalThis.retry = window.TaktOutboxQueue({ ...globalThis, getState: () => serverState }).retryOutboxItem;', context);
  await context.retry('album-1');
  assert.deepEqual(item.attachments.map(attachment=>attachment.uploadState),['sent','queued']);
  assert.equal(item.attachments[0].uploadProgress,100);
@@ -132,6 +134,36 @@ test('the first realtime failure immediately enables fallback sync and keeps vis
 test('safe JSON reads retry one transient failure and allow the native connect deadline',async()=>{
  let attempts=0,delay=0;const timeouts=[];
  const context=vm.createContext({AbortController,navigator:{onLine:true},canReachServer:()=>true,Math,wait:async value=>{delay=value;},requestJson:()=>{attempts++;if(attempts===1){const error=Error('network');error.code='NETWORK_UNAVAILABLE';return Promise.reject(error);}return Promise.resolve({ok:true});},waitForClientOperation:(operation,timeout)=>{timeouts.push(timeout);return operation;}});
- vm.runInContext(section('  const startupJsonRequests =','  const prepareDeviceKey =')+'globalThis.read=requestStartupJson;',context);
+ vm.runInContext(workflowSection(clientRequestsSource, "  const startupJsonRequests =", "  return { requestJson")+'globalThis.read=requestStartupJson;',context);
  assert.deepEqual(await context.read('/api/state'),{ok:true});assert.equal(attempts,2);assert.ok(delay>=250&&delay<=450);assert.deepEqual(timeouts,[20000,20000]);
+});
+
+
+test('a concurrent 401 using the previous password cookie cannot sign out a rotated session', async () => {
+  for (const changed of [true, false]) {
+    const session = { startupViewGeneration: 1, csrfToken: 'old' };
+    const pending = new Map();
+    const window = {};
+    let signOuts = 0;
+    vm.runInNewContext(clientRequestsSource, {
+      window, Headers, FormData, DOMException, fetch: (url) => new Promise(resolve => pending.set(url, resolve)),
+    });
+    const { requestJson, requestPasswordChange } = window.TaktClientRequests({
+      session, getDevicePublicKey: () => '', tr: (ru) => ru,
+      showAuth: () => { signOuts++; }, setAuthMode() {}, authError: {},
+      app: { querySelector: () => ({}) },
+    });
+    const state = requestJson('/api/state');
+    const password = requestPasswordChange({ method: 'POST' });
+    const stateRejected = assert.rejects(state, changed ? { name: 'AbortError' } : { status: 401 });
+    const passwordRejected = changed ? password : assert.rejects(password, { status: 403 });
+    const respond = (path, status, data) => pending.get(path)({ status, ok: status < 400, headers: new Headers(), json: async () => data });
+    respond('/api/state', 401, { code: 'SESSION_REVOKED' });
+    await new Promise(setImmediate);
+    assert.equal(signOuts, 0, 'The old response must wait for credential rotation before acting');
+    respond('/api/account/password', changed ? 200 : 403, changed ? { csrf_token: 'new' } : {});
+    await Promise.all([stateRejected, passwordRejected]);
+    assert.equal(session.csrfToken, changed ? 'new' : 'old');
+    assert.equal(signOuts, changed ? 0 : 1);
+  }
 });

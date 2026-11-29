@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pytest
 from PIL import Image
-import app as app_module
+import takt_attachment_routes
 from test_app import make_test_app, demo_login, auth_headers
 
 
@@ -361,7 +361,7 @@ def test_queued_video_conversions_do_not_block_new_image_or_video_posters(tmp_pa
 
 
 def test_uploaded_video_poster_is_used_without_decoding_original(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_module, 'warm_video_playback', lambda *_: None)
+    monkeypatch.setattr(takt_attachment_routes, 'warm_video_playback', lambda *_: None)
     app = make_test_app(tmp_path)
     client = app.test_client()
     token = demo_login(client)
@@ -552,8 +552,8 @@ def test_playback_status_never_waits_for_conversion_and_preserves_original(tmp_p
     app = make_test_app(tmp_path)
     client = app.test_client()
     token = demo_login(client)
-    monkeypatch.setattr(app_module, 'warm_video_playback', lambda *_: None)
-    monkeypatch.setattr(app_module, 'warm_attachment_previews', lambda *_: None)
+    monkeypatch.setattr(takt_attachment_routes, 'warm_video_playback', lambda *_: None)
+    monkeypatch.setattr(takt_attachment_routes, 'warm_attachment_previews', lambda *_: None)
     raw = b'isolated-video-fixture'
     sent = client.post('/api/chats/1/attachments', headers=auth_headers(token), data={'file': (io.BytesIO(raw), 'fixture.mp4', 'video/mp4')})
     assert sent.status_code == 201

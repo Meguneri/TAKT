@@ -13,6 +13,7 @@ const messageMedia = moduleSource('message-media');
 const withRetryAction = messageMedia.replace('return { attachmentUploadState,', 'return { appendMediaRetry, attachmentUploadState,');
 assert.notEqual(withRetryAction, messageMedia, 'The audit needs the real retry action.');
 const loader = `${moduleSource('image-sources')}
+${moduleSource('media-preview-runtime')}
 ${moduleSource('media-previews')}
 ${withRetryAction}
 ${moduleSource('avatars')}

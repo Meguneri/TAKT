@@ -560,9 +560,22 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     else resetCosmosParallax();
   };
 
-  return {
-    loadCosmosPanorama, loadCosmosCatalog, syncCosmosAnimation, resetCosmosParallax,
-    updateCosmosParallax, scheduleCosmosResize, pauseCosmosForInteraction, setCosmosWindowFocused,
+  const bindCosmosBackground = (app, onMotionChange) => {
+    window.addEventListener('pointermove', updateCosmosParallax, { passive: true });
+    window.addEventListener('resize', scheduleCosmosResize, { passive: true });
+    document.documentElement.addEventListener('pointerleave', resetCosmosParallax);
+    window.addEventListener('blur', () => setCosmosWindowFocused(false));
+    window.addEventListener('focus', () => setCosmosWindowFocused(true));
+    app.addEventListener('scroll', pauseCosmosForInteraction, { capture: true, passive: true });
+    app.addEventListener('input', pauseCosmosForInteraction, { passive: true });
+    document.addEventListener('visibilitychange', syncCosmosAnimation);
+    motionPreference.addEventListener?.('change', () => {
+      resetCosmosParallax();
+      syncCosmosAnimation();
+      onMotionChange();
+    });
   };
+
+  return { loadCosmosPanorama, loadCosmosCatalog, syncCosmosAnimation, resetCosmosParallax, bindCosmosBackground };
 };
 })();

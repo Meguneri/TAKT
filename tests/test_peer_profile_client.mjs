@@ -1,9 +1,10 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=messengerAssemblySource;
 const viewer=readFileSync(new URL('../static/js/media-viewer.js',import.meta.url),'utf8');
 const profile=readFileSync(new URL('../static/js/peer-profile.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');

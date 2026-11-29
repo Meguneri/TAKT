@@ -1,9 +1,11 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const queueSource = readFileSync(new URL('../static/js/outbox-queue.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
 const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
 const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
@@ -32,9 +34,9 @@ function harness({pausePreview = true, pauseComposerWrite = false} = {}) {
   const previewEntered = deferred(), composerEntered = deferred();
   const ready = new Set(), rendered = [], sent = [];
   const context = vm.createContext({
-    Date, Number, String, Boolean, Set, Map, Promise, window: {},
+    Date, Number, String, Boolean, Set, Map, Promise, window: {clearTimeout: clearImmediate, setTimeout: setImmediate},
     serverState: {current_user: {id: 1}}, activeChatId: 7,
-    canReachServer: () => true, navigator: {},
+    canReachServer: () => true, navigator: {locks: {request: async (_name, _options, run) => run({})}},
     outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false, outboxFlushWake: null,
     cancelledUploadIds: new Set(), pendingSendsByChat: new Map(), outboxMemory: new Map(),
     outboxChannel: null, outboxTabId: 'test-tab', conversationCache: new Map(),
@@ -47,7 +49,7 @@ function harness({pausePreview = true, pauseComposerWrite = false} = {}) {
         if (kind === 'put') stored.set(value.clientId, value); else stored.delete(value);
       }
     },
-    withOutboxLock: operation => operation(), scheduleOutboxFlush() {},
+    deleteOutboxItem: async (value) => { stored.delete(value.clientId); },
     sendOutboxItem: value => {
       sent.push(value.clientId);
       return value.clientId === 'previous' ? previousPost.promise : photoPost.promise;
@@ -70,10 +72,13 @@ function harness({pausePreview = true, pauseComposerWrite = false} = {}) {
     recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
   vm.runInContext(`${outboxSection('  const putOutboxItem =', '  const listOutboxItems =')}
-    ${section('  async function flushOutbox()', '  const restoreOutbox =')}
-    ${section('  const enqueueOutboxItem =', '  const enqueueOutboxOperation =')}
+    ${queueSource}
+    const { flushOutbox, enqueueOutboxItem, scheduleOutboxFlush } = window.TaktOutboxQueue({
+      ...globalThis, putOutboxItem, getState: () => serverState, getChatId: () => activeChatId,
+      isPaused: () => outboxSessionPaused, retryAfterSeconds: () => 0,
+    });
     ${sendSource}
-    const { finishComposerTransfer } = window.TaktComposerSend({ ...globalThis, listOutboxItems, outboxStoreOperation, getState: () => serverState });
+    const { finishComposerTransfer } = window.TaktComposerSend({ ...globalThis, listOutboxItems, outboxStoreOperation, scheduleOutboxFlush, getState: () => serverState });
     globalThis.api = {flushOutbox, finishComposerTransfer, enqueueOutboxItem};`, context);
   const photo = item('photo');
   const snapshot = {key: '1:7', userId: 1, chatId: 7, pendingItems: [photo],

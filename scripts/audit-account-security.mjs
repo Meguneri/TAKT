@@ -123,17 +123,20 @@ try {
     await login.waitForFunction(() => Number(localStorage.getItem('takt.startup.account.v1')) > 0);
     const deletedUserId = await login.evaluate(() => Number(localStorage.getItem('takt.startup.account.v1')));
     assert.equal(await login.locator('[data-account-security-dialog]').evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
-    await login.evaluate(async () => {
+    await login.evaluate(async (id) => {
+      const ownKey = id + ':998';
+      localStorage.setItem('takt.composer.text.' + ownKey, JSON.stringify({ userId: id, body: 'Deleted account draft' }));
       localStorage.setItem('takt.composer.text.999:999', JSON.stringify({userId:999,body:'Other account draft'}));
       const db = await new Promise((resolve, reject) => { const request = indexedDB.open('takt-composer'); request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error); });
       const transaction = db.transaction('drafts','readwrite');
       transaction.objectStore('drafts').put({key:'999:999',userId:999,chatId:999,body:'Other account draft'});
+      transaction.objectStore('drafts').put({ key: ownKey, userId: id, chatId: 998, body: 'Deleted account draft' });
       await new Promise((resolve,reject)=>{transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error);}); db.close();
       const startup = await new Promise(resolve => { const request=indexedDB.open('takt-startup');request.onsuccess=()=>resolve(request.result); });
       const saved = startup.transaction('accounts','readwrite');
       saved.objectStore('accounts').put({current_user:{id:999},chats:[]},999);
       await new Promise((resolve,reject)=>{saved.oncomplete=resolve;saved.onerror=()=>reject(saved.error);}); startup.close();
-    });
+    }, deletedUserId);
     await login.screenshot({path: resolve(output, `${name}-delete.png`)});
     await login.getByRole('button', {name: 'Удалить мой аккаунт', exact: true}).click();
     await login.locator('[data-confirm-cancel]').click();
@@ -142,12 +145,21 @@ try {
     await login.locator('[data-confirm-accept]').click();
     await login.waitForFunction(() => document.querySelector('[data-auth-dialog]').open);
     assert.equal((await recovered.request.get(base + '/api/account/security')).status(), 401);
-    const retained = await login.evaluate(async () => {
+    const retained = await login.evaluate(async (id) => {
       const db = await new Promise(resolve => { const request=indexedDB.open('takt-composer');request.onsuccess=()=>resolve(request.result); });
       const record = await new Promise(resolve => { const request=db.transaction('drafts').objectStore('drafts').get('999:999');request.onsuccess=()=>resolve(request.result); });
-      db.close(); return {body:record?.body,journal:localStorage.getItem('takt.composer.text.999:999')};
-    });
+      const ownKey = id + ':998';
+      const deleted = await new Promise(resolve => {
+        const request = db.transaction('drafts').objectStore('drafts').get(ownKey);
+        request.onsuccess = () => resolve(request.result);
+      });
+      db.close();
+      return { body: record?.body, journal: localStorage.getItem('takt.composer.text.999:999'),
+        deleted: Boolean(deleted), deletedJournal: localStorage.getItem('takt.composer.text.' + ownKey) };
+    }, deletedUserId);
     assert.equal(retained.body,'Other account draft'); assert.ok(retained.journal);
+    assert.equal(retained.deleted, false);
+    assert.equal(retained.deletedJournal, null);
     const startupRetained = await login.evaluate(async () => {
       const db = await new Promise(resolve => { const request=indexedDB.open('takt-startup');request.onsuccess=()=>resolve(request.result); });
       const keys = await new Promise(resolve => { const request=db.transaction('accounts').objectStore('accounts').getAllKeys();request.onsuccess=()=>resolve(request.result); });

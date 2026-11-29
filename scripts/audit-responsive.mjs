@@ -326,7 +326,6 @@ const dialogCases = [
   ['sessions', '[data-action="sessions"]', '[data-sessions-dialog]'],
   ['trash', '[data-action="trash"]', '[data-trash-dialog]'],
   ['notifications', '[data-action="notifications"]', '[data-notifications-dialog]'],
-  ['youtube', '[data-action="youtube-settings"]', '[data-youtube-settings-dialog]'],
 ];
 for (const [width, height] of [[320, 720], [1280, 800]]) {
   await setViewport(width, height);

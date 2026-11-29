@@ -1,13 +1,26 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { initNotificationIndicators, clientStateSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
 import { initRealtimeMessages } from './helpers/realtime-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=messengerAssemblySource;
 const cacheSource = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
 const listSource=readFileSync(new URL('../static/js/conversation-list.js',import.meta.url),'utf8');
+const cardsSource = readFileSync(new URL('../static/js/conversation-cards.js', import.meta.url), 'utf8');
+const localPresenceSource = readFileSync(new URL('../static/js/local-presence.js', import.meta.url), 'utf8');
+const readActivitySource = readFileSync(new URL('../static/js/read-activity.js', import.meta.url), 'utf8');
 const presenceSource = readFileSync(new URL('../static/js/conversation-presence.js', import.meta.url), 'utf8');
 const section=(start,end,code=source)=>code.slice(code.indexOf(start),code.indexOf(end,code.indexOf(start)));
+
+const readHarnessSource = readActivitySource + `
+ const { confirmReadWhileComposing, preserveAcknowledgedReads } = window.TaktReadActivity({
+  getState: () => serverState, getChatId: () => activeChatId, getRenderedChatId: () => renderedChatId,
+  getStateRequestSequence: () => stateRequestSequence, conversationCanMarkRead, manuallyUnreadChats,
+  messagesById, list, requestJson, closeReadInboxItems, syncActiveConversationCard,
+  syncAppBadge, syncTabNotification, clearNativeReadNotifications,
+ });`;
 
 function receiptRace() {
  const cache=new Map();
@@ -43,27 +56,57 @@ test('stale send/history payloads cannot close read envelopes, or leak reading i
  remember(other,{persist:false});assert.equal(other.messages[0].read_at,null);
 });
 test('read receipts require recent activity and the end of the visible conversation',()=>{
- let active=true;const context=vm.createContext({cachedStartupPending:false,pinterestActive:false,activeChatId:1,presenceWindowActive:()=>active,conversationFollowsEnd:true,conversationCache:new Map(),document:{querySelector:()=>null},profilePopover:{hidden:true},mobileLayoutPreference:{matches:false}});
- const start=source.indexOf('  const conversationCanMarkRead =');const end=source.indexOf('  const {',start);vm.runInContext(source.slice(start,end)+'globalThis.canRead=conversationCanMarkRead;',context);
- assert.equal(context.canRead(1),true);active=false;assert.equal(context.canRead(1),false);active=true;context.conversationFollowsEnd=false;assert.equal(context.canRead(1),false);context.conversationFollowsEnd=true;assert.equal(context.canRead(2),false);
- context.pinterestActive=true;assert.equal(context.canRead(1),false,'Pinterest must not silently mark the hidden chat as read');context.pinterestActive=false;assert.equal(context.canRead(1),true);
+ const state = { chatId: 1, active: true, followsEnd: true, pinterest: false, open: false, dialog: false, startup: false };
+ const profilePopover = { hidden: true };
+ const mobileLayoutPreference = { matches: false };
+ const conversationCache = new Map();
+ const window = {};
+ vm.runInNewContext(readActivitySource, { window, document: { querySelector: () => state.dialog ? {} : null } });
+ const canRead = window.TaktConversationReadPolicy({
+   app: { classList: { contains: () => state.open } },
+   profilePopover, mobileLayoutPreference, conversationCache,
+   getChatId: () => state.chatId, isStartupPending: () => state.startup,
+   presenceWindowActive: () => state.active, followsEnd: () => state.followsEnd, isPinterestActive: () => state.pinterest,
+ });
+ assert.equal(canRead(), true);
+ assert.equal(canRead(2), false);
+ for (const [flag, value] of [['active', false], ['followsEnd', false], ['pinterest', true], ['dialog', true], ['startup', true]]) {
+   state[flag] = value;
+   assert.equal(canRead(1), false, flag);
+   state[flag] = !value;
+ }
+ profilePopover.hidden = false;
+ assert.equal(canRead(1), false);
+ profilePopover.hidden = true;
+ conversationCache.set(1, { focus_message_id: 50 });
+ assert.equal(canRead(1), false, 'jumping to a search result does not mark the whole conversation as read');
+ conversationCache.clear();
+ mobileLayoutPreference.matches = true;
+ assert.equal(canRead(1), false, 'preloaded mobile chat is still hidden');
+ state.open = true;
+ assert.equal(canRead(1), true);
+
 });
 test('read event updates the cached conversation view, not just the visible envelope',()=>{
  const message={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:null};
  const cache=new Map([[1,{chat:{id:1},messages:[message]}]]);
  const visible=new Map([['11',message]]);
- let rowUpdates = 0;
+ let rowUpdates = 0, cacheWrites = 0;
  const context=vm.createContext({conversationCache:cache,messagesById:visible,serverState:{current_user:{id:1},chats:[{id:1,kind:'direct',last_sent_message_id:11}]},
-  messageArea:{querySelector:()=>({})},syncMessageRowState(){ rowUpdates++; },rememberConversation:payload=>cache.set(1,payload)});
+  messageArea:{querySelector:()=>({})},syncMessageRowState(){ rowUpdates++; },
+  rememberConversation(payload) { cacheWrites++; cache.set(1,payload); }});
  vm.runInContext(initRealtimeMessages+'globalThis.apply=applyRealtimeReceipt;',context);
  const receipt = {kind:'read',chat_id:1,payload:{user_id:2,last_read_message_id:11,read_at:'2026-09-17T10:01:00Z'}};
  context.apply(receipt);
  assert.equal(visible.get('11').read_at,'2026-09-17T10:01:00Z');
  assert.equal(cache.get(1).messages[0].read_at,'2026-09-17T10:01:00Z');
+ assert.equal(cache.get(1).peer_read_through,11);
+ assert.equal(cacheWrites,1,'the watermark and receipts enter the cache together');
  const cached = cache.get(1);
  context.apply(receipt);
  assert.equal(rowUpdates, 1, 'A repeated receipt does not update the rendered row again');
  assert.equal(cache.get(1), cached, 'A repeated receipt preserves the cached snapshot');
+ assert.equal(cacheWrites,1);
 });
 test('a delayed history response cannot close an envelope already marked read',()=>{
  const readMessage={id:11,chat_id:1,mine:true,delivered_at:'2026-09-17T10:00:00Z',read_at:'2026-09-17T10:01:00Z'};
@@ -112,11 +155,11 @@ test('composing at the visible end confirms reading once, but scrolling above do
  const requests=[];
  const context=vm.createContext({activeChatId:1,renderedChatId:1,messagesById:new Map([['12',{}]]),stateRequestSequence:0,
   serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
-  conversationCanMarkRead:()=>canRead,typingReadConfirmed:new Map(),typingReadPending:new Map(),manuallyUnreadChats:new Set(),
+  conversationCanMarkRead:()=>canRead,manuallyUnreadChats:new Set(),
   list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
   requestJson:async url=>{requests.push(url);return {chat:{id:1,last_message_id:13}};},
   messageInput:{value:'reply'},window:{clearTimeout(){},setTimeout(){return 1;}},typingTimer:0,localTypingChatId:null,lastTypingSentAt:0,Date});
- vm.runInContext(section('  const publishTyping =','  const presenceId =')+'globalThis.confirmRead=confirmReadWhileComposing;',context);
+ vm.runInContext(readHarnessSource+'globalThis.confirmRead=confirmReadWhileComposing;',context);
  await context.confirmRead(1);
  await context.confirmRead(1);
  assert.deepEqual(requests,['/api/chats/1/messages?read=1&through=12&limit=1']);
@@ -135,12 +178,13 @@ test('confirmed reading survives a delayed list refresh after leaving the conver
  const chat={id:1,last_message_id:12,unread_count:1,last_sender_id:8};
  const context=vm.createContext({activeChatId:1,renderedChatId:1,messagesById:new Map([['12',{}]]),
   serverState:{current_user:{id:7},chats:[chat]},realtimeCursor:0,
-  conversationCanMarkRead:()=>true,typingReadConfirmed:new Map(),typingReadPending:new Map(),manuallyUnreadChats:new Set(),
+  conversationCanMarkRead:()=>true,manuallyUnreadChats:new Set(),
   list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
   requestJson:()=>new Promise(resolve=>{finishRead=resolve;})});
  context.realtime = context;
- vm.runInContext(`${section('  const publishTyping =','  const presenceId =')}
-   ${section('  let stateRequestSequence =','  const loadState =')}
+ context.window = {};
+ vm.runInContext(`${readHarnessSource}
+   ${workflowStateBindings + workflowSection(clientStateSource, "  let stateRequestSequence =", "  const loadState =")}
    globalThis.read={confirm:confirmReadWhileComposing,begin:beginStateRequest,preserve:preserveAcknowledgedReads};`,context);
  const reading=context.read.confirm(1);
  const pendingSnapshot=context.read.begin();
@@ -190,13 +234,20 @@ test('group typing status keeps identities and only a new author reply stops typ
 });
 test('newer inbox and Android notifications survive a bounded read',()=>{
  const inbox=[{chat_id:1,message_id:10,status:'active'},{chat_id:1,message_id:11,status:'active'}];
- const context=vm.createContext({serverState:{current_user:{id:7},inbox},syncAttentionIndicator(){},
+ const context=vm.createContext({serverState:{current_user:{id:7},inbox},syncAttentionIndicator(){},window:{},
   nativeFcmBridge:()=>({supportsReadSync:()=>true,clearReadNotifications:(...args)=>calls.push(args)}),Number,String});
  const calls=[];
- vm.runInContext(section('  const closeReadInboxItems =','  const { renderInbox } =')+'globalThis.close=closeReadInboxItems;',context);
- vm.runInContext(section('  const clearNativeReadNotifications =','  const renderNoActiveChat =')+'globalThis.clearNative=clearNativeReadNotifications;',context);
- context.close(1,10);
- context.clearNative(1,10);
+ const inboxSource = readFileSync(new URL('../static/js/inbox-actions.js', import.meta.url), 'utf8');
+ vm.runInContext(inboxSource, context);
+ const badge = { textContent: '2', hidden: false };
+ const { closeReadInboxItems } = context.window.TaktInboxActions({
+   getState: () => context.serverState, app: { querySelectorAll: () => [badge] },
+ });
+ const {clearNativeReadNotifications}=initNotificationIndicators(context);
+ closeReadInboxItems(1,10);
+ assert.equal(badge.textContent, '1');
+ assert.equal(badge.hidden, false);
+ clearNativeReadNotifications(1,10);
  assert.equal(inbox[0].status,'done');
  assert.equal(inbox[1].status,'active');
  assert.deepEqual(calls,[['7','1','10',-1]]);
@@ -217,7 +268,7 @@ test('typing thread is an overlay and keeps the three header status dots',()=>{
  assert.match(css, /\.chat-composing-thread \{[^}]*right: 0;[^}]*left: 0;[^}]*height: 1px;/s);
  assert.match(css, /\.message-stage > \.message-area \{ padding-bottom: 17px; \}/);
  assert.doesNotMatch(css, /\.chat-panel\.is-peer-composing::before \{/);
- assert.match(section('  const publishTyping =','  const presenceId ='), /void confirmReadWhileComposing\(chatId\)/);
+ assert.match(localPresenceSource, /void confirmReadWhileComposing\(chatId\)/);
 });
 test('chat list typing status shows three dots and restores presence afterwards',()=>{
  const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
@@ -255,7 +306,7 @@ test('typing accents follow the correct chat card and respect reduced motion',()
  typing=false;
  context.sync(4);
  assert.ok(!classes.has('is-peer-composing'));
- assert.match(section('  const renderChats =','  const renderSpaces =',listSource),/listStatus\?\.typing \? ' is-peer-composing' : ''/);
+ assert.match(section('  const renderChats =','  const renderSpaces =',cardsSource),/listStatus\?\.typing \? ' is-peer-composing' : ''/);
  assert.match(css,/\.view-card\.is-peer-composing::after \{/);
  assert.match(css,/\.view-card::after \{[^}]*opacity: 0;[^}]*transition: opacity 420ms ease;/s);
  assert.match(css,/\.view-card\.is-peer-composing::after \{[^}]*opacity: 1;/s);
@@ -275,7 +326,7 @@ test('presence refresh visits the rendered cards with one list query and no per-
  }));
  let scans=0;
  const window={};
- vm.runInNewContext(listSource,{window});
+ vm.runInNewContext(cardsSource + listSource,{window});
  const {syncVisibleChatCardStatuses}=window.TaktConversationList({
    list:{querySelectorAll(){scans++;return cards;}},
    getState:()=>({chats}),activeRemoteTypers:()=>[],formatPresence:()=> 'online',

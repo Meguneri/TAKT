@@ -3,7 +3,8 @@ import {File} from 'node:buffer';
 import {readFileSync} from 'node:fs';
 
 export const imageSources = readFileSync(new URL('../../static/js/image-sources.js', import.meta.url), 'utf8');
-export const mediaPreviews = readFileSync(new URL('../../static/js/media-previews.js', import.meta.url), 'utf8');
+const mediaPreviewRuntime = readFileSync(new URL('../../static/js/media-preview-runtime.js', import.meta.url), 'utf8');
+export const mediaPreviews = mediaPreviewRuntime + readFileSync(new URL('../../static/js/media-previews.js', import.meta.url), 'utf8');
 export const avatars = readFileSync(new URL('../../static/js/avatars.js', import.meta.url), 'utf8');
 
 export function createMediaContext(globals = {}) {

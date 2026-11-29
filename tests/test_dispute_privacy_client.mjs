@@ -21,11 +21,11 @@ const people = [{ id: 10, name: 'Мира', username: 'mira_private' }, { id: 20
 const errorCode = (expected) => (error) => error.code === expected;
 
 test('production chooser excludes automatic media labels but preserves typed text and meaningful captions', () => {
-  const messenger = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-  const start = messenger.indexOf('    candidates: () => [...messageArea.querySelectorAll');
-  assert.ok(start > 0);
-  const expression = messenger.slice(start, messenger.indexOf('\n    people: () =>', start))
-    .replace(/^\s*candidates:\s*/, '').replace(/,\s*$/, '');
+  const disputeUI = readFileSync(new URL('../static/js/dispute-ui.js', import.meta.url), 'utf8');
+  const start = disputeUI.indexOf('    const candidates = () =>');
+  const end = disputeUI.indexOf('    const people = () =>', start);
+  assert.ok(start > 0 && end > start);
+  const collectCandidates = disputeUI.slice(start, end) + '\ncandidates();';
   const records = [
     message(1, 10, 'GIF', { kind: 'text' }),
     message(2, 10, 'GIF', { kind: 'text', media: { provider: 'giphy' } }),
@@ -41,7 +41,7 @@ test('production chooser excludes automatic media labels but preserves typed tex
   for (const record of records) for (const key of ['avatar', 'attachment', 'attachments', 'reply', 'transcript']) {
     Object.defineProperty(record, key, { get() { throw new Error(`Must not inspect ${key}`); } });
   }
-  const candidates = vm.runInNewContext(`(${expression})()`, {
+  const candidates = vm.runInNewContext(collectCandidates, {
     messageArea: { querySelectorAll: () => records.map(record => ({ dataset: { messageId: String(record.id) } })) },
     messagesById: new Map(records.map(record => [String(record.id), record])),
   });

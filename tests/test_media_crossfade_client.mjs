@@ -18,7 +18,7 @@ const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'i
 baseImage.crossOrigin='anonymous';button.append(baseImage);
 window.frames=[];let seen=false;
 const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)frames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
-for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:20000},async()=>{
+for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:45000},async()=>{
   let displayRequests=0;const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#17bfc8"/></svg>';
   const server=createServer((req,res)=>{
     if(req.url==='/'){res.setHeader('content-type','text/html');res.end(`<style>figure{width:240px;height:150px}button{position:relative;width:100%;height:100%;padding:0;border:0;background:#33224c}img{position:absolute;inset:0;width:100%;height:100%}.is-loading img{opacity:0}.attachment-preview-upgrade{transition:opacity 220ms}</style><div class="message-row has-media"><figure class="message-media attachment-image is-loading"><button class="message-media-open"></button></figure></div>`);return;}

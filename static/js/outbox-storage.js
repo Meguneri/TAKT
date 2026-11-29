@@ -53,11 +53,15 @@ window.TaktOutboxStorage = ({
       request.addEventListener('success', () => resolve(request.result || []));
       request.addEventListener('error', () => reject(request.error));
     });
-    const merged = new Map(persisted.map((item) => [item.clientId, item]));
-    // IndexedDB is authoritative for durable items. Another tab can settle or
-    // advance one while this tab still holds an older in-memory copy.
-    for (const item of outboxMemory.values()) if (item.userId === userId && item.volatile) merged.set(item.clientId, item);
-    return [...merged.values()];
+    // IndexedDB is authoritative for durable items. Allocate a merge only
+    // when there is a directly sent file without a durable copy for this user.
+    let merged;
+    for (const item of outboxMemory.values()) {
+      if (item.userId !== userId || !item.volatile) continue;
+      merged ||= new Map(persisted.map((entry) => [entry.clientId, entry]));
+      merged.set(item.clientId, item);
+    }
+    return merged ? [...merged.values()] : persisted;
   };
 
   const resetOutboxDatabase = () => { outboxDatabasePromise = null; };

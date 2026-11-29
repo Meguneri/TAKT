@@ -58,10 +58,10 @@ try {
     await context.request.post(base + 'api/auth/demo');
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
-    await page.route('**/static/js/messenger.js?*', async route => {
+    await page.route('**/static/js/messenger-shell.js?*', async route => {
       const response = await route.fetch();
       const source = await response.text();
-      const end = source.lastIndexOf('})();');
+      const end = source.lastIndexOf('  return {');
       assert.ok(end > 0);
       await route.fulfill({ response, body: source.slice(0, end) + 'window.auditShowToast = showToast;\n' + source.slice(end) });
     });

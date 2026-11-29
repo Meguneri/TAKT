@@ -1,0 +1,386 @@
+/* Native, adaptive typography floor. Secondary information remains visually
+   quieter without falling below a readable size or ignoring browser text zoom. */
+.cosmos-credit,
+.rail-button small,
+.rail-button b,
+.card-heading time,
+.message-meta,
+.context-card small,
+.message-upload-progress small,
+.composer-attachment-file small,
+.giphy-attribution,
+.search-answer small,
+.search-source time,
+.dialog-privacy,
+.later-options small,
+.profile-popover > p,
+.notification-timezone,
+.view-card-heading time,
+.view-card-count,
+.section-label,
+.space-card small,
+.important-shortcut b,
+.profile-popover > button .language-code,
+.call-event-message small,
+.media-caption,
+.view-card-copy > .chat-card-status,
+:is(.earlier-messages, .later-messages) { font-size: var(--font-micro); }
+
+.brand-name,
+.eyebrow,
+.attention-summary span,
+.attention-summary button,
+.quick-actions button,
+.summary-link,
+.context-line,
+.chat-person span,
+.message-author,
+.message-quote strong,
+.context-card strong,
+.context-card button,
+.voice-player > span,
+.message-edited,
+.transcript-toggle,
+.transcript-tags span,
+.replying strong,
+.replying small,
+.caught-up span,
+.attachment-popover small,
+.media-picker-tabs button,
+.media-viewer-copy span,
+.media-viewer-actions :where(button, a),
+.media-viewer-video-controls time,
+.media-viewer-shell > footer,
+.search-hints button,
+.search-empty p,
+.search-source strong,
+.search-source span,
+.private-note,
+.private-note textarea,
+.profile-popover header span,
+.profile-popover > button,
+.profile-popover > button b,
+.profile-avatar-editor small,
+.profile-avatar-actions button,
+.profile-shell .form-field > span small,
+.notification-status small,
+.notification-test-row small,
+.notification-switch small,
+.chat-notification-settings small,
+.notification-status > button,
+.notification-test-row > button,
+.quiet-hours label,
+.summary-source small,
+.member-row small,
+.session-row small,
+.member-row button,
+.session-row button,
+.group-actions button,
+.security-note,
+.view-card-copy > span,
+.trash-intro,
+.trash-item-copy span,
+.trash-item-actions button,
+.call-card-copy span,
+.call-card > button,
+.file-card small,
+.auth-language-toggle,
+.auth-hint,
+.message-quick-actions button::after,
+.message-forwarded-label,
+.call-event-message strong,
+.conversation-placeholder.has-error span { font-size: var(--font-caption); }
+
+.chat-card-menu button { min-height: 40px; font-size: var(--font-supporting); line-height: 1.35; }
+
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  :root {
+    --font-ui: 1rem;
+    --font-supporting: clamp(.875rem, .84rem + .14vw, .9375rem);
+    --font-caption: clamp(.8125rem, .78rem + .12vw, .875rem);
+    --font-micro: clamp(.75rem, .72rem + .1vw, .8125rem);
+  }
+  .chat-card-menu button,
+  .header-menu > button,
+  .message-menu > button,
+  .profile-popover > button { min-height: 44px; }
+  .message-bubble-stack { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .message-body, .message-link { cursor: text; touch-action: pan-y; }
+  .message-row.has-open-menu .message-bubble-stack { filter: brightness(1.06); }
+  .message-menu {
+    top: auto !important;
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px)) !important;
+    width: auto;
+    max-height: min(72dvh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+    border-radius: 18px;
+  }
+  .message-menu > button { min-height: 48px; padding-inline: 13px; font-size: 14px; }
+  .message-menu .reaction-picker { position: sticky; top: -8px; z-index: 1; padding-top: 8px; background: var(--surface-solid); }
+}
+
+/* Keep every mobile app surface outside status bars and display cutouts.
+   The Android shell consumes these values natively; browsers and installed
+   PWAs use the CSS environment values here. */
+html[data-app-shell="native"] {
+  /* Fixed WebView descendants do not inherit the padding applied to the
+     Android content root. Keep a conservative dp-sized fallback because the
+     shell deliberately consumes system insets before they reach CSS env(). */
+  --takt-native-safe-top: max(env(safe-area-inset-top, 0px), 28px);
+  --takt-native-safe-right: env(safe-area-inset-right, 0px);
+  --takt-native-safe-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+  --takt-native-safe-left: env(safe-area-inset-left, 0px);
+  --takt-mobile-safe-bottom: var(--takt-native-safe-bottom);
+}
+html[data-app-shell="native"],
+html[data-app-shell="native"] body { background: var(--native-chrome-bg); }
+html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"],
+html[data-app-shell="native"][data-theme="dark"][data-theme-variant="cosmos"] body { background: var(--native-chrome-bg); }
+
+/* Each pane reaches the native top edge independently. The invisible drag
+   region covers the full top edge; interactive header controls sit above it. */
+html[data-app-shell="native"][data-native-platform="macos"] .messenger-app { padding: 0; }
+html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
+  --mac-rail-width: 88px;
+  width: 100%;
+  height: 100dvh;
+  grid-template-columns: var(--mac-rail-width) minmax(276px, 304px) minmax(500px, 1fr);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-app-shell="native"][data-native-platform="macos"] .nav-rail { padding-top: 41px; }
+html[data-app-shell="native"][data-native-platform="macos"] :is(.list-panel, .chat-panel) { padding-top: 0; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 68px; min-height: 66px; gap: 3px; margin-bottom: 9px; padding: 6px; border-radius: 19px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 40px; height: 40px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 80px; height: 80px; }
+html[data-app-shell="native"][data-native-platform="macos"] .brand-name { font-size: 12.5px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 72px; gap: 3px; padding: 4px; border-radius: 20px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-button { grid-template-rows: 30px auto; gap: 3px; min-height: 64px; padding: 6px 2px; border-radius: 16px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-icon { width: 30px; height: 30px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-icon .ui-icon { width: 25px; height: 25px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-button small { font-size: 10.5px; }
+html[data-app-shell="native"][data-native-platform="macos"] .rail-bottom { width: 64px; gap: 8px; padding: 6px; border-radius: 19px; }
+html[data-app-shell="native"][data-native-platform="macos"] .quiet-mode { width: 42px; height: 42px; border-radius: 13px; }
+html[data-app-shell="native"][data-native-platform="macos"] .theme-control > .quiet-mode .ui-icon { width: 25px; height: 25px; }
+html[data-app-shell="native"][data-native-platform="macos"] .user-avatar { width: 42px; height: 42px; }
+/* Preserve three readable surfaces rather than tinting the whole window as one slab. */
+html[data-app-shell="native"][data-native-platform="macos"][data-theme="light"] .list-panel { background: #f7f9fd; }
+html[data-app-shell="native"][data-native-platform="macos"][data-theme="dark"][data-theme-variant="cosmos"] .list-panel { background: rgba(15, 12, 29, .72); }
+html[data-app-shell="native"][data-native-platform="macos"] .mac-window-toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: block;
+  height: 32px;
+  width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-actions, .chat-profile-trigger, .chat-actions) {
+  position: relative;
+  z-index: 3;
+}
+@media (max-width: 1180px) {
+  html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
+    grid-template-columns: var(--mac-rail-width) 268px minmax(400px, 1fr);
+  }
+}
+@media (min-width: 1800px) and (min-height: 900px) {
+  html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
+    --mac-rail-width: 100px;
+    grid-template-columns: var(--mac-rail-width) clamp(340px, 16.5vw, 420px) minmax(720px, 1fr);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 76px; min-height: 72px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 44px; height: 44px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 88px; height: 88px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 78px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-icon { width: 32px; height: 32px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-icon .ui-icon { width: 28px; height: 28px; }
+  html[data-app-shell="native"][data-native-platform="macos"] .rail-bottom { width: 70px; }
+}
+
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  .messenger-app {
+    position: fixed;
+    top: var(--takt-viewport-top, 0px);
+    right: 0;
+    left: 0;
+    height: var(--takt-viewport-height, 100dvh);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+  }
+  .app-shell { height: 100%; backdrop-filter: none; }
+  /* The shell is already inside the safe area. Applying insets to this
+     child again both doubles the gap and disagrees with keyboard resizing. */
+  .chat-panel {
+    position: absolute;
+    inset: 0;
+  }
+  .composer :is(textarea, [data-rich-editor]), .inline-message-edit-input { font-size: max(16px, 1rem); }
+  .media-picker, .attachment-popover {
+    max-height: max(0px, calc(var(--takt-viewport-height, 100dvh) - var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) - var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px)) - 96px));
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .media-picker-tabs, .media-search { flex: 0 0 auto; }
+  .media-picker { overflow: hidden; }
+
+  /* Dialogs live in the browser top layer, outside the app's safe rectangle. */
+  dialog:not(.media-viewer) {
+    --dialog-safe-top: var(--takt-native-safe-top, env(safe-area-inset-top, 0px));
+    --dialog-safe-right: var(--takt-native-safe-right, env(safe-area-inset-right, 0px));
+    --dialog-safe-bottom: var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px));
+    --dialog-safe-left: var(--takt-native-safe-left, env(safe-area-inset-left, 0px));
+    --dialog-available-height: max(0px, calc(var(--takt-viewport-height, 100dvh) - var(--dialog-safe-top) - var(--dialog-safe-bottom) - 16px));
+    position: fixed;
+    top: calc(var(--takt-viewport-top, 0px) + var(--dialog-safe-top) + 8px);
+    right: calc(var(--dialog-safe-right) + 8px);
+    bottom: calc(var(--takt-viewport-bottom, 0px) + var(--dialog-safe-bottom) + 8px);
+    left: calc(var(--dialog-safe-left) + 8px);
+    margin: auto;
+    max-width: calc(100vw - var(--dialog-safe-left) - var(--dialog-safe-right) - 16px);
+    max-height: var(--dialog-available-height);
+    /* The shell below owns legitimate vertical scrolling. Keeping the top-layer
+       dialog scrollable turns the shell's entrance translate into a temporary
+       scroll range in Android WebView and makes short dialogs jump. */
+    overflow: hidden;
+    overflow: clip;
+  }
+  dialog:not(.media-viewer) > :is(.dialog-shell, .auth-shell, .call-shell) {
+    max-width: 100%;
+    max-height: var(--dialog-available-height);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  dialog :is(input, textarea, select) { font-size: max(16px, 1rem); }
+  .dialog-header > button { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+  .notification-status { grid-template-columns: 36px minmax(0, 1fr); }
+  .notification-status-icon { width: 36px; height: 36px; }
+  .notification-status > button { grid-column: 1 / -1; min-height: 44px; }
+  .notification-test-row { flex-wrap: wrap; }
+  .notification-test-row > button { min-height: 44px; }
+  .notification-settings-status { color: var(--muted); overflow-wrap: anywhere; }
+  .notification-settings-status:empty { display: none; }
+}
+
+@media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
+  .nav-rail {
+    position: absolute;
+    right: 0;
+    left: 0;
+  }
+  .media-viewer-shell {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}
+
+/* Phone conversations use a native chat rhythm instead of the desktop
+   Discord-like lane: peers stay left and the current user's messages sit
+   against the right edge without repeating their identity. */
+@media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
+  .mobile-settings-button { display: grid; }
+  .profile-popover {
+    top: calc(var(--takt-viewport-top, 0px) + env(safe-area-inset-top, 0px));
+    right: env(safe-area-inset-right, 0px);
+    bottom: calc(var(--takt-viewport-bottom, 0px) + var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom, 0px))));
+    left: env(safe-area-inset-left, 0px);
+    width: auto;
+    max-height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom, 0px))) - env(safe-area-inset-top, 0px));
+    padding: 12px 14px 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 0;
+    background: var(--surface-solid);
+    box-shadow: none;
+  }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .profile-popover { background: #1b0c32; box-shadow: none; }
+  .profile-popover > button[data-action="theme"] { display: none; }
+  .mobile-theme-options { display: grid; gap: 7px; margin: 5px 0; padding: 9px 8px; border-block: 1px solid var(--line); }
+  .mobile-theme-options > strong { font-size: var(--font-caption); }
+  .mobile-theme-options > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .mobile-theme-options button { min-width: 0; min-height: 48px; display: grid; place-items: center; gap: 3px; padding: 5px 3px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--soft); font-size: 11px; font-weight: 700; }
+  .mobile-theme-options button.is-active { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 42%, var(--line)); background: var(--soft-blue); }
+  .mobile-theme-options .ui-icon { width: 18px; height: 18px; }
+  .chat-header { min-height: 64px; padding: 8px 10px; }
+  .mobile-back { flex: 0 0 44px; margin-right: 6px; }
+  .chat-profile-trigger { min-height: 44px; }
+  .chat-header .avatar { width: 38px; height: 38px; }
+  .chat-person { min-width: 0; margin-left: 7px; }
+  .chat-person :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-actions { flex: 0 0 auto; gap: 4px; }
+
+  .message-area { padding: 12px 10px; }
+  .message-row { grid-template-columns: 42px minmax(0, 1fr); column-gap: 8px; }
+  .message-author-avatar, .message-author-spacer { width: 42px; height: 42px; }
+  button.message-author { min-height: 40px; margin-top: -11px; margin-bottom: -7px; padding-block: 11px; }
+  .message-bubble, .message-row.is-compact .message-bubble { padding: 9px 11px 7px; border-radius: 16px; }
+  .message-bubble p, .message-row.is-compact .message-bubble > p { line-height: 1.45; }
+  .message-row.outgoing { grid-template-columns: minmax(0, 1fr); }
+  .message-row.outgoing > :is(.message-author-avatar, .message-author-spacer),
+  .message-row.outgoing .message-author { display: none; }
+  .message-row.outgoing .message-content { grid-column: 1; width: 100%; justify-items: end; }
+  .message-row.outgoing .message-bubble-line { justify-content: flex-end; }
+  .message-row.outgoing .message-bubble-line > .message-bubble-stack { max-width: 82%; }
+  .message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }
+  .message-row.outgoing.has-media .message-bubble-line > .message-bubble-stack {
+    --caption-available-width: 88%;
+    inline-size: min(
+      calc(var(--media-preview-width, 340px) + 14px),
+      calc(var(--media-preview-max-width) + 14px),
+      88%
+    );
+  }
+
+  .composer { padding: 6px 8px max(8px, env(safe-area-inset-bottom, 0px)); }
+  .composer-row { gap: 2px; padding: 3px; }
+  .composer :is(textarea, [data-rich-editor]) { min-height: 42px; max-height: clamp(64px, calc(var(--takt-viewport-height, 100dvh) * .27), 176px); padding: 8px 5px 7px; font-size: 16px; line-height: 1.4; }
+}
+
+/* Android reports device-specific insets in CSS pixels through the bridge.
+   The shell owns them; its chat and navigation use the resulting content box. */
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  html[data-app-shell="native"] .messenger-app {
+    padding: var(--takt-native-safe-top) var(--takt-native-safe-right) var(--takt-native-safe-bottom) var(--takt-native-safe-left);
+  }
+  html[data-app-shell="native"] .app-shell { height: 100%; }
+}
+
+@media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
+  html[data-app-shell="native"] .nav-rail {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: auto;
+    min-height: 76px;
+    padding-bottom: 7px;
+  }
+  html[data-app-shell="native"] .list-panel { padding-bottom: calc(var(--takt-navigation-height, 76px) + 2px); }
+  html[data-app-shell="native"] .list-header { padding-top: 20px; }
+  html[data-app-shell="native"] .toast { bottom: calc(var(--takt-navigation-height, 76px) + 14px + var(--takt-native-safe-bottom)); }
+  html[data-app-shell="native"] .composer { padding-bottom: 8px; }
+  html[data-app-shell="native"] .attachment-popover { bottom: 76px; }
+  html[data-app-shell="native"] .media-viewer-shell {
+    padding: var(--takt-native-safe-top) var(--takt-native-safe-right) var(--takt-native-safe-bottom) var(--takt-native-safe-left);
+  }
+  html[data-app-shell="native"] .profile-popover {
+    top: calc(var(--takt-viewport-top, 0px) + var(--takt-native-safe-top));
+    right: var(--takt-native-safe-right);
+    bottom: calc(var(--takt-viewport-bottom, 0px) + var(--takt-navigation-height, 76px) + var(--takt-native-safe-bottom));
+    left: var(--takt-native-safe-left);
+    max-height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-navigation-height, 76px) - var(--takt-native-safe-top) - var(--takt-native-safe-bottom));
+  }
+  html[data-app-shell="native"] .message-menu {
+    right: calc(10px + var(--takt-native-safe-right));
+    bottom: calc(10px + var(--takt-native-safe-bottom));
+    left: calc(10px + var(--takt-native-safe-left)) !important;
+  }
+}
+

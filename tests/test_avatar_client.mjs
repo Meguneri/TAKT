@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/profile-settings.js', import.meta.url), 'utf8');
 const crop = readFileSync(new URL('../static/js/avatar-crop.js', import.meta.url), 'utf8');
 function harness(file, pending = null) {
   let select;

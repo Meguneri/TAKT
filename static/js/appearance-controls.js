@@ -174,6 +174,20 @@ window.TaktAppearanceControls = ({
     if (sync && previousColor !== color) scheduleAppearanceSave({ fields: ['message_color'] });
   };
 
-  return { currentTheme, setThemePickerOpen, syncThemeControls, setTheme, setMessageColor };
+  const bindThemePicker = () => {
+    themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true));
+    themeControl?.addEventListener('mouseleave', () => {
+      if (!themeControl.contains(document.activeElement)) setThemePickerOpen(false);
+    });
+    themeControl?.addEventListener('focusin', () => setThemePickerOpen(true));
+    themeControl?.addEventListener('focusout', (event) => {
+      if (!themeControl.contains(event.relatedTarget)) setThemePickerOpen(false);
+    });
+    const cosmosThemeChoice = themeChoices.find((choice) => choice.dataset.themeChoice === 'cosmos');
+    cosmosThemeChoice?.addEventListener('pointerenter', () => { void loadCosmosPanorama(); }, { once: true });
+    cosmosThemeChoice?.addEventListener('focus', () => { void loadCosmosPanorama(); }, { once: true });
+  };
+
+  return { currentTheme, setThemePickerOpen, syncThemeControls, setTheme, setMessageColor, bindThemePicker };
 };
 })();

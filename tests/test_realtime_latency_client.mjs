@@ -1,3 +1,4 @@
+import { clientStateSource, workflowStateBindings } from './helpers/client-workflows.mjs';
 import { initRefresh } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -37,11 +38,11 @@ test('desktop notification bursts share portrait work and a failed portrait can 
 
 test('a newer state snapshot cannot acknowledge realtime events that have not been handled',async()=>{
   const context=vm.createContext({cachedStartupPending:false,Number,Math,realtimeCursor:5,realtimeRunning:true,serverState:{},
-    beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,listStateSignature:()=>'',preserveAcknowledgedReads(){},
+    beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,captureCurrentList:()=>null,preserveAcknowledgedReads(){},
     requestStartupJson:async()=>({event_cursor:10})});
-  const start=source.indexOf('  const loadState =');
+  const start=clientStateSource.indexOf('  const loadState =');
   context.realtime = context;
-  vm.runInContext(source.slice(start,source.indexOf('    const activeChatIsVisible =',start))+'return nextState;};globalThis.load=loadState;',context);
+  vm.runInContext(workflowStateBindings + clientStateSource.slice(start,clientStateSource.indexOf('    const activeChatIsVisible =',start))+'return nextState;};globalThis.load=loadState;',context);
   await context.load();assert.equal(context.realtimeCursor,5,'Only handled events can move a running stream cursor');
   context.realtimeRunning=false;
   await context.load();assert.equal(context.realtimeCursor,10,'Initial bootstrap still starts from the loaded snapshot');

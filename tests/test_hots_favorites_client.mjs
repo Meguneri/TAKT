@@ -72,6 +72,7 @@ test('reloading favorites explicitly opts into HoTS and preserves both providers
 
 test('the picker invalidates pending favorite requests on account switch', async () => {
   const context = vm.createContext({ window: { TaktHotsCatalog: catalog } });
+  vm.runInContext(readFileSync(new URL('../static/js/media-catalog.js', import.meta.url), 'utf8'), context);
   vm.runInContext(source, context);
   const requests = [];
   const picker = context.window.TaktMediaPicker({

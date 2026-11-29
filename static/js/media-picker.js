@@ -7,12 +7,11 @@ window.TaktMediaPicker = ({
   getLocale, getState, getChatId, getMenuMessage, getViewerItem,
   make, tr, iconMarkup, showToast, requestJson, enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover,
 }) => {
-  let mediaRequestToken = 0;
+  const mediaCatalog = window.TaktMediaCatalog({ requestJson, motionPreference, tr });
   let mediaSearchTimer = 0;
   let mediaTab = 'emoji';
   let stickerSource = 'heroes';
   let emojiGroup = 'recent';
-  let mediaConfig = null;
   let giphyResults = new Map();
   let favoriteMedia = new Map();
   let favoritesLoaded = false;
@@ -194,53 +193,6 @@ window.TaktMediaPicker = ({
     if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input'));
   };
 
-  const giphyRendition = (item, preview = false, kind = mediaTab) => {
-    const images = item?.images || {};
-    const candidates = preview
-      ? motionPreference.matches
-        ? ['fixed_width_small_still', 'fixed_height_small_still', 'fixed_width_still', 'fixed_width_small', 'fixed_width']
-        : ['fixed_width_small', 'fixed_width', 'fixed_height_small', 'downsized']
-      : kind === 'sticker'
-        ? ['original', 'downsized', 'fixed_width']
-        : ['downsized_medium', 'downsized', 'original'];
-    for (const name of candidates) {
-      const rendition = images[name];
-      const value = rendition?.webp || rendition?.url;
-      if (!preview && kind === 'sticker' && Number(rendition?.webp ? rendition.webp_size : rendition?.size) > 8 * 1024 * 1024) continue;
-      if (typeof value === 'string' && value.startsWith('https://')) return {
-        url: value,
-        width: Number(rendition.width) || null,
-        height: Number(rendition.height) || null,
-      };
-    }
-    return null;
-  };
-
-  const giphyPoster = (item) => {
-    const images = item?.images || {};
-    for (const name of ['downsized_still', 'original_still', 'fixed_width_still', 'fixed_width_small_still', 'fixed_height_small_still']) {
-      const rendition = images[name];
-      const value = rendition?.url;
-      if (Number(rendition?.size) > 1024 * 1024) continue;
-      if (typeof value === 'string' && value.startsWith('https://')) return {
-        url: value, width: Number(rendition.width) || null, height: Number(rendition.height) || null,
-      };
-    }
-    return null;
-  };
-
-  const normalizeGiphyItem = (item, kind) => {
-    const preview = giphyRendition(item, true, kind);
-    const poster = giphyPoster(item) || preview;
-    const media = giphyRendition(item, false, kind);
-    if (!preview?.url || !media?.url || !item?.id) return null;
-    return {
-      id: String(item.id), title: String(item.title || ''), url: media.url, previewUrl: poster.url,
-      catalogPreviewUrl: preview.url, kind, width: media.width || poster.width, height: media.height || poster.height,
-      analytics: item.analytics?.onsent?.url || '',
-    };
-  };
-
   const mediaFavoriteKey = (item) => {
     const id = String(item?.provider_id || item?.id || '');
     if (item?.provider === 'emoji') return `emoji:${encodeURIComponent(id)}`;
@@ -363,8 +315,6 @@ window.TaktMediaPicker = ({
     if (!mediaResults.childElementCount) mediaResults.append(make('p', 'media-empty', tr('Ничего не нашлось', 'Nothing found')));
   };
 
-  const renderGiphyResults = (items, kind) => renderGiphyTiles(items.map((item) => normalizeGiphyItem(item, kind)).filter(Boolean));
-
   const loadFavoriteMedia = (force = false) => {
     if (favoritesLoaded && !force) return Promise.resolve(favoriteMedia);
     if (favoriteLoadPromise && !force) return favoriteLoadPromise;
@@ -456,114 +406,19 @@ window.TaktMediaPicker = ({
     } finally { if (sameAccount()) favoriteMutations.delete(id); }
   };
 
-  const bindMediaFavoriteGestures = () => {
-    const selector = '[data-media-favorite-key]';
-    let hold = null;
-    let menu = null;
-    let trigger = null;
-    let suppressed = null;
-    const clearHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
-    const close = (restoreFocus = false) => {
-      const previous = trigger;
-      menu?.remove(); menu = null; trigger = null;
-      if (restoreFocus && previous?.isConnected && !mediaPicker.hidden) previous.focus({ preventScroll: true });
-    };
-    const open = (control, point = null) => {
-      clearHold(); close();
-      if (!control?.isConnected || mediaPicker.hidden || mediaPicker.dataset.closing) return;
-      const key = control.dataset.mediaFavoriteKey;
-      const item = favoriteItemFromControl({ dataset: { favoriteId: key }, closest: value => control.closest(value) });
-      if (!item) return;
-      const accountVersion = favoritesAccountVersion;
-      trigger = control;
-      menu = make('div', 'media-favorite-menu');
-      menu.setAttribute('role', 'menu');
-      menu.setAttribute('aria-label', tr('Избранное', 'Favorites'));
-      const action = make('button', 'media-favorite-menu-action', favoriteMedia.has(key)
-        ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites'));
-      action.type = 'button'; action.setAttribute('role', 'menuitem');
-      action.addEventListener('click', event => {
-        event.preventDefault(); event.stopPropagation(); close(true);
-        if (accountVersion === favoritesAccountVersion) void toggleMediaFavorite(item);
-      });
-      menu.append(action); app.append(menu);
-      const bounds = control.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
-      const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
-      const size = menu.getBoundingClientRect();
-      const x = point?.x ?? bounds.left;
-      const y = point?.y ?? bounds.top - size.height - 6;
-      menu.style.left = `${Math.max(left + 8, Math.min(x, left + width - size.width - 8))}px`;
-      menu.style.top = `${Math.max(top + 8, Math.min(y, top + height - size.height - 8))}px`;
-      action.focus({ preventScroll: true });
-    };
-    mediaResults.addEventListener('pointerdown', event => {
-      suppressed = null;
-      if (hold) { clearHold(); return; }
-      if (!['touch', 'pen'].includes(event.pointerType) || event.button !== 0 || event.isPrimary === false) return;
-      const control = event.target.closest(selector);
-      if (!control) return;
-      hold = { id: event.pointerId, x: event.clientX, y: event.clientY, control, timer: setTimeout(() => {
-        suppressed = { control, until: Date.now() + 1200 };
-        open(control);
-      }, 480) };
-    }, { passive: true });
-    document.addEventListener('pointermove', event => {
-      if (hold && event.pointerId === hold.id && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) clearHold();
-    }, { passive: true });
-    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, clearHold, { passive: true });
-    mediaResults.addEventListener('click', event => {
-      if (suppressed && Date.now() < suppressed.until && event.target.closest(selector) === suppressed.control) {
-        event.preventDefault(); event.stopImmediatePropagation(); suppressed = null;
-      }
-    }, true);
-    mediaResults.addEventListener('contextmenu', event => {
-      const control = event.target.closest(selector);
-      if (!control) return;
-      event.preventDefault(); event.stopPropagation();
-      if (menu && trigger === control) return;
-      open(control, event.pointerType === 'touch' ? null : { x: event.clientX, y: event.clientY });
-    });
-    mediaResults.addEventListener('keydown', event => {
-      if (!(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
-      const control = event.target.closest(selector);
-      if (!control) return;
-      event.preventDefault(); event.stopPropagation(); open(control);
-    });
-    document.addEventListener('keydown', event => {
-      if (!menu) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(true); }
-      else if (event.key === 'Tab') close(true);
-    }, true);
-    document.addEventListener('pointerdown', event => {
-      if (hold && event.pointerId !== hold.id) clearHold();
-      if (menu && !menu.contains(event.target)) close();
-    }, true);
-    mediaResults.addEventListener('scroll', () => { clearHold(); close(); }, { passive: true });
-    for (const type of ['blur', 'pagehide', 'resize']) window.addEventListener(type, () => { clearHold(); close(); });
-    window.visualViewport?.addEventListener('resize', () => { clearHold(); close(); });
-    new MutationObserver(() => {
-      if (mediaPicker.hidden || mediaPicker.dataset.closing || (trigger && !trigger.isConnected)) { clearHold(); close(); }
-    }).observe(mediaPicker, { attributes: true, attributeFilter: ['hidden', 'data-closing'], childList: true, subtree: true });
-  };
-
   const loadGiphyResults = async () => {
-    const token = ++mediaRequestToken;
     const requestedTab = mediaTab;
     mediaResults.className = 'media-results is-loading';
     mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем каталог…', 'Loading catalog…')));
     try {
-      mediaConfig ||= await requestJson('/api/media/config');
-      if (!mediaConfig.enabled) throw new Error(tr('Каталог GIPHY пока не подключён', 'The GIPHY catalog is not connected yet'));
-      const query = mediaSearch.value.trim().slice(0, 50);
-      const parameters = new URLSearchParams({ kind: requestedTab === 'sticker' ? 'sticker' : 'gif', lang: getLocale() });
-      if (query) parameters.set('q', query);
-      const data = await requestJson(`/api/media/giphy?${parameters}`);
-      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
-      renderGiphyResults(Array.isArray(data.data) ? data.data : [], requestedTab);
+      const items = await mediaCatalog.search({
+        kind: requestedTab === 'sticker' ? 'sticker' : 'gif',
+        lang: getLocale(),
+        query: mediaSearch.value.trim().slice(0, 50),
+      });
+      if (items && mediaTab === requestedTab) renderGiphyTiles(items);
     } catch (error) {
-      if (token !== mediaRequestToken || mediaTab !== requestedTab) return;
+      if (mediaTab !== requestedTab) return;
       mediaResults.className = 'media-results';
       mediaResults.replaceChildren(make('p', 'media-empty', error.message));
     }
@@ -590,10 +445,10 @@ window.TaktMediaPicker = ({
       : mediaTab === 'sticker' ? tr('Найти стикер', 'Find sticker')
       : providerTab ? tr('Найти GIF', 'Find GIF') : tr('Найти эмодзи', 'Find emoji');
     if (mediaTab === 'hots' || localStickers) {
-      ++mediaRequestToken;
+      mediaCatalog.cancelSearch();
       if (localStickers) renderHeroStickers(); else renderHotsResults();
     } else if (mediaTab === 'favorite') {
-      ++mediaRequestToken;
+      mediaCatalog.cancelSearch();
       const requestedTab = mediaTab;
       mediaResults.className = 'media-results is-loading';
       mediaResults.replaceChildren(make('p', 'media-empty', tr('Загружаем избранное…', 'Loading favorites…')));
@@ -603,7 +458,7 @@ window.TaktMediaPicker = ({
         if (mediaTab === requestedTab && mediaPicker && !mediaPicker.hidden) mediaResults.replaceChildren(make('p', 'media-empty', error.message));
       });
     } else if (providerTab) void loadGiphyResults();
-    else { ++mediaRequestToken; renderEmojiCategories(); renderEmojiResults(); }
+    else { mediaCatalog.cancelSearch(); renderEmojiCategories(); renderEmojiResults(); }
   };
 
   const openMediaPicker = (tab = 'emoji') => {
@@ -719,6 +574,7 @@ window.TaktMediaPicker = ({
 
   const bindMediaPicker = () => {
     mediaSearch.addEventListener('input', () => {
+      mediaCatalog.cancelSearch();
       window.clearTimeout(mediaSearchTimer);
       mediaSearchTimer = window.setTimeout(() => {
         if (mediaTab === 'hots') renderHotsResults();
@@ -728,7 +584,10 @@ window.TaktMediaPicker = ({
         else void loadGiphyResults();
       }, ['emoji', 'hots', 'favorite'].includes(mediaTab) || (mediaTab === 'sticker' && stickerSource === 'heroes') ? 80 : 360);
     });
-    bindMediaFavoriteGestures();
+    window.TaktBindMediaFavoriteGestures({
+      app, mediaPicker, mediaResults, make, tr, favoriteItemFromControl, toggleMediaFavorite,
+      getAccountVersion: () => favoritesAccountVersion, isFavorite: key => favoriteMedia.has(key),
+    });
     mediaResults.addEventListener('scroll', () => {
       if (mediaTab !== 'emoji' || mediaSearch.value.trim()) return;
       const sections = [...mediaResults.querySelectorAll('[data-emoji-section]')];

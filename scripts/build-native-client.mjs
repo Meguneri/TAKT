@@ -2,11 +2,13 @@ import {cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} 
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {nativeStaticAssetFilter} from './native-asset-profile.mjs';
+import {verifyMessengerStyles} from './build-messenger-css.mjs';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
 
 // Both asset builders use top-level await. Import the checks after they settle,
 // otherwise static dependency evaluation can test yesterday's editor bundle.
+await verifyMessengerStyles();
 await import('./check-client-regressions.mjs');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');

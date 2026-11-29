@@ -83,15 +83,27 @@ try {
     await page.locator('.view-card[data-chat-id="2"]').click();
     const mediaButton = page.locator('.message-row:has(.message-media-open):not(:has(.message-body)) .message-media-open').first();
     await mediaButton.waitFor();
-    await mediaButton.scrollIntoViewIfNeeded();
-    const mediaPoint = await mediaButton.evaluate(button => {
-      const rect = button.getBoundingClientRect();
-      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
-    });
-    const mediaTouch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:mediaPoint.x+dx,y:mediaPoint.y+dy,id:70}],
-    });
-    await mediaTouch('touchStart'); await mediaTouch('touchMove', -70, 3); await mediaTouch('touchEnd');
+    const swipePreview = async (locator, id) => {
+      const point = await locator.evaluate(async (preview) => {
+        const area = preview.closest('.message-area');
+        area.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+        preview.scrollIntoView({ block: 'center' });
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const rect = preview.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        return { x, y, hit: preview.contains(document.elementFromPoint(x, y)) };
+      });
+      assert.equal(point.hit, true, name + ': preview is outside the touch area at ' + point.x + ', ' + point.y);
+      const touch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x: point.x + dx, y: point.y + dy, id }],
+      });
+      await touch('touchStart');
+      await touch('touchMove', -35, 2);
+      await touch('touchMove', -70, 3);
+      await touch('touchEnd');
+    };
+    await swipePreview(mediaButton, 70);
     assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
       'A swipe across the media preview did not start a reply');
     assert.equal(await page.locator('[data-replying-media]').evaluate(element => !element.hidden), true,
@@ -109,7 +121,7 @@ try {
       thumbnail.style.cssText = 'display:block;width:100%;height:100%;min-height:100px';
       button.replaceChildren(thumbnail);
     });
-    await mediaTouch('touchStart'); await mediaTouch('touchMove', -70, 3); await mediaTouch('touchEnd');
+    await swipePreview(mediaButton, 71);
     assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
       'A swipe starting on a nested video thumbnail did not start a reply');
     assert.equal(await page.locator('[data-media-viewer]').evaluate(element => element.open), false,
@@ -124,15 +136,7 @@ try {
       link.style.cssText = 'display:block;width:180px;height:90px';
       bubble.append(link);
     });
-    const youtubePoint = await page.locator('.message-link-preview.youtube-preview').first().evaluate(link => {
-      link.scrollIntoView({block:'center'});
-      const rect = link.getBoundingClientRect();
-      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
-    });
-    const youtubeTouch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:youtubePoint.x+dx,y:youtubePoint.y+dy,id:73}],
-    });
-    await youtubeTouch('touchStart'); await youtubeTouch('touchMove', -70, 3); await youtubeTouch('touchEnd');
+    await swipePreview(page.locator('.message-link-preview.youtube-preview').first(), 73);
     assert.equal(await page.locator('[data-replying]').evaluate(element => !element.hidden), true,
       'A swipe across a YouTube preview did not start a reply');
     assert.equal(new URL(page.url()).origin, new URL(base).origin, 'YouTube opened after a reply swipe');
@@ -307,19 +311,36 @@ try {
     // A slow history request must never gate navigation or draft restoration.
     await context.route('**/api/chats/*/messages?*', async route => {await delay(5000);await route.continue().catch(()=>{});});
     for (const [index,pause] of [0,80,350,800].entries()) {
-      await page.locator('[data-action="mobile-back"]').tap();
-      if (index===0) {
-        const sliding = await page.locator('.chat-panel').evaluate(el => {
-          const animation=el.getAnimations().find(a=>{
-            const frames=a.effect.getKeyframes();
-            return frames.length===2 && frames.every(k=>!String(k.transform).includes('scale') && Number(k.opacity)===1)
-              && String(frames.at(-1).transform).includes('translate3d');
-          });
-          if (!animation) return false;
-          animation.pause(); animation.currentTime=Math.min(130, Number(animation.effect.getTiming().duration)/2); return true;
+      if (index === 0) {
+        // Sample the close animation when it is created. The tap round trip can
+        // consume the entire animation on the throttled browser.
+        await page.locator('.chat-panel').evaluate(panel => {
+          const animate = panel.animate;
+          panel.animate = function (...args) {
+            const animation = animate.apply(this, args);
+            const frames = animation.effect.getKeyframes();
+            if (frames.length === 2 && frames.every(frame =>
+              !String(frame.transform).includes('scale') && Number(frame.opacity) === 1)
+              && String(frames.at(-1).transform).includes('translate3d')) {
+              delete this.animate;
+              this.auditCloseSlide = true;
+              animation.pause();
+              animation.currentTime = Math.min(130, Number(animation.effect.getTiming().duration) / 2);
+            }
+            return animation;
+          };
         });
-        assert.equal(sliding,true,'Smooth close slide is missing');
-        await page.screenshot({path:resolve(output, `${name}-collapse.png`)});
+      }
+      await page.locator('[data-action="mobile-back"]').tap();
+      if (index === 0) {
+        const sliding = await page.locator('.chat-panel').evaluate(panel => {
+          const found = panel.auditCloseSlide === true;
+          delete panel.auditCloseSlide;
+          delete panel.animate;
+          return found;
+        });
+        assert.equal(sliding, true, 'Smooth close slide is missing');
+        await page.screenshot({ path: resolve(output, `${name}-collapse.png`) });
       }
       await page.waitForTimeout(pause);
       const id = index%2 ? '2' : '1';

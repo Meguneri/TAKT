@@ -122,11 +122,12 @@ window.TaktConversationRender = ({
         }
         const sourceIndex = windowState.visibleIndexes[index];
         const showIdentity = isMessageGroupStart(message, combinedMessages[sourceIndex - 1]);
+        const contentSignature = messageSignature(message);
         let row = existing;
         if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
-          syncMessageRowState(existing, message, payload.chat.kind);
-        } else if (!existing || existing.dataset.messageSignature !== messageSignature(message) || existing.dataset.messageGroupStart !== String(showIdentity)) {
-          row = messageRow(message, payload.chat.kind, showIdentity);
+          syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
+        } else if (!existing || existing.dataset.messageSignature !== contentSignature || existing.dataset.messageGroupStart !== String(showIdentity)) {
+          row = messageRow(message, payload.chat.kind, showIdentity, contentSignature);
           if (existing) {
             const replacesCursor = existing === cursor;
             retainMessageAvatar(existing, row, message);
@@ -135,7 +136,7 @@ window.TaktConversationRender = ({
             existing.replaceWith(row);
             if (replacesCursor) cursor = row;
           } else newRows.push(row);
-        } else syncMessageRowState(existing, message, payload.chat.kind);
+        } else syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
         row.classList.remove('is-window-retained');
         row.classList.toggle('is-window-protected', sourceIndex < windowStart || sourceIndex >= windowEnd);
         if (row !== cursor) messageArea.insertBefore(row, cursor);

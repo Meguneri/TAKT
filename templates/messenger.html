@@ -332,42 +332,6 @@
       </form>
     </dialog>
 
-    <dialog class="youtube-dialog" data-youtube-dialog aria-labelledby="youtube-title">
-      <form method="dialog" class="dialog-shell youtube-shell">
-        <header class="dialog-header">
-          <h2 id="youtube-title">YouTube</h2>
-          <button type="submit" aria-label="Закрыть" autofocus><svg class="ui-icon"><use href="#icon-close"/></svg></button>
-        </header>
-        <p class="youtube-intro">Где посмотреть видео?</p>
-        <div class="youtube-player" data-youtube-player hidden></div>
-        <div class="youtube-options">
-          <button type="button" data-youtube-play><svg class="ui-icon"><use href="#icon-play"/></svg><span>Смотреть в Такте<small>Видео внутри переписки</small></span></button>
-          <a data-youtube-external target="_blank" rel="noopener noreferrer"><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть в браузере<small>Комментарии, канал и все функции YouTube</small></span></a>
-        </div>
-        <div class="youtube-tools" data-youtube-tools hidden>
-          <button type="button" data-youtube-fullscreen>На весь экран</button>
-          <button type="button" data-youtube-copy>Копировать ссылку</button>
-          <a data-youtube-comments data-youtube-external target="_blank" rel="noopener noreferrer">Комментарии на YouTube ↗</a>
-        </div>
-        <footer class="youtube-preference" data-youtube-preference>
-          <label><input type="checkbox" data-youtube-remember> Запомнить выбор</label>
-          <p>Можно изменить в настройках → Видео YouTube.</p>
-        </footer>
-        <p class="youtube-hint" data-youtube-hint role="status" aria-live="polite"></p>
-      </form>
-    </dialog>
-
-    <dialog class="youtube-settings-dialog" data-youtube-settings-dialog aria-labelledby="youtube-settings-title">
-      <form method="dialog" class="dialog-shell">
-        <header class="dialog-header"><h2 id="youtube-settings-title">Видео YouTube</h2><button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
-        <label class="youtube-setting">Открывать видео
-          <select data-youtube-setting><option value="ask">Всегда спрашивать</option><option value="inline">В Такте</option><option value="external">В браузере</option></select>
-        </label>
-        <p class="youtube-hint">Выбор сохраняется на этом устройстве. Комментарии и страница канала доступны на YouTube.</p>
-        <p class="youtube-hint" data-youtube-settings-status role="status"></p>
-      </form>
-    </dialog>
-
     <dialog class="pinned-list-dialog" data-pinned-list-dialog aria-labelledby="pinned-list-title">
       <form method="dialog" class="dialog-shell pinned-list-shell">
         <header class="dialog-header"><h2 id="pinned-list-title">Закреплённые сообщения</h2><button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button></header>
@@ -706,6 +670,7 @@
         <div class="media-viewer-stage" data-media-viewer-stage>
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
           <video playsinline preload="auto" data-media-viewer-video hidden></video>
+          <span class="media-viewer-video-impulse" aria-hidden="true"><i></i><i></i></span>
           <button class="media-viewer-video-play" type="button" data-action="viewer-toggle-play" data-viewer-video-play aria-label="Воспроизвести" hidden><svg class="ui-icon"><use href="#icon-play" data-viewer-center-play-icon/></svg></button>
           <p class="media-viewer-video-notice" data-viewer-video-notice role="status" hidden></p>
           <div class="media-viewer-video-controls" hidden data-media-viewer-video-controls>
@@ -795,7 +760,6 @@
       <button type="button" data-action="trash"><span><svg class="ui-icon"><use href="#icon-trash"/></svg></span>Корзина <b data-trash-count hidden>0</b></button>
       <button type="button" data-action="privacy"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Приватность</button>
       <p class="settings-section-label">Медиа</p>
-      <button type="button" data-action="youtube-settings"><span><svg class="ui-icon"><use href="#icon-play"/></svg></span>Видео YouTube</button>
       <p class="settings-section-label">Оформление</p>
       <label class="appearance-scope"><span>Применять тему и цвет сообщений</span><select data-appearance-scope aria-label="Где применять оформление"><option value="account">На всех устройствах</option><option value="device">Только на этом устройстве</option></select><small>В локальном режиме оформление других устройств не меняется. При выборе всех устройств текущее оформление синхронизируется.</small></label>
       <button type="button" data-action="theme"><span><svg class="ui-icon"><use href="#icon-stars"/></svg></span>Оформление <b data-theme-label>Тёмная</b></button>
@@ -963,6 +927,8 @@
   <script defer src="{{ url_for('static', filename='js/appearance-sync.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-search.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/native-notifications.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/chat-notifications.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/notification-preferences.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/push-registration.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/chat-sounds.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/chat-trash.js') }}?v=__RELEASE_VERSION__"></script>
@@ -974,32 +940,43 @@
   <script defer src="{{ url_for('static', filename='js/message-forwarding.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/avatar-crop.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/inbox-list.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-cards.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-list.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-viewport.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-history.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-pagination.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-history-controls.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-cache.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-order.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-dates.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-window.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-render.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-navigation.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-lifecycle.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/inline-message-edit.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-menus.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/pinned-messages.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/outbox-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/outbox-transport.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/outbox-messages.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/outbox-queue.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/image-sources.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-preview-runtime.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-previews.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-media.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-catalog.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-favorite-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-picker.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-viewer-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-viewer.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/avatars.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-drafts.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-send.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/realtime-messages.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/realtime-message-effects.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/realtime-event-router.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/realtime-refresh.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/realtime-transport.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-gallery.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1013,7 +990,53 @@
   <script defer src="{{ url_for('static', filename='js/composer-attachments.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-sizing.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-controls.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/composer-reply.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/inbox-actions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-actions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-shortcuts.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/view-navigation.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-link-interactions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/group-members.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/cache-settings.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/app-dialogs.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/popovers.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/status-toast.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-lifecycle.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/pinterest-space.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-previews.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/media-dimensions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/account-security-workflow.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/settings-commands.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-commands.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-interactions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/boot-ui.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-platform.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/notification-indicators.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/app-chrome.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-delivery.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-timeline.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/realtime-sync.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-media.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/composer-input.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-keyboard.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/mobile-layout.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/conversation-gestures.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-reactions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/message-rows.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/read-activity.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/local-presence.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/profile-settings.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/app-update-ui.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-motion.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-connection.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-storage.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-requests.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-metrics.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-state.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-session.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/account-actions.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/client-refresh.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/select-dialog.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-presence.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/voice-recording.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/attachment-intake.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1021,6 +1044,13 @@
   <script defer src="{{ url_for('static', filename='js/localization.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-privacy.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-ui.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-context.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-shell.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-data.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-conversations.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-dialogs.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-account.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/messenger-bindings.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -4,13 +4,10 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
-const source = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/media-favorite-gestures.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 
 test('picker favorites use context menu or hold, preserving selection, scrolling, cancellation and account isolation', async () => {
-  const start = source.indexOf('  const bindMediaFavoriteGestures =');
-  assert.ok(start >= 0, 'Picker needs explicit accessible context/hold handling instead of permanent star buttons');
-  const code = source.slice(start, source.indexOf('  const loadGiphyResults =', start));
   const browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
   try {
     for (const mobile of [false, true]) {
@@ -24,11 +21,13 @@ test('picker favorites use context menu or hold, preserving selection, scrolling
         const favoriteItemFromControl=control=>({id:control.dataset.favoriteId,title:'Item'});
         const toggleMediaFavorite=async item=>{if(favoriteMedia.has(item.id))favoriteMedia.delete(item.id);else favoriteMedia.set(item.id,item);};
         const make=(tag,cls,text)=>{const node=document.createElement(tag);node.className=cls||'';if(text)node.textContent=text;return node;};
-        const iconMarkup=()=>'';
         window.audit={selected:0,getFavorites:()=>[...favoriteMedia.keys()],switchAccount:()=>{++favoritesAccountVersion;favoriteMedia.clear();}};
         app.addEventListener('click',event=>{if(event.target.closest('[data-media-favorite-key]'))window.audit.selected++;});
-        ${code}
-        bindMediaFavoriteGestures();` });
+        ${source}
+        window.TaktBindMediaFavoriteGestures({
+          app, mediaPicker, mediaResults, make, tr, favoriteItemFromControl, toggleMediaFavorite,
+          isFavorite: key => favoriteMedia.has(key), getAccountVersion: () => favoritesAccountVersion,
+        });` });
       const tile = page.locator('[data-media-favorite-key]').first();
       if (mobile) {
         await tile.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, clientX: 30, clientY: 450 });

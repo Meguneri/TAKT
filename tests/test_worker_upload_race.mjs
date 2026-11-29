@@ -21,7 +21,7 @@ for (const sameBytes of [true,false]) test(`concurrent Worker retry preserves pu
     blockedResponse:async()=>null,respondAsTestCompanion:async()=>null,notifyMembers:async()=>{},emitChatEvent:async()=>{},
     repairPendingMessageFanout:async()=>{},messageJson:r=>r,
     messageSql:where=>'SELECT m.*,a.storage_key,a.original_name FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id WHERE '+where});
-  vm.runInContext(source.slice(source.indexOf('async function uploadAttachment('),source.indexOf('async function getAttachment('))+'globalThis.upload=uploadAttachment;',ctx);
+  vm.runInContext(source.slice(source.indexOf('async function uploadAttachment('),source.indexOf('const { getAttachment, updateAttachmentDimensions } ='))+'globalThis.upload=uploadAttachment;',ctx);
   const objects=new Map();let calls=0,started,release;
   const both=new Promise(r=>{started=r;}),allowed=new Promise(r=>{release=r;});
   const env={DB:db,FILES:{async put(key,stream){const attempt=++calls;const bytes=Buffer.from(await new Response(stream).arrayBuffer());

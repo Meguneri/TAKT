@@ -11,9 +11,10 @@ window.TaktMediaGallery = ({
       const data = trigger.dataset;
       const url = data.mediaUrl;
       if (!url || trigger.closest('.is-spoiler')) continue;
-      const poster = trigger.querySelector('img.video-thumbnail');
+      const kind = data.mediaKind || 'image';
+      const poster = kind === 'video' ? trigger.querySelector('img.video-thumbnail') : null;
       items.push({ trigger, url, originalUrl: data.mediaOriginalUrl || url, previewUrl: data.mediaPreviewUrl || url,
-        posterUrl: poster?.currentSrc || poster?.src || '', kind: data.mediaKind || 'image',
+        posterUrl: poster?.currentSrc || poster?.src || '', kind,
         title: data.mediaTitle || tr('Медиа', 'Media'), providerId: data.providerId || '',
         width: Number(data.mediaWidth) || null, height: Number(data.mediaHeight) || null,
         download: data.mediaDownload || '', mime: data.mediaMime || '' });

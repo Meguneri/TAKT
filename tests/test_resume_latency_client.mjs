@@ -1,10 +1,11 @@
+import { chatNotificationsSource, clientRefreshSource, clientRequestsSource, clientSessionSource, notificationPolicyBindings, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
+import { initEventRouter, initRealtimePreview } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const clientLifecycleSource = readFileSync(new URL('../static/js/client-lifecycle.js', import.meta.url), 'utf8');
 const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test('verified startup skips a stalled optional snapshot read and subscribes before local drafts settle', async () => {
   const calls = [];
@@ -22,7 +23,7 @@ test('verified startup skips a stalled optional snapshot read and subscribes bef
     nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() { calls.push('ready'); },
     focusComposer() {}, scheduleOutboxFlush() {},
   });
-  vm.runInContext(section('  const bootAuthenticated =', '  const { finishComposerTransfer, sendMessage }') + 'globalThis.boot=bootAuthenticated;', context);
+  vm.runInContext(workflowStateBindings + workflowSection(clientSessionSource, "  const bootAuthenticated =", "  const bindAuthForm =") + 'globalThis.boot=bootAuthenticated;', context);
   const boot = context.boot();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['cache', 'realtime']);
@@ -30,10 +31,10 @@ test('verified startup skips a stalled optional snapshot read and subscribes bef
   assert.deepEqual(calls, ['cache', 'realtime', 'ready'], 'Composer readiness must still wait for the durable outbox and drafts');
 });
 
-for (const change of ['session revocation', 'account switch']) {
+for (const change of ['session revocation', 'account switch', 'account switch with a failed local read']) {
   test(`late local restoration after ${change} cannot resume the abandoned authenticated boot`, async () => {
     const calls = [];
-    let releaseOutbox, releaseDrafts;
+    let releaseOutbox, failOutbox, releaseDrafts;
     const context = vm.createContext({
       serverState: { current_user: { id: 1 }, chats: [] }, setMediaFavoritesAccount() {}, activeChatId: null,
       startupViewGeneration: 0, cachedStartupRestoreTask: null, cachedStartupLocalReady: false,
@@ -41,16 +42,17 @@ for (const change of ['session revocation', 'account switch']) {
       loadState: async () => ({ current_user: { id: 1 }, chats: [] }),
       waitForClientOperation: promise => promise,
       hydrateConversationCache: async () => calls.push('cache'),
-      restoreOutbox: () => new Promise(resolve => { releaseOutbox = resolve; }),
+      restoreOutbox: () => new Promise((resolve, reject) => { releaseOutbox = resolve; failOutbox = reject; }),
       restoreComposerDrafts: () => new Promise(resolve => { releaseDrafts = resolve; }),
       loadFavoriteMedia: async () => calls.push('favorites'),
       renderNoActiveChat: () => calls.push('empty'), scheduleConversationWarm: () => calls.push('warm'),
       startRealtime: () => calls.push('realtime'), heartbeatPresence: () => calls.push('presence'),
       nativeNotificationsSupported: () => false, window: {},
+      realtime: { realtimeRunning: true, realtimeAbort: { abort: () => calls.push('abort') } },
       completeInitialBoot: () => calls.push('ready'), focusComposer: () => calls.push('focus'),
       syncComposerState: () => calls.push('composer'), scheduleOutboxFlush: () => calls.push('flush'),
     });
-    vm.runInContext(section('  const bootAuthenticated =', '  const { finishComposerTransfer, sendMessage }') + 'globalThis.boot=bootAuthenticated;', context);
+    vm.runInContext(workflowStateBindings + workflowSection(clientSessionSource, "  const bootAuthenticated =", "  const bindAuthForm =") + 'globalThis.boot=bootAuthenticated;', context);
     const boot = context.boot();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, ['cache', 'realtime'], 'The test must pause specifically while restoring local drafts and outbox');
@@ -58,9 +60,12 @@ for (const change of ['session revocation', 'account switch']) {
     if (change === 'session revocation') context.authDialog.open = true;
     else context.serverState = { current_user: { id: 2 }, chats: [] };
     calls.length = 0;
-    releaseOutbox(); releaseDrafts(); await boot;
+    if (change.includes('failed')) failOutbox(new Error('Old account storage unavailable'));
+    else releaseOutbox();
+    releaseDrafts(); await boot;
     assert.deepEqual(calls, [], 'Stale completion must not restart realtime, render, announce ready or schedule delivery');
     assert.equal(context.outboxSessionPaused, true);
+    assert.equal(context.realtime.realtimeRunning, true);
     assert.equal(context.cachedStartupLocalReady, false, 'The old account cannot enable the replacement composer');
   });
 }
@@ -71,7 +76,7 @@ test('overnight resume starts the selected conversation before slow state resolv
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => { finishState = () => resolve({ chats: [{ id: 7 }] }); }),
     openChat: async id => calls.push(id), checkConnection() {}, app: { classList: { contains: () => true } } });
-  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") + 'globalThis.resume=resumeForegroundSync;', context);
+  vm.runInContext(workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll") + 'globalThis.resume=resumeForegroundSync;', context);
   const first = context.resume(); const duplicate = context.resume();
   assert.deepEqual(calls, [7], 'history must not wait for a large /api/state response');
   assert.equal(first, duplicate);
@@ -85,7 +90,7 @@ test('a suspended refresh cannot block the next wake or clear its replacement ta
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => states.push(resolve)), openChat: async id => chats.push(id),
     checkConnection() {}, cancelStartupJson() {}, app: { classList: { contains: () => true } } });
-  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',") +
+  vm.runInContext(workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll") +
     'globalThis.resume=resumeForegroundSync;globalThis.suspend=suspendForegroundSync;', context);
   const abandoned = context.resume(); context.suspend();
   const current = context.resume();
@@ -102,12 +107,14 @@ test('offline cancels a stalled refresh so online can fetch immediately and stil
   const context = vm.createContext({ cachedStartupPending: false, serverState: { current_user: { id: 1 } }, activeChatId: 7, chatNavigationToken: 0,
     retryVisibleImages() {}, presenceSurfaceActive: () => true, restartRealtime() {}, schedulePoll() {}, scheduleOutboxFlush() {},
     loadState: () => new Promise(resolve => pending.push(resolve)), openChat: async () => {},
-    cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {}, connectionGeneration: 0, connectionProbe: null,
+    cancelStartupJson: () => cancellations++, checkConnection() {}, flushOperationalMetrics() {}, cancelConnectionProbe() {},
     app: { classList: { contains: () => true } },
-    window: { addEventListener: (name, callback) => listeners.set(name, callback) },
+    document: { addEventListener() {} }, syncBrandVisibility() {},
+    window: { setInterval() {}, addEventListener: (name, callback) => listeners.set(name, callback) },
   });
-  vm.runInContext(section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
-    + section("  window.addEventListener('online', () => {", '  window.setInterval(() => { if (!document.hidden) void checkConnection();')
+  vm.runInContext(workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll")
+    + clientLifecycleSource
+    + 'window.TaktClientLifecycle({ ...globalThis, session, suspendForegroundSync, resumeForegroundSync }).bindClientLifecycle();'
     + 'globalThis.resume=resumeForegroundSync;', context);
   const abandoned = context.resume();
   listeners.get('offline')();
@@ -130,7 +137,7 @@ function previewHarness() {
     rememberConversation: (payload, options) => { cache.set(7, payload); if (options?.persist !== false) writes.push(payload); },
     renderMessages: payload => renders.push(payload),
   });
-  vm.runInContext('const getCurrentUser = () => serverState?.current_user;\n' + historySource.slice(historySource.indexOf('  const mergeLatestChatSummary ='), historySource.lastIndexOf('\n  return {')) + section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory') + 'globalThis.preview=applyRealtimeMessagePreview;', context);
+  vm.runInContext('const getCurrentUser = () => serverState?.current_user;\n' + historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.lastIndexOf('\n  return {')) + initRealtimePreview + 'globalThis.preview=applyRealtimeMessagePreview;', context);
   return { context, cache, renders, writes };
 }
 test('100 queued overnight previews retain every message without 100 DOM renders and disk writes', () => {
@@ -157,8 +164,8 @@ test('real event handler commits the complete backlog once and retains authorita
     playIncomingRealtimeSound() {}, animateBrandMessage() {}, invalidatePeerProfilePages() {},
     persistConversationSnapshot: async payload => persisted.push(payload),
     scheduleRealtimeRefresh: (...args) => refreshes.push(args) });
-  vm.runInContext(section('  const chatMessageNotificationAllowed =', '  const notificationModeCursors =')
-    + section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
+  vm.runInContext(notificationPolicyBindings + workflowSection(chatNotificationsSource, "  const chatMessageNotificationAllowed =", "  const notificationModeCursors =")
+    + initEventRouter
     + 'globalThis.handle=handleRealtimeEvents;', h.context);
   await h.context.handle(Array.from({ length: 100 }, (_, i) => ({ kind: 'message', chat_id: 7,
     payload: { message_id: i + 1, body: String(i + 1), sender_id: i % 2 ? 1 : 2 } })));
@@ -177,8 +184,8 @@ test('suspending the app cancels history/state I/O, never retries it, and a late
     waitForClientOperation: promise => promise, wait: async () => retries.push('retry'),
     requestJson: (url, options) => new Promise(resolve => pending.push({ url, signal: options.signal, resolve })),
   });
-  vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
-    + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+  vm.runInContext(workflowSection(clientRequestsSource, "  const startupJsonRequests =", "  return { requestJson")
+    + workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll")
     + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync;', context);
   const state = context.read('/api/state'), history = context.read('/api/chats/7/messages?limit=80');
   const finished = Promise.allSettled([state, history]);

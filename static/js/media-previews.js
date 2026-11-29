@@ -35,64 +35,18 @@ window.TaktMediaPreviews = ({
 
   const outboxObjectUrls = new Map();
   const outboxPreparedFrames = new Map();
-  const readyMediaPreviews = new Map();
-  const previewProbes = new Map();
-  let readyMediaPreviewBytes = 0;
-  let readyMediaPreviewEpoch = 0;
+  const {
+    cachedMediaPreview, rememberMediaPreview, probeMediaPreview, clear: clearPreviewRuntime,
+    getMediaPreviewBytes, getMediaPreviewEpoch, queueAttachmentPreviewUpgrade, observeAttachmentPreviewConsumer,
+  } = window.TaktMediaPreviewRuntime();
+
   const clearReadyMediaPreviews = () => {
-    readyMediaPreviews.clear(); readyMediaPreviewBytes = 0; readyMediaPreviewEpoch += 1;
     outboxPreparedFrames.clear();
-    previewProbes.clear();
+    clearPreviewRuntime();
   };
-  const cachedMediaPreview = (url) => {
-    const cached = readyMediaPreviews.get(url);
-    if (!cached) return null;
-    readyMediaPreviews.delete(url);
-    if (Date.now() - cached.at > 86400000) { readyMediaPreviewBytes -= cached.bytes; return null; }
-    readyMediaPreviews.set(url, cached);
-    return cached.image;
-  };
-  const rememberMediaPreview = (url, image, epoch) => {
-    // Outbox Blob URLs are revoked on acknowledgement. Keeping a second Image
-    // here cannot warm a later visit and needlessly retains its decoded frame.
-    if (String(url).startsWith('blob:')) return;
-    const bytes = image.naturalWidth * image.naturalHeight * 4;
-    if (epoch !== readyMediaPreviewEpoch || !bytes || bytes > 16 * 1024 * 1024) return;
-    const previous = readyMediaPreviews.get(url);
-    if (previous) readyMediaPreviewBytes -= previous.bytes;
-    readyMediaPreviews.delete(url);
-    // Never retain a message DOM node (or an animated original) through this cache.
-    const now = Date.now();
-    const reusable = previous && previous.bytes === bytes && now - previous.at <= 86400000
-      && (!previous.image.complete || previous.image.naturalWidth > 0);
-    const retained = reusable ? previous.image : new Image();
-    if (!reusable) { retained.decoding = 'async'; retained.src = url; }
-    readyMediaPreviews.set(url, { image: retained, bytes, at: now });
-    readyMediaPreviewBytes += bytes;
-    while (readyMediaPreviewBytes > 16 * 1024 * 1024 || readyMediaPreviews.size > 64) {
-      const oldest = readyMediaPreviews.keys().next().value;
-      readyMediaPreviewBytes -= readyMediaPreviews.get(oldest).bytes;
-      readyMediaPreviews.delete(oldest);
-    }
-  };
-  const probeMediaPreview = (url) => {
-    const pending = previewProbes.get(url);
-    if (pending) return pending;
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const deadline = window.setTimeout(() => controller?.abort(), 2500);
-    // An image error does not expose status. Share the bodyless authenticated
-    // probe when the same preview fails in multiple mounted surfaces.
-    const probe = Promise.resolve().then(() => previewProbes.get(url) === probe ? fetch(url, {
-      method: 'HEAD', credentials: 'include', cache: 'no-store', signal: controller?.signal,
-    }) : null).catch(() => null).finally(() => {
-      window.clearTimeout(deadline);
-      if (previewProbes.get(url) === probe) previewProbes.delete(url);
-    });
-    previewProbes.set(url, probe);
-    return probe;
-  };
+
   const attachmentPreviewImage = (attachment, variant, onLoad, onUnavailable, videoFallback) => {
-    const cacheEpoch = readyMediaPreviewEpoch;
+    const cacheEpoch = getMediaPreviewEpoch();
     const kind = previewableAttachmentKind(attachment.content_type);
     const previewUrl = attachmentPreviewUrl(attachment, variant);
     const prepared = outboxPreparedFrames.get(previewUrl);
@@ -109,7 +63,7 @@ window.TaktMediaPreviews = ({
       readyNotified = true;
       onLoad?.(loaded);
     };
-    const current = () => cacheEpoch === readyMediaPreviewEpoch && image.isConnected !== false;
+    const current = () => cacheEpoch === getMediaPreviewEpoch() && image.isConnected !== false;
     const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
       && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
     const retryPreview = async (operation, attempt, exhausted, url, retryLimit = 3) => {
@@ -266,42 +220,6 @@ window.TaktMediaPreviews = ({
     } else loadPreview(initialUrl);
     return image;
   };
-  const attachmentPreviewUpgrades = [];
-  let activeAttachmentPreviewUpgrades = 0;
-  const queueAttachmentPreviewUpgrade = (operation) => {
-    attachmentPreviewUpgrades.push(operation);
-    const drain = () => {
-      while (activeAttachmentPreviewUpgrades < 4 && attachmentPreviewUpgrades.length) {
-        const next = attachmentPreviewUpgrades.shift();
-        activeAttachmentPreviewUpgrades += 1;
-        let released = false;
-        next(() => {
-          if (released) return;
-          released = true;
-          activeAttachmentPreviewUpgrades -= 1;
-          drain();
-        });
-      }
-    };
-    drain();
-  };
-  const attachmentPreviewConsumers = new Map();
-  const attachmentPreviewRemovalObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => {
-    // Only the four active upgrades are retained and inspected. Removing an
-    // album frees its slots immediately instead of waiting for network timers.
-    [...attachmentPreviewConsumers].forEach(([image, cancel]) => {
-      if (!image.isConnected) cancel();
-    });
-  }) : null;
-  const observeAttachmentPreviewConsumer = (image, cancel) => {
-    if (!attachmentPreviewRemovalObserver) return () => {};
-    if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.observe(document.body, { childList: true, subtree: true });
-    attachmentPreviewConsumers.set(image, cancel);
-    return () => {
-      if (attachmentPreviewConsumers.get(image) === cancel) attachmentPreviewConsumers.delete(image);
-      if (!attachmentPreviewConsumers.size) attachmentPreviewRemovalObserver.disconnect();
-    };
-  };
   const videoThumbnailCache = new Map();
   const prepareVideoThumbnail = (video) => {
     const source = video.src;
@@ -409,7 +327,7 @@ window.TaktMediaPreviews = ({
 
   const prepareOutboxPreviewFrames = async (item) => {
     if (!isCurrentOutboxItem(item)) return;
-    const epoch = readyMediaPreviewEpoch;
+    const epoch = getMediaPreviewEpoch();
     const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
     // Decode the source the bubble will actually use. Detailed photos can
     // exceed the prepared-preview size cap; those still use their original.
@@ -423,7 +341,7 @@ window.TaktMediaPreviews = ({
       const image = new Image(); image.decoding = 'async'; image.src = url;
       try { await waitForClientOperation(image.decode(), 2500); }
       catch { image.removeAttribute('src'); return; }
-      if (epoch !== readyMediaPreviewEpoch || !isCurrentOutboxItem(item)
+      if (epoch !== getMediaPreviewEpoch() || !isCurrentOutboxItem(item)
         || outboxObjectUrls.get(key) !== url) return;
       outboxPreparedFrames.set(url, image);
       while (outboxPreparedFrames.size > 16) outboxPreparedFrames.delete(outboxPreparedFrames.keys().next().value);
@@ -433,7 +351,7 @@ window.TaktMediaPreviews = ({
   return {
     loadFullMediaImage, mediaFullObserver, releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail,
     cachedMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails: () => videoThumbnailCache.clear(),
-    getMediaPreviewBytes: () => readyMediaPreviewBytes, getMediaPreviewEpoch: () => readyMediaPreviewEpoch,
+    getMediaPreviewBytes, getMediaPreviewEpoch,
     outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   };
 };

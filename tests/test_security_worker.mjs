@@ -1,3 +1,5 @@
+import { createRealtimePoll } from '../worker/realtime-poll.mjs';
+import {createAttachmentReads} from '../worker/attachment-reads.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -20,13 +22,12 @@ test('Worker revokes queued plaintext without trapping the realtime cursor',asyn
  const {sqlite,db}=fixture();try {
  sqlite.exec(`INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(1,1,'message','{"message_id":1,"body":"secret"}','now');
  DELETE FROM chat_members WHERE chat_id=1 AND user_id=1;`);
- const ctx=vm.createContext({json,Date,eventPayload:JSON.stringify,recordDeliveryLatencyBatch:async()=>{}});
- vm.runInContext(section('async function realtimeEvents(','async function updatePresence(')+'globalThis.poll=realtimeEvents;',ctx);
- const page=await(await ctx.poll(db,new URL('https://takt.test/api/events?wait=0'),{id:1})).json();
+ const {realtimeEvents}=createRealtimePoll({json,recordDeliveryLatencyBatch:async()=>{}});
+ const page=await(await realtimeEvents(db,new URL('https://takt.test/api/events?wait=0'),{id:1})).json();
  assert.equal(page.events[0].kind,'chat');assert.equal(page.events[0].payload.action,'access-revoked');
  assert.equal(JSON.stringify(page).includes('secret'),false);assert.equal(page.cursor,1);
  assert.equal(sqlite.prepare('SELECT delivered_at FROM messages WHERE id=1').get().delivered_at,null);
- assert.equal((await(await ctx.poll(db,new URL('https://takt.test/api/events?wait=0&after=1'),{id:1})).json()).events.length,0);
+ assert.equal((await(await realtimeEvents(db,new URL('https://takt.test/api/events?wait=0&after=1'),{id:1})).json()).events.length,0);
  }finally{sqlite.close();}
 });
 test('Worker exports exclude removed and trashed membership while preserving active history',async()=>{
@@ -39,11 +40,11 @@ test('Worker exports exclude removed and trashed membership while preserving act
  }finally{sqlite.close();}
 });
 test('Worker stored voice label never overrides the safe inline MIME allowlist',async()=>{
- const ctx=vm.createContext({json,URL,Response,Headers});vm.runInContext(section('async function getAttachment(','async function updateAttachmentDimensions(')+'globalThis.get=getAttachment;',ctx);
+ const {getAttachment}=createAttachmentReads({json});
  for(const [type,expected] of [['text/html','attachment'],['image/svg+xml','attachment'],['audio/webm','inline']]) {
  const row={storage_key:'file',kind:'voice',content_type:type,original_name:'file',size:3};
  const env={DB:{prepare:()=>({bind(){return this;},first:async()=>row})},FILES:{get:async()=>({body:'abc',size:3})}};
- const response=await ctx.get(new Request('https://takt.test/api/attachments/1'),env,1,{id:1});
+ const response=await getAttachment(new Request('https://takt.test/api/attachments/1'),env,1,{id:1});
  assert.ok(response.headers.get('content-disposition').startsWith(expected));assert.equal(response.headers.get('x-content-type-options'),'nosniff');}
 });
 test('Worker push rejects arbitrary endpoints and never follows redirects',async()=>{
@@ -57,12 +58,19 @@ test('Worker push rejects arbitrary endpoints and never follows redirects',async
 });
 test('Worker concurrency leases are global to the database and released after success or failure',async()=>{
  const {sqlite,db}=fixture();const finish=[];try {
- const ctx=vm.createContext({crypto,json,consumeRateLimit:async()=>({allowed:true}),realtimeEvents:()=>new Promise((resolve,reject)=>finish.push({resolve,reject})),rateLimitResponse:()=>json({},429)});
- vm.runInContext(section('async function boundedRealtimeEvents(','async function realtimeEvents(')+'globalThis.poll=boundedRealtimeEvents;',ctx);
- const pending=[];for(let i=0;i<16;i++){pending.push(ctx.poll(db,new URL('https://takt.test/api/events'),{id:1}));await new Promise(r=>setImmediate(r));}
- assert.equal((await ctx.poll(db,new URL('https://takt.test/api/events'),{id:1})).status,429);
- finish.forEach(item=>item.resolve(json({events:[]})));await Promise.all(pending);assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM realtime_poll_leases').get().n,0);
- const failed=ctx.poll(db,new URL('https://takt.test/api/events'),{id:1});await new Promise(r=>setImmediate(r));finish.at(-1).reject(new Error('database unavailable'));await assert.rejects(failed);assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM realtime_poll_leases').get().n,0);
+ const {boundedRealtimeEvents}=createRealtimePoll({json,consumeRateLimit:async()=>({allowed:true}),rateLimitResponse:()=>json({},429)});
+ const prepare=db.prepare;
+ db.prepare=sql=>sql.includes('FROM realtime_events e')
+   ? {bind(){return this;},all:()=>new Promise((resolve,reject)=>finish.push({resolve,reject}))}
+   : prepare(sql);
+ const poll=()=>boundedRealtimeEvents(db,new URL('https://takt.test/api/events?wait=0'),{id:1});
+ const pending=[];for(let i=0;i<16;i++){pending.push(poll());await new Promise(r=>setImmediate(r));}
+ assert.equal((await poll()).status,429);
+ finish.forEach(item=>item.resolve({results:[]}));await Promise.all(pending);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM realtime_poll_leases').get().n,0);
+ const failed=poll();await new Promise(r=>setImmediate(r));
+ finish.at(-1).reject(new Error('database unavailable'));await assert.rejects(failed);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM realtime_poll_leases').get().n,0);
  }finally{sqlite.close();}
 });
 test('D1 migration enforces atomic storage, push, and KeyPackage quotas',()=>{
@@ -94,4 +102,41 @@ test('Worker device approval requires an Ed25519 signature bound to the pending 
  assert.equal(sqlite.prepare("SELECT status FROM e2ee_devices WHERE device_id='pending-device-002'").get().status,'active');
  assert.equal((await ctx.approve(request({challenge:'challenge',approval_signature}),db,'pending-device-002',{id:1})).status,404);
  }finally{sqlite.close();}
+});
+
+test('Worker validates attachment visibility before probing storage and never reads the media body for HEAD', async () => {
+ const {sqlite,db}=fixture();
+ try {
+   sqlite.exec(`INSERT INTO attachments (id,chat_id,uploader_id,storage_key,original_name,content_type,size,kind,created_at)
+      VALUES (7,1,2,'object','photo.jpg','image/jpeg',32000,'file','now');
+      INSERT INTO message_attachments (message_id,attachment_id,position) VALUES (1,7,0);`);
+   const {getAttachment}=createAttachmentReads({json});
+   const calls=[];
+   const env={DB:db,FILES:{
+     async head(key) {
+       calls.push(key);
+       if (key.endsWith('-thumb')) return null;
+       return {size:650,httpMetadata:{contentType:'image/webp'}};
+     },
+     async get() { assert.fail('HEAD must not open an attachment body'); },
+   }};
+   const probe=variant => getAttachment(new Request('https://takt.test/api/attachments/7'+variant,{
+     method:'HEAD',headers:{range:'bytes=0-5'},
+   }),env,7,{id:1});
+   const preview=await probe('?preview=display');
+   assert.equal(preview.status,200);
+   assert.equal(preview.headers.get('content-length'),'650');
+   assert.equal(preview.headers.get('content-type'),'image/webp');
+   assert.equal(preview.headers.get('vary'),'Cookie');
+   assert.equal(await preview.text(),'');
+   assert.equal((await probe('?preview=thumb')).status,503);
+   const original=await probe('?download=1');
+   assert.equal(original.status,200);
+   assert.equal(original.headers.get('content-length'),'32000');
+   assert.match(original.headers.get('content-disposition'),/^attachment/);
+   assert.equal(await original.text(),'');
+   sqlite.exec("UPDATE chat_members SET removed_at='now' WHERE user_id=1");
+   assert.equal((await probe('?preview=display')).status,404);
+   assert.deepEqual(calls,['object.preview-display','object.preview-thumb','object']);
+ } finally { sqlite.close(); }
 });

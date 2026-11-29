@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const soundSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../static/js/status-toast.js',import.meta.url),'utf8');
 const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const nativeDeliverySection = (start, end) => {
   const from = nativeDeliverySource.indexOf(start);
@@ -11,7 +11,6 @@ const nativeDeliverySection = (start, end) => {
   assert.ok(from >= 0 && to > from, 'Missing native delivery section');
   return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
 };
-const part=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
 function harness(){
  const timers=new Map(),listeners={},classes=new Set(),attributes=new Map([['popover','manual']]);let timer=0,popover=false,closed=0,activeDialog=null;
  const copy={},icon={},dismiss={setAttribute(){},addEventListener:(name,fn)=>{listeners['dismiss:'+name]=fn;}};
@@ -20,19 +19,19 @@ function harness(){
  querySelector:selector=>selector.includes('copy')?copy:selector.includes('icon')?icon:dismiss,
  addEventListener:(name,fn)=>{listeners[name]=fn;},matches:selector=>selector===':popover-open'&&popover,showPopover:()=>{popover=true;},hidePopover:()=>{popover=false;closed++;},
  setAttribute:(name,value)=>attributes.set(name,value),removeAttribute:name=>attributes.delete(name),hasAttribute:name=>attributes.has(name)};
- const context=vm.createContext({toast,app,toastTimer:0,activeAnimations:new Map(),motionPreference:{matches:false},motionValue:()=>200,playMotion(){},iconMarkup:x=>x,tr:ru=>ru,topAppDialog:()=>activeDialog,
+ const context=vm.createContext({toast,app,cancelMotion(){},motionPreference:{matches:false},motionValue:()=>200,playMotion(){},iconMarkup:x=>x,tr:ru=>ru,topAppDialog:()=>activeDialog,
  window:{setTimeout:fn=>{timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id)}});
- vm.runInContext(part('  const hideToast =','  const syncSoundControl =')+'globalThis.api={showToast,hideToast};',context);
+ vm.runInContext(source + 'globalThis.api=window.TaktStatusToast(globalThis);',context);
  return {...context.api,toast,copy,timers,listeners,closed:()=>closed,attributes,setDialog:value=>{activeDialog=value;}};
 }
 test('replacing a dismissing status cannot let its old completion hide the new message',()=>{
- const h=harness();h.showToast('Old');h.hideToast();const old=[...h.timers.values()][0];h.showToast('<b>New</b>');old();
+ const h=harness();h.showToast('Old');h.listeners['dismiss:click']();const old=[...h.timers.values()][0];h.showToast('<b>New</b>');old();
  assert.equal(h.copy.textContent,'<b>New</b>');assert.equal(h.closed(),0);assert.ok(h.toast.classList.contains('is-visible'));
 });
 test('reading pauses status dismissal and leaving a closing card keeps its exit timer',()=>{
  const h=harness();h.showToast('x'.repeat(500));assert.equal(h.toast.dataset.duration,'8000');
  h.listeners.focusin();assert.equal(h.timers.size,0);h.listeners.focusout();assert.equal(h.timers.size,1);
- h.listeners['dismiss:click']();const close=[...h.timers.values()][0];h.listeners.pointerleave();
+ h.listeners['dismiss:click']();const close=[...h.timers.values()][0];h.listeners.pointerenter();h.listeners.pointerleave();
  assert.equal([...h.timers.values()][0],close);close();assert.equal(h.closed(),1);
 });
 test('modal status avoids Safari nested-popover sizing and restores popover outside the dialog',()=>{

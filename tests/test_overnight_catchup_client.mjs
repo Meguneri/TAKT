@@ -1,10 +1,14 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { clientRefreshSource, clientRequestsSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
+import { conversationLifecycleSection, lifecycleBindings } from './helpers/conversation-lifecycle-context.mjs';
+import { initEventRouter, initRealtimePreview } from './helpers/realtime-context.mjs';
 import { initRealtime, initRefresh } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
 const messageOrderSource = readFileSync(new URL('../static/js/message-order.js', import.meta.url), 'utf8');
 const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
 const paginationSource = readFileSync(new URL('../static/js/conversation-pagination.js', import.meta.url), 'utf8');
@@ -91,11 +95,11 @@ function catchupHarness(count = 1000) {
   context.getActiveChatId = () => context.activeChatId;
   context.getNavigationEpoch = () => context.historyNavigationEpoch;
   context.setLoadingEarlier = value => { context.loadingEarlierMessages = value; };
-  vm.runInContext(historySource.slice(historySource.indexOf('  const mergeHistoryPage ='), historySource.lastIndexOf('\n  return {'))
-    + section('  const applyRealtimeMessagePreview =', '  const { loadEarlierHistory')
+  vm.runInContext(historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.lastIndexOf('\n  return {'))
+    + initRealtimePreview
     + paginationSource.slice(paginationSource.indexOf('  const loadEarlierHistory ='), paginationSource.lastIndexOf('\n  return {'))
     + cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))
-    + section('  const openChat =', '  const { focusConversationMessage,')
+    + lifecycleBindings + conversationLifecycleSection('  const openChat =', '  return { syncActiveConversationCard')
     + 'globalThis.api = { openChat, loadEarlierHistory, applyRealtimeMessagePreview };', context);
   return { context, server, oldServer, cache, requests, renders, failures, persisted };
 }
@@ -240,7 +244,7 @@ test('an edit event during user navigation is authoritatively refreshed after it
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => true,
     presenceSurfaceActive: () => true, loadState: async () => h.context.serverState,
   });
-  vm.runInContext(initRefresh + section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
+  vm.runInContext(initRefresh + initEventRouter
     + 'globalThis.handle = handleRealtimeEvents;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
   assert.equal(h.requests.length, 1);
@@ -277,9 +281,9 @@ test('resume replaces a navigation still waiting in its cancelled retry backoff'
     app: { classList: { contains: () => true } },
     loadState: () => h.context.read('/api/state'),
   });
-  vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
+  vm.runInContext(workflowSection(clientRequestsSource, "  const startupJsonRequests =", "  return { requestJson")
     + initRefresh
-    + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+    + workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll")
     + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync; globalThis.resume = resumeForegroundSync;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
   await tick();
@@ -327,7 +331,7 @@ test('one thousand own-account event messages do not wait for history or state t
       return { events: page, cursor: page.at(-1).id };
     },
   });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  const { scheduleRealtimeRefresh }')
+  vm.runInContext(initEventRouter
     + initRealtime
     + 'globalThis.start = startRealtime;', h.context);
   h.context.start();

@@ -1,7 +1,11 @@
 (() => {
 'use strict';
 
-window.TaktLocalization = ({ app, getLocale }) => {
+window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
+  const storageKey = 'takt.locale';
+  let currentLocale = 'ru';
+  try { if (localStorage.getItem(storageKey) === 'en') currentLocale = 'en'; } catch {}
+  const getLocale = () => currentLocale;
   const tr = (ru, en) => getLocale() === 'en' ? en : ru;
   const uiTranslations = new Map([
     ['Запись голосового сообщения', 'Voice recording'], ['Длительность записи', 'Recording duration'],
@@ -161,6 +165,21 @@ window.TaktLocalization = ({ app, getLocale }) => {
   captureStaticTranslations();
   applyStaticLocale();
 
-  return { tr, applyStaticLocale };
+  const toggleLocale = () => {
+    currentLocale = currentLocale === 'ru' ? 'en' : 'ru';
+    try { localStorage.setItem(storageKey, currentLocale); } catch {}
+    applyStaticLocale();
+    onLocaleChange();
+    showToast(tr('Русский интерфейс включён', 'English interface enabled'));
+  };
+
+  const formatSize = (bytes) => {
+    if (!Number.isFinite(bytes)) return '';
+    if (bytes < 1024) return `${bytes} ${tr('Б', 'B')}`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} ${tr('КБ', 'KB')}`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} ${tr('МБ', 'MB')}`;
+  };
+
+  return { tr, getLocale, toggleLocale, formatSize };
 };
 })();

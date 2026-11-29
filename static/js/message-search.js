@@ -206,6 +206,11 @@ window.TaktMessageSearch = ({
     ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer); searchTimer = 0;
   });
   searchDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+      event.preventDefault();
+      closeSearch();
+      return;
+    }
     if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); searchTimer = 0; void renderSearch(globalSearch.value); }
   });
   app.querySelector('[data-search-reset]').addEventListener('click', () => {
@@ -245,6 +250,11 @@ window.TaktMessageSearch = ({
     searchResults.replaceChildren();
   };
 
-  return { openSearch, closeSearch, resetSearch };
+  const isMessageSearchShortcut = (event) => !event.altKey && !event.shiftKey
+    && !event.isComposing && (event.ctrlKey || event.metaKey)
+    && (event.code === 'KeyF' || ['f', 'а'].includes(event.key.toLowerCase()));
+  const messageSearchChatScope = (chatId) => Number(chatId) || null;
+
+  return { openSearch, closeSearch, resetSearch, isMessageSearchShortcut, messageSearchChatScope };
 };
 })();

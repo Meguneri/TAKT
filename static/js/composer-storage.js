@@ -84,7 +84,10 @@ window.TaktComposerStorage = ({
         const read = async (blob) => {
           try {
             let bytes;
-            try { bytes = await blob.arrayBuffer(); }
+            try {
+              bytes = await waitForClientOperation(blob.arrayBuffer(), 8000);
+              if (bytes?.byteLength !== blob.size) throw new Error('Incomplete picker read');
+            }
             catch (error) {
               if (typeof FileReader !== 'function') throw error;
               const reader = new FileReader();
@@ -201,6 +204,7 @@ window.TaktComposerStorage = ({
 
   return { androidBlobStorage, durableBlobCopy, durableAttachmentCopy, durableOutboxCopy,
     getDetachedBlobCopy: (blob) => durableBlobCopies.get(blob), durableComposerSnapshot,
-    attachmentStorageUnavailable, composerStorageErrorCopy, openComposerDatabase, writeComposerRecord, resetComposerStorage };
+    attachmentStorageUnavailable, composerStorageErrorCopy, openComposerDatabase, writeComposerRecord, resetComposerStorage,
+    waitForComposerWrites: () => Promise.allSettled([...composerWriteChains.values()]) };
 };
 })();

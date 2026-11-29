@@ -15,7 +15,7 @@ const closeSymbol = template.match(/<symbol id="icon-close"[\s\S]*?<\/symbol>/)?
 const stylesheet = read('../static/css/messenger.css');
 const privacyScript = read('../static/js/dispute-privacy.js');
 const controllerScript = read('../static/js/dispute-ui.js');
-const messengerScript = read('../static/js/messenger.js');
+const messengerScript = read('../static/js/client-session.js');
 const showAuthDeclaration = messengerScript.match(/const showAuth = \(\) => \{[\s\S]*?\n  \};/)?.[0];
 assert.ok(showAuthDeclaration, 'Exercise the actual messenger auth-lock hook, not a copied close handler.');
 const output = fileURLToPath(new URL('../output/ui-audit/dispute-0.8.123/', import.meta.url));
@@ -105,7 +105,9 @@ async function fixture(browser, width, options = {}) {
     // Other auth UI dependencies are fakes; the extracted showAuth body and
     // dispute controller are the production functions. No full sign-in is claimed.
     const createHook = new Function('disputeAnalysis', 'app', 'authDialog', 'openAppDialog', 'completeInitialBoot',
-      `let outboxSessionPaused = false;
+      `const session = { outboxSessionPaused: false, startupViewGeneration: 0, cachedStartupPending: false, serverState: null };
+       const invalidateStateRequests = () => {}, resetAccountSecurity = () => {}, resetJournalDeduplication = () => {};
+       const closeDisputeAnalysis = () => disputeAnalysis.close();
        // Keep unrelated startup, account and voice dependencies local to this
        // fixture while exercising the complete, current production auth hook.
        let startupViewGeneration = 0, stateCommittedSequence = 0, stateRequestSequence = 0;
@@ -116,7 +118,7 @@ async function fixture(browser, width, options = {}) {
        const renderNoActiveChat = () => {}, accountSecurityUI = { reset() {} };
        const composerSizing = { clear() {} }, writeComposerJournal = () => {};
        const cancelVoiceRecording = () => {};
-       ${source}; return () => { showAuth(); return { paused: outboxSessionPaused, open: authDialog.open }; };`);
+       ${source}; return () => { showAuth(); return { paused: session.outboxSessionPaused, open: authDialog.open }; };`);
     disputeFixture.showAuth = createHook(disputeController, app, authDialog, openAppDialog, completeInitialBoot);
   }, showAuthDeclaration);
   return { page, context, errors };

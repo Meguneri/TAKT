@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktGroupModeration = ({
-  app, groupModeration, getActiveChatId, getLocale, make, tr, formatTime,
+  app, groupModeration, getGroupContext, getLocale, make, tr, formatTime,
   requestJson, openChat, showToast,
 }) => {
   const moderationList = app.querySelector('[data-moderation-list]');
@@ -66,37 +66,70 @@ window.TaktGroupModeration = ({
     });
   };
 
+  let renderedGroup = null;
+  let refreshRequest = 0;
   const loadGroupModeration = async () => {
-    const activeChatId = getActiveChatId();
-    if (!activeChatId || groupModeration.hidden) return;
-    moderationList.replaceChildren(make('p', 'moderation-empty', tr('Загружаем жалобы…', 'Loading reports…')));
-    inviteList.replaceChildren();
-    try { renderGroupModeration(await requestJson(`/api/chats/${activeChatId}/moderation`)); }
-    catch (error) { moderationList.replaceChildren(make('p', 'form-error', error.message)); }
-  };
-
-  const handleReportAction = (reportAction) => {
-    const reportId = Number(reportAction.dataset.reportId);
-    const action = reportAction.dataset.reportAction;
-    if (action === 'remove_message' && !window.confirm(tr('Скрыть сообщение для всех участников группы?', 'Hide the message for everyone in the group?'))) return;
-    reportAction.disabled = true;
-    void requestJson(`/api/reports/${reportId}`, { method: 'PATCH', body: JSON.stringify({ action }) }).then(async () => {
-      await loadGroupModeration();
-      const chatId = getActiveChatId();
-      if (action === 'remove_message' && chatId) await openChat(chatId, true, false);
-      showToast(action === 'remove_message' ? tr('Сообщение скрыто', 'Message hidden') : tr('Жалоба закрыта', 'Report closed'));
-    }).catch((error) => { reportAction.disabled = false; showToast(error.message); });
-  };
-
-  const handleInviteAction = (inviteAction) => {
-    if (inviteAction.dataset.inviteAction === 'copy') {
-      void navigator.clipboard.writeText(inviteAction.dataset.inviteUrl).then(() => showToast(tr('Приглашение скопировано', 'Invite link copied'))).catch(() => showToast(tr('Не удалось скопировать ссылку', 'Could not copy the link')));
-    } else if (window.confirm(tr('Отозвать эту ссылку-приглашение?', 'Revoke this invite link?'))) {
-      inviteAction.disabled = true;
-      void requestJson(`/api/chats/${getActiveChatId()}/invites/${inviteAction.dataset.inviteToken}`, { method: 'DELETE' })
-        .then(loadGroupModeration).then(() => showToast(tr('Приглашение отозвано', 'Invite revoked')))
-        .catch((error) => { inviteAction.disabled = false; showToast(error.message); });
+    const group = getGroupContext();
+    if (!group || groupModeration.hidden) return;
+    const request = ++refreshRequest;
+    const stillOpen = () => getGroupContext() === group && request === refreshRequest;
+    if (renderedGroup !== group) {
+      moderationList.replaceChildren(make('p', 'moderation-empty', tr('Загружаем жалобы…', 'Loading reports…')));
+      moderationCount.hidden = true;
+      inviteList.replaceChildren();
     }
+    try {
+      const payload = await requestJson('/api/chats/' + group.chatId + '/moderation');
+      if (stillOpen()) {
+        renderGroupModeration(payload);
+        renderedGroup = group;
+      }
+    } catch (error) {
+      if (stillOpen()) moderationList.replaceChildren(make('p', 'form-error', error.message));
+    }
+  };
+
+  const handleReportAction = async (button) => {
+    const group = getGroupContext();
+    if (!group || button.disabled) return;
+    const reportId = Number(button.dataset.reportId);
+    const action = button.dataset.reportAction;
+    if (action === 'remove_message' && !window.confirm(tr('Скрыть сообщение для всех участников группы?', 'Hide the message for everyone in the group?'))) return;
+    button.disabled = true;
+    try {
+      await requestJson('/api/reports/' + reportId, { method: 'PATCH', body: JSON.stringify({ action }) });
+      if (getGroupContext() !== group) return;
+      await loadGroupModeration();
+      if (getGroupContext() !== group) return;
+      if (action === 'remove_message') await openChat(group.chatId, true, false);
+      if (getGroupContext() === group) showToast(action === 'remove_message' ? tr('Сообщение скрыто', 'Message hidden') : tr('Жалоба закрыта', 'Report closed'));
+    } catch (error) {
+      if (getGroupContext() === group) showToast(error.message);
+    } finally { button.disabled = false; }
+  };
+
+  const handleInviteAction = async (button) => {
+    const group = getGroupContext();
+    if (!group || button.disabled) return;
+    if (button.dataset.inviteAction === 'copy') {
+      try {
+        await navigator.clipboard.writeText(button.dataset.inviteUrl);
+        if (getGroupContext() === group) showToast(tr('Приглашение скопировано', 'Invite link copied'));
+      } catch {
+        if (getGroupContext() === group) showToast(tr('Не удалось скопировать ссылку', 'Could not copy the link'));
+      }
+      return;
+    }
+    if (!window.confirm(tr('Отозвать эту ссылку-приглашение?', 'Revoke this invite link?'))) return;
+    button.disabled = true;
+    try {
+      await requestJson('/api/chats/' + group.chatId + '/invites/' + button.dataset.inviteToken, { method: 'DELETE' });
+      if (getGroupContext() !== group) return;
+      await loadGroupModeration();
+      if (getGroupContext() === group) showToast(tr('Приглашение отозвано', 'Invite revoked'));
+    } catch (error) {
+      if (getGroupContext() === group) showToast(error.message);
+    } finally { button.disabled = false; }
   };
 
   return { loadGroupModeration, handleReportAction, handleInviteAction };

@@ -6,7 +6,7 @@ window.TaktComposerAttachments = ({
   composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
   tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile,
   prepareVideoThumbnail, syncComposerState, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
-  prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer,
+  prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer, openStandaloneMedia,
 }) => {
   let composerImagePreparationQueue = Promise.resolve();
   let composerAttachmentLimitError = '';
@@ -221,7 +221,73 @@ window.TaktComposerAttachments = ({
     return true;
   };
 
-  return { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
+  const attachmentControlSelector = [
+    '[data-cancel-composer-preparation]', '[data-move-composer-attachment]', '[data-preview-composer-attachment]',
+    '[data-toggle-spoiler]', '[data-remove-composer-attachment]',
+  ].join(', ');
+
+  const handleComposerAttachmentClick = (event) => {
+    const button = event.target.closest(attachmentControlSelector);
+    if (!button) return false;
+    const chatId = Number(getChatId());
+    const control = button.dataset;
+    if ('cancelComposerPreparation' in control) {
+      const preparation = composerPreparationStates.get(composerKey(chatId));
+      if (preparation) {
+        preparation.cancelled = true;
+        button.disabled = true;
+        button.textContent = tr('Отменяем…', 'Cancelling…');
+      }
+      return true;
+    }
+
+    const attachments = composerDraftAttachments(chatId);
+    if ('previewComposerAttachment' in control) {
+      const attachment = attachments.find(item => item.id === control.previewComposerAttachment);
+      if (attachment?.kind === 'image') {
+        const url = URL.createObjectURL(attachment.file);
+        openStandaloneMedia({ trigger: button, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name, ownsUrl: true });
+      }
+      return true;
+    }
+    if (messageInput.disabled) return true;
+    if ('moveComposerAttachment' in control) {
+      const from = attachments.findIndex(item => item.id === control.moveComposerAttachment);
+      const to = from + Number(control.direction);
+      if (from >= 0 && to >= 0 && to < attachments.length) {
+        const reordered = [...attachments];
+        [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+        composerAttachmentDrafts.set(chatId, reordered);
+        renderComposerAttachments(chatId);
+        void persistDraft(chatId).catch(() => {});
+        const moved = [...composerAttachments.querySelectorAll('[data-move-composer-attachment]')]
+          .find(candidate => candidate.dataset.moveComposerAttachment === control.moveComposerAttachment && !candidate.disabled);
+        moved?.focus({ preventScroll: true });
+      }
+      return true;
+    }
+    if ('toggleSpoiler' in control) {
+      if (composerPreparationStates.has(composerKey(chatId))) return true;
+      const attachment = attachments.find(item => item.id === control.toggleSpoiler);
+      if (attachment) {
+        attachment.spoiler = !attachment.spoiler;
+        renderComposerAttachments(chatId);
+        void persistDraft(chatId).catch(() => {});
+      }
+      return true;
+    }
+    const index = attachments.findIndex(item => item.id === control.removeComposerAttachment);
+    if (index < 0) return true;
+    releaseComposerAttachment(attachments[index]);
+    const remaining = attachments.filter((_attachment, position) => position !== index);
+    if (remaining.length) composerAttachmentDrafts.set(chatId, remaining);
+    else composerAttachmentDrafts.delete(chatId);
+    renderComposerAttachments(chatId);
+    void persistDraft(chatId).catch(() => {});
+    return true;
+  };
+
+  return { handleComposerAttachmentClick, releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
     warmComposerImages, syncComposerAttachmentCount };
 };
 })();

@@ -3,13 +3,13 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
+import { verifyMessengerStyles } from './build-messenger-css.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const desktopKdaImages = JSON.parse(await readFile(resolve(root, 'static/images/kda-desktop-sources.json'), 'utf8')).images.map(image => image.file);
 const templatePath = resolve(root, 'templates', 'messenger.html');
 const workerPath = resolve(root, 'worker', 'index.mjs');
-const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
 const serviceWorkerPath = resolve(root, 'static', 'js', 'service-worker.js');
 const hostingConfigPath = resolve(root, '.openai', 'hosting.json');
@@ -34,6 +34,8 @@ const clientModules = [
   'js/appearance-sync.js',
   'js/message-search.js',
   'js/native-notifications.js',
+  'js/chat-notifications.js',
+  'js/notification-preferences.js',
   'js/push-registration.js',
   'js/chat-sounds.js',
   'js/chat-trash.js',
@@ -45,32 +47,43 @@ const clientModules = [
   'js/message-forwarding.js',
   'js/avatar-crop.js',
   'js/inbox-list.js',
+  'js/conversation-cards.js',
   'js/conversation-list.js',
   'js/conversation-viewport.js',
   'js/conversation-storage.js',
   'js/conversation-history.js',
   'js/conversation-pagination.js',
+  'js/conversation-history-controls.js',
   'js/conversation-cache.js',
   'js/message-order.js',
   'js/conversation-dates.js',
   'js/conversation-window.js',
   'js/conversation-render.js',
   'js/message-navigation.js',
+  'js/conversation-lifecycle.js',
   'js/inline-message-edit.js',
   'js/conversation-menus.js',
   'js/pinned-messages.js',
   'js/outbox-storage.js',
   'js/outbox-transport.js',
+  'js/outbox-messages.js',
+  'js/outbox-queue.js',
   'js/image-sources.js',
+  'js/media-preview-runtime.js',
   'js/media-previews.js',
   'js/message-media.js',
+  'js/media-catalog.js',
+  'js/media-favorite-gestures.js',
   'js/media-picker.js',
+  'js/media-viewer-gestures.js',
   'js/media-viewer.js',
   'js/avatars.js',
   'js/composer-storage.js',
   'js/composer-drafts.js',
   'js/composer-send.js',
   'js/realtime-messages.js',
+  'js/realtime-message-effects.js',
+  'js/realtime-event-router.js',
   'js/realtime-refresh.js',
   'js/realtime-transport.js',
   'js/media-gallery.js',
@@ -84,7 +97,60 @@ const clientModules = [
   'js/composer-attachments.js',
   'js/composer-sizing.js',
   'js/composer-controls.js',
+  'js/composer-reply.js',
+  'js/inbox-actions.js',
+  'js/message-actions.js',
+  'js/message-shortcuts.js',
+  'js/view-navigation.js',
+  'js/message-link-interactions.js',
+  'js/group-members.js',
+  'js/cache-settings.js',
+  'js/app-dialogs.js',
+  'js/popovers.js',
+  'js/status-toast.js',
+  'js/client-lifecycle.js',
+  'js/pinterest-space.js',
+  'js/message-previews.js',
+  'js/media-dimensions.js',
+  'js/account-security-workflow.js',
+  'js/settings-commands.js',
+  'js/conversation-commands.js',
+  'js/messenger-interactions.js',
+  'js/boot-ui.js',
+  'js/client-platform.js',
+  'js/notification-indicators.js',
+  'js/app-chrome.js',
+  'js/message-delivery.js',
+  'js/conversation-timeline.js',
+  'js/realtime-sync.js',
+  'js/messenger-media.js',
+  'js/messenger-context.js',
+  'js/messenger-shell.js',
+  'js/messenger-data.js',
+  'js/messenger-conversations.js',
+  'js/messenger-dialogs.js',
+  'js/messenger-account.js',
+  'js/messenger-bindings.js',
+  'js/composer-input.js',
+  'js/messenger-keyboard.js',
   'js/mobile-layout.js',
+  'js/conversation-gestures.js',
+  'js/message-reactions.js',
+  'js/message-rows.js',
+  'js/read-activity.js',
+  'js/local-presence.js',
+  'js/profile-settings.js',
+  'js/app-update-ui.js',
+  'js/messenger-motion.js',
+  'js/client-connection.js',
+  'js/client-storage.js',
+  'js/client-requests.js',
+  'js/client-metrics.js',
+  'js/client-state.js',
+  'js/client-session.js',
+  'js/account-actions.js',
+  'js/client-refresh.js',
+  'js/select-dialog.js',
   'js/conversation-presence.js',
   'js/voice-recording.js',
   'js/attachment-intake.js',
@@ -144,7 +210,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='data\/gaia-nearby-stars\.csv'\) \}\}\?v=([^\"']+)/g, '/assets/data/gaia-nearby-stars.csv?v=$1');
 
 const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, appIconDeep192, appIconAiry192, cosmosSky, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
-  readFile(stylesheetPath, 'utf8'),
+  verifyMessengerStyles(),
   readFile(clientScriptPath, 'utf8'),
   readFile(serviceWorkerPath, 'utf8'),
   readFile(faviconPath, 'utf8'),
@@ -264,5 +330,8 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
   .replaceAll('__RELEASE_VERSION__', releaseVersion);
 
-await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
+await Promise.all([
+  writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8'),
+  ...['feed-sources.mjs', 'conversation-reads.mjs', 'attachment-reads.mjs', 'realtime-poll.mjs', 'state-route.mjs'].map(module => cp(resolve(root, 'worker', module), resolve(dist, 'server', module))),
+]);
 console.log('Built Takt site into dist/');

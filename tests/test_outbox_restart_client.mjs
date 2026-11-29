@@ -1,8 +1,10 @@
+import { clientRequestsSource, workflowSection } from './helpers/client-workflows.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+const queueSource = readFileSync(new URL('../static/js/outbox-queue.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
 const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
@@ -12,7 +14,7 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send
   const sent = [], scheduled = [], opened = [];
   const context = vm.createContext({
     Date: {now: () => now}, Number, String, Set, Map,
-    serverState: {current_user: {id: 1}}, activeChatId: 7, navigator: {onLine: reportedOnline},
+    serverState: {current_user: {id: 1}}, activeChatId: 7, navigator: {onLine: reportedOnline, locks: {request: async (_name, _options, run) => run({})}},
     canReachServer: () => reachable,
     outboxFlushPromise: null, outboxSessionPaused: false, outboxFlushRequested: false, outboxFlushWake: null,
     outboxRestoreToken: 0, startupViewGeneration: 0,
@@ -21,7 +23,7 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send
     listOutboxItems: async () => [...stored.values()].map(item => structuredClone(item)),
     putOutboxItem: async item => stored.set(item.clientId, structuredClone(item)),
     deleteOutboxItem: async item => stored.delete(item.clientId),
-    withOutboxLock: operation => operation(), scheduleOutboxFlush: delay => scheduled.push(delay),
+    window: {clearTimeout() {}, setTimeout(_run, delay) { scheduled.push(delay); return scheduled.length; }},
     sendOutboxItem: async item => {sent.push(item.clientId); if (sendFailure) throw sendFailure; return send ? send(item) : {message: {id: 10}};},
     renderOutboxItem() {}, registerOutboxOperation() {}, removeOutboxOperation() {},
     removeOutboxVisual() {}, releaseOutboxPreview() {}, markComposerDraftSynced() {},
@@ -29,9 +31,13 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send
     loadState: async () => {}, openChat: async (...args) => opened.push(args),
     app: {classList: {contains: () => !mobile}}, recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
-  vm.runInContext(`${section('  const retryDelay =', '  const { preparedComposerUploadBlobs,')}
-    ${section('  async function flushOutbox()', '  const enqueueOutboxItem =')}
-    globalThis.api = {flushOutbox, restoreOutbox};`, context);
+  vm.runInContext(`${workflowSection(clientRequestsSource, "  const retryAfterSeconds =", "  const requestJson =")}
+    ${queueSource}
+    globalThis.api = window.TaktOutboxQueue({
+      ...globalThis, getState: () => serverState, getChatId: () => activeChatId,
+      isPaused: () => outboxSessionPaused, getGeneration: () => startupViewGeneration, retryAfterSeconds,
+      listOutboxItems: (...args) => listOutboxItems(...args), renderOutboxItem: (...args) => renderOutboxItem(...args),
+    });`, context);
   return {...context.api, sent, scheduled, stored, opened, context};
 }
 const item = (extra = {}) => ({clientId: 'same-id-after-restart', userId: 1, chatId: 7,
@@ -159,9 +165,11 @@ test('another tab settling an item cannot resurrect a stale durable outbox copy'
     ['remote-deleted', item({clientId: 'remote-deleted', status: 'sending'})],
     ['volatile', item({clientId: 'volatile', volatile: true})],
   ]);
+  let lastRead;
   const database = {transaction: () => ({objectStore: () => ({index: () => ({getAll: () => {
     const listeners = new Map();
-    const request = {result: persisted.map(entry => structuredClone(entry)), addEventListener: (name, fn) => listeners.set(name, fn)};
+    lastRead = persisted.map(entry => structuredClone(entry));
+    const request = {result: lastRead, addEventListener: (name, fn) => listeners.set(name, fn)};
     queueMicrotask(() => listeners.get('success')?.());
     return request;
   }})})})};
@@ -170,6 +178,8 @@ test('another tab settling an item cannot resurrect a stale durable outbox copy'
   const listed = await context.list(1);
   assert.deepEqual(Array.from(listed, entry => entry.clientId).sort(), ['remote-updated', 'volatile']);
   assert.equal(listed.find(entry => entry.clientId === 'remote-updated').attempts, 2);
+  memory.delete('volatile');
+  assert.equal(await context.list(1), lastRead, 'durable-only reads need no merge allocation');
 });
 
 test('restart resumes an interrupted send with its original id without reopening mobile chat', async () => {

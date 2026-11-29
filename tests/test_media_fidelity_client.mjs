@@ -7,7 +7,8 @@ const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', i
 const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
-const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+const rowModuleSource = readFileSync(new URL('../static/js/message-rows.js', import.meta.url), 'utf8');
+const mediaCatalogSource = readFileSync(new URL('../static/js/media-catalog.js', import.meta.url), 'utf8');
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 
 function compressor(enabled = true) {
@@ -59,7 +60,7 @@ test('upload posters reserve retina detail while tiny previews stay bounded', as
 
 test('a sent sticker uses the detailed rendition without enlarging catalog downloads', () => {
   const context = vm.createContext({motionPreference: {matches: false}, mediaTab:'sticker'});
-  vm.runInContext(mediaPickerSource.slice(mediaPickerSource.indexOf('  const giphyRendition ='), mediaPickerSource.indexOf('  const giphyPoster =')) + 'globalThis.select=giphyRendition;', context);
+  vm.runInContext(mediaCatalogSource.slice(mediaCatalogSource.indexOf('  const giphyRendition ='), mediaCatalogSource.indexOf('  const giphyPoster =')) + 'globalThis.select=giphyRendition;', context);
   const item = {images: {
     fixed_width_small: {url:'https://giphy.test/preview.gif',width:'100',height:'100'},
     fixed_width: {url:'https://giphy.test/small.gif',width:'200',height:'200'},
@@ -87,8 +88,48 @@ test('upload progress reuses its badge DOM instead of restarting the element', (
   const badge = {className:'message-attachment-upload-state is-uploading', textContent:'12%', title:'Uploading · 12%',
     replaceWith(){replaced++;},setAttribute(){},remove(){throw Error('active upload removed');}};
   const context = vm.createContext({attachmentUploadState: () => ({className:badge.className,textContent:'38%',title:'Uploading · 38%'})});
-  vm.runInContext(section('  const syncAttachmentUploadStates =','  const messageUploadStatusLabel =') + 'globalThis.sync=syncAttachmentUploadStates;',context);
+  vm.runInContext(rowModuleSource.slice(rowModuleSource.indexOf('  const syncAttachmentUploadStates ='), rowModuleSource.indexOf('  const messageUploadStatusLabel =')) + 'globalThis.sync=syncAttachmentUploadStates;',context);
   context.sync({querySelectorAll:()=>[badge]}, {attachments:[{upload_state:'uploading',upload_progress:38}]});
   assert.equal(replaced,0);
   assert.equal(badge.textContent,'38%');
+});
+
+test('catalog shares pending configuration and cancels superseded searches', async () => {
+  const window = {};
+  vm.runInNewContext(mediaCatalogSource, { window, AbortController, URLSearchParams });
+  let releaseConfig;
+  const config = new Promise(resolve => { releaseConfig = resolve; });
+  const queries = [];
+  let notifySearch;
+  let configReads = 0;
+  const catalog = window.TaktMediaCatalog({
+    motionPreference: { matches: false }, tr: ru => ru,
+    requestJson(url, options) {
+      if (url.endsWith('/config')) {
+        configReads++;
+        return config;
+      }
+      return new Promise(resolve => {
+        queries.push({ url, signal: options.signal, resolve });
+        notifySearch?.();
+      });
+    },
+  });
+  const find = query => catalog.search({ kind: 'gif', lang: 'ru', query });
+  const first = find('old');
+  const second = find('new');
+  releaseConfig({ enabled: true });
+  assert.equal(await first, null);
+  assert.equal(configReads, 1);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0].url, /q=new$/);
+
+  const searchStarted = new Promise(resolve => { notifySearch = resolve; });
+  const third = find('latest');
+  await searchStarted;
+  assert.equal(queries[0].signal.aborted, true);
+  queries[0].resolve({ data: [] });
+  queries[1].resolve({ data: [] });
+  assert.equal(await second, null);
+  assert.equal((await third).length, 0);
 });

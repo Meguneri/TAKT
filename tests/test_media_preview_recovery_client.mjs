@@ -5,7 +5,7 @@ import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-function harness({probeStatus = 503} = {}) {
+function harness({probeStatus = 503, fetchProbe} = {}) {
   const loads = [], timers = new Map();
   const probes = [];
   const observers = [];
@@ -24,6 +24,7 @@ function harness({probeStatus = 503} = {}) {
     MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} disconnect() {} },
     fetch: async (url, options) => {
       probes.push({ url, options });
+      if (fetchProbe) return fetchProbe(options.signal);
       return { ok: probeStatus === 200, status: probeStatus };
     },
     document: {body: {}, createElement: () => new Image()}, performance: {getEntriesByName: () => []}, recordUiMetric() {},
@@ -213,4 +214,51 @@ test('a loaded thumbnail does not silently suppress exhausted clear-preview reco
   const count = h.loads.length;
   image.retryClearPreview();
   assert.equal(h.loads.length, count, 'A clear image is not loaded again');
+});
+
+test('reset aborts active HEAD probes, and reopening the same URL starts a new probe', async () => {
+  const h = harness({fetchProbe: signal => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+  })});
+  const fail = () => {
+    h.create();
+    h.loads.at(-1).options.onError();
+    h.loads.at(-1).options.onError();
+  };
+  fail();
+  await settle();
+  assert.equal(h.probes.length, 1);
+  assert.equal(h.probes[0].options.signal.aborted, false);
+  h.api.clearReadyMediaPreviews();
+  fail();
+  await settle();
+  assert.equal(h.probes.length, 2);
+  assert.equal(h.probes[0].options.signal.aborted, true);
+  assert.equal(h.probes[1].options.signal.aborted, false);
+  h.api.clearReadyMediaPreviews();
+  await settle();
+  assert.equal(h.timers.size, 0);
+});
+
+test('the preview queue drains stale work without recursive callbacks or freeing extra slots', () => {
+  const window = {};
+  vm.runInNewContext(mediaPreviews, { window });
+  const runtime = window.TaktMediaPreviewRuntime();
+  const active = [];
+  for (let index = 0; index < 4; index++) runtime.queueAttachmentPreviewUpgrade(release => active.push(release));
+  let skipped = 0;
+  for (let index = 0; index < 6000; index++) runtime.queueAttachmentPreviewUpgrade(release => {
+    skipped++;
+    release();
+  });
+  assert.equal(skipped, 0);
+  active[0]();
+  assert.equal(skipped, 6000);
+  runtime.queueAttachmentPreviewUpgrade(release => active.push(release));
+  runtime.queueAttachmentPreviewUpgrade(release => active.push(release));
+  assert.equal(active.length, 5);
+  active[0]();
+  assert.equal(active.length, 5);
+  active[1]();
+  assert.equal(active.length, 6);
 });

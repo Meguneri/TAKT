@@ -72,13 +72,22 @@ def test_notification_settings_do_not_change_another_members_preferences(tmp_pat
         assert app_module.chat_for_user(db, row, other_id)['notification_mode'] == 'all'
 
 
-def test_realtime_mentions_use_full_body_and_remain_recipient_specific(tmp_path):
+def test_realtime_mentions_use_full_body_and_remain_recipient_specific(tmp_path, monkeypatch):
     application = make_test_app(tmp_path)
     client = application.test_client()
     headers = auth_headers(demo_login(client))
     state = client.get('/api/state').get_json()
     chat = client.post('/api/chats', headers=headers,
-                       json={'kind': 'group', 'title': 'Mentions', 'usernames': ['anton']}).get_json()['chat']
+                       json={'kind': 'group', 'title': 'Mentions', 'usernames': ['anton', 'mama', 'sergey']}).get_json()['chat']
+    original_serializer = app_module.event_payload_json
+    flags = []
+
+    def observed_serializer(payload):
+        if "mentioned" in payload:
+            flags.append(payload["mentioned"])
+        return original_serializer(payload)
+
+    monkeypatch.setattr(app_module, "event_payload_json", observed_serializer)
     body = 'Подробности ' * 80 + '@' + state['current_user']['username']
     sent = client.post(f"/api/chats/{chat['id']}/messages", headers=headers, json={'body': body})
     assert sent.status_code == 201
@@ -90,5 +99,6 @@ def test_realtime_mentions_use_full_body_and_remain_recipient_specific(tmp_path)
         assert '@' + state['current_user']['username'] not in payload['body']
         assert payload['mentioned'] is True
         assert all(json.loads(row['payload'])['mentioned'] is False for row in rows if row['user_id'] != state['current_user']['id'])
+    assert sorted(flags) == [False, True]
     compact = app_module.event_payload_json({'message_id': message_id, 'mentioned': True, 'attachments': ['x' * 13000]})
     assert json.loads(compact)['mentioned'] is True

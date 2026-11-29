@@ -8,6 +8,7 @@
     "test:stability": "node scripts/check-stability.mjs",
     "test:release": "node scripts/check-release.mjs",
     "build": "node scripts/build.mjs",
+    "build:styles": "node scripts/build-messenger-css.mjs",
     "build:icons": "node scripts/generate-icons.mjs",
     "app:dev": "cargo tauri dev",
     "app:build:macos": "sh scripts/build-macos.sh",

@@ -15,8 +15,9 @@ window.TaktComposerControls = ({
   const syncComposerCharacterCount = () => {
     const count = messageTextLength(messageInput.value);
     const visible = count >= messageTextLimit - 400;
-    composerCharacterCount.hidden = !visible;
-    composerCharacterCount.textContent = visible ? `${count}/${messageTextLimit}` : '';
+    const text = visible ? `${count}/${messageTextLimit}` : '';
+    if (composerCharacterCount.hidden !== !visible) composerCharacterCount.hidden = !visible;
+    if (composerCharacterCount.textContent !== text) composerCharacterCount.textContent = text;
     composerCharacterCount.classList.toggle('is-over-limit', count > messageTextLimit);
     composerRow.classList.toggle('has-character-count', visible);
     messageInput.setAttribute('aria-invalid', String(count > messageTextLimit));
@@ -45,11 +46,15 @@ window.TaktComposerControls = ({
     // Keep the focused Android composer mounted during an in-flight send.
     // Disabling a textarea dismisses the keyboard and makes the mobile chat
     // briefly appear to close while the visual viewport is being resized.
-    messageInput.disabled = contactBlocked || readOnly || !isReady();
+    const disabled = contactBlocked || readOnly || !isReady();
+    if (messageInput.disabled !== disabled || (messageInput.isRich && !messageInput.hasAttribute('aria-disabled'))) {
+      messageInput.disabled = disabled;
+    }
     composerSpelling?.sync();
-    messageInput.placeholder = contactBlocked
+    const placeholder = contactBlocked
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
+    if (messageInput.placeholder !== placeholder) messageInput.placeholder = placeholder;
     sendButton.disabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
     sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
     sendButton.setAttribute('aria-busy', String(preparing));

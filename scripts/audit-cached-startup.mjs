@@ -71,7 +71,7 @@ try {
     const queued = `Queued offline ${name} ${Date.now()}`;
     await page.locator('.composer [data-message-input]').fill(queued);
     await page.locator('.composer [data-action="send"]').click();
-    await page.getByText(queued, { exact:true }).last().waitFor();
+    await page.locator('.message-row:visible').getByText(queued, { exact: true }).waitFor();
     assert.deepEqual(premature, []);
     waiting = false; releaseSession();
     await page.waitForFunction(text => [...document.querySelectorAll('.message-row[data-message-id]')].some(row => Number(row.dataset.messageId)>0 && row.textContent.includes(text)), queued, { timeout:15000 });

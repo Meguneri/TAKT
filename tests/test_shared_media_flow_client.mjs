@@ -1,10 +1,12 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { clientStateSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
 const peerProfile = readFileSync(new URL('../static/js/peer-profile.js', import.meta.url), 'utf8');
 const shared = readFileSync(new URL('../static/js/shared-materials.js', import.meta.url), 'utf8');
 const sharedSection = (start, end) => shared.slice(shared.indexOf(start), shared.indexOf(end, shared.indexOf(start)));
@@ -124,7 +126,7 @@ for (const nextUserId of [1, 2]) {
     let closedMedia = 0;
     Object.assign(context, {startupViewGeneration: 0, recordingOwnerEpoch: 0, recorder: null, cancelVoiceRecording() {}, realtimeCursor: 91,
       catchupNotification: {body: 'private old account'}, catchupNotificationTimer: 1,
-      remoteTypingByChat: new Map(), typingReadConfirmed: new Map(), typingReadPending: new Map(),
+      remoteTypingByChat: new Map(), resetReadActivity() {},
       typingIndicatorLabel: {textContent: ''}, chatPanel: {classList: {remove() {}}},
       peerProfileUser: {id: 3}, peerProfileDialog: {open: true, close() {this.open = false;}, querySelector: () => entry},
       mediaViewer: {open: true}, getViewerSource: () => ({closest: () => true}), closeMediaViewer() {closedMedia++;},
@@ -133,8 +135,8 @@ for (const nextUserId of [1, 2]) {
       'globalThis.resetPeerProfile = resetPeerProfile;', context);
     context.sharedDialog.close = function () {this.open = false;};
     context.realtime = context;
-    vm.runInContext(`${section('  const resetSharedContext =', '  const isMessageSearchShortcut =')}
-      ${section('  let stateRequestSequence =', '  const loadState =')} globalThis.reset = resetStateSynchronization;`, context);
+    vm.runInContext(`${section('  const resetSharedContext =', '  const { openSearch, closeSearch')}
+      ${workflowStateBindings + workflowSection(clientStateSource, "  let stateRequestSequence =", "  const loadState =")} globalThis.reset = resetStateSynchronization;`, context);
     context.reset(); context.serverState.current_user.id = nextUserId;
     assert.equal(requests[1].options.signal.aborted, true);
     assert.equal(context.sharedDialog.open, false); assert.equal(context.peerProfileDialog.open, false);

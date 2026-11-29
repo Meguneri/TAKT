@@ -7,12 +7,41 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const outboxMessagesSource = readFileSync(new URL('../static/js/outbox-messages.js', import.meta.url), 'utf8');
 const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 
+test('upload progress reuses the optimistic card and computes its content signature once', () => {
+  const optimistics = new Map([['pending-photo', {}]]);
+  const row = { dataset: { messageSignature: 'same-content' } };
+  const optimisticMessagesByChat = new Map([[7, optimistics]]);
+  let signatureCalls = 0;
+  const updates = [];
+  const window = {};
+  vm.runInNewContext(outboxMessagesSource, { window });
+  const { renderOutboxItem } = window.TaktOutboxMessages({
+    getChatId: () => 7,
+    getState: () => ({ current_user: { id: 1, display_name: 'You' }, chats: [{ id: 7, kind: 'direct' }] }),
+    outboxPreviewUrl: () => 'blob:thumbnail',
+    optimisticMessagesByChat, failedSendsByChat: new Map(), conversationDirty: new Set(),
+    messageArea: {
+      querySelector: () => row,
+      get lastElementChild() { assert.fail('Progress must not traverse the conversation rows'); },
+    },
+    messageSignature() { signatureCalls++; return 'same-content'; },
+    syncMessageRowState: (...args) => updates.push(args),
+    messageRow() { assert.fail('Progress must not recreate the card'); },
+  });
+  renderOutboxItem({ chatId: 7, clientId: 'photo', type: 'attachment', status: 'sending', progress: 43 });
+  assert.equal(optimisticMessagesByChat.get(7), optimistics);
+  assert.equal(optimistics.get('pending-photo').upload_progress, 43);
+  assert.equal(signatureCalls, 1);
+  assert.deepEqual(updates, [[row, optimistics.get('pending-photo'), 'direct', 'same-content']]);
+});
+
 test('sending and confirming media keeps a decoded frame until its replacement is ready',async()=>{
-  assert.match(source.slice(source.indexOf('  const renderOutboxItem ='),source.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
+  assert.match(outboxMessagesSource.slice(outboxMessagesSource.indexOf('  const renderOutboxItem ='),outboxMessagesSource.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
   assert.match(renderSource,/retainMessageMedia\(existing, row, message\)/);
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   try{
@@ -68,7 +97,8 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
     serverState:{current_user:{id:1,display_name:'You'}},tr:value=>value});
   const section=(first,last)=>source.slice(source.indexOf(first),source.indexOf(last,source.indexOf(first)));
   vm.runInContext(mediaPreviews + 'const { outboxPreviewUrl, releaseOutboxPreview } = window.TaktMediaPreviews({});'
-    +section('  const outboxMessage =','  const removeOutboxVisual =')
+    +'const getState = () => serverState;\n'
+    +outboxMessagesSource.slice(outboxMessagesSource.indexOf('  const outboxMessage ='), outboxMessagesSource.indexOf('  const removeOutboxVisual ='))
     +'globalThis.api={outboxMessage,releaseOutboxPreview};',context);
   const original=new Blob(['large original']),preview=new Blob(['prepared display']);
   const photo={clientId:'single',type:'attachment',status:'sending',kind:'image',file:original,preview,fileType:'image/jpeg'};

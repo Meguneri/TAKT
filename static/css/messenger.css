@@ -3976,7 +3976,51 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
   .media-viewer.is-video-viewer .media-viewer-video-play .ui-icon { width: 21px; height: 21px; }
   .media-viewer.is-video-viewer .media-viewer-video-play:hover { background: #29263fba; }
 }
-.media-viewer.is-video-viewer .media-viewer-stage.is-loading::after { z-index: 3; width: 30px; height: 30px; border-color: #ffffff26; border-top-color: #d7cdff; box-shadow: 0 0 0 12px #08090e70; }
+.media-viewer.is-video-viewer .media-viewer-stage.is-loading::after { content: none; }
+.media-viewer-video-impulse { display: none; }
+.media-viewer.is-video-viewer .media-viewer-stage.is-loading > .media-viewer-video-impulse {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  z-index: 3;
+  display: grid;
+  gap: 3px;
+  width: 38px;
+  height: 29px;
+  transform: rotate(-12deg);
+  filter: drop-shadow(0 3px 10px #1d102c55);
+  pointer-events: none;
+}
+.media-viewer-video-impulse i {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9px 11px 4px 4px;
+  background: linear-gradient(100deg, #1e9fac8c, #9ef6efc9);
+  box-shadow: inset 0 1px #d5fffc65;
+}
+.media-viewer-video-impulse i + i {
+  border-radius: 4px 4px 11px 9px;
+  background: linear-gradient(100deg, #d1b7ffd4, #9773d99e);
+  box-shadow: inset 0 -1px #fff4ff52;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .media-viewer-stage.is-loading .media-viewer-video-impulse i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(116deg, transparent 28%, #ffffffaf 48%, transparent 70%);
+    animation: viewer-video-impulse 1.7s ease-in-out infinite;
+  }
+  .media-viewer-stage.is-loading .media-viewer-video-impulse i + i::after {
+    animation-direction: reverse;
+    animation-delay: 120ms;
+    animation-fill-mode: backwards;
+  }
+}
+@keyframes viewer-video-impulse {
+  0%, 16% { transform: translateX(-100%); }
+  76%, 100% { transform: translateX(100%); }
+}
 .media-viewer.is-video-viewer .media-viewer-video-notice { top: auto; bottom: calc(160px + var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px))); max-width: min(460px, calc(100% - 40px)); border: 1px solid #ffffff18; border-radius: 12px; background: #1c1b28ed; color: #ecebf5; font-size: 12px; text-align: center; }
 .media-viewer.is-video-viewer .media-viewer-error { position: relative; z-index: 4; margin-bottom: 60px; border-color: #ffffff20; color: #eeeaf9; background: #1a1825; }
 .media-viewer-video-retry { position: absolute; z-index: 5; top: calc(50% + 45px); left: 50%; transform: translateX(-50%); min-height: 44px; padding: 8px 18px; border: 1px solid #c8bbff55; border-radius: 22px; color: #e7e0ff; background: #262139; font: inherit; font-size: 12px; cursor: pointer; }
