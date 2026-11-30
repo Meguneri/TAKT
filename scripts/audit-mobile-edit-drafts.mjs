@@ -31,6 +31,8 @@ try {
     const context=await browser.newContext({viewport:{width,height},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await (await context.request.post(base+'/api/auth/demo')).json();
     const headers={'X-CSRF-Token':auth.csrf_token};
+    // All viewport scenarios sign in as the same demo user. Start each with an empty server draft.
+    assert.equal((await context.request.delete(base+'/api/chats/1/draft',{headers})).status(),200);
     const posted=await context.request.post(base+'/api/chats/1/messages',{headers,data:{body:`Исходный текст ${name}`,client_id:`edit-audit-${name}`}});
     assert.equal(posted.status(),201,await posted.text());
     const message=(await posted.json()).message;
