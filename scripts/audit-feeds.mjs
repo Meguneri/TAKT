@@ -126,7 +126,7 @@ try {
     // points; this hook never appears in the production bundle.
     await page.addInitScript(() => { window.__feedNotificationAudit = { sound: 0, native: 0 }; });
     for (const [file, signature, counter] of [
-      ['realtime-event-router', '  return () => {\n    if (!desktopNativeSoundSupported())', 'sound'],
+      ['realtime-message-effects', '  return () => {\n    if (!desktopNativeSoundSupported())', 'sound'],
       ['realtime-sync', null, null],
       ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
     ]) {
