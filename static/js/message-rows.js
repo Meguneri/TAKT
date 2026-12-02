@@ -278,6 +278,7 @@ window.TaktMessageRows = ({
         author.setAttribute('aria-label', `${tr('Открыть профиль', 'Open profile')}: ${senderName}`);
       }
       author.append(make('strong', '', senderName));
+      author.title = senderName;
       content.append(author);
     }
     const bubbleStack = make('div', 'message-bubble-stack');

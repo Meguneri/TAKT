@@ -120,6 +120,7 @@ const clientModules = [
   'js/client-platform.js',
   'js/notification-indicators.js',
   'js/app-chrome.js',
+  'js/list-panel-resize.js',
   'js/message-delivery.js',
   'js/conversation-timeline.js',
   'js/realtime-sync.js',

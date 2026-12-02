@@ -249,9 +249,10 @@ html .messenger-app .view-card:not(.feed-card):focus-visible { outline: 2px soli
 html .messenger-app .view-card:not(.feed-card):not(.is-saved) { min-height: 76px; }
 html .messenger-app .view-card:not(.feed-card) .view-card-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html .messenger-app .view-card .view-card-heading .view-card-count { position: static; flex: 0 0 auto; margin: 0; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: 26px; }
+/* Reserve metadata space at the current text size, including enlarged text. */
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: max(26px, calc(8px + var(--font-micro) * 1.5)); }
 html .messenger-app .view-card:not(.feed-card):not(.is-saved):has(.view-card-menu-button) { min-height: 88px; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: 39px; }
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: max(39px, calc(var(--font-micro) * 3.5)); }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy > :is(.chat-card-preview, .chat-card-status) { padding-right: 0; }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-heading :is(time, .view-card-count) {
   position: absolute; right: var(--chat-controls-axis); margin: 0; transform: translateX(50%);

@@ -239,8 +239,9 @@
 .view-card + .view-card { margin-top: 3px; }
 .view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }
 .view-card .avatar.is-group { border-radius: 11px; }
-.view-card-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
-.view-card-heading { display: flex; justify-content: space-between; gap: 8px; }
+/* A grid's automatic minimum would otherwise let a long name grow under the time. */
+.view-card-copy { min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.view-card-heading { min-width: 0; display: flex; justify-content: space-between; gap: 8px; }
 .view-card-heading strong { font-size: 12px; }
 .view-card.has-unread .view-card-heading strong { font-weight: 850; }
 .view-card.has-unread .view-card-copy > span { color: var(--text); font-weight: 650; }
@@ -677,7 +678,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
 }
 
 @media (max-width: 1180px) {
-  .app-shell { grid-template-columns: 64px 268px minmax(400px, 1fr); }
+  .app-shell { grid-template-columns: 64px var(--takt-chat-list-width, 268px) minmax(400px, 1fr); --chat-pane-min: 400px; }
   .nav-rail { padding-inline: 5px; }
 }
 

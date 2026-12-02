@@ -12,6 +12,8 @@ window.TaktMessengerShell = (runtime) => {
     wait,
   } = runtime.context;
 
+  window.TaktListPanelResize({app, mobileLayoutPreference, tr});
+
   const { nativeUpdateState, checkNativeAppUpdate, syncNativeUpdateUI, openNativeUpdate, closeNativeUpdate,
     applyNativeUpdate, checkForUpdate, bindUpdateEvents } = window.TaktAppUpdateUI({
     app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,

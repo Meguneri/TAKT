@@ -141,6 +141,7 @@ window.TaktConversationPresence = ({
     headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`;
     setAvatar(headerAvatar, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
     headerName.textContent = chat.title;
+    headerName.title = chat.title;
     profileTrigger.disabled = Boolean(chat.saved || chat.feed_key);
     profileTrigger.setAttribute('aria-label', chat.saved
       ? tr('Избранное', 'Saved Messages')

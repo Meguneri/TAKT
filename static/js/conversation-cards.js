@@ -78,7 +78,8 @@ window.TaktConversationCards = ({
       }
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', chat.title));
+      const title = make('strong', '', chat.title); title.title = chat.title;
+      heading.append(title);
       let presence = null;
       if (chat.saved) {
         copy.append(heading);
@@ -151,7 +152,8 @@ window.TaktConversationCards = ({
       const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
+      const title = make('strong', '', space.title); title.title = space.title;
+      heading.append(title, make('time', '', `${space.member_count || 1}`));
       copy.append(heading, chatCardMediaPreview(space, tr('Начните обсуждение', 'Start a discussion')));
       const menu = make('button', 'view-card-menu-button');
       menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;

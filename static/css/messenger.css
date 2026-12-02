@@ -126,7 +126,7 @@ button:focus-visible, textarea:focus-visible { outline: 3px solid rgba(79, 115, 
 .cosmos-credit { position: absolute; right: max(9px, env(safe-area-inset-right)); bottom: 8px; z-index: 0; max-width: calc(100% - 18px); overflow: hidden; padding: 1px 4px; border-radius: 4px; color: rgba(235, 230, 247, .76); opacity: 0; visibility: hidden; background: rgba(5, 2, 13, .42); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; letter-spacing: .01em; line-height: 1.15; transition: opacity var(--motion-panel) ease, visibility 0s var(--motion-panel); }
 .cosmos-credit:hover, .cosmos-credit:focus-visible { color: #fff; opacity: 1; outline: none; }
 .messenger-app { position: relative; z-index: 1; height: 100vh; height: 100dvh; min-height: 0; padding: clamp(8px, 1.35vh, 14px); }
-.app-shell { position: relative; width: min(1680px, 100%); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr); overflow: hidden; background: var(--surface); border: 1px solid rgba(255,255,255,.8); border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(22px); }
+.app-shell { position: relative; width: min(1680px, 100%); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-columns: 68px var(--takt-chat-list-width, minmax(276px, 304px)) minmax(500px, 1fr); --chat-pane-min: 500px; overflow: hidden; background: var(--surface); border: 1px solid rgba(255,255,255,.8); border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(22px); }
 .mac-window-toolbar { display: none; }
 .windows-titlebar { display: none; }
 html[data-app-shell="native"][data-native-platform="windows"] { --takt-window-chrome-height: 34px; --takt-window-viewport-height: calc(100dvh - var(--takt-window-chrome-height)); --takt-native-safe-top: env(safe-area-inset-top, 0px); --takt-native-safe-right: env(safe-area-inset-right, 0px); --takt-native-safe-bottom: env(safe-area-inset-bottom, 0px); --takt-native-safe-left: env(safe-area-inset-left, 0px); }
@@ -275,7 +275,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .update-banner { --update-a
 .online-dot { position: absolute; right: 0; bottom: 1px; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #40bd83; }
 
 .list-panel, .chat-panel { min-width: 0; min-height: 0; background: rgba(255,255,255,.79); }
-.list-panel { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.list-panel { position: relative; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .list-header, .chat-header, .detail-header { display: flex; align-items: center; }
 .list-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions"; column-gap: 8px; padding: 10px 12px; min-height: 54px; }
 .list-header > .list-header-copy { display: contents; }
@@ -298,7 +298,7 @@ h1, h2, h3, p { margin-top: 0; }
 .filter-chip { padding: 7px 11px; border: 1px solid transparent; border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; }
 .filter-chip span { margin-left: 3px; }
 .filter-chip.is-active { color: #294caf; border-color: #dce5fb; background: var(--soft-blue); font-weight: 700; }
-.inbox-list { min-height: 0; flex: 1; overflow: auto; padding: 0 6px 10px; }
+.inbox-list { min-width: 0; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; padding: 0 6px 10px; }
 .inbox-card { position: relative; display: flex; gap: 12px; padding: 15px 12px; border: 1px solid transparent; border-radius: 17px; cursor: pointer; transition: transform var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) linear, background-color var(--motion-short) linear, border-color var(--motion-short) linear; }
 .inbox-card + .inbox-card { margin-top: 3px; }
 .inbox-card:hover { background: #f7f8fb; }
@@ -329,7 +329,8 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-header { flex: 0 0 auto; min-height: 54px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.86); }
 .chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }
 .chat-header .avatar.is-group { border-radius: 11px; }
-.chat-person { display: grid; gap: 1px; margin-left: 8px; }
+.chat-person { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-left: 8px; }
+.chat-person > :is(strong, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-person strong { font-size: 14px; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
@@ -341,7 +342,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-header-typing-dots i:nth-child(3) { animation-delay: .32s; }
 @keyframes takt-header-typing-dot { 0%, 60%, 100% { opacity: .42; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .chat-header-typing-dots i { animation: none; opacity: 1; } }
-.chat-actions { margin-left: auto; display: flex; gap: 7px; }
+.chat-actions { flex: 0 0 auto; margin-left: auto; display: flex; gap: 7px; }
 .mobile-back { display: none; }
 .chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }
 .message-stage { position: relative; min-width: 0; min-height: 0; flex: 1 1 auto; display: flex; overflow: hidden; }
@@ -383,6 +384,7 @@ h1, h2, h3, p { margin-top: 0; }
 .message-content { grid-column: 2; min-width: 0; display: grid; justify-items: start; }
 .message-author { margin: 0 0 4px 2px; color: var(--message-author); font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif; font-size: 11px; font-weight: 650; line-height: 1.3; letter-spacing: .005em; text-shadow: var(--message-author-shadow); }
 .message-author strong { font: inherit; }
+.message-author { min-width: 0; max-width: calc(100% - 2px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-author.is-mine { color: var(--message-author-mine); }
 .message-row > .message-bubble { grid-column: 2; }
 .message-bubble { position: relative; max-width: min(450px, 72%); padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.78); box-shadow: 0 3px 10px rgba(49,66,100,.03); }
@@ -1327,8 +1329,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card + .view-card { margin-top: 3px; }
 .view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }
 .view-card .avatar.is-group { border-radius: 11px; }
-.view-card-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
-.view-card-heading { display: flex; justify-content: space-between; gap: 8px; }
+/* A grid's automatic minimum would otherwise let a long name grow under the time. */
+.view-card-copy { min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.view-card-heading { min-width: 0; display: flex; justify-content: space-between; gap: 8px; }
 .view-card-heading strong { font-size: 12px; }
 .view-card.has-unread .view-card-heading strong { font-weight: 850; }
 .view-card.has-unread .view-card-copy > span { color: var(--text); font-weight: 650; }
@@ -1765,7 +1768,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
 }
 
 @media (max-width: 1180px) {
-  .app-shell { grid-template-columns: 64px 268px minmax(400px, 1fr); }
+  .app-shell { grid-template-columns: 64px var(--takt-chat-list-width, 268px) minmax(400px, 1fr); --chat-pane-min: 400px; }
   .nav-rail { padding-inline: 5px; }
 }
 
@@ -1850,7 +1853,7 @@ body { font-size: var(--font-ui); }
   .messenger-app { padding: clamp(12px, 1.4vh, 20px); }
   .app-shell {
     width: min(2360px, 100%);
-    grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px) minmax(720px, 1fr);
+    grid-template-columns: clamp(84px, 3.8vw, 96px) var(--takt-chat-list-width, clamp(340px, 16.5vw, 420px)) minmax(720px, 1fr); --chat-pane-min: 720px;
     border-radius: 28px;
   }
 
@@ -3022,7 +3025,7 @@ html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
   --mac-rail-width: 88px;
   width: 100%;
   height: 100dvh;
-  grid-template-columns: var(--mac-rail-width) minmax(276px, 304px) minmax(500px, 1fr);
+  grid-template-columns: var(--mac-rail-width) var(--takt-chat-list-width, minmax(276px, 304px)) minmax(500px, 1fr); --chat-pane-min: 500px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -3061,13 +3064,13 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
 }
 @media (max-width: 1180px) {
   html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
-    grid-template-columns: var(--mac-rail-width) 268px minmax(400px, 1fr);
+    grid-template-columns: var(--mac-rail-width) var(--takt-chat-list-width, 268px) minmax(400px, 1fr); --chat-pane-min: 400px;
   }
 }
 @media (min-width: 1800px) and (min-height: 900px) {
   html[data-app-shell="native"][data-native-platform="macos"] .app-shell {
     --mac-rail-width: 100px;
-    grid-template-columns: var(--mac-rail-width) clamp(340px, 16.5vw, 420px) minmax(720px, 1fr);
+    grid-template-columns: var(--mac-rail-width) var(--takt-chat-list-width, clamp(340px, 16.5vw, 420px)) minmax(720px, 1fr); --chat-pane-min: 720px;
   }
   html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 76px; min-height: 72px; }
   html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 44px; height: 44px; }
@@ -4308,9 +4311,10 @@ html .messenger-app .view-card:not(.feed-card):focus-visible { outline: 2px soli
 html .messenger-app .view-card:not(.feed-card):not(.is-saved) { min-height: 76px; }
 html .messenger-app .view-card:not(.feed-card) .view-card-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html .messenger-app .view-card .view-card-heading .view-card-count { position: static; flex: 0 0 auto; margin: 0; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: 26px; }
+/* Reserve metadata space at the current text size, including enlarged text. */
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: max(26px, calc(8px + var(--font-micro) * 1.5)); }
 html .messenger-app .view-card:not(.feed-card):not(.is-saved):has(.view-card-menu-button) { min-height: 88px; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: 39px; }
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: max(39px, calc(var(--font-micro) * 3.5)); }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy > :is(.chat-card-preview, .chat-card-status) { padding-right: 0; }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-heading :is(time, .view-card-count) {
   position: absolute; right: var(--chat-controls-axis); margin: 0; transform: translateX(50%);
@@ -4612,3 +4616,12 @@ html[data-personal-wallpaper][data-theme] .cosmos-parallax { visibility: hidden;
 }
 
 .media-viewer.is-video-viewer.pointer-off-video .media-viewer-video-controls:not([data-selecting]):not(:active):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+/* The separator overlays the border; it never adds a fourth grid column. */
+.list-panel-resizer { position: absolute; z-index: 8; inset-block: 0; right: -4px; width: 8px; cursor: col-resize; touch-action: none; user-select: none; outline: none; }
+.list-panel-resizer::after { content: ''; position: absolute; inset-block: 0; left: 3px; width: 2px; background: var(--primary); opacity: 0; transition: opacity 120ms ease; }
+.list-panel-resizer:is(:hover, :focus-visible)::after, .is-list-resizing .list-panel-resizer::after { opacity: .7; }
+.is-list-resizing, .is-list-resizing * { cursor: col-resize !important; user-select: none !important; }
+.list-panel-resizer[hidden], .app-shell.is-pinterest-open .list-panel-resizer { display: none; }
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  .list-panel-resizer { display: none; }
+}

@@ -26,6 +26,7 @@ uploads=Path(os.environ['TAKT_UPLOAD_FOLDER']).resolve()
 assert uploads==root/'uploads'
 uploads.mkdir(exist_ok=True)
 db=sqlite3.connect(database)
+db.execute("UPDATE users SET display_name=? WHERE id=2",('🌿 Очень длинное имя собеседника без потери полного имени 🌿',))
 db.execute("UPDATE users SET bio=? WHERE id=2",('Фотографии, музыка и немного космоса. Люблю замечать красивое в обычных днях.',))
 stamp='2026-10-25T12:00:00+00:00'
 for i in range(8):
@@ -67,7 +68,18 @@ try{
       if(holdMedia&&url.searchParams.get('kind')==='media'){await new Promise(done=>pending.push(done));}
       await route.continue().catch(()=>{});
     });
-    await page.goto(base);await page.evaluate(()=>document.fonts.ready);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.message-row').first().waitFor();
+    await page.goto(base);await page.evaluate(()=>document.fonts.ready);
+    const fullName='🌿 Очень длинное имя собеседника без потери полного имени 🌿';
+    const chatCard=page.locator('.view-card[data-chat-id="1"]');
+    await chatCard.waitFor();
+    assert.equal(await chatCard.locator('.view-card-heading strong').getAttribute('title'),fullName);
+    assert.ok(await chatCard.evaluate(card=>{
+      const title=card.querySelector('.view-card-heading strong'),time=card.querySelector('time');
+      return title.getBoundingClientRect().right+3<=time.getBoundingClientRect().left;
+    }),`${name}: the complete date has its own space beside the name`);
+    await page.screenshot({path:resolve(output,`${name}-chat-list.png`)});
+    await chatCard.click();await page.locator('.message-row').first().waitFor();
+    assert.equal(await page.locator('.chat-person strong').getAttribute('title'),fullName);
     await page.locator('[data-message-input]').fill('Сохранить черновик и положение переписки');
     // Finish the existing desktop/mobile chat entry before recording the baseline.
     // Keep exact geometry assertions throughout the subsequent profile animation.
@@ -80,6 +92,8 @@ try{
     await dialog.waitFor({state:'visible'});
     if(motion)for(let i=0;i<6;i++){assert.deepEqual(await geometry(page),before,`${name}: unchanged layout during entry animation`);await page.waitForTimeout(25);}
     await settled(shell);
+    assert.equal(await dialog.locator('[data-peer-profile-display-name]').textContent(),fullName);
+    assert.ok(await dialog.locator('[data-peer-profile-display-name]').evaluate(node=>node.scrollWidth<=node.clientWidth+1),`${name}: the profile wraps the complete name`);
     await page.waitForFunction(()=>!document.querySelector('[data-peer-profile-results]').hasAttribute('aria-busy'));
     assert.equal(await dialog.locator('[data-peer-profile-results] [data-open-media]').count(),6,'Profile shows a bounded real preview');
     assert.equal(await dialog.locator('[data-peer-profile-results].is-media .shared-source').count(),0,'The profile grid has no source-button rows');
