@@ -20,8 +20,13 @@ test('release-specific cached script starts while network is stalled',async()=>{
 });
 
 test('update gives immediate feedback and leaves database closure to navigation',async()=>{
- const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');const start=source.indexOf("    if (action === 'reload-app') {");const end=source.indexOf("    if (action === 'native-update')",start);
+ const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');const start=source.indexOf("  const reloadApp = () => {");const end=source.indexOf("  window.addEventListener('pagehide', (event)",start);
  const classes=new Set();const button={setAttribute(){}};let finish,reloads=0;const saving=new Promise(resolve=>finish=resolve);
- const context=vm.createContext({action:'reload-app',app:{classList:{contains:v=>classes.has(v),add:v=>classes.add(v)},querySelectorAll:()=>[button]},tr:ru=>ru,showToast(){},persistDraft:()=>saving,waitForClientOperation:op=>op,realtimeRunning:true,realtimeAbort:{abort(){}},clientDatabases:new Set([{close(){throw Error('Premature close');}}]),window:{requestAnimationFrame:fn=>fn(),location:{reload:()=>reloads++}}});
- vm.runInContext(`(() => {${source.slice(start,end)}})()`,context);assert.equal(button.disabled,true);assert.equal(classes.has('is-updating'),true);assert.equal(reloads,0);finish();await new Promise(setImmediate);assert.equal(reloads,1);
+ const context=vm.createContext({packagedMac:true,app:{classList:{contains:v=>classes.has(v),add:v=>classes.add(v)},querySelectorAll:()=>[button]},tr:ru=>ru,showToast(){},persistDraft:()=>saving,waitForClientOperation:op=>op,realtimeRunning:true,realtimeAbort:{abort(){}},clientDatabases:new Set([{close(){throw Error('Premature close');}}]),window:{addEventListener:(type,callback)=>{context.shortcut=callback;},requestAnimationFrame:fn=>fn(),location:{reload:()=>reloads++}}});
+ vm.runInContext(`(() => {${source.slice(start,end)}})()
+ `,context);let prevented=false;
+ context.shortcut({key:'r',metaKey:true,shiftKey:true,preventDefault:()=>{prevented=true;}});
+ assert.equal(prevented,false);
+ context.shortcut({key:'r',metaKey:true,preventDefault:()=>{prevented=true;}});
+ assert.equal(prevented,true);assert.equal(button.disabled,true);assert.equal(classes.has('is-updating'),true);assert.equal(reloads,0);finish();await new Promise(setImmediate);assert.equal(reloads,1);
 });

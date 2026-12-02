@@ -14151,18 +14151,7 @@
       clientDatabases.forEach((database) => database.close());
       window.location.reload();
     }
-    if (action === 'reload-app') {
-      if (app.classList.contains('is-updating')) return;
-      app.classList.add('is-updating');
-      const updateButtons = [...app.querySelectorAll('[data-action="reload-app"]')];
-      updateButtons.forEach(button => { button.disabled = true; button.setAttribute('aria-label', tr('Сохраняем и обновляем…', 'Saving and updating…')); });
-      showToast(tr('Сохраняем черновик и обновляем приложение…', 'Saving your draft and updating…'));
-      void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(() => waitForClientOperation(persistDraft())).then(() => {
-        realtimeRunning = false;
-        realtimeAbort?.abort();
-        window.location.reload();
-      }).catch((error) => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(error); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
-    }
+    if (action === 'reload-app') reloadApp();
     if (action === 'native-update') openNativeUpdate();
     if (action === 'close-native-update') nativeUpdateDialog.close();
     if (action === 'apply-native-update') {
@@ -15935,6 +15924,26 @@
     void restoreOutbox().then(() => activeChatId
       ? openChat(activeChatId, true, app.classList.contains('chat-open')).catch(() => {}) : null).then(() => scheduleOutboxFlush());
   });
+  const reloadApp = () => {
+    if (app.classList.contains('is-updating')) return;
+    app.classList.add('is-updating');
+    const updateButtons = [...app.querySelectorAll('[data-action="reload-app"]')];
+    updateButtons.forEach(button => { button.disabled = true; button.setAttribute('aria-label', tr('Сохраняем и обновляем…', 'Saving and updating…')); });
+    showToast(tr('Сохраняем черновик и обновляем приложение…', 'Saving your draft and updating…'));
+    void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(() => waitForClientOperation(persistDraft())).then(() => {
+      realtimeRunning = false;
+      realtimeAbort?.abort();
+      window.location.reload();
+    }).catch((error) => { app.classList.remove('is-updating'); updateButtons.forEach(button => { button.disabled = false; }); syncNativeUpdateUI(); showComposerSaveError(error); showToast(tr('Перед обновлением нужно сохранить черновик. Нажмите «Повторить».', 'Save the draft before updating. Press Retry.')); });
+  };
+  if (packagedMac) {
+    window.addEventListener('keydown', event => {
+      if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey
+        || event.repeat || event.isComposing || event.key.toLowerCase() !== 'r') return;
+      event.preventDefault();
+      reloadApp();
+    }, true);
+  }
   window.addEventListener('pagehide', (event) => {
     suspendForegroundSync();
     suspendYoutubePlayback();

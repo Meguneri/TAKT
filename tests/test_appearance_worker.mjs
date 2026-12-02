@@ -137,5 +137,5 @@ test('Aestryon only serves approved safe artwork of the requested orientation', 
   assert.equal(result.data.original, valid.original);
   assert.deepEqual(Buffer.from(result.data.image, 'base64'), Buffer.from(jpeg));
   await context.wallpaper('mobile');
-  assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', valid.image]);
+  assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', valid.original]);
 });

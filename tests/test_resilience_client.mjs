@@ -40,7 +40,7 @@ test('outbox text request timeout aborts its network request',async()=>{
 
 test('startup retry reloads even when draft storage is unavailable',()=>{
  let reloads=0,closed=0;const context=vm.createContext({action:'retry-startup',clientDatabases:new Set([{close(){closed++;}}]),window:{location:{reload(){reloads++;}}}});
- vm.runInContext(section("    if (action === 'retry-startup') {","    if (action === 'reload-app') {"),context);assert.equal(closed,1);assert.equal(reloads,1);
+ vm.runInContext(section("    if (action === 'retry-startup') {","    if (action === 'reload-app') reloadApp();"),context);assert.equal(closed,1);assert.equal(reloads,1);
 });
 test('returning from back-forward cache restarts realtime, polling and queued sends',async()=>{
  let callback;const calls=[];const context=vm.createContext({cachedStartupPending:false,window:{addEventListener:(_name,fn)=>{callback=fn;}},serverState:{current_user:{id:1}},realtimeRunning:false,restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state')});

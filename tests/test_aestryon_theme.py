@@ -1,5 +1,7 @@
 import base64
 import json
+from io import BytesIO
+from PIL import Image
 
 import takt_aestryon as theme
 
@@ -29,25 +31,28 @@ def test_only_explicitly_safe_approved_raster_art_matches_the_layout():
 
 def test_wallpaper_skips_bad_bytes_and_returns_the_image_with_its_original(monkeypatch):
     width, height = 1920, 1080
-    rejected = {**art(width, height), "image": "https://safebooru.org/unavailable.jpg"}
+    rejected = {**art(width, height), "image": "https://safebooru.org/unavailable.jpg",
+                "original": "https://safebooru.org/unavailable.png"}
     valid = art(width, height)
     feed = json.dumps({"nsfw": False, "items": [rejected, valid]}).encode()
-    jpeg = b"\xff\xd8\xfffixture"
+    original_image = BytesIO()
+    Image.new("RGB", (3200, 1800), "#457ea2").save(original_image, "PNG")
     downloads = []
 
     def download(url, limit):
         downloads.append(url)
         if url == theme.FEED:
             return feed, "application/json"
-        return (jpeg if url == valid["image"] else b"<svg/>"), "image/jpeg"
+        return (original_image.getvalue() if url == valid["original"] else b"<svg/>"), "image/png"
 
     theme.wallpaper.cache_clear()
     monkeypatch.setattr(theme, "download", download)
     try:
-        result = theme.wallpaper("desktop", 1)
-        assert base64.b64decode(result["image"]) == jpeg
+        result = theme.wallpaper("desktop", 0)
+        assert result["type"] == "image/webp"
+        assert Image.open(BytesIO(base64.b64decode(result["image"]))).size == (2880, 1620)
         assert result["original"] == valid["original"]
-        assert theme.wallpaper("desktop", 1) == result
-        assert downloads == [theme.FEED, rejected["image"], valid["image"]]
+        assert theme.wallpaper("desktop", 0) == result
+        assert downloads == [theme.FEED, rejected["original"], rejected["image"], valid["original"]]
     finally:
         theme.wallpaper.cache_clear()

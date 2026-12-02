@@ -2465,20 +2465,22 @@ async function loadAestryonWallpaper(layout) {
     const image = aestryonImageUrl(item.image, host);
     const original = aestryonImageUrl(item.original, host);
     if (!image || !original) continue;
-    if (++attempts > 3) break;
-    try {
-      const {bytes, type} = await fetchAestryonBytes(image, 4 * 1024 * 1024);
-      const signature = String.fromCharCode(...bytes.subarray(0, 12));
-      const raster = (type === 'image/jpeg' && signature.startsWith('\xff\xd8\xff'))
-        || (type === 'image/png' && signature.startsWith('\x89PNG\r\n\x1a\n'))
-        || (type === 'image/webp' && signature.startsWith('RIFF') && signature.slice(8) === 'WEBP');
-      if (!raster) continue;
-      const binary = [];
-      for (let offset = 0; offset < bytes.length; offset += 16384) {
-        binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
-      }
-      return {image: btoa(binary.join('')), type, original};
-    } catch { /* The next safe image may still be available. */ }
+    if (++attempts > 2) break;
+    for (const url of new Set([original, image])) {
+      try {
+        const {bytes, type} = await fetchAestryonBytes(url, 4 * 1024 * 1024);
+        const signature = String.fromCharCode(...bytes.subarray(0, 12));
+        const raster = (type === 'image/jpeg' && signature.startsWith('\xff\xd8\xff'))
+          || (type === 'image/png' && signature.startsWith('\x89PNG\r\n\x1a\n'))
+          || (type === 'image/webp' && signature.startsWith('RIFF') && signature.slice(8) === 'WEBP');
+        if (!raster) continue;
+        const binary = [];
+        for (let offset = 0; offset < bytes.length; offset += 16384) {
+          binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
+        }
+        return {image: btoa(binary.join('')), type, original};
+      } catch { /* The next safe image may still be available. */ }
+    }
   }
   return null;
 }
