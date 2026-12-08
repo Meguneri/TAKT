@@ -3104,11 +3104,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
     sounds = (ROOT / "static" / "js" / "chat-sounds.js").read_text(encoding="utf-8")
-    assert "const sentVolumes = packagedMac ? [.42, .30] : [.026, .018]" in sounds
-    assert "[[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]" in sounds
+    assert "if (kind !== 'incoming' && kind !== 'call') return;" in sounds
     assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in sounds
     assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in sounds
-    assert "kind === 'sent' ? 'triangle' : 'sine'" in sounds
     assert "toneFilter.type = 'lowpass'" in sounds
     assert "markRead ? '?read=1' : '?peek=1'" in client_script("conversation-lifecycle")
     assert 'request.args.get("read") == "1"' in (ROOT / "takt_conversation_reads.py").read_text(encoding="utf-8")
