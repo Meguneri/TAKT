@@ -204,10 +204,15 @@ window.TaktMessageMedia = ({
         discoverAdaptiveMedia(figure, message, video.videoWidth, video.videoHeight), { once: true }));
       prepareAdaptiveMedia(figure, message);
       const play = make('span', 'video-play-indicator'); play.setAttribute('aria-hidden', 'true');
-      const caption = make('span', 'video-preview-meta', `${tr('Видео', 'Video')} · ${formatSize(message.attachment.size)}`);
+      const caption = make('span', 'video-preview-meta');
+      caption.append(make('span', 'video-preview-type', `${tr('Видео', 'Video')} · `), formatSize(message.attachment.size));
       caption.title = message.attachment.name || tr('Видео', 'Video');
-      open.append(image, play, caption); figure.append(open);
-      return appendAttachmentUploadState(appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message), message.attachment);
+      const details = make('span', 'video-preview-details');
+      details.append(caption);
+      appendAttachmentUploadState(details, message.attachment);
+      open.append(image, play);
+      figure.append(open, details);
+      return appendMediaRetry(applyMediaSpoiler(figure, message.attachment), message);
     }
     const link = make('a', 'file-card');
     link.href = attachmentDownloadUrl(message.attachment.url);

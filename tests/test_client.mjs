@@ -1653,7 +1653,7 @@ test('desktop app badges follow unread messages and clear after reading', async 
   assert.match(conversationCommandsSource, /'mark-chat-unread':[\s\S]+void syncAppBadge\(\);[\s\S]+syncTabNotification\(\);/);
 });
 
-test('desktop incoming sounds are attenuated while sent tones keep their level', () => {
+test('sent messages are silent while incoming tones and calls still play', () => {
   const oscillators = [];
   const gains = [];
   const filters = [];
@@ -1709,7 +1709,7 @@ test('desktop incoming sounds are attenuated while sent tones keep their level',
       unlockSounds();
       kinds.forEach(kind => playSound(kind));
     };
-    playForPlatform('incoming');
+    playForPlatform('sent', 'incoming');
   `, context);
   assert.deepEqual(oscillators.map((item) => item.frequency.value), [523.25, 659.25]);
   assert.deepEqual(oscillators.map((item) => item.type), ['sine', 'sine']);
@@ -1720,14 +1720,22 @@ test('desktop incoming sounds are attenuated while sent tones keep their level',
   assert.ok(oscillators[1].stoppedAt - oscillators[0].startedAt >= .49);
 
   context.packagedDesktop = true;
-  context.playForPlatform('incoming');
+  context.playForPlatform('sent', 'incoming');
+  assert.equal(oscillators.length, 4);
   assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.0704, .0512]);
 
   context.packagedMac = true;
   context.playForPlatform('incoming', 'sent');
-  assert.deepEqual(gains.slice(-4, -2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.1344, .096]);
-  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.42, .30]);
-  assert.deepEqual(oscillators.slice(-2).map((item) => item.type), ['triangle', 'triangle']);
+  assert.equal(oscillators.length, 6);
+  assert.deepEqual(gains.slice(-2).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.1344, .096]);
+
+  context.packagedDesktop = false;
+  context.packagedMac = false;
+  context.navigator = { userAgent: 'Android' };
+  context.playForPlatform('sent', 'incoming', 'call');
+  assert.equal(oscillators.length, 10);
+  assert.deepEqual(gains.slice(-4).map((ramps) => Math.max(...ramps.map((item) => item.value))), [.105, .075, .28, .32]);
+  assert.deepEqual(oscillators.slice(-2).map((item) => item.frequency.value), [440, 587.33]);
 });
 
 test('chat and inbox refreshes reuse decoded avatar elements', () => {

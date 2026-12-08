@@ -19,10 +19,10 @@ function harness(){
  querySelector:selector=>selector.includes('copy')?copy:selector.includes('icon')?icon:dismiss,
  addEventListener:(name,fn)=>{listeners[name]=fn;},matches:selector=>selector===':popover-open'&&popover,showPopover:()=>{popover=true;},hidePopover:()=>{popover=false;closed++;},
  setAttribute:(name,value)=>attributes.set(name,value),removeAttribute:name=>attributes.delete(name),hasAttribute:name=>attributes.has(name)};
- const context=vm.createContext({toast,app,cancelMotion(){},motionPreference:{matches:false},motionValue:()=>200,playMotion(){},iconMarkup:x=>x,tr:ru=>ru,topAppDialog:()=>activeDialog,
+ const context=vm.createContext({toast,app,document:{},cancelMotion(){},motionPreference:{matches:false},motionValue:()=>200,playMotion(){},iconMarkup:x=>x,tr:ru=>ru,topAppDialog:()=>activeDialog,
  window:{setTimeout:fn=>{timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id)}});
  vm.runInContext(source + 'globalThis.api=window.TaktStatusToast(globalThis);',context);
- return {...context.api,toast,copy,timers,listeners,closed:()=>closed,attributes,setDialog:value=>{activeDialog=value;}};
+ return {...context.api,toast,copy,timers,listeners,closed:()=>closed,attributes,document:context.document,setDialog:value=>{activeDialog=value;}};
 }
 test('replacing a dismissing status cannot let its old completion hide the new message',()=>{
  const h=harness();h.showToast('Old');h.listeners['dismiss:click']();const old=[...h.timers.values()][0];h.showToast('<b>New</b>');old();
@@ -38,6 +38,20 @@ test('modal status avoids Safari nested-popover sizing and restores popover outs
  const h=harness();const dialog={append(el){el.parentElement=this;}};h.setDialog(dialog);h.showToast('Modal');
  assert.equal(h.toast.parentElement,dialog);assert.equal(h.attributes.has('popover'),false);assert.ok(h.toast.classList.contains('is-dialog-toast'));
  h.setDialog(null);h.showToast('Global');assert.equal(h.toast.parentElement!==dialog,true);assert.equal(h.attributes.get('popover'),'manual');assert.equal(h.toast.classList.contains('is-dialog-toast'),false);
+});
+test('download status appears inside the fullscreen player and normal status keeps its placement', () => {
+  const h = harness();
+  const fullscreen = { append(el) { el.parentElement = this; } };
+  const dialog = { contains: el => el === fullscreen, append(el) { el.parentElement = this; } };
+  h.setDialog(dialog);
+  h.document.fullscreenElement = fullscreen;
+  h.showToast('File saved', { placement: 'bottom', tone: 'success' });
+  assert.equal(h.toast.parentElement, fullscreen);
+  assert.equal(h.toast.dataset.placement, 'bottom');
+  assert.equal(h.toast.dataset.tone, 'success');
+  h.showToast('Status');
+  assert.equal(h.toast.parentElement, dialog);
+  assert.equal(h.toast.dataset.placement, 'top');
 });
 test('native notifications receive the current sound preference without changing title, body or avatar',async()=>{
  const calls=[];const context=vm.createContext({soundsEnabled:false,packagedDesktop:true,packagedMac:false,nativeUpdateState:()=>({installed_version:'0.8.54'}),nativeFcmSupported:()=>false,nativeNotificationInvoke:()=>async(...args)=>calls.push(args),nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=> 'avatar',waitForNotification:p=>p,tr:ru=>ru,window:{setTimeout,clearTimeout}});

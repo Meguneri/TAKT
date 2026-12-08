@@ -3,7 +3,7 @@
 
 window.TaktMessageForwarding = ({
   app, getState, make, makeAvatar, formatPresence, tr, openAppDialog,
-  requestJson, loadState, navigateToChat, playSound, showToast,
+  requestJson, loadState, navigateToChat, showToast,
 }) => {
   const forwardDialog = app.querySelector('[data-forward-dialog]');
   const forwardPreview = app.querySelector('[data-forward-preview]');
@@ -38,7 +38,8 @@ window.TaktMessageForwarding = ({
         method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
       });
       closeForwardDialog();
-      await loadState(true); await navigateToChat(Number(chatId)); playSound('sent');
+      await loadState(true);
+      await navigateToChat(Number(chatId));
       showToast(tr('Сообщение переслано', 'Message forwarded'));
     } catch (error) {
       forwardList.querySelectorAll('button').forEach((button) => { button.disabled = false; });

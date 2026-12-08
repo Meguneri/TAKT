@@ -968,10 +968,9 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
   const chatSoundsSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
-  assert.match(chatSoundsSource, /const sentVolumes = packagedMac \? \[\.42, \.30\] : \[\.026, \.018\]/);
+  assert.match(chatSoundsSource, /if \(kind !== 'incoming' && kind !== 'call'\) return;/);
   assert.match(chatSoundsSource, /packagedMac \? \[\.42, \.30\] : packagedDesktop \? \[\.22, \.16\] : \[\.105, \.075\]/);
   assert.match(chatSoundsSource, /\[\[523\.25, 0, \.32, incomingVolumes\[0\]\], \[659\.25, \.085, \.38, incomingVolumes\[1\]\]\]/);
-  assert.match(chatSoundsSource, /kind === 'sent' \? 'triangle' : 'sine'/);
   assert.match(chatSoundsSource, /toneFilter\.type = 'lowpass'/);
   assert.match(readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8'), /uploadAttachmentAlbum/);
   assert.match(messengerSource, /messageAttachmentAlbum/);

@@ -119,6 +119,33 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик под уведомлением');
+    await page.evaluate(() => window.auditShowToast('Файл сохранён', { placement: 'bottom', tone: 'success' }));
+    await toast.waitFor();
+    const savedShape = await toast.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const composer = document.querySelector('.composer').getBoundingClientRect();
+      return { bottomHalf: bounds.top > innerHeight / 2, aboveComposer: bounds.bottom <= composer.top };
+    });
+    assert.deepEqual(savedShape, { bottomHalf: true, aboveComposer: true });
+
+    const composer = page.locator('.composer');
+    const editor = page.locator('[data-message-input]');
+    const initialHeight = await composer.evaluate(el => el.getBoundingClientRect().height);
+    await editor.fill(Array.from({ length: 10 }, (_, index) => `Строка вставленного черновика ${index}`).join('\n'));
+    await page.waitForFunction(height => {
+      const bounds = document.querySelector('.composer').getBoundingClientRect();
+      const toast = document.querySelector('[data-toast].is-visible');
+      return bounds.height > height + 24 && toast && toast.getBoundingClientRect().bottom + 7 <= bounds.top;
+    }, initialHeight, { timeout: 2500 });
+    await page.screenshot({path:resolve(output, `${name}-toast-after-paste.png`)});
+    await editor.fill('Черновик под уведомлением');
+    await page.waitForFunction(height => {
+      const bounds = document.querySelector('.composer').getBoundingClientRect();
+      const toast = document.querySelector('[data-toast].is-visible');
+      return Math.abs(bounds.height - height) < 2 && toast
+        && toast.getBoundingClientRect().top > innerHeight / 2 && toast.getBoundingClientRect().bottom <= bounds.top;
+    }, initialHeight, { timeout: 2500 });
+    await toast.locator('[data-toast-dismiss]').click();
     await page.locator('.mobile-settings-button[data-action="settings"]').evaluate(el=>el.click());
     await page.locator('[data-action="clear-cache"]').click();
     await toast.waitFor();
@@ -133,7 +160,7 @@ try {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.locator('[data-action="clear-cache"]').click();await toast.waitFor();
     assert.equal(await toast.evaluate(el=>el.getAnimations().filter(a=>a.playState==='running').length),0);
-    report.scenarios.push({name,shape,modalShape,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
+    report.scenarios.push({name,shape,modalShape,downloadFollowsComposer:true,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
     await context.close();
   }
   // Exercise actual realtime delivery on isolated demo accounts with the

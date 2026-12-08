@@ -351,7 +351,7 @@ html .toast:is([popover], .is-dialog-toast) {
   color: var(--text); background: color-mix(in srgb, var(--surface-solid) 95%, transparent);
   backdrop-filter: blur(14px); box-shadow: 0 10px 32px rgba(12, 20, 40, .16);
   font-size: 12px; line-height: 1.35; text-align: left; overflow: auto;
-  transform: translateY(-6px) scale(.98); transform-origin: top center;
+  transform: translateY(var(--toast-offset, -6px)) scale(.98); transform-origin: top center;
   visibility: hidden; pointer-events: none; transition: opacity var(--motion-ui) ease, transform var(--motion-ui) var(--ease-out), visibility 0s var(--motion-ui);
 }
 html .toast.is-dialog-toast {
@@ -372,6 +372,17 @@ html .toast:is([popover], .is-dialog-toast).is-visible { visibility: visible; op
   html .toast.is-dialog-toast { top: 10px; }
   .toast-dismiss { width: 40px; height: 40px; }
 }
+html .toast[popover][data-placement="bottom"] {
+  inset: auto 0 max(
+    var(--toast-composer-clearance, 0px),
+    var(--takt-viewport-bottom, 0px) + max(88px, var(--takt-navigation-height, 76px) + 10px)
+  );
+}
+html .toast.is-dialog-toast[data-placement="bottom"] {
+  inset: auto 0 var(--media-download-toast-bottom, 12px); margin-inline: auto; translate: none;
+  align-self: end;
+}
+html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bottom center; }
 
 .media-viewer-video-notice { position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(8,12,15,.86); color: #fff; font-size: 12px; line-height: 1.4; }
 .media-viewer-video-notice[hidden] { display: none; }

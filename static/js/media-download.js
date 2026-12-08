@@ -8,6 +8,7 @@ window.TaktMediaDownload = ({
     'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
     'video/mp4': 'mp4', 'video/webm': 'webm',
   };
+  const notifyDownload = (label, tone) => showToast(label, { tone, placement: 'bottom' });
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || getItem();
     const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
@@ -35,7 +36,7 @@ window.TaktMediaDownload = ({
         });
       });
       if (nativeResult) {
-        if (nativeResult.status === 'saved') showToast(tr('Файл сохранён в выбранное место или папку «Загрузки»', 'File saved to the selected location or Downloads'));
+        if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success');
         return;
       }
       const nativeUrl = new URL(sourceUrl);
@@ -49,11 +50,11 @@ window.TaktMediaDownload = ({
           const link = document.createElement('a'); link.href = nativeUrl.href; link.download = nativeFileName;
           document.body.append(link); link.click(); link.remove();
         }
-        showToast(tr('Файл передан системному загрузчику', 'File handed to the system download manager'));
+        notifyDownload(tr('Файл передан системному загрузчику', 'File handed to the system download manager'));
         return;
       }
       if (!bundledSticker && window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, guessedMime)) {
-        showToast(tr('Скачивание началось', 'Download started'));
+        notifyDownload(tr('Скачивание началось', 'Download started'));
         return;
       }
       const controller = new AbortController();
@@ -67,7 +68,7 @@ window.TaktMediaDownload = ({
       if (bundledSticker) {
         const result = await window.TaktNativeDownloads?.saveStickerPng?.(blob, fileName);
         if (result) {
-          if (result.status === 'saved') showToast(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'));
+          if (result.status === 'saved') notifyDownload(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'), 'success');
           return;
         }
       }
@@ -88,7 +89,7 @@ window.TaktMediaDownload = ({
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch {
-      showToast(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
+      notifyDownload(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
     } finally {
       downloadButtons.forEach((button, index) => {
         button.disabled = false;

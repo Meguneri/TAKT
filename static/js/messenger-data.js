@@ -38,7 +38,7 @@ window.TaktMessengerData = (runtime) => {
     getState, getActiveChatId, getRenderedChatId, getUserId, getSessionGeneration, deviceId, deviceLabel,
     isPaused: () => session.outboxSessionPaused, isLocalReady: () => session.cachedStartupLocalReady,
     getReplyTarget: () => ui.replyTarget, getRecordingEpoch: () => ui.recordingOwnerEpoch, conversationCache, conversationDirty,
-    openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer, playSound,
+    openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,
     getUploadCredentials: () => ({ csrfToken: session.csrfToken, devicePublicKey: getDevicePublicKey() }),
     recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
     releaseObservedMedia, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,

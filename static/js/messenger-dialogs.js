@@ -13,7 +13,7 @@ window.TaktMessengerDialogs = (runtime) => {
   } = runtime.context;
   const {
     getMediaPreviewEpoch, showToast, setAvatar, requestJson, attachmentPreviewUrl, cachedMediaPreview,
-    rememberMediaPreview, loadImageSource, downloadViewerMedia, makeAvatar, playSound, openStandaloneMedia,
+    rememberMediaPreview, loadImageSource, downloadViewerMedia, makeAvatar, openStandaloneMedia,
     isAvatarImage, attachmentPreviewImage, attachmentPreviewLabel, previewableAttachmentKind, attachmentPlaybackUrl,
     attachmentViewUrl, imageAttachmentType, mediaFavoriteKey, applyMediaSpoiler, extractMessageLinks,
     getViewerSource, closeMediaViewer, waitForClientOperation, compactMediaPreview, animateCollection, showPopover,
@@ -49,7 +49,7 @@ window.TaktMessengerDialogs = (runtime) => {
 
   const { openForwardDialog, closeForwardDialog, forwardToChat } = window.TaktMessageForwarding({
     app, getState, make, makeAvatar, formatPresence, tr, openAppDialog,
-    requestJson, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent), navigateToChat, playSound, showToast,
+    requestJson, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent), navigateToChat, showToast,
   });
 
   const { openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar, syncCurrentUserUI,

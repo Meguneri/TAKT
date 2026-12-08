@@ -6,7 +6,7 @@ window.TaktOutboxQueue = ({
   retryAfterSeconds, sendOutboxItem, outboxChannel, outboxTabId, pendingSendsByChat, cancelledUploadIds, activeUploadRequests,
   optimisticMessagesByChat, failedSendsByChat, outboxOperationsByChat, conversationCache, messageArea,
   putOutboxItem, listOutboxItems, deleteOutboxItem, renderOutboxItem, removeOutboxVisual, registerOutboxOperation,
-  removeOutboxOperation, applyConfirmedOutboxResponse, releaseOutboxPreview, prepareOutboxPreviewFrames, playSound,
+  removeOutboxOperation, applyConfirmedOutboxResponse, releaseOutboxPreview, prepareOutboxPreviewFrames,
   markComposerDraftSynced, recordOperationalMetric, uploadErrorDimension, loadState, openChat,
 }) => {
   let outboxStorageErrorShown = false;
@@ -78,7 +78,6 @@ window.TaktOutboxQueue = ({
           const response = await sendOutboxItem(item);
           if (!ownsSession()) return;
           markComposerDraftSynced(item, response);
-          if (item.type !== 'operation') playSound('sent');
           if (item.type !== 'operation') {
             removeOutboxVisual(item);
             applyConfirmedOutboxResponse(item, response);

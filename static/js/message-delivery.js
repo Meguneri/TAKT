@@ -6,7 +6,7 @@ window.TaktMessageDelivery = ({
   app, tr, getLocale, formatSize, make, iconMarkup, showToast, messageInput, messageArea, chatPanel, mobileLayoutPreference,
   getState, getActiveChatId, getRenderedChatId, getUserId, getSessionGeneration, deviceId, deviceLabel,
   isPaused, isLocalReady, getReplyTarget, getRecordingEpoch, conversationCache, conversationDirty,
-  openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer, playSound,
+  openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,
   getUploadCredentials, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   releaseObservedMedia, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
   messageSignature, isMessageGroupStartAfterRow, syncMessageRowState, messageRow, retainMessageMedia, compareMessagesChronologically,
@@ -86,7 +86,7 @@ window.TaktMessageDelivery = ({
     retryAfterSeconds, sendOutboxItem, outboxChannel, outboxTabId, pendingSendsByChat, cancelledUploadIds, activeUploadRequests,
     optimisticMessagesByChat, failedSendsByChat, outboxOperationsByChat, conversationCache, messageArea,
     putOutboxItem, listOutboxItems, deleteOutboxItem, renderOutboxItem, removeOutboxVisual, registerOutboxOperation,
-    removeOutboxOperation, applyConfirmedOutboxResponse, releaseOutboxPreview, prepareOutboxPreviewFrames, playSound,
+    removeOutboxOperation, applyConfirmedOutboxResponse, releaseOutboxPreview, prepareOutboxPreviewFrames,
     markComposerDraftSynced: (...args) => markComposerDraftSynced(...args), recordOperationalMetric, uploadErrorDimension,
     loadState, openChat,
   });

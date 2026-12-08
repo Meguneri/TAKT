@@ -142,7 +142,7 @@ html[data-theme="dark"][data-theme-variant="graphite"] .takt-rich-editor[data-em
 .text-format-spoiler[aria-expanded="true"] { color: inherit; text-shadow: none; background: rgba(0,0,0,.08); }
 .text-format-spoiler[aria-expanded="false"] > .text-format-spoiler-content { filter: blur(6px); opacity: .2; user-select: none; }
 .text-format-spoiler-content { transition: filter 180ms ease, opacity 180ms ease; }
-.message-media-open > :is(.video-play-indicator, .video-preview-meta) { z-index: 3; }
+.message-media-open > .video-play-indicator { z-index: 3; }
 .text-format-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .text-format-link-dialog button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--text); font: inherit; cursor: pointer; }
 .text-format-link-dialog { width: min(420px, calc(100vw - 28px)); padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface-solid); color: var(--text); }
