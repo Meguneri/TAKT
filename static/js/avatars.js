@@ -22,7 +22,10 @@ window.TaktAvatars = ({
     else delete node.dataset.avatarExpectedUserId;
     if (sourceUserId) node.dataset.avatarUserId = String(sourceUserId);
     else delete node.dataset.avatarUserId;
-    if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) return node;
+    if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) {
+      node.classList.toggle('has-avatar-image', node.dataset.avatarState === 'visible');
+      return node;
+    }
     node.dataset.avatarValue = avatarValue;
     delete node.dataset.avatarRetryValue;
     const token = crypto.randomUUID();
@@ -80,7 +83,7 @@ window.TaktAvatars = ({
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
-    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, { protectedBlob: true, onError: () => {
+    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, { protectedBlob: true, retainAvatar: Boolean(sourceUserId), onError: () => {
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
       node.dataset.avatarRetryValue = avatarValue;

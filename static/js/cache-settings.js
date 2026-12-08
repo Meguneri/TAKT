@@ -78,6 +78,7 @@ window.TaktCacheSettings = ({
     try {
       clearReadyMediaPreviews();
       clearVideoThumbnails();
+      window.TaktImageSources?.clearAvatarImageCache();
       if (window.caches) {
         const names = await staticCacheNames();
         await Promise.all(names.map((name) => window.caches.delete(name)));

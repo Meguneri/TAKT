@@ -13,7 +13,8 @@ function harness(){
   });
   vm.runInContext(imageSources, context);
   const image=new EventTarget();image.dataset={};image.src='';
-  return {load:context.window.TaktImageSources.loadImageSource,image,timers,fetches,revoked};
+  return {load:context.window.TaktImageSources.loadImageSource,
+    clearAvatars:context.window.TaktImageSources.clearAvatarImageCache,image,timers,fetches,revoked};
 }
 test('a delayed image retry cannot replace a newer successfully loaded source',()=>{
   const {load,image,timers}=harness();
@@ -111,6 +112,47 @@ test('simultaneous copies of an avatar share one authenticated load until every 
   assert.deepEqual(revoked,['blob:native-avatar-1']);
   load(image,source,{protectedBlob:true,retries:0});
   assert.equal(fetches.length,2, 'Completed loads must not retain stale avatars');
+});
+
+test('a decoded avatar is reused immediately until its revision or account changes', async () => {
+  const { load, clearAvatars, image, timers, fetches, revoked } = harness();
+  const loadAvatar = url => load(image, url, { protectedBlob: true, retainAvatar: true, retries: 0 });
+  const receive = async index => {
+    fetches[index].resolve({ ok: true, blob: async () => ({ type: 'image/gif', size: 90 }) });
+    await new Promise(resolve => setImmediate(resolve));
+    image.dispatchEvent(new Event('load'));
+    timers.shift()();
+  };
+  const original = '/api/users/7/avatar?v=one';
+  loadAvatar(original);
+  await receive(0);
+  loadAvatar(original);
+  assert.equal(fetches.length, 1);
+  assert.equal(image.src, 'blob:native-avatar-1');
+  image.dispatchEvent(new Event('load'));
+  timers.shift()();
+  loadAvatar('/api/users/7/avatar?v=two');
+  assert.equal(fetches.length, 2);
+  await receive(1);
+  clearAvatars();
+  assert.deepEqual(revoked, ['blob:native-avatar-1', 'blob:native-avatar-2']);
+  loadAvatar(original);
+  assert.equal(fetches.length, 3);
+});
+
+test('a late avatar response cannot refill the cache after the account locks', async () => {
+  const { load, clearAvatars, image, timers, fetches, revoked } = harness();
+  const source = '/api/users/7/avatar?v=one';
+  const options = { protectedBlob: true, retainAvatar: true, retries: 0 };
+  load(image, source, options);
+  clearAvatars();
+  fetches[0].resolve({ ok: true, blob: async () => ({ type: 'image/gif', size: 90 }) });
+  await new Promise(resolve => setImmediate(resolve));
+  image.dispatchEvent(new Event('load'));
+  timers.shift()();
+  assert.deepEqual(revoked, ['blob:native-avatar-1']);
+  load(image, source, options);
+  assert.equal(fetches.length, 2);
 });
 
 test('failed or superseded shared avatars release resources and allow a new request',async()=>{

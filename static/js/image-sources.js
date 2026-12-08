@@ -8,13 +8,43 @@
   };
   const isNativeApiImageSource = (value) => /^(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost)\/api\//i.test(String(value || ''));
   const isNativeApiResource = (value) => isNativeApiImageSource(value);
-  // Share concurrent copies only; release the URL after every consumer loads.
-  // Revision and authentication parameters remain part of the exact cache key.
+  // Share protected requests without changing their exact, authenticated URLs.
   const protectedImageLoads = new Map();
+  const readyAvatars = new Map();
+  const maxAvatarBytes = 4 * 1024 * 1024;
+  const maxReadyAvatars = 32;
+  let readyAvatarBytes = 0;
+  const releaseProtectedImage = (source, entry) => {
+    if (entry.users || readyAvatars.get(source) === entry) return;
+    if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
+    if (entry.url) URL.revokeObjectURL(entry.url);
+  };
+  const forgetAvatar = (source, entry) => {
+    readyAvatars.delete(source);
+    readyAvatarBytes -= entry.bytes;
+    releaseProtectedImage(source, entry);
+  };
+  const clearAvatarImageCache = () => {
+    for (const [source, entry] of readyAvatars) forgetAvatar(source, entry);
+    // Detach pending requests as well, so they cannot refill a cleared cache.
+    for (const source of protectedImageLoads.keys()) {
+      if (avatarUserId(source)) protectedImageLoads.delete(source);
+    }
+  };
+  const rememberAvatar = (source, entry) => {
+    if (!avatarUserId(source) || !/[?&]v=[^&#]+/.test(source)
+      || protectedImageLoads.get(source) !== entry || entry.bytes > maxAvatarBytes) return;
+    if (!readyAvatars.delete(source)) readyAvatarBytes += entry.bytes;
+    readyAvatars.set(source, entry);
+    while (readyAvatars.size > maxReadyAvatars || readyAvatarBytes > maxAvatarBytes) {
+      const [oldSource, oldEntry] = readyAvatars.entries().next().value;
+      forgetAvatar(oldSource, oldEntry);
+    }
+  };
   const acquireProtectedImage = (source) => {
     let entry = protectedImageLoads.get(source);
     if (!entry) {
-      entry = { users: 0, url: '', promise: null };
+      entry = { users: 0, url: '', bytes: 0, promise: null };
       protectedImageLoads.set(source, entry);
       entry.promise = fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
         if (!response.ok) throw new Error(`Image request failed (${response.status})`);
@@ -22,8 +52,8 @@
         if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
           throw new Error('Invalid protected image response');
         }
+        entry.bytes = blob.size;
         entry.url = URL.createObjectURL(blob);
-        if (!entry.users) URL.revokeObjectURL(entry.url);
         return entry.url;
       }).catch((error) => {
         if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
@@ -32,12 +62,11 @@
     }
     entry.users += 1;
     let released = false;
-    return { promise: entry.promise, release: () => {
+    return { url: entry.url, promise: entry.promise, rememberAvatar: () => rememberAvatar(source, entry), release: () => {
       if (released) return;
       released = true;
-      if (--entry.users) return;
-      if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
-      if (entry.url) URL.revokeObjectURL(entry.url);
+      entry.users -= 1;
+      releaseProtectedImage(source, entry);
     } };
   };
   const loadImageSource = (image, value, options = {}) => {
@@ -46,6 +75,7 @@
     let retries = Math.max(0, Number(options.retries ?? 2));
     const attempt = () => {
       if (image.dataset.imageLoadToken !== token) return;
+      const source = String(value || '');
       let imageLease = null;
       const releaseObjectUrl = () => {
         imageLease?.release();
@@ -53,6 +83,7 @@
       };
       const loaded = () => {
         image.removeEventListener?.('error', failed);
+        if (image.dataset.imageLoadToken === token && options.retainAvatar) imageLease?.rememberAvatar();
         if (imageLease) window.setTimeout(releaseObjectUrl, 0);
       };
       const failed = () => {
@@ -65,7 +96,6 @@
           window.setTimeout(attempt, 240 * (3 - retries));
         } else options.onError?.();
       };
-      const source = String(value || '');
       if (!options.protectedBlob || (!isNativeApiImageSource(source) && !/^\/api\/users\/\d+\/avatar(?:\?|$)/i.test(source))) {
         image.addEventListener('load', loaded, { once: true });
         image.addEventListener('error', failed, { once: true });
@@ -73,7 +103,7 @@
         return;
       }
       imageLease = acquireProtectedImage(source);
-      void imageLease.promise.then((objectUrl) => {
+      const assign = (objectUrl) => {
         if (!imageLease) return;
         if (image.dataset.imageLoadToken !== token) {
           releaseObjectUrl();
@@ -82,7 +112,9 @@
         image.addEventListener('load', loaded, { once: true });
         image.addEventListener('error', failed, { once: true });
         image.src = objectUrl;
-      }).catch(failed);
+      };
+      if (imageLease.url) assign(imageLease.url);
+      else void imageLease.promise.then(assign).catch(failed);
     };
     attempt();
     return image;
@@ -153,7 +185,7 @@
   };
 
   window.TaktImageSources = {
-    isAvatarImage, avatarUserId, isNativeApiResource, loadImageSource, imageAttachmentType, normalizedImageFile,
+    isAvatarImage, avatarUserId, isNativeApiResource, loadImageSource, clearAvatarImageCache, imageAttachmentType, normalizedImageFile,
     previewableAttachmentKind, attachmentPreviewUrl, attachmentViewUrl, attachmentPlaybackUrl,
   };
 })();
