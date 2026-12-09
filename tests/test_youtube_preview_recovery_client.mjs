@@ -1,11 +1,11 @@
+import { avatars, imageSources } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const previewsSource = readFileSync(new URL('../static/js/link-previews.js', import.meta.url), 'utf8');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=', 'base64');
 
 test('YouTube cover recovers after an outage in browser and native layouts without losing the player link', async () => {
@@ -35,11 +35,12 @@ test('YouTube cover recovers after an outage in browser and native layouts witho
         const firstMessageUrl = text => new URL(text);
         const youtubeVideoId = url => url.pathname.split('/').pop();
         const requestJson = async url => { const r = await fetch(url); if (!r.ok) throw Error('offline'); return r.json(); };
-        ${section('  const isNativeApiImageSource =', '  const previewableAttachmentTypes =')}
-        ${section('  let lastImageRecoveryAt =', '  const makeAvatar =')}
-        ${section('  const youtubePreviewTitleRequests =', '  const youtubeDialog =')}
-        ${section('  const spotifyTrackId =', '  const spotifyRequests =')}
-        ${section('  const messageLinkPreview =', '  const messageSignature =')}
+        ${imageSources}
+        ${avatars}
+        const { loadImageSource } = window.TaktImageSources;
+        const { retryVisibleImages } = window.TaktAvatars({ app, canReachServer, loadYoutubePreview: media => loadYoutubePreview(media) });
+        ${previewsSource}
+        const { loadYoutubePreview, messageLinkPreview } = window.TaktLinkPreviews({ requestJson, tr, make, loadImageSource, firstMessageUrl, youtubeVideoId });
         window.retryPreview = retryVisibleImages;
         document.body.append(messageLinkPreview('https://youtube.com/shorts/LkYDhPCYWHE'));
       `;

@@ -3,9 +3,8 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../static/js/conversation-menus.js',import.meta.url),'utf8');
 const formatting=readFileSync(new URL('../static/js/text-formatting.js',import.meta.url),'utf8');
-const code=source.slice(source.indexOf('  const selectedReplyFragment ='),source.indexOf('  const openMessageMenu ='));
 test('native reply follows the live message selection and rejects stale owner, chat, body and collapsed ranges',async()=>{
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   try{
@@ -15,7 +14,11 @@ test('native reply follows the live message selection and rejects stale owner, c
     await page.addScriptTag({content:`var app=document.querySelector('main'),messageArea=app,messageInput=document.querySelector('#editor');messageInput.disabled=false;
       var activeChatId=7,serverState={current_user:{id:1},chats:[{id:7}]},messagesById=new Map([['42',{id:42,body:'До **слово** после'}]]),saved=0,replies=[];
       var showReplyTarget=message=>replies.push(message),scheduleDraftSave=()=>saved++,hasSelectedTextWithin=()=>false;
-      ${code}
+      ${source}
+      TaktConversationMenus({
+        app,messageArea,messageInput,messagesById,showReplyTarget,scheduleDraftSave,hasSelectedTextWithin,
+        getState:()=>serverState,getActiveChatId:()=>activeChatId,
+      });
       window.selectMessage=(whole=false)=>{const body=document.querySelector('.message-body'),range=document.createRange();range.setStart(body.querySelector('strong').firstChild,0);range.setEnd(whole?body.lastChild:body.querySelector('strong').firstChild,whole?body.lastChild.length:5);getSelection().removeAllRanges();getSelection().addRange(range);};`});
     const result=await page.evaluate(()=>{
       selectMessage();const available=TaktMessageSelection.nativeSelectionAvailable();

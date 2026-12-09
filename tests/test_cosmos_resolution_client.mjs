@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const html=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
 const boot=readFileSync(new URL('../static/js/boot.js',import.meta.url),'utf8');
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../static/js/cosmos-background.js',import.meta.url),'utf8');
 const candidates='/fast.jpg 2560w, /full.jpg 3200w, /detail.webp 6000w';
 const sizes='max(125.28vw, 250.56vh)';
 
@@ -38,7 +38,7 @@ test('the panorama selects resolution before requesting pixels and coalesces con
     complete:true,naturalWidth:6000,fetchPriority:'auto',getAttribute:()=>'',decode:async()=>{},classList:{add(){}},
     set sizes(value){assigned.push(['sizes',value]);},set srcset(value){assigned.push(['srcset',value]);},set src(value){assigned.push(['src',value]);}};
   const context=vm.createContext({Promise,cosmosPanorama:panorama,mobileLayoutPreference:{matches:false}});
-  const from=source.indexOf('  let cosmosPanoramaPromise ='),until=source.indexOf('  const mobileLayoutPreference =',from);
+  const from=source.indexOf('  let cosmosPanoramaPromise ='),until=source.indexOf('  const makeCosmosRandom =',from);
   vm.runInContext(`${source.slice(from,until)}globalThis.load=loadCosmosPanorama;`,context);
   const first=context.load(),second=context.load();assert.equal(first,second);assert.equal(await first,true);
   assert.deepEqual(assigned,[['sizes',sizes],['srcset',candidates],['src','/fast.jpg']]);
@@ -48,7 +48,7 @@ test('the panorama selects resolution before requesting pixels and coalesces con
 test('mobile theme controls never start the hidden desktop panorama',async()=>{
   const image={get src(){throw Error('Mobile must not request the desktop image');}};
   const context=vm.createContext({Promise,cosmosPanorama:image,mobileLayoutPreference:{matches:true}});
-  const from=source.indexOf('  let cosmosPanoramaPromise ='),until=source.indexOf('  const mobileLayoutPreference =',from);
+  const from=source.indexOf('  let cosmosPanoramaPromise ='),until=source.indexOf('  const makeCosmosRandom =',from);
   vm.runInContext(`${source.slice(from,until)}globalThis.load=loadCosmosPanorama;`,context);
   assert.equal(await context.load(),false);
 });

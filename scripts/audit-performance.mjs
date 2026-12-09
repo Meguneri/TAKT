@@ -469,7 +469,7 @@ try {
       return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
     }),previousVideos,{timeout:30000});
     await page.locator('.message-area .attachment-video .message-media-open').last().click();
-    const videoSelector=name==='mobile'?'[data-media-viewer-video]':'.message-area video';
+    const videoSelector='[data-media-viewer-video]';
     const video=page.locator(videoSelector).last();
     await page.waitForFunction(selector=>{
       const candidates=[...document.querySelectorAll(selector)],candidate=candidates.at(-1);

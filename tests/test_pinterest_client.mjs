@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-const source = read('static/js/messenger.js');
+const source = read('static/js/pinterest-space.js');
 const functions = source.slice(source.indexOf('  const pinterestPinUrl ='), source.indexOf('  const openPinterestShare ='));
 const policy = vm.runInNewContext(`${functions}; ({pinterestPinUrl, pinterestDraftText})`, {URL});
 
@@ -19,11 +19,11 @@ test('Pinterest appends to the existing draft without trimming its text', () => 
     assert.ok(result.startsWith(body));
     assert.equal(result, `${body}${body && !body.endsWith('\n') ? '\n' : ''}https://www.pinterest.com/pin/123/`);
   }
-  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const openForwardDialog ='));
+  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const toolbarActions ='));
   assert.ok(!/\/api\/messages|sendMessage\(|playSound\('sent'\)/.test(handoff), 'Handoff must never send a message');
   assert.match(handoff, /scheduleDraftSave\(\)/);
   assert.match(handoff, /messageTextLength\(body\) > messageTextLimit/);
-  assert.match(handoff, /current_user\?\.id\) !== pinterestUserId/);
+  assert.match(handoff, /ownsPinterestSession\(share\)/);
   assert.ok(!/clearReply\(|composerAttachments\s*=/.test(handoff));
 });
 test('External Pinterest child has no native capabilities or messenger transport', () => {
@@ -93,7 +93,7 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   let modal = false;
   let releaseShow;
   const context = {packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestUserId:7,
-    syncNavigationSemantics() {},
+    syncNavigationSemantics() {}, ownsPinterestSession: () => true, shell: {classList:{remove(){}}},
     serverState:{current_user:{id:7}}, currentView:'chats', pinterestSurfaceKey:'', pinterestSurfaceQueue:Promise.resolve(),
     pinterestRect:()=>({x:88,y:58,width:800,height:700}), document:{querySelector:()=>modal ? {} : null},
     profilePopover:{hidden:true}, pinterestStatus:{textContent:''}, pinterestSpace:{hidden:false},
@@ -142,13 +142,14 @@ test('macOS auth popups isolate script handlers without replacing WebKit session
 });
 
 test('Actual draft handoff preserves text and only schedules draft persistence', async () => {
-  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  if (packagedMac && window.__TAURI__?.event?.listen)'));
+  const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const toolbarActions ='));
   for (const mode of ['success', 'changed-account', 'too-long', 'blocked']) {
     const input = {value: mode === 'too-long' ? 'x'.repeat(12000) : 'Already typed  ', focus() {}, dispatchEvent() {}};
     const calls = [];
     const state = {current_user: {id: 7}, chats: [{id: 3, kind: 'direct', blocked_me: mode === 'blocked'}]};
-    const context = {URL, Event, messageInput: input, serverState: state, pinterestUserId: 7, activeChatId: 3,
-      pinterestShareUrl: 'https://www.pinterest.com/pin/123/', pinterestPinUrl: policy.pinterestPinUrl, pinterestDraftText: policy.pinterestDraftText,
+    const context = {URL, Event, messageInput: input, getState: () => state, getChatId: () => 3, ownsPinterestSession: (share) => share.userId === state.current_user.id,
+      pendingShare: { url: 'https://www.pinterest.com/pin/123/', userId: 7 },
+      closePinterestShare() {calls.push('close');}, pinterestDraftText: policy.pinterestDraftText,
       pinterestShareList: {querySelectorAll() {return []; }}, pinterestShareDialog: {close() {calls.push('close'); }},
       async navigateToChat() {calls.push('navigate'); if (mode === 'changed-account') state.current_user.id = 8;},
       messageTextLength: value => Array.from(value).length, messageTextLimit: 12000,

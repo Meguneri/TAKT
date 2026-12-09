@@ -1,16 +1,16 @@
+import {syncGeneratedTree} from './generated-tree.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { syncGeneratedTree } from './generated-tree.mjs';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
+import { verifyMessengerStyles } from './build-messenger-css.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const desktopKdaImages = JSON.parse(await readFile(resolve(root, 'static/images/kda-desktop-sources.json'), 'utf8')).images.map(image => image.file);
 const templatePath = resolve(root, 'templates', 'messenger.html');
 const workerPath = resolve(root, 'worker', 'index.mjs');
-const stylesheetPath = resolve(root, 'static', 'css', 'messenger.css');
 const clientScriptPath = resolve(root, 'static', 'js', 'messenger.js');
 const serviceWorkerPath = resolve(root, 'static', 'js', 'service-worker.js');
 const hostingConfigPath = resolve(root, '.openai', 'hosting.json');
@@ -27,9 +27,147 @@ const gaiaStarsPath = resolve(root, 'static', 'data', 'gaia-nearby-stars.csv');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
+const clientModules = [
+  'js/call-controller.js',
+  'js/video-playback.js',
+  'js/date-formatting.js',
+  'js/shared-materials.js',
+  'js/appearance-sync.js',
+  'js/message-search.js',
+  'js/native-notifications.js',
+  'js/chat-notifications.js',
+  'js/notification-preferences.js',
+  'js/push-registration.js',
+  'js/chat-sounds.js',
+  'js/chat-trash.js',
+  'js/people-picker.js',
+  'js/group-moderation.js',
+  'js/chat-summary.js',
+  'js/account-sessions.js',
+  'js/peer-profile.js',
+  'js/message-forwarding.js',
+  'js/avatar-crop.js',
+  'js/inbox-list.js',
+  'js/conversation-cards.js',
+  'js/conversation-list.js',
+  'js/conversation-viewport.js',
+  'js/conversation-storage.js',
+  'js/conversation-history.js',
+  'js/conversation-pagination.js',
+  'js/conversation-history-controls.js',
+  'js/conversation-cache.js',
+  'js/message-order.js',
+  'js/conversation-dates.js',
+  'js/conversation-window.js',
+  'js/conversation-render.js',
+  'js/message-navigation.js',
+  'js/conversation-lifecycle.js',
+  'js/inline-message-edit.js',
+  'js/conversation-menus.js',
+  'js/pinned-messages.js',
+  'js/outbox-storage.js',
+  'js/outbox-transport.js',
+  'js/outbox-messages.js',
+  'js/outbox-queue.js',
+  'js/image-sources.js',
+  'js/media-preview-runtime.js',
+  'js/media-previews.js',
+  'js/message-media.js',
+  'js/media-catalog.js',
+  'js/media-favorite-gestures.js',
+  'js/media-picker.js',
+  'js/media-viewer-gestures.js',
+  'js/media-viewer.js',
+  'js/avatars.js',
+  'js/composer-storage.js',
+  'js/composer-drafts.js',
+  'js/composer-send.js',
+  'js/realtime-messages.js',
+  'js/realtime-message-effects.js',
+  'js/realtime-event-router.js',
+  'js/realtime-refresh.js',
+  'js/realtime-transport.js',
+  'js/media-gallery.js',
+  'js/media-download.js',
+  'js/native-video-source.js',
+  'js/viewer-fullscreen.js',
+  'js/message-links.js',
+  'js/link-previews.js',
+  'js/inline-video.js',
+  'js/attachment-upload.js',
+  'js/composer-attachments.js',
+  'js/composer-sizing.js',
+  'js/composer-controls.js',
+  'js/composer-reply.js',
+  'js/inbox-actions.js',
+  'js/message-actions.js',
+  'js/message-shortcuts.js',
+  'js/view-navigation.js',
+  'js/message-link-interactions.js',
+  'js/group-members.js',
+  'js/cache-settings.js',
+  'js/app-dialogs.js',
+  'js/popovers.js',
+  'js/status-toast.js',
+  'js/client-lifecycle.js',
+  'js/pinterest-space.js',
+  'js/message-previews.js',
+  'js/media-dimensions.js',
+  'js/account-security-workflow.js',
+  'js/settings-commands.js',
+  'js/conversation-commands.js',
+  'js/messenger-interactions.js',
+  'js/boot-ui.js',
+  'js/client-platform.js',
+  'js/notification-indicators.js',
+  'js/app-chrome.js',
+  'js/list-panel-resize.js',
+  'js/message-delivery.js',
+  'js/conversation-timeline.js',
+  'js/realtime-sync.js',
+  'js/messenger-media.js',
+  'js/messenger-context.js',
+  'js/messenger-shell.js',
+  'js/messenger-data.js',
+  'js/messenger-conversations.js',
+  'js/messenger-dialogs.js',
+  'js/messenger-account.js',
+  'js/messenger-bindings.js',
+  'js/composer-input.js',
+  'js/messenger-keyboard.js',
+  'js/mobile-layout.js',
+  'js/conversation-gestures.js',
+  'js/message-reactions.js',
+  'js/message-rows.js',
+  'js/read-activity.js',
+  'js/local-presence.js',
+  'js/profile-settings.js',
+  'js/app-update-ui.js',
+  'js/messenger-motion.js',
+  'js/client-connection.js',
+  'js/client-storage.js',
+  'js/client-requests.js',
+  'js/client-metrics.js',
+  'js/client-state.js',
+  'js/client-session.js',
+  'js/account-actions.js',
+  'js/client-refresh.js',
+  'js/select-dialog.js',
+  'js/conversation-presence.js',
+  'js/voice-recording.js',
+  'js/attachment-intake.js',
+  'js/appearance-controls.js',
+  'js/localization.js',
+  'js/dispute-privacy.js',
+  'js/dispute-ui.js',
+  'js/aestryon-theme.js',
+];
 const releaseVersion = new Date().toISOString();
 
 let html = await readFile(templatePath, 'utf8');
+for (const path of clientModules) {
+  html = html.replaceAll(`{{ url_for('static', filename='${path}') }}`, `/assets/${path}`);
+}
 html = html
   .replaceAll('__RELEASE_VERSION__', releaseVersion)
   .replaceAll('__APP_SHELL_ATTRIBUTE__', '')
@@ -37,12 +175,9 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/boot.js') }}", '/assets/boot.js')
   .replaceAll("{{ url_for('static', filename='js/wallpaper-preferences.js') }}", '/assets/js/wallpaper-preferences.js')
   .replaceAll("{{ url_for('static', filename='js/custom-appearance.js') }}", '/assets/js/custom-appearance.js')
-  .replaceAll("{{ url_for('static', filename='js/aestryon-theme.js') }}", '/assets/js/aestryon-theme.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
-  .replaceAll("{{ url_for('static', filename='js/call-controller.js') }}", '/assets/js/call-controller.js')
-  .replaceAll("{{ url_for('static', filename='js/video-playback.js') }}", '/assets/js/video-playback.js')
-  .replaceAll("{{ url_for('static', filename='js/date-formatting.js') }}", '/assets/js/date-formatting.js')
+  .replaceAll("{{ url_for('static', filename='js/cosmos-background.js') }}", '/assets/js/cosmos-background.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
   .replaceAll("{{ url_for('static', filename='js/text-formatting.js') }}", '/assets/js/text-formatting.js')
   .replaceAll("{{ url_for('static', filename='js/rich-editor.js') }}", '/assets/js/rich-editor.js')
@@ -61,7 +196,7 @@ html = html
   .replace(/\{\{ url_for\('static', filename='data\/gaia-nearby-stars\.csv'\) \}\}\?v=([^\"']+)/g, '/assets/data/gaia-nearby-stars.csv?v=$1');
 
 const [rawStylesheet, clientScript, serviceWorker, favicon, manifest, appIcon180, appIcon192, appIcon512, appIconDeep192, appIconAiry192, cosmosSky, gaiaStars, onestCyrillicExt, onestCyrillic, onestLatin] = await Promise.all([
-  readFile(stylesheetPath, 'utf8'),
+  verifyMessengerStyles(),
   readFile(clientScriptPath, 'utf8'),
   readFile(serviceWorkerPath, 'utf8'),
   readFile(faviconPath, 'utf8'),
@@ -82,19 +217,17 @@ const stylesheet = rawStylesheet
   .replaceAll('../images/', '/assets/images/');
 
 await syncGeneratedTree(dist, async ({copy: cp, write: writeFile}) => {
+  for (const path of clientModules) cp(resolve(root, 'static', path), resolve(dist, 'assets', path));
   writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
   cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
   cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
   cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
-  cp(resolve(root, 'static/js/call-controller.js'), resolve(dist, 'assets/js/call-controller.js'));
-  cp(resolve(root, 'static/js/video-playback.js'), resolve(dist, 'assets/js/video-playback.js'));
-  cp(resolve(root, 'static/js/date-formatting.js'), resolve(dist, 'assets/js/date-formatting.js'));
+  cp(resolve(root, 'static/js/cosmos-background.js'), resolve(dist, 'assets/js/cosmos-background.js'));
   cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
   cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
   cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
   cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
   cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
-  cp(resolve(root, 'static/js/aestryon-theme.js'), resolve(dist, 'assets/js/aestryon-theme.js'));
   cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
   cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
   cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
@@ -150,12 +283,10 @@ await syncGeneratedTree(dist, async ({copy: cp, write: writeFile}) => {
       ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
       ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
       ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
-      ['js/aestryon-theme.js', 'text/javascript; charset=utf-8'],
       ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
       ['js/account-security.js', 'text/javascript; charset=utf-8'],
-      ['js/call-controller.js', 'text/javascript; charset=utf-8'],
-      ['js/video-playback.js', 'text/javascript; charset=utf-8'],
-      ['js/date-formatting.js', 'text/javascript; charset=utf-8'],
+      ['js/cosmos-background.js', 'text/javascript; charset=utf-8'],
+      ...clientModules.map((path) => [path, 'text/javascript; charset=utf-8']),
       ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
       ['css/account-security.css', 'text/css; charset=utf-8'],
       ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
@@ -187,6 +318,9 @@ await syncGeneratedTree(dist, async ({copy: cp, write: writeFile}) => {
     .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
     .replaceAll('__RELEASE_VERSION__', releaseVersion);
 
-  writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
+  await Promise.all([
+    writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8'),
+    ...['feed-sources.mjs', 'conversation-reads.mjs', 'attachment-reads.mjs', 'realtime-poll.mjs', 'state-route.mjs'].map(module => cp(resolve(root, 'worker', module), resolve(dist, 'server', module))),
+  ]);
 });
 console.log('Built Takt site into dist/');

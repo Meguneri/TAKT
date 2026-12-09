@@ -1,9 +1,14 @@
-import {createMediaContext} from './helpers/image-context.mjs';
+import {createMediaContext, mediaPreviews} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const gallerySource = readFileSync(new URL('../static/js/media-gallery.js', import.meta.url), 'utf8');
+const datesSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
+const storageSource = readFileSync(new URL('../static/js/conversation-storage.js', import.meta.url), 'utf8');
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
@@ -15,7 +20,8 @@ test('snapshot retention avoids cloning every conversation below its limit and s
     const db={transaction:()=>({objectStore:()=>store,addEventListener:(type,callback)=>{if(type==='complete')queueMicrotask(callback);}})};
     const context=createMediaContext({serverState:{current_user:{id:1}},conversationCacheLimit:6,
       openConversationDatabase:async()=>db,indexedRequest:request=>request,conversationSnapshotKey:(user,chat)=>`${user}:${chat}`,Date});
-    vm.runInContext(section('  const persistConversationSnapshot =','  const persistMediaDimensions =')+'globalThis.persist=persistConversationSnapshot;',context);
+    context.getState = () => context.serverState;
+    vm.runInContext(storageSource.slice(storageSource.indexOf('  const persistConversationSnapshot ='), storageSource.indexOf('  const persistMediaDimensions ='))+'globalThis.persist=persistConversationSnapshot;',context);
     await context.persist({chat:{id:1},messages:Array.from({length:600},(_,id)=>({id:id+1}))});
     assert.equal(puts[0].payload.messages.length,500);
     assert.equal(puts[0].payload.next_before,101);
@@ -40,7 +46,8 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
     clearReadyMediaPreviews(){},revealedSpoilers:new Set(),clearConversationViewCache(){},
     openConversationDatabase:async()=>database,indexedRequest:request=>request,Set,Map,Number,
   });
-  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  context.getState = () => context.serverState;
+  vm.runInContext(storageSource.slice(storageSource.indexOf('  const hydrateConversationCache ='), storageSource.indexOf('  const isConversationCacheOwner ='))+'globalThis.hydrate=hydrateConversationCache;',context);
   await context.hydrate(1,[]);
   assert.equal(context.mediaDimensionCache.size,1024);
   assert.equal(context.mediaDimensionCache.has('media:0'),false);
@@ -60,25 +67,24 @@ test('restored conversation snapshots renew native media credentials before the 
     conversationCache:new Map(),conversationDirty:new Set(),mediaDimensionCache:new Map(),
     openConversationDatabase:async()=>({transaction:name=>({objectStore:()=>stores[name]})}),
     indexedRequest:request=>request});
-  vm.runInContext(section('  const hydrateConversationCache =','  const knownMediaDimensions =')+'globalThis.hydrate=hydrateConversationCache;',context);
+  context.getState = () => context.serverState;
+  vm.runInContext(storageSource.slice(storageSource.indexOf('  const hydrateConversationCache ='), storageSource.indexOf('  const isConversationCacheOwner ='))+'globalThis.hydrate=hydrateConversationCache;',context);
   await context.hydrate(1,[{id:2}]);
   assert.equal(normalized,1);
   assert.equal(context.conversationCache.get(2).messages[0].attachment.url,'current-launch');
 });
 
 test('attachment previews preserve native credentials, originals and legacy video fallback', async () => {
-  const loads = [], nodes = [], captured = [], timers = [];
+  const loads = [], nodes = [], timers = [];
   const context = createMediaContext({ URL, location:{href:'https://takt.test/', origin:'https://takt.test'},
-    document:{createElement:tag=>{const node={tag,dataset:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
+    document:{createElement:tag=>{const node={tag,dataset:{},style:{},addEventListener(){},getAttribute(name){return this[name];},removeAttribute(name){delete this[name];},replaceWith(next){this.replacement=next;}};nodes.push(node);return node;}},
     window:{setTimeout:callback=>{timers.push(callback);return callback;},clearTimeout:callback=>{const index=timers.indexOf(callback);if(index>=0)timers.splice(index,1);}},
     fetch:async()=>({ok:false,status:404}),
     loadImageSource:(node,url,options)=>{node.src=url;loads.push({node,url,options});},
-    prepareVideoThumbnail:node=>captured.push(node), previewableAttachmentKind:type=>type.startsWith('video/')?'video':'image',
   });
   context.Image=function(){return context.document.createElement('img');};
-  vm.runInContext(section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')
-    + section('  const attachmentDownloadUrl =','  const attachmentUploadState =')
-    + 'globalThis.api={attachmentPreviewUrl,attachmentPreviewImage,attachmentDownloadUrl};',context);
+  vm.runInContext(mediaPreviews + messageMedia.slice(messageMedia.indexOf('  const attachmentDownloadUrl ='), messageMedia.indexOf('  const attachmentUploadState ='))
+    + 'globalThis.api={ ...window.TaktImageSources, ...window.TaktMediaPreviews({ ...window.TaktImageSources, loadImageSource }), attachmentDownloadUrl };',context);
   const url='takt-api://localhost/api/attachments/7?__takt_native_token=secret';
   assert.equal(new URL(context.api.attachmentPreviewUrl({url},'thumb')).searchParams.get('__takt_native_token'),'secret');
   assert.equal(new URL(context.api.attachmentPreviewUrl({url},'thumb')).searchParams.get('preview'),'thumb');
@@ -89,19 +95,21 @@ test('attachment previews preserve native credentials, originals and legacy vide
   loads.at(-1).options.onError();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(new URL(loads.at(-1).url).searchParams.get('preview'),'display');
-  assert.equal(captured.length,0,'a missing thumbnail must try the display poster before the full video');
+  assert.equal(nodes.filter(node=>node.tag==='video').length,0,'a missing thumbnail must try the display poster before the full video');
   loads.at(-1).options.onError();
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(new URL(captured[0].src).searchParams.get('__takt_native_token'),'secret');
-  assert.equal(new URL(captured[0].src).searchParams.get('playback'),'1');
-  assert.equal(captured[0].preload,'metadata');
+  const video = nodes.find(node => node.tag === 'video');
+  assert.equal(new URL(video.src).searchParams.get('__takt_native_token'),'secret');
+  assert.equal(new URL(video.src).searchParams.get('playback'),'1');
+  assert.equal(video.preload,'metadata');
   assert.equal(timers.length,0,'missing legacy posters keep their immediate video fallback');
 });
 
 test('windowing keeps every cached album and provider item in the media gallery', () => {
-  const trigger={closest:()=>({dataset:{messageId:'2'}})};
-  const visible={url:'/api/attachments/2',trigger,kind:'image'};
-  const context=createMediaContext({activeChatId:1, messageArea:{},mediaItemsIn:()=>[visible],concealedSpoiler:attachment=>Boolean(attachment.spoiler),
+  let rowLookups = 0;
+  const trigger = { dataset: { mediaUrl: '/api/attachments/2' }, querySelector: () => null,
+    closest: selector => { if (selector === '.message-row') { rowLookups++; return { dataset: { messageId: '2' } }; } return null; } };
+  const context=createMediaContext({activeChatId:1, messageArea:{querySelectorAll:()=>[trigger]},concealedSpoiler:attachment=>Boolean(attachment.spoiler),
     conversationWindows:new Map([[1,{messages:[{id:1,attachments:[
       {url:'/api/attachments/1',content_type:'video/mp4'}, {url:'/api/attachments/2',content_type:'image/png'},
       {url:'/api/attachments/3',content_type:'application/pdf'}]},
@@ -112,12 +120,34 @@ test('windowing keeps every cached album and provider item in the media gallery'
     attachmentPreviewUrl:attachment=>attachment.url+'?preview=display',tr:value=>value,
     attachmentPlaybackUrl:attachment=>attachment.url+'?playback=1',
   });
-  vm.runInContext(section('  const mediaFavoriteKey =','  const favoriteItem =')
-    + section('  const mediaItemsInConversation =','  const viewerFavoriteItem =')+'globalThis.items=mediaItemsInConversation();',context);
+  vm.runInContext(mediaPickerSource.slice(mediaPickerSource.indexOf('  const mediaFavoriteKey ='), mediaPickerSource.indexOf('  const favoriteItem ='))
+    + gallerySource + 'globalThis.items=window.TaktMediaGallery({ ...globalThis, mediaFavoriteKey, getMessages: () => conversationWindows.get(activeChatId).messages }).mediaItemsInConversation();',context);
   assert.equal(context.items.length,4);
   assert.equal(context.items[0].posterUrl,'/api/attachments/1?preview=display');
-  assert.equal(context.items[2],visible);
+  assert.equal(context.items[1].trigger, undefined, "A shared URL must stay associated with the correct message");
+  assert.equal(context.items[2].trigger,trigger);
+  assert.equal(rowLookups, 1, "Each mounted item needs only one DOM row lookup");
   assert.equal(context.items[3].providerId,'gif-id');
+});
+
+test('gallery lookup stays linear when many messages share the same media URL', () => {
+  let rowLookups = 0, posterLookups = 0;
+  const media = { url: 'https://giphy.test/full', kind: 'gif' };
+  const messages = Array.from({ length: 240 }, (_, index) => ({ id: index + 1, media }));
+  const triggers = messages.map(({ id }) => ({
+    dataset: { mediaUrl: media.url, mediaKind: 'gif' }, querySelector: () => { posterLookups++; return null; },
+    closest(selector) {
+      if (selector !== '.message-row') return null;
+      rowLookups++;
+      return { dataset: { messageId: String(id) } };
+    },
+  }));
+  const context = createMediaContext({ messageArea: { querySelectorAll: () => triggers },
+    getMessages: () => messages, tr: text => text });
+  vm.runInContext(gallerySource + 'globalThis.items = window.TaktMediaGallery(globalThis).mediaItemsInConversation();', context);
+  assert.deepEqual(Array.from(context.items, item => item.trigger), triggers);
+  assert.equal(rowLookups, messages.length);
+  assert.equal(posterLookups, 0);
 });
 
 test('only a selected Cosmos theme eagerly loads its original panorama', () => {
@@ -154,7 +184,11 @@ test('unchanged dates retain their elements and equal widths without another lay
     Intl,Date, make:(_tag,_class,text)=>{const n=node();n.textContent=text;return n;},
     document:{fonts:{status:'loaded'},createElement:()=>({getContext:()=>null})},window:{requestAnimationFrame:fn=>fn()},
   });
-  vm.runInContext(section('  const syncConversationDateDividers =','  const syncConversationDateIndicator =')+'globalThis.sync=syncConversationDateDividers;',context);
+  vm.runInContext(datesSource, context);
+  context.sync = context.window.TaktConversationDates({
+    messageArea: area, dateScrollIndicator: indicator, getLocale: () => context.currentLocale,
+    calendarDateKey: context.calendarDateKey, formatConversationDate: context.formatConversationDate, make: context.make,
+  }).syncConversationDateDividers;
   const messages=[{id:1,created_at:'2026-09-01T12:00:00Z'},{id:2,created_at:'2026-09-01T13:00:00Z'},{id:3,created_at:'2026-09-02T12:00:00Z'}];
   context.sync(messages);
   const first=area.querySelectorAll('.date-divider');
@@ -167,4 +201,13 @@ test('unchanged dates retain their elements and equal widths without another lay
   assert.equal(indicator.style.values.get('--date-divider-inline-size'),first[0].style.values.get('--date-divider-inline-size'));
   context.sync(messages.slice(2));
   assert.equal(area.querySelectorAll('.date-divider').length,1);
+  // Server ID order can revisit a date, for example after a delayed album send.
+  const revisited = [messages[0], messages[2], messages[1]];
+  context.sync(revisited);
+  const dividers = area.querySelectorAll('.date-divider');
+  assert.equal(dividers.length, 3);
+  context.sync(revisited);
+  assert.deepEqual(area.querySelectorAll('.date-divider'), dividers);
+  context.sync([]);
+  assert.equal(area.querySelectorAll('.date-divider').length, 0);
 });

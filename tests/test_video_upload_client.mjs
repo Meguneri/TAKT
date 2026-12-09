@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('  const readUploadMediaDimensions ='), source.indexOf('  const prepareAttachmentForUpload ='));
 function harness(duration = 8) {
   const listeners = new Map(), captures = [], revoked = [];

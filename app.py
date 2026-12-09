@@ -44,6 +44,7 @@ from flask import (
     send_file,
     session,
 )
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
@@ -54,8 +55,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from takt_maintenance import create_sqlite_snapshot
 from takt_release import compute_release
-from takt_media import video_playback_options, video_playback_status, attachment_playback, attachment_preview, store_uploaded_preview, warm_attachment_previews, warm_video_playback, MAX_PREVIEW_BYTES, detected_image_metadata
+from takt_downloads import register_download_routes
+from takt_conversation_reads import register_conversation_reads
+from takt_attachment_routes import register_attachment_routes
 from takt_realtime import EventWakeups, RealtimeConnection
+from takt_realtime_routes import register_realtime_routes
+from takt_state_routes import register_state_routes
 from takt_push_delivery import push_delivery_pool
 import takt_search
 import takt_account
@@ -64,6 +69,7 @@ import takt_feeds
 import takt_hero_packs
 import takt_aestryon
 import takt_spotify
+import takt_dispute
 
 
 # IANA IDN root-zone snapshot 2026-09-30, shared with the client/Worker.
@@ -211,9 +217,9 @@ except ImportError:  # Android FCM remains disabled until the production depende
 PROFILE_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024
 MESSAGE_TEXT_MAX_CHARACTERS = 12000
+MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
-PRIVATE_DOWNLOAD_SESSION_SECONDS = 24 * 60 * 60
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
 DATABASE_SCHEMA_VERSION = 42
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
@@ -236,15 +242,6 @@ PROFILE_AVATAR_FORMATS = {
     "WEBP": "image/webp",
     "GIF": "image/gif",
 }
-PRIVATE_DOWNLOAD_PATTERN = re.compile(
-    r"^Takt-(?P<version>\d+\.\d+\.\d+)-(?P<platform>android-universal-release\.apk|windows-x64-setup\.exe|macos-(?:x64|arm64)\.dmg)$"
-)
-DESKTOP_UPDATE_PACKAGES = {
-    ("windows", "x86_64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-windows-x64-setup\.exe$"),
-    ("darwin", "x86_64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-macos-x64\.app\.tar\.gz$"),
-    ("darwin", "aarch64"): re.compile(r"^Takt-(?P<version>\d+\.\d+\.\d+)-macos-arm64\.app\.tar\.gz$"),
-}
-DESKTOP_UPDATE_SIGNATURE_PREFIX = "untrusted comment: signature from"
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,15}$")
 PRODUCTION_APP_ORIGIN = "https://151.243.181.177"
 NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
@@ -659,22 +656,47 @@ WHEN NOT EXISTS (SELECT 1 FROM attachment_storage_reservations WHERE storage_key
 AND ((SELECT COUNT(*) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) >= 10000
  OR (SELECT COALESCE(SUM(size), 0) FROM attachment_storage_reservations WHERE user_id = NEW.user_id) + NEW.size > 10737418240)
 BEGIN SELECT RAISE(ABORT, 'STORAGE_QUOTA'); END;
+CREATE TABLE IF NOT EXISTS media_group_parts (
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    attachment_id INTEGER NOT NULL UNIQUE REFERENCES attachments(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    transcript TEXT NOT NULL,
+    reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+    reply_quote TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    published_here INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (sender_id, client_id, position),
+    CHECK (position >= 0 AND position < total AND total BETWEEN 2 AND 20)
+);
+CREATE TRIGGER IF NOT EXISTS trg_media_group_publish AFTER INSERT ON media_group_parts
+WHEN (SELECT COUNT(*) FROM media_group_parts
+      WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id) = NEW.total
+BEGIN
+    INSERT INTO messages
+        (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at)
+    SELECT chat_id, sender_id, body, kind, attachment_id, transcript,
+           CASE WHEN EXISTS (SELECT 1 FROM messages WHERE id=media_group_parts.reply_to_id AND deleted_at IS NULL)
+                THEN reply_to_id END,
+           CASE WHEN EXISTS (SELECT 1 FROM messages WHERE id=media_group_parts.reply_to_id AND deleted_at IS NULL)
+                THEN reply_quote ELSE '' END,
+           client_id, NEW.created_at
+    FROM media_group_parts
+    WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id AND position=0;
+    INSERT INTO message_attachments (message_id, attachment_id, position)
+    SELECT m.id, p.attachment_id, p.position
+    FROM media_group_parts p JOIN messages m
+        ON m.sender_id=p.sender_id AND m.client_id=p.client_id
+    WHERE p.sender_id=NEW.sender_id AND p.client_id=NEW.client_id;
+    UPDATE media_group_parts SET published_here=1
+    WHERE sender_id=NEW.sender_id AND client_id=NEW.client_id AND position=NEW.position;
+END;
 """ + takt_feeds.SCHEMA
 
-INLINE_ATTACHMENT_TYPES = {
-    "audio/mpeg", "audio/mp4", "audio/ogg",
-    "audio/wav", "audio/webm", "image/gif", "image/jpeg", "image/png", "image/webp", "image/avif", "image/bmp", "image/vnd.microsoft.icon",
-    "video/mp4", "video/webm", "video/quicktime",
-}
-VIDEO_EXTENSION_TYPES = {
-    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
-    ".webm": "video/webm", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
-    ".mpeg": "video/mpeg", ".mpg": "video/mpeg", ".3gp": "video/3gpp",
-    ".3g2": "video/3gpp2", ".ts": "video/mp2t", ".mts": "video/mp2t",
-    ".m2ts": "video/mp2t", ".flv": "video/x-flv", ".ogv": "video/ogg",
-    ".wmv": "video/x-ms-wmv", ".asf": "video/x-ms-asf", ".vob": "video/x-ms-vob",
-    ".rm": "video/vnd.rn-realvideo", ".rmvb": "video/vnd.rn-realvideo",
-}
 DEFAULT_SECRET_KEY = "takt-local-development-secret-change-me"
 NEXT_SESSION_REMINDER_PREFIX = "next-session:"
 TEST_COMPANION_PLATFORM_ID = "takt:test-companion"
@@ -2112,20 +2134,6 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
     return result
 
 
-def fetch_chat_rows(connection: sqlite3.Connection, chat_ids: list[int] | tuple[int, ...]) -> dict[int, sqlite3.Row]:
-    """Load chat rows for several items in one pass instead of a query per item."""
-    unique_ids = sorted({int(chat_id) for chat_id in chat_ids if chat_id})
-    if not unique_ids:
-        return {}
-    rows: dict[int, sqlite3.Row] = {}
-    for offset in range(0, len(unique_ids), 400):
-        batch = unique_ids[offset:offset + 400]
-        placeholders = ",".join("?" for _ in batch)
-        for row in connection.execute(f"SELECT * FROM chats WHERE id IN ({placeholders})", batch).fetchall():
-            rows[int(row["id"])] = row
-    return rows
-
-
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
     feed = takt_feeds.FEEDS.get(result.get("feed_key"))
@@ -2322,16 +2330,26 @@ def emit_chat_event(
         if mentions_body is not None else "SELECT user_id FROM chat_members WHERE chat_id = ? AND trashed_at IS NULL AND removed_at IS NULL",
         (chat_id,),
     ).fetchall()
+    if not members:
+        return
     created_at = utc_now()
-    serialized = event_payload_json(payload)
+    variants: dict[bool, str] = {}
+    plain = event_payload_json(payload) if mentions_body is None else None
+    events = []
+    for member in members:
+        user_id = int(member["user_id"])
+        if user_id == excluded_user_id:
+            continue
+        if mentions_body is None:
+            serialized = plain
+        else:
+            mentioned = mentions_username(mentions_body, str(member["username"]))
+            if mentioned not in variants:
+                variants[mentioned] = event_payload_json({**payload, "mentioned": mentioned})
+            serialized = variants[mentioned]
+        events.append((user_id, chat_id, kind, serialized, created_at))
     connection.executemany(
-        "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
-        [
-            (int(member["user_id"]), chat_id, kind,
-             event_payload_json({**payload, "mentioned": mentions_username(mentions_body, str(member["username"]))})
-             if mentions_body is not None else serialized, created_at)
-            for member in members if excluded_user_id is None or int(member["user_id"]) != excluded_user_id
-        ],
+        "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)", events,
     )
 
 
@@ -3012,10 +3030,21 @@ def compressed_static_bytes(content: bytes) -> bytes:
     return gzip.compress(content, compresslevel=5, mtime=0)
 
 
+class TaktSessionInterface(SecureCookieSessionInterface):
+    def should_set_cookie(self, app: Flask, session) -> bool:
+        # A delayed background response still has its request's old cookie.
+        # Only explicit session changes and a verified session renewal may
+        # refresh cookies on API responses.
+        if request.path.startswith("/api/") and not session.modified and not getattr(g, "renew_session_cookie", False):
+            return False
+        return super().should_set_cookie(app, session)
+
+
 def create_app(test_config: dict[str, object] | None = None) -> Flask:
     production_mode = env_flag("TAKT_PRODUCTION")
     bind_host = os.getenv("TAKT_HOST", "127.0.0.1")
     app = Flask(__name__, instance_relative_config=True)
+    app.session_interface = TaktSessionInterface()
     @app.get('/api/packs/hots/<filename>')
     def bundled_hero_stickers(filename):
         # A fixed public asset also lets an older native bundle display new stickers.
@@ -3060,6 +3089,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         PRIVATE_DOWNLOAD_FOLDER=os.getenv("TAKT_PRIVATE_DOWNLOAD_FOLDER", str(Path(app.instance_path) / "downloads")),
         PRIVATE_DOWNLOAD_TOKEN_HASH=os.getenv("TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH", "").strip().lower(),
         GIPHY_API_KEY=os.getenv("GIPHY_API_KEY", ""),
+        TAKT_AI_SERVICE_URL=os.getenv("TAKT_AI_SERVICE_URL", ""),
+        TAKT_AI_SERVICE_TOKEN=os.getenv("TAKT_AI_SERVICE_TOKEN", ""),
+        TAKT_AI_SERVICE_ALLOWED_HOSTS=os.getenv("TAKT_AI_SERVICE_ALLOWED_HOSTS", ""),
         VAPID_PUBLIC_KEY=os.getenv("TAKT_VAPID_PUBLIC_KEY", "").strip(),
         VAPID_PRIVATE_KEY=os.getenv("TAKT_VAPID_PRIVATE_KEY", "").strip(),
         VAPID_SUBJECT=os.getenv("TAKT_VAPID_SUBJECT", "mailto:notifications@aestryon.com").strip(),
@@ -3114,58 +3146,6 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         is_service_moderator=is_service_moderator, emit_chat_event=emit_chat_event,
         unlink_if_available=unlink_if_available, session_credentials_revoked=session_credentials_revoked,
     )
-
-    def private_downloads_enabled() -> bool:
-        token_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
-        return bool(re.fullmatch(r"[0-9a-f]{64}", token_hash))
-
-    def private_downloads_authorized() -> bool:
-        access = session.get("private_download_access")
-        if not isinstance(access, dict):
-            return False
-        expected_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
-        granted_hash = str(access.get("token_hash", ""))
-        expires_at = float(access.get("expires_at", 0) or 0)
-        return bool(
-            private_downloads_enabled()
-            and hmac.compare_digest(expected_hash, granted_hash)
-            and expires_at > time.time()
-        )
-
-    def private_download_items() -> list[dict[str, object]]:
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
-        if not folder.is_dir():
-            return []
-        items: list[dict[str, object]] = []
-        latest = {}
-        for path in sorted(folder.iterdir(), key=lambda item: item.name):
-            match = PRIVATE_DOWNLOAD_PATTERN.fullmatch(path.name)
-            if not path.is_file() or not match:
-                continue
-            platform = str(match.group("platform"))
-            if platform.startswith("android"):
-                platform_key, label = "android", "Android · APK"
-            elif platform.startswith("windows"):
-                platform_key, label = "windows", "Windows · установщик"
-            elif "arm64" in platform:
-                platform_key, label = "macos-arm64", "macOS · Apple Silicon"
-            else:
-                platform_key, label = "macos-x64", "macOS · Intel"
-            version = tuple(int(part) for part in match.group("version").split("."))
-            if platform_key not in latest or version > latest[platform_key][0]:
-                latest[platform_key] = (version, path, match, label)
-        for platform, (_, path, match, label) in sorted(latest.items()):
-            with path.open("rb") as package_stream:
-                digest = hashlib.file_digest(package_stream, "sha256").hexdigest().upper()
-            items.append({
-                "name": path.name,
-                "version": match.group("version"),
-                "platform": platform,
-                "label": label,
-                "size": path.stat().st_size,
-                "sha256": digest,
-            })
-        return items
 
     @app.before_request
     def assign_request_id() -> None:
@@ -3289,246 +3269,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.get("/downloads")
-    def private_download_page() -> Response:
-        if not private_downloads_enabled():
-            return make_response("Not found", 404)
-        response = make_response(render_template("downloads.html").replace("__RELEASE_VERSION__", APP_RELEASE))
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
-            "form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'"
-        )
-        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
-        return response
-
-    @app.post("/api/downloads/session")
-    def authorize_private_downloads() -> Response | tuple[Response, int]:
-        if not private_downloads_enabled():
-            return jsonify({"error": "Ссылка недоступна"}), 404
-        limited = enforce_request_limit("download-auth", f"ip:{client_network_address()}", 12, 600)
-        if limited:
-            return limited
-        payload = request.get_json(silent=True) or {}
-        token = str(payload.get("token", ""))
-        if not (24 <= len(token) <= 256):
-            return jsonify({"error": "Ссылка недействительна"}), 403
-        expected_hash = str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"])
-        received_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(expected_hash, received_hash):
-            try:
-                grant = URLSafeTimedSerializer(app.secret_key, salt="takt-download-link").loads(token, max_age=300)
-                if not isinstance(grant, dict) or not isinstance(grant.get("user_id"), int):
-                    raise BadSignature("invalid download grant")
-            except (BadSignature, SignatureExpired):
-                return jsonify({"error": "Ссылка недействительна"}), 403
-        session["private_download_access"] = {
-            "token_hash": expected_hash,
-            "expires_at": int(time.time()) + PRIVATE_DOWNLOAD_SESSION_SECONDS,
-        }
-        return make_response("", 204)
-
-    @app.post("/api/downloads/link")
-    @login_required
-    @csrf_required
-    def create_private_download_link() -> Response | tuple[Response, int]:
-        if not private_downloads_enabled():
-            return jsonify({"error": "Ссылка недоступна"}), 404
-        token = URLSafeTimedSerializer(app.secret_key, salt="takt-download-link").dumps({"user_id": int(current_user_id())})
-        response = jsonify({"token": token, "expires_in": 300})
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    @app.get("/downloads/access")
-    @login_required
-    def grant_private_download_access() -> Response:
-        if not private_downloads_enabled():
-            return make_response("Not found", 404)
-        session["private_download_access"] = {
-            "token_hash": str(app.config["PRIVATE_DOWNLOAD_TOKEN_HASH"]),
-            "expires_at": int(time.time()) + PRIVATE_DOWNLOAD_SESSION_SECONDS,
-        }
-        return redirect("/downloads", code=303)
-
-    @app.get("/api/downloads")
-    def list_private_downloads() -> Response | tuple[Response, int]:
-        if not private_downloads_authorized():
-            return jsonify({"error": "Откройте персональную ссылку заново"}), 401
-        response = jsonify({"downloads": private_download_items()})
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    @app.get("/downloads/files/<path:filename>")
-    def download_private_package(filename: str) -> Response | tuple[Response, int]:
-        if not private_downloads_authorized():
-            return jsonify({"error": "Откройте персональную ссылку заново"}), 401
-        if not PRIVATE_DOWNLOAD_PATTERN.fullmatch(filename):
-            return jsonify({"error": "Файл не найден"}), 404
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
-        path = (folder / filename).resolve()
-        if path.parent != folder or not path.is_file():
-            return jsonify({"error": "Файл не найден"}), 404
-        response = make_response(send_file(path, as_attachment=True, download_name=path.name, conditional=True))
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-        return response
-
-    @lru_cache(maxsize=8)
-    def update_package_digest(path: str, size: int, mtime_ns: int, ctime_ns: int) -> str:
-        with open(path, "rb") as package:
-            return hashlib.file_digest(package, "sha256").hexdigest()
-
-    def android_update_path(filename: str) -> Path | None:
-        if not re.fullmatch(r"Takt-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-android-universal-release\.apk", filename):
-            return None
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
-        path = folder / filename
-        if path.is_symlink() or not path.is_file() or path.resolve().parent != folder:
-            return None
-        return path
-
-    @app.get("/api/app-updates/android")
-    @login_required
-    def android_app_update() -> Response:
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
-        candidates = []
-        for entry in folder.iterdir() if folder.is_dir() else []:
-            path = android_update_path(entry.name)
-            if path is None:
-                continue
-            version = entry.name.split("-", 2)[1]
-            parts = tuple(int(part) for part in version.split("."))
-            stat = path.stat()
-            if not 0 < stat.st_size <= 150 * 1024 * 1024:
-                continue
-            candidates.append((parts, version, path, stat))
-        update = None
-        if candidates:
-            parts, version, path, stat = max(candidates, key=lambda item: item[0])
-            update = {
-                "version": version,
-                "version_code": parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2],
-                "size": stat.st_size,
-                "sha256": update_package_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns),
-                "url": f"/api/app-updates/android/{path.name}",
-            }
-        response = jsonify({"update": update})
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    @app.get("/api/app-updates/android/<path:filename>")
-    @login_required
-    def download_android_update(filename: str) -> Response | tuple[Response, int]:
-        path = android_update_path(filename)
-        if path is None:
-            return jsonify({"error": "Обновление не найдено"}), 404
-        response = make_response(send_file(path, mimetype="application/vnd.android.package-archive",
-                                           as_attachment=True, download_name=path.name, conditional=True))
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-        return response
-
-    @app.get("/api/app-updates/windows")
-    @login_required
-    def windows_app_update() -> Response:
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"]))
-        candidates = []
-        for entry in folder.iterdir() if folder.is_dir() else []:
-            match = re.fullmatch(r"Takt-([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})-windows-x64-setup\.exe", entry.name)
-            if not match or entry.is_symlink() or not entry.is_file():
-                continue
-            parts = tuple(int(part) for part in match.group(1).split("."))
-            stat = entry.stat()
-            if 0 < stat.st_size <= 150 * 1024 * 1024:
-                candidates.append((parts, match.group(1), entry, stat))
-        update = None
-        if candidates:
-            _, version, path, stat = max(candidates, key=lambda item: item[0])
-            update = {"version": version, "size": stat.st_size,
-                      "sha256": update_package_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)}
-        response = jsonify({"update": update})
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    def desktop_update_path(target: str, arch: str, filename: str | None = None) -> tuple[Path, str, tuple[int, int, int]] | None:
-        pattern = DESKTOP_UPDATE_PACKAGES.get((target, arch))
-        if pattern is None:
-            return None
-        folder = Path(str(app.config["PRIVATE_DOWNLOAD_FOLDER"])).resolve()
-        candidates: list[tuple[tuple[int, int, int], str, Path]] = []
-        for entry in folder.iterdir() if folder.is_dir() else []:
-            match = pattern.fullmatch(entry.name)
-            if not match or (filename is not None and entry.name != filename):
-                continue
-            if entry.is_symlink() or not entry.is_file() or entry.resolve().parent != folder:
-                continue
-            try:
-                package_size = entry.stat().st_size
-            except OSError:
-                continue
-            if not 0 < package_size <= 250 * 1024 * 1024:
-                continue
-            signature = folder / f"{entry.name}.sig"
-            if signature.is_symlink() or not signature.is_file() or signature.resolve().parent != folder:
-                continue
-            try:
-                raw_signature = signature.read_bytes()
-                signature_text = raw_signature.decode("ascii").strip()
-                decoded_signature = base64.b64decode(signature_text, validate=True).decode("utf-8")
-            except (OSError, UnicodeDecodeError, ValueError):
-                continue
-            if not 64 <= len(raw_signature) <= 16384 or not decoded_signature.startswith(DESKTOP_UPDATE_SIGNATURE_PREFIX):
-                continue
-            if any(character not in "\r\n\t" and (ord(character) < 32 or ord(character) == 127)
-                   for character in decoded_signature):
-                continue
-            version = str(match.group("version"))
-            parts = tuple(int(part) for part in version.split("."))
-            candidates.append((parts, signature_text, entry))
-        if not candidates:
-            return None
-        parts, signature_text, path = max(candidates, key=lambda item: item[0])
-        return path, signature_text, parts
-
-    @app.get("/api/app-updates/desktop/<target>/<arch>/<current_version>")
-    @login_required
-    def desktop_app_update(target: str, arch: str, current_version: str) -> Response:
-        if (target, arch) not in DESKTOP_UPDATE_PACKAGES:
-            return jsonify({"error": "Обновление не найдено"}), 404
-        if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", current_version):
-            return jsonify({"error": "Обновление не найдено"}), 404
-        selected = desktop_update_path(target, arch)
-        current = tuple(int(part) for part in current_version.split("."))
-        if selected is None or selected[2] <= current:
-            response = make_response("", 204)
-        else:
-            path, signature, parts = selected
-            version = ".".join(str(part) for part in parts)
-            response = jsonify({
-                "version": version,
-                "notes": "Стабильное обновление Такта",
-                "url": f"{PRODUCTION_APP_ORIGIN}/api/app-updates/desktop/files/{path.name}",
-                "signature": signature,
-            })
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    @app.get("/api/app-updates/desktop/files/<path:filename>")
-    @login_required
-    def download_desktop_update(filename: str) -> Response | tuple[Response, int]:
-        selected = next((desktop_update_path(target, arch, filename)
-                         for target, arch in DESKTOP_UPDATE_PACKAGES
-                         if DESKTOP_UPDATE_PACKAGES[(target, arch)].fullmatch(filename)), None)
-        if selected is None:
-            return jsonify({"error": "Обновление не найдено"}), 404
-        path = selected[0]
-        mimetype = "application/gzip" if path.name.endswith(".tar.gz") else "application/octet-stream"
-        response = make_response(send_file(path, mimetype=mimetype, as_attachment=True,
-                                           download_name=path.name, conditional=True))
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-        return response
+    register_download_routes(
+        app, release=APP_RELEASE, origin=PRODUCTION_APP_ORIGIN,
+        login_required=login_required, csrf_required=csrf_required, current_user_id=current_user_id,
+        enforce_request_limit=enforce_request_limit, client_network_address=client_network_address,
+    )
 
     @app.get("/api/version")
     def api_version() -> Response:
@@ -3668,6 +3413,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         reactivate_next_session_inbox(connection, user_id)
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
+        g.renew_session_cookie = True
         return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
 
     @app.patch("/api/profile")
@@ -3783,6 +3529,55 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         response = make_response(send_file(path, mimetype=str(row["content_type"]), conditional=True))
         response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=300"
         return response
+
+    @app.get("/api/dispute-analysis/config")
+    @login_required
+    def api_dispute_analysis_config() -> Response | tuple[Response, int]:
+        limited = enforce_request_limit("dispute-config", str(current_user_id()), 20, 60)
+        if limited:
+            return limited
+        available = False
+        if takt_dispute.service_url(app.config):
+            try:
+                available = takt_dispute.relay_request(app.config, "/status")
+            except takt_dispute.AnalysisError:
+                pass
+        response = jsonify({"available": available, "provider": "OpenAI", "max_quotes": 40, "privacy_notice": takt_dispute.PRIVACY_NOTICE})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/api/dispute-analysis")
+    @login_required
+    @csrf_required
+    def api_dispute_analysis() -> Response | tuple[Response, int]:
+        try:
+            if request.mimetype != "application/json":
+                raise takt_dispute.AnalysisError("AI_BAD_PACKET")
+            if (request.content_length or 0) > takt_dispute.MAX_PACKET_BYTES:
+                raise takt_dispute.AnalysisError("AI_PAYLOAD_TOO_LARGE", 413)
+            raw = request.stream.read(takt_dispute.MAX_PACKET_BYTES + 1)
+            if len(raw) > takt_dispute.MAX_PACKET_BYTES:
+                raise takt_dispute.AnalysisError("AI_PAYLOAD_TOO_LARGE", 413)
+            try:
+                packet = json.loads(raw)
+            except (ValueError, UnicodeError, RecursionError):
+                raise takt_dispute.AnalysisError("AI_BAD_PACKET") from None
+            takt_dispute.validate_packet(packet)
+            if not takt_dispute.service_url(app.config):
+                raise takt_dispute.AnalysisError("AI_UNAVAILABLE", 503)
+            for scope, limit, window in (("dispute-minute", 3, 60), ("dispute-hour", 12, 3600)):
+                limited = enforce_request_limit(scope, str(current_user_id()), limit, window)
+                if limited:
+                    return limited
+            # Only this minimal packet leaves the authenticated app. No user/chat IDs,
+            # cookies, session tokens, attachment names or neighboring messages.
+            response = jsonify(takt_dispute.relay_request(app.config, "/analyze", packet))
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except takt_dispute.AnalysisError as error:
+            response = jsonify({"code": error.code, "error": takt_dispute.ERROR_MESSAGES[error.code]})
+            response.headers["Cache-Control"] = "no-store"
+            return response, error.status
 
     @app.get("/api/media/config")
     @login_required
@@ -4443,147 +4238,15 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         session.clear()
         return jsonify({"ok": True})
 
-    @app.get("/api/state")
-    @login_required
-    def api_state() -> Response:
-        user_id, connection = int(current_user_id()), get_db()
-        ensure_saved_chat(connection, user_id)
-        supports_feeds = request_supports_feeds()
-        feeds = takt_feeds.catalog(connection, user_id) if current_app.config["FEEDS_ENABLED"] and supports_feeds else []
-        cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
-        if current_app.config["DEMO_MODE"]:
-            ensure_test_companion(connection, user_id)
-        reactivate_due_inbox(connection, user_id)
-        connection.commit()
-        user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
-        chats = connection.execute(
-            """
-            SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
-                   cm.role AS current_role,
-                   (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
-                   m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
-                   m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
-                   m.reply_to_id AS last_reply_to_id, m.reply_quote AS last_reply_quote, last_quoted.body AS last_reply_body,
-                   last_quoted.deleted_at AS last_reply_deleted_at,
-                   last_quoted_sender.display_name AS last_reply_sender,
-                   (SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_message_id,
-                   (SELECT read_at FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sent_read_at,
-                   COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
-                   COALESCE((
-                       SELECT COUNT(*) FROM messages unread
-                       WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
-                         AND unread.id > COALESCE((
-                             SELECT state.last_read_message_id FROM chat_read_state state
-                             WHERE state.user_id = ? AND state.chat_id = c.id
-                         ), 0)
-                   ), 0) AS unread_count
-            FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
-              AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
-            LEFT JOIN users last_sender ON last_sender.id = m.sender_id
-            LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id
-            LEFT JOIN users last_quoted_sender ON last_quoted_sender.id = last_quoted.sender_id
-            WHERE (? OR c.feed_key IS NULL)
-            ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
-                     COALESCE(m.created_at, c.created_at) DESC, c.id DESC
-            """, (user_id, user_id, user_id, user_id, user_id, user_id, supports_feeds, user_id),
-        ).fetchall()
-        inbox = connection.execute(
-            """
-            SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
-                   c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at,
-                   sender.id AS sender_id
-            FROM inbox_items i JOIN chats c ON c.id = i.chat_id
-            JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
-              AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = i.message_id
-            LEFT JOIN users sender ON sender.id = m.sender_id
-            WHERE i.user_id = ? AND i.status IN ('active', 'later')
-              AND (? OR c.feed_key IS NULL)
-            ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
-            """, (user_id, supports_feeds),
-        ).fetchall()
-        # Shared enrichment for the inbox/calls loops: they used to re-read a chat row and
-        # presence per item, which made the first sync after a long offline stretch slow.
-        summaries = chat_summary_batch(connection, chats, user_id)
-        chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in inbox])
-        inbox_attachments = {}
-        for attachment in connection.execute('''SELECT link.message_id, a.original_name, a.content_type, a.kind
-            FROM message_attachments link JOIN attachments a ON a.id=link.attachment_id
-            WHERE link.message_id IN (SELECT message_id FROM inbox_items WHERE user_id=? AND status IN ('active','later'))
-            ORDER BY link.message_id, link.position, a.id''', (user_id,)):
-            inbox_attachments.setdefault(int(attachment["message_id"]), []).append(attachment)
-        serialized_inbox = []
-        for item in inbox:
-            data = dict(item)
-            chat_row = chat_rows.get(int(item["chat_id"]))
-            chat = chat_for_user(connection, chat_row, user_id, summaries) if chat_row is not None else {}
-            if chat:
-                data["title"], data["avatar"] = chat["title"], chat["avatar"]
-                data["peer_user_id"] = chat.get("peer_user_id")
-            if data.get("sender_id"):
-                data["notification_avatar"] = notification_avatar_url(
-                    str(current_app.config["SECRET_KEY"]), int(data["sender_id"])
-                )
-            item_label = system_event_label(str(data.get("body") or ""), user_id)
-            item_media = provider_media_from_body(str(data.get("body") or ""))
-            if item_label:
-                data["body"] = item_label
-            elif item_media:
-                data["body"] = "Стикер" if item_media["kind"] == "sticker" else "GIF"
-            else:
-                attachments = inbox_attachments.get(int(data.get("message_id") or 0), [])
-                data["body"] = plain_message_summary(data.get("body"), attachments[0] if attachments else None, len(attachments))
-            serialized_inbox.append(data)
-        drafts = connection.execute(
-            """
-            SELECT d.chat_id, d.body, d.reply_to_id, d.reply_quote, d.updated_at,
-                   quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
-                   sender.display_name AS reply_sender
-            FROM drafts d JOIN chats c ON c.id = d.chat_id
-            LEFT JOIN messages quoted ON quoted.id = d.reply_to_id
-            LEFT JOIN users sender ON sender.id = quoted.sender_id
-            WHERE d.user_id = ? AND (? OR c.feed_key IS NULL) AND EXISTS (
-              SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
-                AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            ) ORDER BY d.updated_at DESC
-            """, (user_id, supports_feeds),
-        ).fetchall()
-        calls = connection.execute(
-            """
-            SELECT calls.*, chats.title, chats.kind AS chat_kind, chats.avatar, chats.accent,
-                   initiator.display_name AS initiator_name
-            FROM calls JOIN chats ON chats.id = calls.chat_id
-            JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?
-              AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
-            JOIN users initiator ON initiator.id = calls.initiator_id
-            WHERE (? OR chats.feed_key IS NULL)
-            ORDER BY calls.created_at DESC LIMIT 25
-            """, (user_id, supports_feeds),
-        ).fetchall()
-        call_chat_rows = fetch_chat_rows(connection, [int(item["chat_id"]) for item in calls])
-        serialized_calls = []
-        for item in calls:
-            data = dict(item)
-            source_chat = call_chat_rows.get(int(item["chat_id"]))
-            chat = chat_for_user(connection, source_chat, user_id, summaries) if source_chat is not None else {}
-            if chat:
-                data["title"], data["avatar"] = chat.get("title"), chat.get("avatar")
-            serialized_calls.append(data)
-        incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
-        session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
-        return jsonify({
-            "current_user": serialize_user(user),
-            "appearance": appearance_for_user(connection, user_id),
-            "chats": [chat_for_user(connection, row, user_id, summaries) for row in chats],
-            "feeds": feeds,
-            "inbox": serialized_inbox,
-            "drafts": [dict(item) | {"reply": {"id": item["reply_to_id"], "body": item["reply_body"], "quote": item["reply_quote"], "media": provider_media_from_body(str(item["reply_body"] or "")), "sender": item["reply_sender"]} if item["reply_to_id"] and not item["reply_deleted_at"] else None} for item in drafts],
-            "calls": serialized_calls,
-            "incoming_call": incoming_call,
-            "session_count": session_count,
-            "event_cursor": int(cursor_row["cursor"] if cursor_row else 0),
-        })
+    register_state_routes(
+        app, login_required=login_required, current_user_id=current_user_id, get_db=lambda: get_db(),
+        ensure_saved_chat=ensure_saved_chat, request_supports_feeds=request_supports_feeds,
+        ensure_test_companion=ensure_test_companion, reactivate_due_inbox=reactivate_due_inbox,
+        chat_summary_batch=chat_summary_batch, chat_for_user=lambda *args: chat_for_user(*args),
+        notification_avatar_url=notification_avatar_url, system_event_label=system_event_label,
+        provider_media_from_body=provider_media_from_body, plain_message_summary=plain_message_summary,
+        serialize_user=serialize_user, appearance_for_user=appearance_for_user,
+    )
 
     @app.get("/api/feeds")
     @login_required
@@ -4607,103 +4270,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         row = connection.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
         return jsonify({"chat": chat_for_user(connection, row, user_id)})
 
-    @app.get("/api/events")
-    @login_required
-    def api_events() -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        supports_feeds = request_supports_feeds()
-        after = max(0, request.args.get("after", default=0, type=int) or 0)
-        wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
-        deadline = time.monotonic() + wait_ms / 1000
-        rows: list[sqlite3.Row] = []
-        with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
-            while True:
-                # A long poll may have been waiting when another device revoked
-                # its credentials. Do not expose events that arrived afterwards.
-                if session_credentials_revoked(connection, user_id):
-                    return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-                rows = connection.execute(
-                    "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
-                    "EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id "
-                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access, "
-                    "EXISTS(SELECT 1 FROM chats c WHERE c.id = e.chat_id AND c.feed_key IS NOT NULL) AS feed_chat "
-                    "FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100",
-                    (user_id, after),
-                ).fetchall()
-                remaining = deadline - time.monotonic()
-                if rows or remaining <= 0:
-                    break
-                wakeup.wait(min(2, remaining))
-                wakeup.clear()
-        events = []
-        for row in rows:
-            event = dict(row)
-            access = event.pop("chat_access")
-            feed_chat = event.pop("feed_chat")
-            if feed_chat and not supports_feeds:
-                # Advance the raw event cursor without exposing a new chat to an old client.
-                continue
-            if row["chat_id"] is not None and not access:
-                # Retain the cursor, never the revoked chat's queued plaintext.
-                event.update(kind="chat", payload={"action": "access-revoked"})
-                events.append(event)
-                continue
-            try:
-                payload = json.loads(row["payload"] or "{}")
-                if not isinstance(payload, dict):
-                    raise ValueError("Event payload must be an object")
-                event["payload"] = payload
-            except (ValueError, TypeError):
-                # Recover events written by older releases that cut JSON at
-                # 12 KB. Keep the cursor and chat so clients can reconcile it.
-                event.update(kind="chat", payload={"action": "resync", "requires_history": True})
-            events.append(event)
-        if session_credentials_revoked(connection, user_id):
-            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        delivered_at = utc_now()
-        # Batch the delivery bookkeeping: a nightly backlog used to cost three
-        # round-trips per message (update + select + insert) inside one long-poll.
-        message_ids = [
-            int(event["payload"]["message_id"])
-            for event in events
-            if event["kind"] == "message" and isinstance(event["payload"].get("message_id"), int)
-        ]
-        for offset in range(0, len(message_ids), 400):
-            batch = message_ids[offset:offset + 400]
-            placeholders = ",".join("?" for _ in batch)
-            # RETURNING reports only rows this request actually marked delivered.
-            # A separate SELECT could race another poll and emit duplicate receipts.
-            delivered_rows = connection.execute(
-                f"UPDATE messages SET delivered_at = ? WHERE id IN ({placeholders}) "
-                "AND sender_id != ? AND delivered_at IS NULL "
-                "RETURNING id, sender_id, chat_id, created_at",
-                [delivered_at, *batch, user_id],
-            ).fetchall()
-            if not delivered_rows:
-                continue
-            record_delivery_latency_batch(connection, [row["created_at"] for row in delivered_rows], delivered_at)
-            connection.executemany(
-                "INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES (?, ?, 'delivery', ?, ?)",
-                [
-                    (int(row["sender_id"]), int(row["chat_id"]), json.dumps({
-                        "message_id": int(row["id"]), "delivered_at": delivered_at,
-                    }, separators=(",", ":")), delivered_at)
-                    for row in delivered_rows
-                ],
-            )
-        connection.commit()
-        latest_row = connection.execute(
-            "SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?", (user_id,)
-        ).fetchone()
-        if session_credentials_revoked(connection, user_id):
-            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after,
-                            "latest_cursor": int(latest_row["id"]), "connected": True})
-        # Event cursors are user-specific and the same URL is intentionally
-        # reused until an event arrives. Cellular proxies must never replay an
-        # earlier empty long-poll response.
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        return response
+    register_realtime_routes(
+        app, login_required=login_required, csrf_required=csrf_required, current_user_id=current_user_id,
+        get_db=get_db, session_credentials_revoked=session_credentials_revoked,
+        request_supports_feeds=request_supports_feeds, utc_now=utc_now, record_delivery_latency_batch=record_delivery_latency_batch,
+        user_is_online=user_is_online, emit_presence_event=emit_presence_event, require_membership=require_membership,
+        feed_write_response=feed_write_response, blocked_response=blocked_response, emit_chat_event=emit_chat_event,
+    )
 
     @app.post("/api/metrics")
     @login_required
@@ -4732,38 +4305,6 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 accepted += 1
         connection.commit()
         return jsonify({"accepted": accepted})
-
-    @app.post("/api/presence")
-    @login_required
-    @csrf_required
-    def api_presence() -> Response:
-        user_id, connection = int(current_user_id()), get_db()
-        payload = request.get_json(silent=True) or {}
-        active = payload.get("active") is not False
-        raw_presence_id = str(payload.get("presence_id") or request.headers.get("X-Takt-Device-Id") or "legacy")
-        presence_id = raw_presence_id.strip()[:96]
-        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,96}", presence_id):
-            return jsonify({"error": "Некорректный идентификатор присутствия"}), 400
-        now_epoch = int(datetime.now(UTC).timestamp())
-        connection.execute("DELETE FROM user_presence_sessions WHERE active_until <= ?", (now_epoch,))
-        was_online = user_is_online(connection, user_id)
-        now = utc_now()
-        connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, user_id))
-        if active:
-            connection.execute(
-                """INSERT INTO user_presence_sessions (user_id, presence_id, active_until, last_seen) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(user_id, presence_id) DO UPDATE SET active_until = excluded.active_until, last_seen = excluded.last_seen""",
-                (user_id, presence_id, now_epoch + 45, now),
-            )
-        else:
-            connection.execute(
-                "DELETE FROM user_presence_sessions WHERE user_id = ? AND presence_id = ?", (user_id, presence_id)
-            )
-        online = user_is_online(connection, user_id)
-        if online != was_online:
-            emit_presence_event(connection, user_id, online)
-        connection.commit()
-        return jsonify({"ok": True, "online": online, "last_seen": now})
 
     @app.get("/api/users")
     @login_required
@@ -5002,221 +4543,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         return jsonify({"ok": True})
 
-    @app.get("/api/chats/<int:chat_id>/shared")
-    @login_required
-    def api_shared(chat_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
-        kind = request.args.get("kind", "media")
-        try:
-            before = int(request.args.get("before", "0"))
-            limit = int(request.args.get("limit", "30"))
-            if not 0 <= before <= 9007199254740991 or not 1 <= limit <= 50 or kind not in ("media", "photos", "videos", "gifs", "stickers", "files", "links"):
-                raise ValueError
-        except ValueError:
-            return jsonify({"error": "Некорректные параметры раздела"}), 400
-        if kind == "links":
-            category = "(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%')"
-        else:
-            visual = "(shared.content_type LIKE 'image/%' OR shared.content_type LIKE 'video/%')"
-            visual = {'photos': "(shared.content_type LIKE 'image/%' AND shared.content_type != 'image/gif')",
-                      'videos': "shared.content_type LIKE 'video/%'", 'gifs': "shared.content_type = 'image/gif'",
-                      'stickers': '0'}.get(kind, visual)
-            category = f"""EXISTS (SELECT 1 FROM attachments shared WHERE
-                (shared.id = m.attachment_id OR shared.id IN
-                    (SELECT attachment_id FROM message_attachments WHERE message_id = m.id))
-                AND {'NOT ' if kind == 'files' else ''}{visual})"""
-        # Provider GIF/sticker bodies contain URLs, but are not ordinary shared links.
-        if kind == "media":
-            category = f"({category} OR substr(m.body, 1, 15) = '__TAKT_GIPHY__:')"
-        elif kind in ('gifs', 'stickers'):
-            provider_kind = """CASE
-                WHEN substr(m.body, 1, 17) = '__TAKT_GIPHY__:2:' AND json_valid(substr(m.body, 18))
-                    THEN json_extract(substr(m.body, 18), '$.kind')
-                WHEN substr(m.body, 1, 21) = '__TAKT_GIPHY__:1:gif:' THEN 'gif'
-                WHEN substr(m.body, 1, 25) = '__TAKT_GIPHY__:1:sticker:' THEN 'sticker'
-                ELSE '' END"""
-            category = f"({category} OR (substr(m.body, 1, 15) = '__TAKT_GIPHY__:' AND ({provider_kind}) = '{'gif' if kind == 'gifs' else 'sticker'}'))"
-        elif kind == "links":
-            category += " AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'"
-        if kind in ('media', 'stickers'):
-            category = f"({category} OR {takt_hero_packs.STICKER_SQL})"
-        rows = connection.execute(
-            message_select(f"m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?) AND {category}")
-            + " ORDER BY m.id DESC LIMIT ?", (chat_id, before, before, 501 if kind == 'links' else limit + 1),
-        ).fetchall()
-        if kind == 'links':
-            page, examined = [], 0
-            for row in rows[:500]:
-                examined += 1
-                if message_links(row['body']):
-                    page.append(row)
-                    if len(page) >= limit:
-                        break
-            return jsonify({'messages': [serialize_message(row, user_id) for row in page],
-                            'next_before': int(rows[examined - 1]['id']) if examined and examined < len(rows) else None})
-        page = rows[:limit]
-        return jsonify({"messages": [serialize_message(row, user_id) for row in page],
-                        "next_before": int(page[-1]["id"]) if len(rows) > limit else None})
-
-    @app.get("/api/chats/<int:chat_id>/pinned")
-    @login_required
-    def api_pinned_messages(chat_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
-        return jsonify({"pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id)})
-
-    @app.get("/api/chats/<int:chat_id>/messages")
-    @login_required
-    def api_messages(chat_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
-        try:
-            focus_id = int(request.args.get("focus", "0"))
-            before_id = int(request.args.get("before", "0"))
-            after_id = int(request.args.get("after", "0"))
-            page_limit = int(request.args.get("limit", "500"))
-            if (not 0 <= focus_id <= 9007199254740991 or not 0 <= before_id <= 9007199254740991
-                    or not 0 <= after_id <= 9007199254740991 or sum(bool(value) for value in (focus_id, before_id, after_id)) > 1
-                    or not 1 <= page_limit <= 500):
-                raise ValueError
-        except ValueError:
-            return jsonify({"error": "Некорректное сообщение"}), 400
-        try:
-            through_value = request.args.get("through")
-            read_through = int(through_value) if through_value is not None else None
-            if read_through is not None and not 0 <= read_through <= 9007199254740991:
-                raise ValueError
-        except ValueError:
-            return jsonify({"error": "Некорректное сообщение"}), 400
-        if focus_id and not connection.execute(
-            "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL", (focus_id, chat_id)
-        ).fetchone():
-            return jsonify({"error": "Сообщение больше недоступно"}), 404
-        if request.args.get("read") == "1" and not focus_id and not before_id:
-            expected = str(session.get("csrf_token", ""))
-            received = request.headers.get("X-CSRF-Token", "")
-            legacy_native = bool(request.headers.get("X-Takt-Device-Id")) and request.headers.get("X-Takt-Device-Id") == request_device_id() and request.headers.get("Sec-Fetch-Site", "") not in {"cross-site", "same-site"}
-            if not legacy_native and (not expected or not hmac.compare_digest(expected, received)):
-                return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
-            read_at = utc_now()
-            previous_read = connection.execute(
-                "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
-            ).fetchone()
-            latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
-            read_through = min(read_through, int(latest["id"])) if read_through is not None else int(latest["id"])
-            newly_delivered = connection.execute(
-                "SELECT created_at FROM messages WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL",
-                (chat_id, read_through, user_id),
-            ).fetchall()
-            connection.execute(
-                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
-                (read_at, read_at, chat_id, read_through, user_id),
-            )
-            record_delivery_latency_batch(connection, [message["created_at"] for message in newly_delivered], read_at)
-            connection.execute(
-                """
-                INSERT INTO chat_read_state (user_id, chat_id, last_read_message_id, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(user_id, chat_id) DO UPDATE SET
-                    last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
-                    updated_at = excluded.updated_at
-                """,
-                (user_id, chat_id, read_through, read_at),
-            )
-            connection.execute(
-                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)",
-                (user_id, chat_id, read_through),
-            )
-            if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
-                emit_chat_event(connection, chat_id, "read", {
-                    "user_id": user_id, "last_read_message_id": read_through, "read_at": read_at,
-                })
-            connection.commit()
-            if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
-                schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
-        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key FROM chats WHERE id = ?", (chat_id,)).fetchone()
-        if focus_id:
-            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 31", (chat_id, focus_id)).fetchall()[::-1]
-            rows += connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT 30", (chat_id, focus_id)).fetchall()
-            next_after = int(rows[-1]["id"]) if rows and connection.execute(
-                "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? LIMIT 1",
-                (chat_id, rows[-1]["id"]),
-            ).fetchone() else None
-        elif after_id:
-            # For a cached mobile conversation, do not transfer an entire old
-            # delta page if it cannot reach the newest message. The client can
-            # fall back to the bounded latest page instead.
-            complete_only = request.args.get("complete") == "1"
-            if complete_only:
-                available = connection.execute(
-                    "SELECT id FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?",
-                    (chat_id, after_id, page_limit + 1),
-                ).fetchall()
-                if len(available) > page_limit:
-                    rows = []
-                    next_after = int(available[page_limit - 1]["id"])
-                else:
-                    forward_rows = connection.execute(
-                        message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT ?",
-                        (chat_id, after_id, page_limit + 1),
-                    ).fetchall()
-                    rows = [] if len(forward_rows) > page_limit else forward_rows
-                    next_after = int(forward_rows[page_limit - 1]["id"]) if len(forward_rows) > page_limit else None
-            else:
-                forward_rows = connection.execute(
-                    message_select("m.chat_id = ? AND m.deleted_at IS NULL AND m.id > ?") + " ORDER BY m.id LIMIT ?",
-                    (chat_id, after_id, page_limit + 1),
-                ).fetchall()
-                rows = forward_rows[:page_limit]
-                next_after = int(rows[-1]["id"]) if len(forward_rows) > page_limit else None
-        else:
-            rows = connection.execute(message_select("m.chat_id = ? AND m.deleted_at IS NULL AND (? = 0 OR m.id < ?)") + " ORDER BY m.id DESC LIMIT ?", (chat_id, before_id, before_id, page_limit)).fetchall()[::-1]
-        next_before = int(rows[0]["id"]) if rows and connection.execute(
-            "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1", (chat_id, rows[0]["id"])
-        ).fetchone() else None
-        return jsonify({
-            "chat": chat_for_user(connection, chat, user_id),
-            "messages": [serialize_message(row, user_id) for row in rows],
-            "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
-            "focus_message_id": focus_id,
-            "next_before": next_before,
-            "next_after": next_after if focus_id or after_id else None,
-        })
-
-    @app.post("/api/chats/<int:chat_id>/typing")
-    @login_required
-    @csrf_required
-    def api_typing(chat_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
-        if readonly := feed_write_response(connection, chat_id):
-            return readonly
-        if blocked := blocked_response(connection, chat_id, user_id):
-            return blocked
-        typing = bool((request.get_json(silent=True) or {}).get("typing"))
-        now = datetime.now(UTC)
-        expires_at = (now + timedelta(seconds=6.5)).isoformat(timespec="milliseconds")
-        if typing:
-            connection.execute(
-                """
-                INSERT INTO chat_typing_state (chat_id, user_id, expires_at) VALUES (?, ?, ?)
-                ON CONFLICT(chat_id, user_id) DO UPDATE SET expires_at = excluded.expires_at
-                """, (chat_id, user_id, expires_at),
-            )
-        else:
-            connection.execute("DELETE FROM chat_typing_state WHERE chat_id = ? AND user_id = ?", (chat_id, user_id))
-        user = connection.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
-        emit_chat_event(connection, chat_id, "typing", {
-            "user_id": user_id, "name": user["display_name"] if user else "", "typing": typing,
-            "expires_at": expires_at if typing else now.isoformat(timespec="milliseconds"),
-        }, user_id)
-        connection.commit()
-        return jsonify({"ok": True, "typing": typing, "expires_at": expires_at if typing else None})
+    register_conversation_reads(
+        app, login_required=login_required, current_user_id=current_user_id, get_db=get_db,
+        require_membership=require_membership, request_device_id=request_device_id, utc_now=utc_now,
+        record_delivery_latency_batch=record_delivery_latency_batch, emit_chat_event=emit_chat_event,
+        schedule_notification_read_sync=schedule_notification_read_sync, message_select=message_select,
+        message_links=message_links, serialize_message=serialize_message, chat_for_user=chat_for_user,
+        pinned_messages_for_chat=pinned_messages_for_chat,
+    )
 
     def authorize_message_publication(connection: sqlite3.Connection, chat_id: int, user_id: int,
                                       missing_message: str = "Диалог не найден") -> Response | tuple[Response, int] | None:
@@ -5421,305 +4755,17 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             "duplicate": not bool(cursor.rowcount),
         }), 201 if cursor.rowcount else 200
 
-    @app.post("/api/chats/<int:chat_id>/attachments")
-    @login_required
-    @csrf_required
-    def api_upload_attachment(chat_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
-        if readonly := feed_write_response(connection, chat_id):
-            return readonly
-        if blocked := blocked_response(connection, chat_id, user_id):
-            return blocked
-        client_id = str(request.form.get("client_id", "")).strip()[:80] or None
-        message_client_id = str(request.form.get("message_client_id", "")).strip()[:80] or client_id
-        message_body = str(request.form.get("body", "")).strip()
-        if len(message_body) > MESSAGE_TEXT_MAX_CHARACTERS:
-            return jsonify({"error": "Сообщение длиннее 12000 символов"}), 400
-        reply_value = str(request.form.get("reply_to_id", "")).strip()
-        reply_quote = str(request.form.get("reply_quote", ""))
-        try:
-            reply_to_id = int(reply_value) if reply_value else None
-        except ValueError:
-            return jsonify({"error": "Некорректное исходное сообщение"}), 400
-        if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
-            if not reply or int(reply["chat_id"]) != chat_id:
-                return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
-            if len(reply_quote) > MESSAGE_TEXT_MAX_CHARACTERS or (reply_quote and not reply_quote_matches(reply["body"], reply_quote)):
-                return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
-        elif reply_quote:
-            return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
-        try:
-            attachment_position = int(request.form.get("position", 0))
-            attachment_total = int(request.form.get("total", 1))
-        except (TypeError, ValueError):
-            return jsonify({"error": "Некорректная медиагруппа"}), 400
-        if not (0 <= attachment_position < 8 and 1 <= attachment_total <= 8 and attachment_position < attachment_total):
-            return jsonify({"error": "Некорректная медиагруппа"}), 400
-        if client_id:
-            existing_attachment = connection.execute(
-                "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
-            ).fetchone()
-            if existing_attachment:
-                existing = connection.execute(
-                    message_select("m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)"),
-                    (int(existing_attachment["id"]),),
-                ).fetchone()
-                if existing:
-                    return jsonify({"message": serialize_message(existing, user_id), "duplicate": True})
-        stored_message = connection.execute("SELECT chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)).fetchone() if message_client_id else None
-        if stored_message and int(stored_message["chat_id"]) != chat_id:
-            return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
-        upload = request.files.get("file")
-        if not upload or not upload.filename:
-            return jsonify({"error": "Выберите файл"}), 400
-        candidate_content_type = (upload.mimetype or "").lower().strip()
-        content_type = candidate_content_type if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", candidate_content_type) else "application/octet-stream"
-        safe_name = secure_filename(upload.filename) or "attachment"
-        inferred_video_type = VIDEO_EXTENSION_TYPES.get(Path(safe_name).suffix.lower())
-        if inferred_video_type and not content_type.startswith(("image/", "audio/")):
-            content_type = inferred_video_type
-        key_seed = hashlib.sha256(f"{user_id}:{client_id}".encode()).hexdigest() if client_id else uuid.uuid4().hex
-        storage_key = f"{key_seed}{Path(safe_name).suffix.lower()[:12]}"
-        target = Path(str(current_app.config["UPLOAD_FOLDER"])) / storage_key
-        upload_limit = int(current_app.config["VIDEO_MAX_BYTES"] if content_type.startswith("video/") else current_app.config["ATTACHMENT_MAX_BYTES"])
-        upload.stream.seek(0, 2)
-        reserved_size = upload.stream.tell()
-        upload.stream.seek(0)
-        if reserved_size > upload_limit:
-            return jsonify({"error": "Файл больше 100 МБ"}), 413
-        connection.execute("INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at) VALUES (?, ?, ?, ?)",
-                           (storage_key, user_id, reserved_size, utc_now()))
-        connection.commit()
-        reserved = connection.execute("SELECT size FROM attachment_storage_reservations WHERE storage_key = ?", (storage_key,)).fetchone()
-        if not reserved or int(reserved["size"]) != reserved_size:
-            return jsonify({"error": "Повторная загрузка содержит другой файл", "code": "UPLOAD_RETRY_CONFLICT"}), 409
-        # Failed/uncertain writes remain charged; retries reuse this reservation.
-        try:
-            stored_size = save_uploaded_file_once(upload, target, upload_limit)
-        except OverflowError:
-            return jsonify({"error": "Файл больше 100 МБ"}), 413
-        except FileExistsError:
-            return jsonify({"error": "Повторная загрузка содержит другой файл", "code": "UPLOAD_RETRY_CONFLICT"}), 409
-        image_metadata = detected_image_metadata(target)
-        if image_metadata:
-            content_type = image_metadata['content_type']
-        preview_upload = request.files.get("preview")
-        if preview_upload and content_type.startswith(("image/", "video/")):
-            store_uploaded_preview(target, preview_upload.read(MAX_PREVIEW_BYTES + 1))
-        attachment_kind = "voice" if request.form.get("kind") == "voice" or content_type.startswith("audio/") else "file"
-        def media_dimension(name: str) -> int | None:
-            try:
-                value = int(str(request.form.get(name, "")).strip())
-            except (TypeError, ValueError):
-                return None
-            return value if 1 <= value <= 8192 else None
-        media_width = media_dimension("width")
-        media_height = media_dimension("height")
-        if image_metadata:
-            media_width, media_height = image_metadata['width'], image_metadata['height']
-        transcript = str(request.form.get("transcript", "")).strip()[:8000] if attachment_kind == "voice" else ""
-        created_at = utc_now()
-        # Streaming a large file or preparing its preview can outlive session
-        # revocation, removal from a group, or account deletion. Authorize again
-        # under the same write lock as publication so those operations cannot
-        # interleave between this check and the message commit.
-        connection.execute("BEGIN IMMEDIATE")
-        retired = connection.execute(
-            "SELECT 1 FROM account_security WHERE user_id=? AND deleted_at IS NOT NULL", (user_id,),
-        ).fetchone()
-
-        def abort_upload(response):
-            connection.rollback()
-            if retired:
-                # Other in-flight retries may still publish the same bytes.
-                # Keep their charged ownership reservation so each late writer
-                # can perform this check too. Never unlink an existing attached
-                # or forwarded original, including a concurrently committed one.
-                connection.execute("BEGIN IMMEDIATE")
-                private = connection.execute(
-                    """SELECT 1 FROM attachment_storage_reservations reservation
-                       JOIN account_security security ON security.user_id=reservation.user_id
-                       WHERE reservation.storage_key=? AND reservation.user_id=?
-                         AND security.deleted_at IS NOT NULL
-                         AND NOT EXISTS(SELECT 1 FROM attachments WHERE storage_key=reservation.storage_key)""",
-                    (storage_key, user_id),
-                ).fetchone()
-                if private:
-                    unlink_if_available(target)
-                connection.commit()
-            return response
-
-        if retired or session_credentials_revoked(connection, user_id):
-            return abort_upload((jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401))
-        if not require_membership(connection, chat_id, user_id):
-            return abort_upload((jsonify({"error": "Диалог не найден"}), 404))
-        if readonly := feed_write_response(connection, chat_id):
-            return abort_upload(readonly)
-        if blocked := blocked_response(connection, chat_id, user_id):
-            return abort_upload(blocked)
-        attachment_cursor = connection.execute(
-            "INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, user_id, storage_key, upload.filename[:240], content_type, stored_size, media_width, media_height, attachment_kind, client_id, created_at, int(request.form.get("spoiler") == "1" and content_type.startswith("image/"))),
-        )
-        attachment_id = int(attachment_cursor.lastrowid) if attachment_cursor.rowcount else 0
-        if not attachment_cursor.rowcount and client_id:
-            stored_attachment = connection.execute(
-                "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
-            ).fetchone()
-            attachment_id = int(stored_attachment["id"])
-        stored_message = connection.execute(
-            "SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
-        ).fetchone() if message_client_id else None
-        if stored_message and int(stored_message["chat_id"]) != chat_id:
-            return jsonify({"error": "Идентификатор медиагруппы уже используется"}), 409
-        message_created = stored_message is None
-        if message_created:
-            stored_body = message_body or ("Голосовое сообщение" if attachment_kind == "voice" else (f"Медиа · {attachment_total}" if attachment_total > 1 else upload.filename[:240]))
-            cursor = connection.execute(
-                "INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat_id, user_id, stored_body, "voice" if attachment_kind == "voice" else "text", attachment_id, transcript, reply_to_id, reply_quote, message_client_id, created_at),
-            )
-            message_id = int(cursor.lastrowid) if cursor.rowcount else 0
-            if not cursor.rowcount and message_client_id:
-                stored_message = connection.execute(
-                    "SELECT id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
-                ).fetchone()
-                message_id = int(stored_message["id"])
-                message_created = False
-        else:
-            message_id = int(stored_message["id"])
-        connection.execute(
-            "INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) VALUES (?, ?, ?)",
-            (message_id, attachment_id, attachment_position),
-        )
-        if message_created and respond_as_test_companion(connection, chat_id, user_id, message_id, "вложение") is None:
-            notify_chat_members(connection, chat_id, message_id, user_id, created_at)
-            enqueue_message_push(connection, current_app.config, message_id)
-        elif not message_created and attachment_cursor.rowcount:
-            emit_chat_event(connection, chat_id, "chat", {"message_id": message_id, "attachments_updated": True})
-        connection.commit()
-        warm_attachment_previews(target, content_type)
-        warm_video_playback(target, content_type)
-        if message_created:
-            schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
-        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
-        return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(attachment_cursor.rowcount)}), 201 if attachment_cursor.rowcount else 200
-
-    @app.get("/api/attachments/<int:attachment_id>")
-    @login_required
-    def api_attachment(attachment_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        row = connection.execute(
-            """
-            SELECT DISTINCT a.* FROM attachments a
-            JOIN message_attachments ma ON ma.attachment_id = a.id
-            JOIN messages m ON m.id = ma.message_id
-            JOIN chat_members cm ON cm.chat_id = m.chat_id
-            WHERE a.id = ? AND m.deleted_at IS NULL
-              AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            """,
-            (attachment_id, user_id),
-        ).fetchone()
-        if not row:
-            return jsonify({"error": "Файл не найден"}), 404
-        path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
-        if not path.is_file():
-            return jsonify({"error": "Файл недоступен"}), 404
-        force_download = request.args.get("download") == "1"
-        playback_variant = request.args.get("playback")
-        if request.args.get("playback_options") == "1" and not force_download:
-            if not str(row["content_type"]).lower().startswith("video/"):
-                return jsonify({"error": "Файл не является видео"}), 400
-            qualities = video_playback_options(path)
-            qualities[0].update({key: qualities[0].get(key) or row[key] for key in ('width', 'height')})
-            response = jsonify({"qualities": qualities})
-            response.headers["Cache-Control"] = "no-store"
-            response.headers["Vary"] = "Cookie"
-            return response
-        if playback_variant in {"1", "compat", "full"} and not force_download:
-            if not str(row["content_type"]).lower().startswith("video/"):
-                return jsonify({"error": "Файл не является видео"}), 400
-            if request.args.get("playback_status") == "1":
-                state = video_playback_status(path, str(row["content_type"]), compat=playback_variant == "compat", full=playback_variant == "full")
-                response = jsonify({"state": state, "retry_after": 3 if state != "failed" else 60})
-                response.headers["Cache-Control"] = "no-store"
-                response.headers["Vary"] = "Cookie"
-                return response
-            playable = attachment_playback(path, str(row["content_type"]), compat=playback_variant == "compat", wait=request.args.get("playback_ready") != "1", full=playback_variant == "full")
-            if playable is None:
-                response = jsonify({"error": "Видео подготавливается", "code": "PLAYBACK_PREPARING"})
-                response.status_code = 503
-                response.headers["Cache-Control"] = "no-store"
-                response.headers["Retry-After"] = "3"
-                return response
-            response = make_response(send_file(playable, mimetype="video/mp4", conditional=True))
-            response.headers["Cache-Control"] = "private, max-age=86400"
-            response.headers["Vary"] = "Cookie"
-            return response
-        preview_variant = request.args.get("preview")
-        if preview_variant and not force_download:
-            if preview_variant not in {"thumb", "display", "full"}:
-                return jsonify({"error": "Некорректный размер превью"}), 400
-            preview = attachment_preview(path, str(row["content_type"]), preview_variant)
-            if preview is None:
-                response = jsonify({"error": "Превью пока недоступно", "code": "PREVIEW_UNAVAILABLE"})
-                response.status_code = 503
-                response.headers["Cache-Control"] = "no-store"
-                response.headers["Retry-After"] = "2"
-                return response
-            warm_video_playback(path, str(row["content_type"]))
-            response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
-            response.headers["Cache-Control"] = "private, max-age=86400"
-            response.headers["Vary"] = "Cookie"
-            return response
-        display_inline = not force_download and (
-            str(row["content_type"]).lower() in INLINE_ATTACHMENT_TYPES
-        )
-        response = make_response(send_file(
-            path,
-            mimetype=row["content_type"],
-            as_attachment=not display_inline,
-            download_name=row["original_name"],
-            conditional=True,
-        ))
-        response.headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=60"
-        response.headers["Vary"] = "Cookie"
-        return response
-
-    @app.patch("/api/attachments/<int:attachment_id>/dimensions")
-    @login_required
-    @csrf_required
-    def api_attachment_dimensions(attachment_id: int) -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        payload = request.get_json(silent=True) or {}
-        try:
-            width, height = int(payload.get("width")), int(payload.get("height"))
-        except (TypeError, ValueError):
-            return jsonify({"error": "Некорректный размер медиа"}), 400
-        if not (1 <= width <= 8192 and 1 <= height <= 8192):
-            return jsonify({"error": "Некорректный размер медиа"}), 400
-        visible = connection.execute(
-            """
-            SELECT 1 FROM attachments a
-            JOIN message_attachments ma ON ma.attachment_id = a.id
-            JOIN messages m ON m.id = ma.message_id
-            JOIN chat_members cm ON cm.chat_id = m.chat_id
-            WHERE a.id = ? AND m.deleted_at IS NULL
-              AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            """,
-            (attachment_id, user_id),
-        ).fetchone()
-        if not visible:
-            return jsonify({"error": "Файл не найден"}), 404
-        connection.execute(
-            "UPDATE attachments SET width = COALESCE(width, ?), height = COALESCE(height, ?) WHERE id = ?",
-            (width, height, attachment_id),
-        )
-        connection.commit()
-        return jsonify({"ok": True, "width": width, "height": height})
+    register_attachment_routes(
+        app, login_required=login_required, csrf_required=csrf_required, current_user_id=current_user_id,
+        get_db=get_db, require_membership=require_membership, feed_write_response=feed_write_response,
+        blocked_response=blocked_response, session_credentials_revoked=session_credentials_revoked,
+        reply_quote_matches=reply_quote_matches, message_select=message_select, serialize_message=serialize_message,
+        utc_now=utc_now, save_uploaded_file_once=lambda upload, target, limit: save_uploaded_file_once(upload, target, limit),
+        unlink_if_available=unlink_if_available, respond_as_test_companion=respond_as_test_companion,
+        notify_chat_members=notify_chat_members, enqueue_message_push=enqueue_message_push, emit_chat_event=emit_chat_event,
+        schedule_push_for_message=schedule_push_for_message,
+        message_text_limit=MESSAGE_TEXT_MAX_CHARACTERS, album_limit=MEDIA_GROUP_MAX_ATTACHMENTS,
+    )
 
     @app.patch("/api/inbox/<int:item_id>")
     @login_required

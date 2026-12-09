@@ -1,9 +1,18 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { clientRefreshSource, clientRequestsSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
+import { conversationLifecycleSection, lifecycleBindings } from './helpers/conversation-lifecycle-context.mjs';
+import { initEventRouter, initRealtimePreview } from './helpers/realtime-context.mjs';
+import { initRealtime, initRefresh } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
+const messageOrderSource = readFileSync(new URL('../static/js/message-order.js', import.meta.url), 'utf8');
+const historySource = readFileSync(new URL('../static/js/conversation-history.js', import.meta.url), 'utf8');
+const paginationSource = readFileSync(new URL('../static/js/conversation-pagination.js', import.meta.url), 'utf8');
+const cacheSource = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
 const section = (start, end) => {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing client section: ${start}`);
@@ -70,7 +79,7 @@ function catchupHarness(count = 1000) {
     syncActiveConversationCard: noop, setChatPanelOpen: noop, releaseConversationEnd: noop,
     playMotion: noop, showToast: message => failures.push(message), checkConnection: noop,
     window: { clearTimeout: noop, requestAnimationFrame: callback => callback() },
-    conversationWarmTimer: 0, foregroundHistoryRequests: 0, conversationWarmControllers: new Map(),
+    foregroundHistoryRequests: 0, isSearchSource: () => false, suspendConversationWarm: noop,
     scheduleConversationWarm: noop, discardConversationView: noop,
     persistConversationSnapshot: async payload => persisted.push(payload),
     syncEarlierMessagesControl: noop, captureReadingAnchor: () => ({ messageId: '300', offset: 10 }),
@@ -82,9 +91,15 @@ function catchupHarness(count = 1000) {
     scheduleRealtimeRefresh: noop, pinnedListDialog: { open: false }, syncPinnedMessages: noop,
     requestJson: async () => ({ pinned_messages: [] }),
   });
-  vm.runInContext(section('  const mergeHistoryPage =', '  const revealEarlierMessages =')
-    + section('  const rememberConversation =', '  const warmConversation =')
-    + section('  const openChat =', '  const focusConversationMessage =')
+  context.getCurrentUser = () => context.serverState?.current_user;
+  context.getActiveChatId = () => context.activeChatId;
+  context.getNavigationEpoch = () => context.historyNavigationEpoch;
+  context.setLoadingEarlier = value => { context.loadingEarlierMessages = value; };
+  vm.runInContext(historySource.slice(historySource.indexOf('  const hasOrderedServerIds ='), historySource.lastIndexOf('\n  return {'))
+    + initRealtimePreview
+    + paginationSource.slice(paginationSource.indexOf('  const loadEarlierHistory ='), paginationSource.lastIndexOf('\n  return {'))
+    + cacheSource.slice(cacheSource.indexOf('  const rememberConversation ='), cacheSource.indexOf('  const warmConversation ='))
+    + lifecycleBindings + conversationLifecycleSection('  const openChat =', '  return { syncActiveConversationCard')
     + 'globalThis.api = { openChat, loadEarlierHistory, applyRealtimeMessagePreview };', context);
   return { context, server, oldServer, cache, requests, renders, failures, persisted };
 }
@@ -128,24 +143,24 @@ test('own realtime preview retains the send identifier for reconciliation before
 });
 
 test('own event before send acknowledgement preserves one full local bubble and album progress', () => {
-  const context = vm.createContext({ compareMessagesChronologically: () => 0 });
-  vm.runInContext(section('  const combineConversationMessages =', '  const renderMessages =')
-    + 'globalThis.combine = combineConversationMessages;', context);
+  const window = {};
+  vm.runInNewContext(messageOrderSource, {window});
+  const {combineConversationMessages: combine} = window.TaktMessageOrder();
   const local = { id: 'pending-send', client_id: 'send', mine: true, pending: true,
     body: 'Full original message '.repeat(50), attachments: [] };
   const event = { id: 303, client_id: 'send', mine: true, provisional: true, body: local.body.slice(0, 240) };
-  assert.deepEqual(Array.from(context.combine([event], [local], [])), [local]);
+  assert.deepEqual(Array.from(combine([event], [local], [])), [local]);
   const album = { ...local, attachments: [{ url: 'blob:one' }, { url: 'blob:two' }], upload_progress: 45 };
   const partialHistory = { ...event, provisional: false, attachments: [{ url: '/api/attachments/1' }] };
-  assert.deepEqual(Array.from(context.combine([partialHistory], [album], [])), [album]);
+  assert.deepEqual(Array.from(combine([partialHistory], [album], [])), [album]);
   const failedAlbum = { ...album, pending: false, failed: true, send_error: 'Second photo failed' };
-  assert.deepEqual(Array.from(context.combine([partialHistory], [], [failedAlbum])), [failedAlbum],
+  assert.deepEqual(Array.from(combine([partialHistory], [], [failedAlbum])), [failedAlbum],
     'An already uploaded first photo cannot hide the failed second photo and Retry control');
   const confirmed = { ...partialHistory, body: local.body, attachments: [{ url: '/api/attachments/1' }, { url: '/api/attachments/2' }] };
-  assert.deepEqual(Array.from(context.combine([confirmed], [], [])), [confirmed]);
-  assert.deepEqual(Array.from(context.combine([confirmed], [], [{ ...local, failed: true }])), [confirmed]);
+  assert.deepEqual(Array.from(combine([confirmed], [], [])), [confirmed]);
+  assert.deepEqual(Array.from(combine([confirmed], [], [{ ...local, failed: true }])), [confirmed]);
   const peer = { ...event, mine: false };
-  assert.equal(context.combine([peer], [local], []).length, 2, 'Peer client IDs cannot acknowledge a local send');
+  assert.equal(combine([peer], [local], []).length, 2, 'Peer client IDs cannot acknowledge a local send');
 });
 
 test('a delayed older page cannot join disjoint history after the same chat catches up overnight', async () => {
@@ -229,7 +244,7 @@ test('an edit event during user navigation is authoritatively refreshed after it
     nativeNotificationsSupported: () => false, nativeFcmSupported: () => true,
     presenceSurfaceActive: () => true, loadState: async () => h.context.serverState,
   });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeGeneration =')
+  vm.runInContext(initRefresh + initEventRouter
     + 'globalThis.handle = handleRealtimeEvents;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
   assert.equal(h.requests.length, 1);
@@ -266,9 +281,9 @@ test('resume replaces a navigation still waiting in its cancelled retry backoff'
     app: { classList: { contains: () => true } },
     loadState: () => h.context.read('/api/state'),
   });
-  vm.runInContext(section('  const startupJsonRequests =', '  const prepareDeviceKey =')
-    + section('  let realtimeRefreshConversationPending =', '  let realtimeGeneration =')
-    + section('  let foregroundSyncTask =', "  document.addEventListener('visibilitychange',")
+  vm.runInContext(workflowSection(clientRequestsSource, "  const startupJsonRequests =", "  return { requestJson")
+    + initRefresh
+    + workflowStateBindings + workflowSection(clientRefreshSource, "  let foregroundSyncTask =", "  return { poll")
     + 'globalThis.read = requestStartupJson; globalThis.suspend = suspendForegroundSync; globalThis.resume = resumeForegroundSync;', h.context);
   const navigating = h.context.api.openChat(7, false, true, true);
   await tick();
@@ -316,8 +331,8 @@ test('one thousand own-account event messages do not wait for history or state t
       return { events: page, cursor: page.at(-1).id };
     },
   });
-  vm.runInContext(section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')
-    + section('  let realtimeGeneration =', '  const composerKey =')
+  vm.runInContext(initEventRouter
+    + initRealtime
     + 'globalThis.start = startRealtime;', h.context);
   h.context.start();
   for (let attempt = 0; attempt < 20 && h.context.realtimeRunning; attempt++) await tick();

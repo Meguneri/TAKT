@@ -1,3 +1,4 @@
+import { messengerAssemblyFiles } from './helpers/messenger-assembly.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -13,10 +14,13 @@ const dictionary = language => {
 const dictionaries = {ru: dictionary('ru'), en: dictionary('en')};
 
 test('complete client entry points parse and attach spelling exactly once', () => {
-  for (const file of ['messenger.js', 'spelling.js', 'spelling-worker.js']) assert.doesNotThrow(() => new vm.Script(readFileSync(new URL(`../static/js/${file}`, import.meta.url), 'utf8'), {filename: file}));
-  const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+  for (const file of [...messengerAssemblyFiles.map(name => name + '.js'), 'message-delivery.js', 'conversation-timeline.js', 'spelling.js', 'spelling-worker.js']) assert.doesNotThrow(() => new vm.Script(readFileSync(new URL(`../static/js/${file}`, import.meta.url), 'utf8'), {filename: file}));
+  const source = readFileSync(new URL('../static/js/message-delivery.js', import.meta.url), 'utf8');
+  const data = readFileSync(new URL('../static/js/messenger-data.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
   assert.equal(source.match(/TaktSpelling\?\.attach\(messageInput\)/g)?.length, 1);
+  assert.equal(data.match(/window\.TaktMessageDelivery\(/g)?.length, 1);
+  assert.doesNotMatch(data, /TaktSpelling\?\.attach\(messageInput\)/);
   assert.equal(html.match(/filename='js\/spelling.js'/g)?.length, 1);
   assert.ok(html.indexOf("filename='js/spelling.js'") < html.indexOf("filename='js/messenger.js'"));
 });

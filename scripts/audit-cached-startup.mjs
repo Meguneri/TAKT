@@ -1,7 +1,7 @@
 // Cold-start regression against generated localhost accounts only.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -30,6 +30,16 @@ try {
     await new Promise(done => setTimeout(done,100));
   }
   browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
+  const peer = await browser.newContext();
+  const login = await peer.request.post(base+'/api/auth/login', { data: { username: 'anton', password: 'demo12345' } });
+  assert.equal(login.status(), 200);
+  const { csrf_token } = await login.json();
+  const avatar = await peer.request.put(base+'/api/profile/avatar', {
+    headers: { 'X-CSRF-Token': csrf_token },
+    multipart: { file: { name: 'avatar.gif', mimeType: 'image/gif', buffer: readFileSync(resolve(root, 'tests/fixtures/avatar-animated.gif')) } },
+  });
+  assert.equal(avatar.status(), 200, await avatar.text());
+  await peer.close();
   for (const [name,width,height] of [['mobile',390,844],['compact',320,740],['desktop',1280,900]]) {
     const context = await browser.newContext({ viewport:{width,height}, isMobile:width<821, hasTouch:width<821, serviceWorkers:'block' });
     assert.equal((await context.request.post(base+'/api/auth/demo')).status(), 200);
@@ -48,10 +58,12 @@ try {
     let releaseSession;
     const sessionGate = new Promise(done => { releaseSession = done; });
     let waiting = true;
+    let avatarRequests = 0;
     const premature = [];
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url());
       if (waiting && url.pathname === '/api/session') { await sessionGate; }
+      else if (waiting && url.pathname === '/api/users/2/avatar' && ++avatarRequests > 1) { await sessionGate; }
       else if (waiting && (url.pathname.includes('/messages') || route.request().method() !== 'GET')) premature.push(url.pathname);
       await route.continue().catch(() => {});
     });
@@ -59,8 +71,13 @@ try {
     await page.reload({ waitUntil:'domcontentloaded' });
     await page.locator('.view-card[data-chat-id="1"]').waitFor({ timeout: 5000 });
     await page.waitForFunction(() => document.querySelector('#messenger-app')?.classList.contains('is-booting') === false);
+    await page.locator('.view-card[data-chat-id="1"] > [data-avatar-state="visible"] img').waitFor({ timeout: 5000 });
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor({ timeout:5000 });
+    await page.locator('.chat-header [data-avatar-state="visible"] img').waitFor({ timeout: 3000 });
+    const authorAvatar = page.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="2"][data-avatar-state="visible"] img').first();
+    await authorAvatar.waitFor({ timeout: 3000, state: 'attached' });
+    assert.equal(avatarRequests, 1, 'The ready contact avatar should be shared with the header and message history');
     await page.waitForFunction(value => document.querySelector('.composer [data-message-input]')?.value === value, draft);
     const cachedMs = Date.now()-started;
     assert.equal(waiting, true);
@@ -71,7 +88,7 @@ try {
     const queued = `Queued offline ${name} ${Date.now()}`;
     await page.locator('.composer [data-message-input]').fill(queued);
     await page.locator('.composer [data-action="send"]').click();
-    await page.getByText(queued, { exact:true }).last().waitFor();
+    await page.locator('.message-row:visible').getByText(queued, { exact: true }).waitFor();
     assert.deepEqual(premature, []);
     waiting = false; releaseSession();
     await page.waitForFunction(text => [...document.querySelectorAll('.message-row[data-message-id]')].some(row => Number(row.dataset.messageId)>0 && row.textContent.includes(text)), queued, { timeout:15000 });
@@ -81,7 +98,7 @@ try {
     await page.reload({ waitUntil:'domcontentloaded' });
     await page.locator('[data-auth-dialog][open]').waitFor({ timeout:5000 });
     assert.equal(await page.evaluate(() => localStorage.getItem('takt.startup.account.v1')), null);
-    report.scenarios.push({ name, cachedMs, cachedHistory:true, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
+    report.scenarios.push({ name, cachedMs, cachedHistory:true, sharedContactAvatar:true, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
     await context.close();
   }
   assert.deepEqual(report.errors, []);

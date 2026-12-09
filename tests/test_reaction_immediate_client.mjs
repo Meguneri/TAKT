@@ -2,17 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const part=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+const queueSource=readFileSync(new URL('../static/js/outbox-queue.js',import.meta.url),'utf8');
+const outboxMessagesSource = readFileSync(new URL('../static/js/outbox-messages.js', import.meta.url), 'utf8');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
 const user={id:7,display_name:'Me',avatar:'/api/users/7/avatar?v=1'};
 function harness(){
  const storage=new Map(),operations=new Map();let serial=0;
- const context=vm.createContext({serverState:{current_user:user},outboxOperationsByChat:operations,
+ const context=vm.createContext({window:{clearTimeout() {}, setTimeout: () => 1},serverState:{current_user:user},outboxOperationsByChat:operations,
  crypto:{randomUUID:()=>String(++serial)},listOutboxItems:async()=>[...storage.values()],
  putOutboxItem:async item=>{storage.set(item.clientId,{...item});return item},
  deleteOutboxItem:async item=>storage.delete(item.clientId),scheduleOutboxFlush(){}});
- vm.runInContext(part('  const registerOutboxOperation =','  const outboxMessage =')+part('  const reactionOperationWrites =','  const retryOutboxItem =')+'globalThis.api={enqueueOutboxOperation,applyOutboxOperations,withReactionState};',context);
+ vm.runInContext(outboxMessagesSource + queueSource + `
+ const { registerOutboxOperation, removeOutboxOperation, applyOutboxOperations, withReactionState } =
+   window.TaktOutboxMessages({ getState: () => serverState, outboxOperationsByChat });
+ const { enqueueOutboxOperation } = window.TaktOutboxQueue({
+   ...globalThis, getState: () => serverState, registerOutboxOperation, removeOutboxOperation,
+   listOutboxItems: (...args) => listOutboxItems(...args), putOutboxItem: (...args) => putOutboxItem(...args),
+ });
+ globalThis.api = { enqueueOutboxOperation, applyOutboxOperations, withReactionState };
+ `,context);
  return {context,storage,operations,...context.api};
 }
 const operation=active=>({key:'reaction-9-heart',chatId:1,method:'PUT',url:'/api/messages/9/reactions',payload:{emoji:'heart',active},operation:'reaction'});

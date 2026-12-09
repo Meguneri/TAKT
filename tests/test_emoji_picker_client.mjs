@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 
 const node = (tag, className = '', textContent = '') => ({
@@ -19,7 +19,7 @@ test('emoji picker shows every category as a scrollable section, not only the se
   const results = node('div');
   const search = { value: '' };
   const context = vm.createContext({
-    mediaResults: results, mediaSearch: search, currentLocale: 'ru', emojiGroup: 'faces',
+    mediaResults: results, mediaSearch: search, getLocale: () => 'ru', emojiGroup: 'faces',
     localStorage: { getItem: () => JSON.stringify(['❤️']) },
     make: node, tr: (ru) => ru,
     document: {createDocumentFragment: () => node('#document-fragment')},

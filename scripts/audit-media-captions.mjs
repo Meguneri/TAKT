@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 const root=process.cwd(),output=resolve('output/ui-audit',`media-captions-${Date.now()}`);mkdirSync(output,{recursive:true});
 const python=resolveAuditPython(root),socket=createServer();await new Promise(done=>socket.listen(0,'127.0.0.1',done));const port=socket.address().port;await new Promise(done=>socket.close(done));
 const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_FEEDS_POLLING_ENABLED:'0',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_FCM_SERVICE_ACCOUNT_FILE:'',TAKT_FCM_SERVICE_ACCOUNT_JSON:'',TAKT_ALERT_WEBHOOK_URL:'',TAKT_VAPID_PRIVATE_KEY:''};
@@ -29,11 +30,18 @@ try{
  for(const [name,width,platform]of [['web',1280,''],['windows',1440,'windows'],['android',390,'android'],['android-small',320,'android'],['tablet',768,'android']]){
   const context=await browser.newContext({viewport:{width,height:1000},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});await context.request.post(base+'/api/auth/demo');
   const page=await context.newPage();page.on('pageerror',e=>report.errors.push(e.message));await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator(`.message-row[data-message-id="${cases.at(-1).ids.long}"]`).waitFor();
-  await page.evaluate(async platform=>{if(platform){document.documentElement.dataset.appShell='native';document.documentElement.dataset.nativePlatform=platform;}await document.fonts.ready;await Promise.all(document.querySelector('.chat-panel').getAnimations().map(a=>a.finished.catch(()=>{})));},platform);
+  await page.evaluate(platform=>{if(platform){document.documentElement.dataset.appShell='native';document.documentElement.dataset.nativePlatform=platform;}},platform);
+  await settleAuditLayout(source=>page.evaluate(source));
   for(const c of cases){
    const sizes={};for(const [label,id]of Object.entries(c.ids)){
     const row=page.locator(`.message-row[data-message-id="${id}"]`);await row.scrollIntoViewIfNeeded();
-    await row.locator('.message-media-open img').first().evaluate(image=>image.decode());
+    // This audit measures geometry, including photos that started offscreen.
+    // Eagerly decode the sampled image without waiting on a lazy-loading slot.
+    await row.locator('.message-media-open img').first().evaluate(image=>{image.loading='eager';});
+    await page.waitForFunction(id=>{
+      const image=document.querySelector(`.message-row[data-message-id="${id}"] .message-media-open img`);
+      return image?.complete && image.naturalWidth>0;
+    },id,{timeout:10000});
     sizes[label]=await row.evaluate(row=>{const image=row.querySelector('.message-media-open img');const rect=n=>{const r=n.getBoundingClientRect();return {width:r.width,height:r.height,left:r.left,right:r.right};};return {image:rect(image),figure:rect(row.querySelector('.message-media')),line:rect(row.querySelector('.message-bubble-line')),bubble:rect(row.querySelector('.message-bubble')),body:row.querySelector('.message-body')&&rect(row.querySelector('.message-body')),overflow:document.documentElement.scrollWidth>innerWidth+1,fit:getComputedStyle(image).objectFit};});
     assert.equal(sizes[label].overflow,false);assert.equal(sizes[label].fit,'contain');
     assert.ok(sizes[label].image.width<=Math.min(c.w,380)+1,`${name}/${c.kind}: image enlarged`);

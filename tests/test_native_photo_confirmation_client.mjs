@@ -4,19 +4,22 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const transport=readFileSync(new URL('../native-shell/native-transport.js',import.meta.url),'utf8');
 // An isolated historical source can demonstrate the same regression without
 // changing the working application or weakening any assertion.
 const requests=readFileSync(process.env.TAKT_NATIVE_PHOTO_REQUEST_SOURCE
   ||new URL('../native-shell/android-requests.js',import.meta.url),'utf8');
-const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
 const fixture=`
 const mediaFullObserver=null, messageAuthorKey=m=>String(m.sender_id);
 const materializeUploadBlob=async value=>value, cancelledUploadIds=new Set(), activeUploadRequests=new Map();
 const csrfToken='',deviceId='fixture',deviceLabel='fixture',devicePublicKey='',tr=value=>value;
-${section('  const uploadOutboxAttachment =','  const requestOutboxJson =')}
-${section('  const retainMessageMedia =','  const retainMessageAvatar =')}
+const getUploadCredentials=()=>({csrfToken,devicePublicKey});
+${outboxSection('  const uploadOutboxAttachment =', '  const requestOutboxJson =')}
+${messageMedia}
+const { retainMessageMedia } = window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver });
 window.runPhotoConfirmation=async()=>{
   const row=(message)=>{
     const node=document.createElement('article');node.className='message-row has-media';

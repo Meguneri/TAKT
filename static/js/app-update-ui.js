@@ -1,0 +1,216 @@
+(() => {
+'use strict';
+
+window.TaktAppUpdateUI = ({
+  app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,
+  dismissMobileKeyboard, openAppDialog, requestJson, waitForClientOperation, tr, showToast,
+}) => {
+  const updateBanners = app.querySelectorAll('[data-update-banner]');
+  const nativeUpdateSettings = app.querySelector('[data-native-update-settings]');
+  const nativeUpdateVersion = app.querySelector('[data-native-update-version]');
+  const nativeUpdateDialog = app.querySelector('[data-native-update-dialog]');
+  const nativeUpdateStatus = app.querySelector('[data-native-update-status]');
+  const nativeUpdateProgress = app.querySelector('[data-native-update-progress]');
+  const nativeUpdateApply = app.querySelector('[data-native-update-apply]');
+  let versionTimer = 0;
+  let versionCheckBusy = false;
+  let webUpdateAvailable = false;
+
+  const nativeUpdateBridge = () => window.TaktAppUpdates;
+  const packagedVersion = packagedDesktop ? String(document.documentElement.dataset.shellVersion || '') : '';
+  let desktopUpdateState = { status: 'idle', installed_version: packagedVersion, version: '' };
+  const nativeUpdateState = () => {
+    try { return JSON.parse(nativeUpdateBridge()?.getState() || 'null'); } catch { return null; }
+  };
+  const nativeUpdatePresentation = (state) => {
+    const installed = state.installed_version || '';
+    const version = state.version || '';
+    const busy = ['checking', 'downloading', 'verifying', 'installing'].includes(state.status);
+    let label = tr('Проверить обновления', 'Check for updates');
+    let message = tr(`Установлена версия ${installed}.`, `Version ${installed} is installed.`);
+    let action = 'check';
+    if (state.status === 'current') message = tr(`У вас актуальная версия ${installed}.`, `You have the latest version, ${installed}.`);
+    if (state.status === 'checking') message = tr('Проверяем обновления…', 'Checking for updates…');
+    if (state.status === 'available') {
+      message = tr(`Доступна версия ${version}. Можно обновить приложение, сохранив данные.`, `Version ${version} is available. Your data will be kept.`);
+      label = tr('Обновить приложение', 'Update app'); action = 'download';
+    }
+    if (state.status === 'downloading') message = tr(`Загружаем обновление: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`, `Downloading update: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`);
+    if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
+    if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
+    if (state.status === 'ready' && ['cancelled', 'interrupted'].includes(state.error)) {
+      message = tr('Установка не завершилась. Обновление сохранено — повторная загрузка не нужна.', 'Installation did not finish. The update is saved; no new download is needed.');
+      label = tr('Повторить установку', 'Retry installation');
+    }
+    if (state.status === 'permission') { message = tr('Разрешите «Такту» устанавливать обновления в настройках Android, затем вернитесь в приложение.', 'Allow Takt to install updates in Android settings, then return to the app.'); label = tr('Разрешить установку', 'Allow installation'); action = 'install'; }
+    if (state.status === 'installing') message = tr('Устанавливаем обновление. Приложение может перезапуститься или попросить подтверждение.', 'Installing the update. The app may restart or ask for confirmation.');
+    if (state.status === 'error') {
+      const messages = {
+        auth: tr('Войдите в аккаунт, чтобы скачать обновление.', 'Sign in to download the update.'),
+        storage: tr('Недостаточно свободного места. Освободите место и повторите попытку.', 'Not enough free space. Free up storage and try again.'),
+        invalid: tr('Не удалось проверить обновление. Попробуйте скачать его ещё раз.', 'The update could not be verified. Try downloading it again.'),
+        installer: tr('Не удалось открыть установку. Попробуйте ещё раз.', 'Could not open the installer. Try again.'),
+        blocked: tr('Android не разрешил установку обновления. Проверьте разрешение на установку для «Такта».', 'Android blocked the update. Check Takt’s installation permission.'),
+        incompatible: tr('Android сообщил, что обновление несовместимо с этим устройством.', 'Android reported that the update is incompatible with this device.'),
+      };
+      message = messages[state.error] || tr('Не удалось загрузить обновление. Проверьте соединение и повторите попытку.', 'Could not load the update. Check your connection and try again.');
+      label = tr('Повторить', 'Retry');
+      if (version && (['installer', 'blocked'].includes(state.error)
+        || (state.apk_ready === true && ['storage', 'network'].includes(state.error)))) action = 'install';
+      else if (version && ['storage', 'invalid', 'network'].includes(state.error)) action = 'download';
+    }
+    return { message, label, action, busy, offered: Boolean(version) && !['idle', 'current'].includes(state.status) };
+  };
+  const syncNativeUpdateUI = () => {
+    const state = nativeUpdateState();
+    nativeUpdateSettings.hidden = !state && !packagedDesktop;
+    if (!state) {
+      if (packagedDesktop) nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${packagedVersion}`;
+      return;
+    }
+    const view = nativeUpdatePresentation(state);
+    nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${state.installed_version || state.version || ''}`.trim();
+    nativeUpdateStatus.textContent = view.message;
+    nativeUpdateApply.textContent = view.label;
+    nativeUpdateApply.disabled = view.busy;
+    nativeUpdateApply.dataset.updateAction = view.action;
+    nativeUpdateProgress.hidden = !['downloading', 'verifying'].includes(state.status);
+    if (state.status === 'downloading') nativeUpdateProgress.value = Math.max(0, Math.min(100, Number(state.progress) || 0));
+    else nativeUpdateProgress.removeAttribute('value');
+    for (const banner of updateBanners) {
+      banner.hidden = !webUpdateAvailable && !view.offered;
+      const button = banner.querySelector('button');
+      button.dataset.action = view.offered ? 'native-update' : 'reload-app';
+      button.setAttribute('aria-label', view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
+      button.title = tr('Доступно обновление', 'Update available');
+    }
+  };
+  const checkNativeAppUpdate = (force = false) => {
+    if (!getCurrentUser() || document.hidden) return;
+    try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
+  };
+  const desktopVersionParts = (value) => String(value || '').split('.').map(Number);
+  const newerDesktopVersion = (candidate, installed) => {
+    const left = desktopVersionParts(candidate), right = desktopVersionParts(installed);
+    if (left.length !== 3 || right.length !== 3 || !left.every(Number.isSafeInteger) || !right.every(Number.isSafeInteger)) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index] !== right[index]) return left[index] > right[index];
+    }
+    return false;
+  };
+  const renderDesktopUpdate = () => {
+    const state = desktopUpdateState;
+    nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${state.installed_version}`;
+    nativeUpdateProgress.hidden = true;
+    nativeUpdateApply.disabled = state.status === 'checking';
+    nativeUpdateApply.dataset.updateAction = state.status === 'available' ? 'downloads' : 'desktop-check';
+    nativeUpdateApply.textContent = state.status === 'checking' ? tr('Проверяем…', 'Checking…')
+      : state.status === 'available' ? tr(`Скачать ${state.version}`, `Download ${state.version}`)
+        : state.status === 'manual' ? tr('Скачать переходную версию', 'Download bridge version')
+        : state.status === 'error' ? tr('Повторить', 'Retry') : tr('Проверить обновления', 'Check for updates');
+    nativeUpdateStatus.textContent = state.status === 'checking' ? tr('Проверяем новую версию…', 'Checking for a new version…')
+      : state.status === 'available' ? tr(`Доступна версия ${state.version}.`, `Version ${state.version} is available.`)
+        : state.status === 'manual' ? tr('Для этой версии macOS нужен один ручной переход. Дальше обновления будут устанавливаться внутри приложения.', 'This macOS version needs one manual bridge update. Later updates will install in the app.')
+        : state.status === 'current' ? tr(`У вас актуальная версия ${state.installed_version}.`, `You have the latest version, ${state.installed_version}.`)
+          : state.status === 'error' ? tr('Не удалось проверить обновления. Проверьте соединение.', 'Could not check for updates. Check your connection.')
+            : tr(`Установлена версия ${state.installed_version}.`, `Version ${state.installed_version} is installed.`);
+  };
+  const checkDesktopAppUpdate = async () => {
+    if (!packagedDesktop || desktopUpdateState.status === 'checking') return;
+    if (packagedMac) {
+      desktopUpdateState = { ...desktopUpdateState, status: 'manual' };
+      renderDesktopUpdate();
+      return;
+    }
+    desktopUpdateState = { ...desktopUpdateState, status: 'checking' }; renderDesktopUpdate();
+    try {
+      const payload = await requestJson('/api/app-updates/windows');
+      const version = String(payload.update?.version || '');
+      desktopUpdateState = { installed_version: packagedVersion, version,
+        status: newerDesktopVersion(version, packagedVersion) ? 'available' : 'current' };
+    } catch { desktopUpdateState = { ...desktopUpdateState, status: 'error' }; }
+    renderDesktopUpdate();
+  };
+  const openDesktopDownload = async () => {
+    const controller = new AbortController();
+    const grant = await waitForClientOperation(requestJson('/api/downloads/link', { method: 'POST', body: '{}', signal: controller.signal }), 8000, () => controller.abort());
+    if (typeof grant.token !== 'string' || !grant.token) throw new Error('Invalid download grant');
+    const url = new URL('https://151.243.181.177/downloads'); url.hash = grant.token;
+    await waitForClientOperation(window.__TAURI__?.core?.invoke('open_external_url', { url: url.href }), 8000);
+  };
+  const openNativeUpdate = () => {
+    if (!nativeUpdateState() && !packagedDesktop) return;
+    profilePopover.hidden = true;
+    dismissMobileKeyboard();
+    if (packagedDesktop && !nativeUpdateState()) renderDesktopUpdate(); else syncNativeUpdateUI();
+    if (!nativeUpdateDialog.open) openAppDialog(nativeUpdateDialog);
+    if (packagedDesktop && !nativeUpdateState()) void checkDesktopAppUpdate();
+    else if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
+  };
+
+  const applyNativeUpdate = (target) => {
+    const state = nativeUpdateState();
+    if (state) {
+      const view = nativeUpdatePresentation(state);
+      if (!view.busy) {
+        if (view.action === 'download') nativeUpdateBridge().downloadUpdate();
+        else if (view.action === 'install') nativeUpdateBridge().installUpdate();
+        else checkNativeAppUpdate(true);
+      }
+    } else if (packagedDesktop && (target.dataset.updateAction === 'downloads'
+      || (target.dataset.updateAction === 'desktop-check' && desktopUpdateState.status === 'manual'))) {
+      target.disabled = true;
+      void openDesktopDownload()
+        .catch(() => showToast(tr('Не удалось открыть страницу скачивания. Проверьте соединение и попробуйте ещё раз.', 'Could not open the download page. Check your connection and retry.')))
+        .finally(() => { target.disabled = false; });
+    } else if (packagedDesktop) void checkDesktopAppUpdate();
+  };
+
+  const checkForUpdate = async () => {
+    // Packaged clients ship their own static UI. A server web-release identifier
+    // is therefore not an installable app update and must not offer a reload loop.
+    if (document.documentElement?.dataset.appShell === 'native') return;
+    if (versionCheckBusy) return;
+    versionCheckBusy = true;
+    window.clearTimeout(versionTimer);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`/api/version?t=${Date.now()}`, {
+        cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (typeof data.release === 'string' && data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
+        webUpdateAvailable = true;
+        updateBanners.forEach((banner) => { banner.hidden = false; });
+        syncNativeUpdateUI();
+      }
+    } catch { /* the next check retries */ }
+    finally {
+      window.clearTimeout(timeout);
+      versionCheckBusy = false;
+      versionTimer = window.setTimeout(checkForUpdate, 45000);
+    }
+  };
+
+  const resumeWebUpdateChecks = () => { if (!document.hidden) void checkForUpdate(); };
+  const resumeUpdateChecks = () => {
+    resumeWebUpdateChecks();
+    checkNativeAppUpdate();
+  };
+
+  const bindUpdateEvents = () => {
+    document.addEventListener('visibilitychange', resumeUpdateChecks);
+    window.addEventListener('focus', resumeUpdateChecks);
+    window.addEventListener('pageshow', resumeWebUpdateChecks);
+    window.addEventListener('online', resumeUpdateChecks);
+    window.addEventListener('takt-native-update', syncNativeUpdateUI);
+  };
+
+  const closeNativeUpdate = () => nativeUpdateDialog.close();
+
+  return { nativeUpdateState, checkNativeAppUpdate, syncNativeUpdateUI, openNativeUpdate, closeNativeUpdate,
+    applyNativeUpdate, checkForUpdate, bindUpdateEvents };
+};
+})();

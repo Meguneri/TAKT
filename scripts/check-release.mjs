@@ -79,6 +79,8 @@ run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', {
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
 run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
+run('Resizable chat list on desktop and compact mobile layout', 'audit-list-panel-resize.mjs');
+run('Cached startup and contact avatar reuse', 'audit-cached-startup.mjs');
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
 run('Personal wallpaper upload, saved themes and reset on desktop/mobile', 'audit-custom-appearance.mjs');

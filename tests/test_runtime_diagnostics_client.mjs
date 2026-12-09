@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const block = source.slice(source.indexOf('  const recordRuntimeFault'), source.indexOf('  // Only the selected chat'));
+const source = readFileSync(new URL('../static/js/boot-ui.js', import.meta.url), 'utf8');
+const boot = source + '\nwindow.TaktBootUI({ app });';
 test('runtime diagnostics are bounded, private and do not suppress errors', () => {
   let stored = '[]';
   const handlers = {};
-  vm.runInNewContext(block, {
+  vm.runInNewContext(boot, {
+    app: { querySelector: () => null, classList: { add() {} } },
     Date, Number, JSON,
     localStorage: { getItem: () => stored, setItem: (_, value) => { stored = value; } },
-    window: { addEventListener: (name, handler) => { handlers[name] = handler; } },
+    window: { history: {}, addEventListener: (name, handler) => { handlers[name] = handler; } },
   });
   for (let index = 0; index < 80; index++) handlers.error({ message: 'PRIVATE', filename: 'SECRET', preventDefault: () => assert.fail() });
   handlers.unhandledrejection({ reason: 'PASSWORD' });
@@ -23,10 +24,11 @@ test('runtime diagnostics are bounded, private and do not suppress errors', () =
 });
 test('unavailable storage never breaks error handling', () => {
   const handlers = {};
-  vm.runInNewContext(block, {
+  vm.runInNewContext(boot, {
+    app: { querySelector: () => null, classList: { add() {} } },
     Date, Number, JSON,
     localStorage: { getItem: () => { throw Error('unavailable'); } },
-    window: { addEventListener: (name, handler) => { handlers[name] = handler; } },
+    window: { history: {}, addEventListener: (name, handler) => { handlers[name] = handler; } },
   });
   assert.doesNotThrow(() => handlers.error());
 });

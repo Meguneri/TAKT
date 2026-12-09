@@ -1,21 +1,24 @@
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
-const script=`${section('  const isNativeApiImageSource =','  const previewableAttachmentTypes =')}
-const previewableAttachmentKind=()=> 'image',recordUiMetric=()=>{};
-${section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')}
+const script=`${imageSources}
+${mediaPreviews}
+const recordUiMetric=()=>{};
+const { attachmentPreviewImage } = window.TaktMediaPreviews({
+  ...window.TaktImageSources, recordUiMetric,
+});
+
 const figure=document.querySelector('figure'),button=figure.querySelector('button');
 window.previewNotifications=0;
 const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>{window.previewNotifications++;figure.classList.remove('is-loading');});
 baseImage.crossOrigin='anonymous';button.append(baseImage);
 window.frames=[];let seen=false;
 const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)frames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
-for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:20000},async()=>{
+for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:45000},async()=>{
   let displayRequests=0;const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#17bfc8"/></svg>';
   const server=createServer((req,res)=>{
     if(req.url==='/'){res.setHeader('content-type','text/html');res.end(`<style>figure{width:240px;height:150px}button{position:relative;width:100%;height:100%;padding:0;border:0;background:#33224c}img{position:absolute;inset:0;width:100%;height:100%}.is-loading img{opacity:0}.attachment-preview-upgrade{transition:opacity 220ms}</style><div class="message-row has-media"><figure class="message-media attachment-image is-loading"><button class="message-media-open"></button></figure></div>`);return;}

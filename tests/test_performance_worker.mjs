@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
 import test from 'node:test';
 import {sniffRasterAttachmentType} from '../dist/server/index.js';
+import {automaticFeed} from '../worker/feed-sources.mjs';
 const source=readFileSync(new URL('../worker/index.mjs',import.meta.url),'utf8');
 const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
 
@@ -37,8 +38,8 @@ test('D1 summaries preserve every direct/group field while batching queries', as
     let queries=0;
     const db={prepare(sql){queries++;const statement=sqlite.prepare(sql);return {args:[],bind(...args){assert.ok(args.length<=100);this.args=args;return this;},
       async first(){return statement.get(...this.args);},async all(){return {results:statement.all(...this.args)};}};}};
-    const context=vm.createContext({systemEventLabel:()=>null,providerMediaFromBody:()=>null,presenceNow:()=>1800000000,TEST_COMPANION_PLATFORM_ID:'test'});
-    vm.runInContext(section('const AUTOMATIC_FEEDS =', 'const FEED_POLL_SECONDS')+section('async function chatSummaryBatch(', 'const messageSql =')+section('async function blockState(', 'async function directChatBlock(')
+    const context=vm.createContext({automaticFeed,systemEventLabel:()=>null,providerMediaFromBody:()=>null,presenceNow:()=>1800000000,TEST_COMPANION_PLATFORM_ID:'test'});
+    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')+section('async function blockState(', 'async function directChatBlock(')
       +'globalThis.api={chatSummaryBatch,chatForUser};',context);
     const old=await Promise.all(rows.map(row=>context.api.chatForUser(db,row,1)));
     queries=0;
@@ -84,7 +85,7 @@ test('an unavailable optional preview never fails the original upload or duplica
       messageJson:row=>row,respondAsTestCompanion:async()=>null,notifyMembers:async()=>notifications.push('new'),
       repairPendingMessageFanout:async()=>false,
       emitChatEvent:async()=>notifications.push('update')});
-    vm.runInContext(section('const messageSql =','const messageJson =')+section('async function validatedPreview(','async function getAttachment(')+'globalThis.upload=uploadAttachment;',context);
+    vm.runInContext(section('const messageSql =','const messageJson =')+section('async function validatedPreview(','const { getAttachment, updateAttachmentDimensions } =')+'globalThis.upload=uploadAttachment;',context);
     const png=Buffer.alloc(32);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.write('IHDR',12);png.writeUInt32BE(96,16);png.writeUInt32BE(54,20);
     const original=Buffer.from('original file bytes stay unchanged');
     const form=new FormData();form.set('file',new File([original],'photo.png',{type:'image/png'}));

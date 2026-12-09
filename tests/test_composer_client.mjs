@@ -1,4 +1,6 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
+import { realtimeEventRouter } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Blob, File } from 'node:buffer';
@@ -6,7 +8,15 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
+const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
+const intakeSource = readFileSync(new URL('../static/js/attachment-intake.js', import.meta.url), 'utf8');
+const attachmentsSection = (a, b) => attachmentsSource.slice(attachmentsSource.indexOf(a), attachmentsSource.indexOf(b, attachmentsSource.indexOf(a)));
+const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
+const draftsSource = readFileSync(new URL('../static/js/composer-drafts.js', import.meta.url), 'utf8');
+const sendSource = readFileSync(new URL('../static/js/composer-send.js', import.meta.url), 'utf8');
+const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
+const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (start, end) => {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from);
@@ -16,11 +26,44 @@ const clone = (value) => value instanceof File ? new File([value], value.name, {
   : Array.isArray(value) ? value.map(clone) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) : value;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+test('file drag reads each drop zone once and keeps both compression choices', () => {
+  for (const width of [400, 800]) {
+    const handlers = new Map();
+    const staged = [];
+    let boundsReads = 0;
+    const bounds = { left: 0, top: 0, right: width, bottom: 300, width, height: 300 };
+    const classList = { toggle() {}, add() {}, remove() {} };
+    const choices = ['true', 'false'].map(value => {
+      const choice = { dataset: { dropCompress: value }, classList: { toggle: (_, active) => { choice.active = active; } } };
+      return choice;
+    });
+    const attachmentDropZone = { hidden: true, style: {}, classList, setAttribute() {}, querySelectorAll: () => choices,
+      getBoundingClientRect() { boundsReads++; return bounds; } };
+    const context = vm.createContext({ attachmentDropZone, messageArea: { getBoundingClientRect: () => bounds },
+      chatPanel: { getBoundingClientRect: () => bounds, classList }, messageInput: {}, getChatId: () => 7,
+      stageComposerFiles: (_files, { compression }) => staged.push(compression), window: { addEventListener() {} },
+      document: { addEventListener: (event, callback) => handlers.set(event, callback) } });
+    vm.runInContext(intakeSource + 'window.TaktAttachmentIntake(globalThis);', context);
+    const event = { clientX: 40, clientY: 40, preventDefault() {}, dataTransfer: { types: ['Files'], files: [{}] } };
+    handlers.get('dragover')(event);
+    assert.equal(boundsReads, 1);
+    assert.deepEqual(choices.map(choice => choice.active), [true, false]);
+    handlers.get('drop')(event);
+    const second = { ...event, clientX: width - 40, clientY: 260 };
+    handlers.get('dragover')(second);
+    assert.deepEqual(choices.map(choice => choice.active), [false, true]);
+    handlers.get('drop')(second);
+    assert.deepEqual(staged, [true, false]);
+    assert.equal(attachmentDropZone.hidden, true);
+  }
+});
+
 test('a compact draft event schedules state refresh without applying a partial composer body', () => {
   const h = harness(); h.context.messageInput.value = 'complete previous draft';
   h.context.events = [{kind:'chat',id:33,chat_id:7,payload:{action:'draft-changed',requires_history:true,body:'partial'}}];
   vm.runInContext(`let refreshState = false; for (const event of events) {
-    ${section("      if (event.kind === 'chat' && event.payload?.action === 'draft-changed')", "      if (event.kind === 'chat' && event.payload?.action === 'message-deleted')")}
+    ${realtimeEventRouter.slice(realtimeEventRouter.indexOf("      if (event.kind === 'chat' && event.payload?.action === 'draft-changed')"),
+      realtimeEventRouter.indexOf("      if (event.kind === 'chat' && event.payload?.action === 'message-deleted')"))}
   } globalThis.refreshed = refreshState;`, h.context);
   assert.equal(h.context.messageInput.value,'complete previous draft');
   assert.equal(h.context.refreshed,true);
@@ -78,16 +121,19 @@ function storage() {
 }
 
 function harness(db = storage(), userId = 1, userAgent = 'Android') {
-  const status = { hidden: true, setAttribute() { this.hidden = true; }, removeAttribute() { this.hidden = false; } };
+  const status = { hidden: true, setAttribute() { this.hidden = true; } };
+  const retry = { hidden: true, dataset: {}, setAttribute() { this.hidden = true; } };
   const context = createMediaContext({
     Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
     messageTextLimit: 12000, messageTextLength: (value) => Array.from(String(value || '')).length,
     messageInput: { value: '', style: {}, dispatchEvent() {} }, replyTarget: null,
-    localComposerDrafts: new Map(), composerWriteChains: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
+    localComposerDrafts: new Map(), composerSendLocks: new Set(), composerAttachmentDrafts: new Map(),
     composerPreparationStates: new Map(),
-    composerDatabasePromise: null, composerHydratedUserId: null, composerRestoreToken: 0, applyingComposerDraft: false, draftSyncChains: new Map(), draftTimer: 0,
+    composerImagePreparations: new WeakMap(), compressUploads: true,
+    composerAttachmentLimitError: '', syncComposerAttachmentCount() {},
+    draftSyncChains: new Map(),
     outboxMemory: new Map(), outboxChannel: { postMessage() {} }, outboxTabId: 'test',
-    app: { querySelector: () => status }, tr: (ru) => ru, showToast() {},
+    app: { querySelector: (selector) => selector === '[data-composer-retry]' ? retry : status }, tr: (ru) => ru, showToast() {},
     window: { clearTimeout() {}, setTimeout: () => 1 },
     localStorage: { setItem: (key, value) => db.journal.set(key, value), getItem: (key) => db.journal.get(key),
       key: (index) => [...db.journal.keys()][index], get length() { return db.journal.size; } },
@@ -104,13 +150,23 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     conversationCache: new Map(), openChat() {},
     prepareAttachmentForUpload: async (file, kind) => ({ clientId: randomUUID(), file, fileName: file.name, kind }),
   });
-  vm.runInContext(`${section('  const outboxStoreOperation =', '  const outboxPreviewUrl =')}
-    ${section('  const composerKey =', '  const discardConversationView =')}
-    ${section('  const prepareComposerItems =', '  const compressImageForUpload =')}
-    globalThis.api = { captureLocalComposer, writeComposerRecord, restoreComposerDrafts, persistDraft, applyDraft,
-      prepareComposerItems, finishComposerTransfer, sendMessage, markComposerDraftSynced, outboxStoreOperation,
-      putOutboxItem, deleteOutboxItem, listOutboxItems, composerDraftEventIsCurrent, preserveAcknowledgedDrafts };`, context);
-  return { context, db, status };
+  vm.runInContext(`${outboxSection('  const outboxStoreOperation =', '  const resetOutboxDatabase =')}
+    ${storageSource}
+    ${draftsSource}
+    ${sendSource}
+    const storage = window.TaktComposerStorage({ ...globalThis, openClientDatabase: (...args) => openClientDatabase(...args) });
+    const live = { ...globalThis, ...storage, getState: () => serverState, getChatId: () => activeChatId,
+      getReplyTarget: () => replyTarget, isLocalReady: () => cachedStartupLocalReady,
+      getCommittedCursor: () => globalThis.stateCommittedEventCursor,
+      indexedRequest: (...args) => indexedRequest(...args), prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
+      getCompressUploads: () => compressUploads, renderOutboxItem: (...args) => renderOutboxItem(...args),
+      finishComposerTransfer: (record) => send.finishComposerTransfer(record),
+    };
+    const drafts = window.TaktComposerDrafts(live);
+    const send = window.TaktComposerSend({ ...live, ...drafts, listOutboxItems, outboxStoreOperation });
+    globalThis.api = { ...storage, ...drafts, ...send, outboxStoreOperation, putOutboxItem, deleteOutboxItem, listOutboxItems };
+    Object.assign(globalThis, storage, drafts, send);`, context);
+  return { context, db, status, retry };
 }
 
 test('leaving a read-only feed stores no draft and preserves an ordinary chat draft', async () => {
@@ -235,6 +291,114 @@ test('Android sends the detached photo from its durable outbox, not the picker-b
   assert.notEqual(queued.file, original);
   assert.equal(await queued.file.text(), 'camera-photo');
   assert.equal(queued.volatile, undefined);
+});
+
+test('the composer accepts twenty photos across selections and queues one ordered album', async () => {
+  const { context, db } = harness();
+  const notices = [];
+  const tones = [];
+  Object.assign(context, {
+    normalizedImageFile: value => value,
+    mobileLayoutPreference: { matches: false },
+    persistDraft: async () => {},
+    showToast: (message, options) => { notices.push(message); tones.push(options?.tone); },
+  });
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  const attachmentControlSelector =')
+    + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
+  const files = Array.from({ length: 22 }, (_, index) =>
+    new File([String(index)], `photo-${index}.jpg`, { type: 'image/jpeg' }));
+  assert.equal(context.stageComposerFiles(files.slice(0, 12)), true);
+  assert.equal(context.stageComposerFiles(files.slice(12, 21)), true);
+  assert.match(notices.at(-1), /20/);
+  assert.equal(context.stageComposerFiles(files.slice(21)), false);
+  assert.equal(notices.length, 2, 'Adding to a full album should also explain the limit');
+  assert.deepEqual(tones, ['error', 'error']);
+  await context.api.sendMessage();
+  const uploads = [...db.items.values()].filter(item => item.type !== 'operation');
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].type, 'album');
+  assert.deepEqual(Array.from(uploads[0].attachments, item => item.fileName),
+    files.slice(0, 20).map(file => file.name));
+});
+
+test('sending two photos reuses both finished and ongoing attachment preparation', async () => {
+  const { context, db } = harness(storage(), 1, 'Windows');
+  const files = ['ready.jpg', 'pending.jpg'].map(name => new File(['photo'], name, { type: 'image/jpeg' }));
+  const attachments = files.map(file => ({ id: file.name, file, kind: 'image' }));
+  context.composerAttachmentDrafts.set(7, attachments);
+  const prepared = [];
+  let finishSecond;
+  const secondCanFinish = new Promise(resolve => { finishSecond = resolve; });
+  Object.assign(context, {
+    composerImagePreparationQueue: Promise.resolve(), preparedComposerUploadBlobs: new WeakSet(),
+    prepareAttachmentForUpload: async (file, kind) => {
+      prepared.push(file.name);
+      if (file.name === 'pending.jpg') await secondCanFinish;
+      return { clientId: randomUUID(), file, fileName: file.name, kind, width: 360 };
+    },
+  });
+  vm.runInContext(attachmentsSection('  const warmComposerImages =', '  const syncComposerAttachmentCount =')
+    + 'const getChatId = () => activeChatId; const getCompression = () => compressUploads; globalThis.warmComposerImages = warmComposerImages;', context);
+  context.warmComposerImages(7, attachments);
+  await context.composerImagePreparations.get(files[0]).promise;
+  const sending = context.api.sendMessage();
+  await tick();
+  assert.equal(db.items.size, 0);
+  finishSecond();
+  await sending;
+  assert.deepEqual(prepared, ['ready.jpg', 'pending.jpg']);
+  const album = [...db.items.values()].find(item => item.type === 'album');
+  assert.deepEqual(Array.from(album.attachments, item => [item.fileName, item.width]), [['ready.jpg', 360], ['pending.jpg', 360]]);
+});
+
+test('Android starts reading a selected file before draft storage can invalidate its picker handle', async () => {
+  const { context, db } = harness();
+  let accessible = true;
+  const file = new File(['picker bytes'], 'picked.jpg', { type: 'image/jpeg' });
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    if (!accessible) throw new Error('Picker backing file disappeared');
+    return read();
+  };
+  context.openClientDatabase = async () => { accessible = false; return db; };
+  Object.assign(context, {
+    normalizedImageFile: value => value,
+    mobileLayoutPreference: { matches: false },
+    persistDraft: context.api.persistDraft,
+  });
+  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =', '  const attachmentControlSelector =')
+    + 'const getChatId = () => activeChatId; globalThis.stageComposerFiles = stageComposerFiles;', context);
+  assert.equal(context.stageComposerFiles([file]), true);
+  await context.api.sendMessage();
+  const queued = [...db.items.values()].find((item) => item.type === 'attachment');
+  assert.equal(accessible, false);
+  assert.equal(await queued.file.text(), 'picker bytes');
+});
+
+test('Android retries a failed Blob read with FileReader and sends the original bytes without an unreadable preview', async () => {
+  const { context, db } = harness();
+  const original = new File(['original bytes'], 'photo.jpg', { type: 'image/jpeg' });
+  original.arrayBuffer = async () => { throw new Error('Blob arrayBuffer failed'); };
+  const brokenPreview = new Blob(['preview']);
+  brokenPreview.arrayBuffer = async () => { throw new Error('Preview is unavailable'); };
+  context.FileReader = class {
+    readAsArrayBuffer(value) {
+      if (value === original) {
+        Blob.prototype.arrayBuffer.call(value).then(bytes => { this.result = bytes; this.onload(); });
+      } else {
+        this.error = new Error('No backing file');
+        this.onerror();
+      }
+    }
+  };
+  context.prepareAttachmentForUpload = async (file, kind) => ({
+    clientId: randomUUID(), file, fileName: file.name, kind, preview: brokenPreview,
+  });
+  context.composerAttachmentDrafts.set(7, [{ id: 'photo', file: original, kind: 'image' }]);
+  await context.api.sendMessage();
+  const queued = [...db.items.values()].find((item) => item.type === 'attachment');
+  assert.equal(await queued.file.text(), 'original bytes');
+  assert.equal(queued.preview, null);
 });
 
 test('Android sends a readable large photo when temporary storage rejects its chunks', async () => {
@@ -375,7 +539,7 @@ test('cancelled preparation stops before enqueue and keeps the draft untouched',
 });
 
 test('failure preparing any attachment retains the entire composer and queues nothing', async () => {
-  const { context, db } = harness();
+  const { context, db, retry } = harness();
   context.messageInput.value = 'caption';
   context.composerAttachmentDrafts.set(7, [1, 2].map((id) => ({ id, file: new File(['x'], `${id}.txt`), kind: 'file' })));
   context.prepareAttachmentForUpload = async (file, kind) => file.name === '2.txt' ? null : { clientId: randomUUID(), file, fileName: file.name, kind };
@@ -384,6 +548,10 @@ test('failure preparing any attachment retains the entire composer and queues no
   assert.equal(context.composerAttachmentDrafts.get(7).length, 2);
   assert.equal(db.items.size, 0);
   assert.equal(context.composerSendLocks.size, 0);
+  assert.equal(retry.dataset.retrySend, 'true');
+  assert.equal(retry.dataset.retryKey, '1:7');
+  await context.api.persistDraft();
+  assert.equal(retry.hidden, false);
 });
 
 test('outbox abort retains input and durable intent; retry reuses every message ID', async () => {
@@ -597,6 +765,14 @@ test('acknowledged send rejects old draft events and snapshots but accepts a new
     drafts: [{ chat_id: 7, body: 'Отправлено' }] };
   context.api.preserveAcknowledgedDrafts(stale);
   assert.equal(stale.drafts.length, 0);
+  const acknowledged = { chat_id: 8, body: 'Уже сохранено' };
+  const unaffected = { chat_id: 9, body: 'Из нового снимка' };
+  context.serverState.drafts = [acknowledged];
+  context.api.markComposerDraftSynced({ operation: 'draft', userId: 1, chatId: 8, draftRevision: 'saved' }, { event_cursor: 42 });
+  const batch = { ...stale, chats: [{ id: 7 }, { id: 8 }, { id: 9 }],
+    drafts: [{ chat_id: 7, body: 'Отправлено' }, { chat_id: 8, body: 'Устарело' }, unaffected] };
+  context.api.preserveAcknowledgedDrafts(batch);
+  assert.deepEqual(Array.from(batch.drafts), [unaffected, acknowledged]);
   const fresh = { ...stale, event_cursor: 43, drafts: [{ chat_id: 7, body: 'На другом устройстве' }] };
   context.api.preserveAcknowledgedDrafts(fresh);
   context.serverState = fresh;

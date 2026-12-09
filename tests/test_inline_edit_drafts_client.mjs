@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../static/js/inline-message-edit.js',import.meta.url),'utf8');
 const draftSource=source.slice(source.indexOf('  const inlineMessageDrafts ='),source.indexOf('  const restoreInlineMessageDraft ='));
 function harness(records=new Map()) {
   let fail=false;const notices=[];
@@ -11,6 +11,7 @@ function harness(records=new Map()) {
     get length(){return records.size;},key:i=>[...records.keys()][i],getItem:key=>records.get(key)||null,
     setItem:(key,value)=>{if(fail)throw Error('Quota');records.set(key,value);},removeItem:key=>records.delete(key)},
     showToast:text=>notices.push(text),tr:ru=>ru});
+  context.getState=()=>context.serverState;
   vm.runInContext(`${draftSource};Object.assign(globalThis,{read:readInlineMessageDraft,write:writeInlineMessageDraft,capture:captureInlineMessageDraft,remove:removeInlineMessageDraft,deleted:markInlineMessageDraftDeleted});`,context);
   const form={isConnected:true,dataset:{editOwner:'1',chatId:'7',messageId:'9',originalBody:'Оригинал'},
     querySelector:()=>({value:'Новая правка',selectionStart:2,selectionEnd:6,selectionDirection:'forward'})};

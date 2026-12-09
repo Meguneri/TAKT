@@ -1,3 +1,4 @@
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -6,20 +7,48 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const outboxMessagesSource = readFileSync(new URL('../static/js/outbox-messages.js', import.meta.url), 'utf8');
+const renderSource = readFileSync(new URL('../static/js/conversation-render.js', import.meta.url), 'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
-const start=source.indexOf('  const retainMessageMedia =');
-const end=source.indexOf('  const retainMessageAvatar =',start);
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+
+test('upload progress reuses the optimistic card and computes its content signature once', () => {
+  const optimistics = new Map([['pending-photo', {}]]);
+  const row = { dataset: { messageSignature: 'same-content' } };
+  const optimisticMessagesByChat = new Map([[7, optimistics]]);
+  let signatureCalls = 0;
+  const updates = [];
+  const window = {};
+  vm.runInNewContext(outboxMessagesSource, { window });
+  const { renderOutboxItem } = window.TaktOutboxMessages({
+    getChatId: () => 7,
+    getState: () => ({ current_user: { id: 1, display_name: 'You' }, chats: [{ id: 7, kind: 'direct' }] }),
+    outboxPreviewUrl: () => 'blob:thumbnail',
+    optimisticMessagesByChat, failedSendsByChat: new Map(), conversationDirty: new Set(),
+    messageArea: {
+      querySelector: () => row,
+      get lastElementChild() { assert.fail('Progress must not traverse the conversation rows'); },
+    },
+    messageSignature() { signatureCalls++; return 'same-content'; },
+    syncMessageRowState: (...args) => updates.push(args),
+    messageRow() { assert.fail('Progress must not recreate the card'); },
+  });
+  renderOutboxItem({ chatId: 7, clientId: 'photo', type: 'attachment', status: 'sending', progress: 43 });
+  assert.equal(optimisticMessagesByChat.get(7), optimistics);
+  assert.equal(optimistics.get('pending-photo').upload_progress, 43);
+  assert.equal(signatureCalls, 1);
+  assert.deepEqual(updates, [[row, optimistics.get('pending-photo'), 'direct', 'same-content']]);
+});
 
 test('sending and confirming media keeps a decoded frame until its replacement is ready',async()=>{
-  assert.ok(start>=0&&end>start,'Media reconciliation must retain the visible frame');
-  assert.match(source.slice(source.indexOf('  const renderOutboxItem ='),source.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
-  assert.match(source.slice(source.indexOf('  const renderMessages ='),source.indexOf('  const mergeHistoryPage =')),/retainMessageMedia\(existing, row, message\)/);
+  assert.match(outboxMessagesSource.slice(outboxMessagesSource.indexOf('  const renderOutboxItem ='),outboxMessagesSource.indexOf('  const applyConfirmedOutboxResponse =')),/retainMessageMedia\(current, nextRow, message\)/);
+  assert.match(renderSource,/retainMessageMedia\(existing, row, message\)/);
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   try{
     for(const width of [390,1440]){
       const page=await browser.newPage({viewport:{width,height:900}});
       await page.setContent(`<style>${css}</style><main></main>`);
-      await page.addScriptTag({content:`const mediaFullObserver=null;const messageAuthorKey=message=>String(message.sender_id);${source.slice(start,end)} window.retain=retainMessageMedia;`});
+      await page.addScriptTag({content:`const mediaFullObserver=null;const messageAuthorKey=message=>String(message.sender_id);${messageMedia} window.retain=window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver }).retainMessageMedia;`});
       const result=await page.evaluate(async()=>{
         const blob=new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="violet"/></svg>'],{type:'image/svg+xml'});
         const url=URL.createObjectURL(blob);
@@ -63,13 +92,14 @@ test('sending and confirming media keeps a decoded frame until its replacement i
 
 test('outbox uses bounded prepared images while keeping originals, animated GIFs and URL cleanup intact',()=>{
   const urls=new Map(),released=[];
-  const context=vm.createContext({Blob,Map,Number,String,Boolean,
+  const context=vm.createContext({Blob,Map,Number,String,Boolean,window:{},
     URL:{createObjectURL(blob){const url=`blob:fixture-${urls.size}`;urls.set(url,blob);return url;},revokeObjectURL(url){released.push(url);}},
     serverState:{current_user:{id:1,display_name:'You'}},tr:value=>value});
   const section=(first,last)=>source.slice(source.indexOf(first),source.indexOf(last,source.indexOf(first)));
-  vm.runInContext('const outboxObjectUrls=new Map(),outboxPreparedFrames=new Map();'+section('  const outboxPreviewUrl =','  const registerOutboxOperation =')
-    +section('  const outboxMessage =','  const removeOutboxVisual =')
-    +'globalThis.api={outboxMessage,releaseOutboxPreview,outboxObjectUrls};',context);
+  vm.runInContext(mediaPreviews + 'const { outboxPreviewUrl, releaseOutboxPreview } = window.TaktMediaPreviews({});'
+    +'const getState = () => serverState;\n'
+    +outboxMessagesSource.slice(outboxMessagesSource.indexOf('  const outboxMessage ='), outboxMessagesSource.indexOf('  const removeOutboxVisual ='))
+    +'globalThis.api={outboxMessage,releaseOutboxPreview};',context);
   const original=new Blob(['large original']),preview=new Blob(['prepared display']);
   const photo={clientId:'single',type:'attachment',status:'sending',kind:'image',file:original,preview,fileType:'image/jpeg'};
   const message=context.api.outboxMessage(photo);
@@ -84,38 +114,44 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
   assert.equal(urls.get(attachments[1].local_preview_url),preview,'Prepared video poster does not decode the full video');
   assert.equal(attachments[2].local_preview_url,attachments[2].url,'Animated GIFs retain the original source');
   context.api.releaseOutboxPreview('album');
-  assert.equal(context.api.outboxObjectUrls.size,2,'Settling one item releases all its album variants and preserves another pending item');
+  assert.ok(attachments.every(item => released.includes(item.url) && released.includes(item.local_preview_url)));
+  assert.ok(!released.includes(message.attachment.url) && !released.includes(message.attachment.local_preview_url));
   context.api.releaseOutboxPreview('single');
-  assert.equal(context.api.outboxObjectUrls.size,0);
   assert.equal(released.length,urls.size,'No prepared or original object URLs survive settlement');
 });
 
-test('first-frame preparation waits for decode and discards stale, revoked or failed frames',async()=>{
-  for(const outcome of ['ready','account','chat','epoch','revoked','decode-error']){
-    const decodes=[];
-    const context=vm.createContext({Blob,Map,Number,String,Boolean,Promise,
-      activeChatId:7,serverState:{current_user:{id:1}},readyMediaPreviewEpoch:0,
-      outboxObjectUrls:new Map(),outboxPreparedFrames:new Map(),
-      URL:{createObjectURL:()=> 'blob:prepared',revokeObjectURL(){}},
-      Image:class {decode(){return new Promise((resolve,reject)=>decodes.push({resolve,reject,image:this}));}removeAttribute(name){delete this[name];}},
-      waitForClientOperation:promise=>promise,
-    });
-    vm.runInContext(source.slice(source.indexOf('  const outboxPreviewUrl ='),source.indexOf('  const registerOutboxOperation ='))
-      +';globalThis.prepare=prepareOutboxPreviewFrames;globalThis.release=releaseOutboxPreview;',context);
-    const item={userId:1,chatId:7,clientId:'photo',type:'attachment',fileType:'image/jpeg',preview:new Blob(['bounded preview'])};
-    const preparation=context.prepare(item);
-    assert.equal(context.outboxPreparedFrames.size,0,'An undecoded image must never enter the first-frame pool');
-    assert.equal(decodes.length,1);
-    if(outcome==='account')context.serverState.current_user.id=2;
-    if(outcome==='chat')context.activeChatId=8;
-    if(outcome==='epoch')context.readyMediaPreviewEpoch++;
-    if(outcome==='revoked')context.release(item.clientId);
-    if(outcome==='decode-error')decodes[0].reject(new Error('invalid local preview'));else decodes[0].resolve();
-    await preparation;
-    assert.equal(context.outboxPreparedFrames.size,outcome==='ready'?1:0,outcome);
-    if(outcome==='ready'){
-      assert.equal(context.outboxPreparedFrames.get('blob:prepared'),decodes[0].image,'Keep the decoded node itself');
-      context.release(item.clientId);assert.equal(context.outboxPreparedFrames.size,0);
+test('first-frame preparation waits for decode and discards stale, revoked or failed frames', async () => {
+  for (const outcome of ['ready','account','chat','epoch','revoked','decode-error']) {
+    const decodes = [];
+    let chatId = 7, userId = 1, urlCount = 0;
+    class Image {
+      dataset = {};
+      addEventListener() {}
+      decode() { return new Promise((resolve, reject) => decodes.push({ resolve, reject, image: this })); }
+      removeAttribute(name) { delete this[name]; }
     }
+    const context = vm.createContext({ Blob, Image, window: {}, document: { createElement: () => new Image() },
+      URL: { createObjectURL: () => 'blob:prepared-' + (++urlCount), revokeObjectURL() {} },
+    });
+    vm.runInContext(imageSources + mediaPreviews, context);
+    const api = context.window.TaktMediaPreviews({ ...context.window.TaktImageSources,
+      loadImageSource(image, url) { image.src = url; },
+      isCurrentOutboxItem: item => item.chatId === chatId && item.userId === userId,
+      waitForClientOperation: promise => promise,
+    });
+    const item = { userId: 1, chatId: 7, clientId: 'photo', type: 'attachment', fileType: 'image/jpeg', preview: new Blob(['bounded preview']) };
+    const preparation = api.prepareOutboxPreviewFrames(item);
+    assert.equal(decodes.length, 1);
+    const frame = decodes[0].image;
+    const attachment = { url: frame.src, content_type: 'image/jpeg' };
+    assert.notEqual(api.attachmentPreviewImage(attachment, 'display'), frame, 'A pending decode is unavailable for rendering');
+    if (outcome === 'account') userId = 2;
+    if (outcome === 'chat') chatId = 8;
+    if (outcome === 'epoch') api.clearReadyMediaPreviews();
+    if (outcome === 'revoked') api.releaseOutboxPreview(item.clientId);
+    if (outcome === 'decode-error') decodes[0].reject(new Error('invalid local preview')); else decodes[0].resolve();
+    await preparation;
+    assert.equal(api.attachmentPreviewImage(attachment, 'display') === frame, outcome === 'ready', outcome);
+    assert.notEqual(api.attachmentPreviewImage(attachment, 'display'), frame, 'A decoded frame can be handed off only once');
   }
 });

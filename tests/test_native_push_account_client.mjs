@@ -1,10 +1,11 @@
+import { notificationPreferencesSource, workflowSection } from './helpers/client-workflows.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
+const source=readFileSync(new URL('../static/js/client-lifecycle.js',import.meta.url),'utf8');
+const pushSource=readFileSync(new URL('../static/js/push-registration.js',import.meta.url),'utf8');
 const tick=()=>new Promise(r=>setImmediate(r));
 function fixture(){
   const remembered=[],stored=[],requests=[];
@@ -15,7 +16,12 @@ function fixture(){
     requestNotificationJson:async(path)=>{requests.push(path);return {registration_key:'key'};},
     nativeFcmBridge:()=>({supportsReadSync:()=>true,rememberRegistration:(...args)=>{remembered.push(args);return true;}}),
     setStoredNativeFcmToken:value=>stored.push(value)});
-  vm.runInContext(section('  const syncNativeFcmSubscription =','  const nativeNotificationsOptedOut =')+'globalThis.sync=syncNativeFcmSubscription;',ctx);
+  ctx.getUserId = () => ctx.serverState?.current_user?.id;
+  ctx.getSessionEpoch = () => ctx.recordingOwnerEpoch;
+  ctx.getDeviceId = () => ctx.deviceId;
+  const start = pushSource.indexOf('  const syncNativeFcmSubscription =');
+  vm.runInContext(pushSource.slice(start, pushSource.indexOf('  const nativeNotificationsOptedOut =', start))
+    + 'globalThis.sync=syncNativeFcmSubscription;', ctx);
   return {ctx,remembered,stored,requests};
 }
 test('FCM registration retains its authenticated recipient',async()=>{
@@ -59,10 +65,12 @@ test('logout and re-login as the same user reject a stale registration response'
 });
 test('an old-account notification click cannot open a chat in the new account; desktop clicks remain supported',()=>{
   const navigated=[];let handler,consumed=0;
-  const ctx=vm.createContext({serverState:{current_user:{id:2},chats:[{id:8}]},
-    window:{addEventListener:(_name,fn)=>{handler=fn;}},
+  const ctx=vm.createContext({session:{serverState:{current_user:{id:2},chats:[{id:8}]}},
+    document:{addEventListener() {}},
+    window:{setInterval() {},addEventListener:(name,fn)=>{if(name==='takt-open-chat') handler=fn;}},
+    syncBrandVisibility() {}, checkConnection() {},
     nativeFcmBridge:()=>({consumePendingChatId:()=>{consumed++;return '8';}}),navigateToChat:id=>navigated.push(id)});
-  vm.runInContext(section("  window.addEventListener('takt-open-chat'","  window.addEventListener('online'"),ctx);
+  vm.runInContext(source + 'window.TaktClientLifecycle(globalThis).bindClientLifecycle();',ctx);
   handler({detail:{chatId:8,userId:1}});assert.deepEqual(navigated,[]);assert.equal(consumed,0);
   handler({detail:{chatId:8,userId:2}});handler({detail:{chatId:8}});assert.deepEqual(navigated,[8,8]);
 });
@@ -72,7 +80,7 @@ test('a cancelled FCM registration cannot make the Enable button report success'
     notificationStatusCopy:{},notificationDeviceRequest:0,tr:ru=>ru,showToast(){},
     syncPushSubscription:async()=>false,disablePushSubscription:async()=>{},
     renderNotificationDeviceState:value=>{ctx.notificationDeviceState=value;}});
-  vm.runInContext(section('  let notificationOperation =','  const refreshNotificationDeviceState =')
+  vm.runInContext(workflowSection(notificationPreferencesSource, "  let notificationOperation =", "  const refreshNotificationDeviceState =")
     +'globalThis.toggle=toggleDeviceNotifications;',ctx);
   await ctx.toggle();
   assert.equal(ctx.notificationDeviceState,'disabled');

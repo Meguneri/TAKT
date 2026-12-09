@@ -1,8 +1,8 @@
+import { createMediaContext, imageSources } from './helpers/image-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 function harness(){
   const timers=[];const fetches=[];const revoked=[];let token=0;let objectUrl=0;
   const context=vm.createContext({
@@ -11,10 +11,10 @@ function harness(){
     URL:{createObjectURL:()=>`blob:native-avatar-${++objectUrl}`,revokeObjectURL:value=>revoked.push(value)},
     fetch:(value,options)=>new Promise((resolve,reject)=>fetches.push({value,options,resolve,reject})),
   });
-  const start=source.indexOf('  const isNativeApiImageSource =');
-  vm.runInContext(source.slice(start,source.indexOf('  const previewableAttachmentTypes =',start))+'globalThis.load=loadImageSource;',context);
+  vm.runInContext(imageSources, context);
   const image=new EventTarget();image.dataset={};image.src='';
-  return {load:context.load,image,timers,fetches,revoked};
+  return {load:context.window.TaktImageSources.loadImageSource,
+    clearAvatars:context.window.TaktImageSources.clearAvatarImageCache,image,timers,fetches,revoked};
 }
 test('a delayed image retry cannot replace a newer successfully loaded source',()=>{
   const {load,image,timers}=harness();
@@ -68,14 +68,12 @@ test('a delayed protected avatar cannot replace a newer avatar',async()=>{
 });
 
 test('avatar URLs retain the concrete user identity used by the P0 gate',()=>{
-  const context=vm.createContext({});
-  const start=source.indexOf('  const avatarUserId =');
-  vm.runInContext(source.slice(start,source.indexOf('  const isNativeApiImageSource =',start))+'globalThis.avatarUserId=avatarUserId;',context);
-  assert.equal(context.avatarUserId('/api/users/27/avatar?v=revision'),27);
-  assert.equal(context.avatarUserId('https://takt-api.localhost/api/users/31/avatar?__takt_native_token=secret'),31);
-  assert.equal(context.avatarUserId('takt-api://localhost/api/users/42/avatar'),42);
-  assert.equal(context.avatarUserId('/api/notification-avatars/27?token=secret'),0);
-  assert.equal(context.avatarUserId('data:image/png;base64,AA=='),0);
+  const { avatarUserId } = createMediaContext().window.TaktImageSources;
+  assert.equal(avatarUserId('/api/users/27/avatar?v=revision'),27);
+  assert.equal(avatarUserId('https://takt-api.localhost/api/users/31/avatar?__takt_native_token=secret'),31);
+  assert.equal(avatarUserId('takt-api://localhost/api/users/42/avatar'),42);
+  assert.equal(avatarUserId('/api/notification-avatars/27?token=secret'),0);
+  assert.equal(avatarUserId('data:image/png;base64,AA=='),0);
 });
 
 test('retrying an album item preserves its position and album layout',()=>{
@@ -88,8 +86,9 @@ test('retrying an album item preserves its position and album layout',()=>{
     querySelectorAll:()=>[],append:()=>{},replaceWith:value=>{replacement=value;}};
   const context=vm.createContext({make:()=>({addEventListener:(_event,handler)=>{click=handler;}}),
     tr:ru=>ru,releaseObservedMedia:()=>{},messageAttachment:()=>next});
-  const start=source.indexOf('  const appendMediaRetry =');
-  vm.runInContext(source.slice(start,source.indexOf('  const messageAttachment =',start))+'globalThis.appendRetry=appendMediaRetry;',context);
+  const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+  const start=messageMedia.indexOf('  const appendMediaRetry =');
+  vm.runInContext(messageMedia.slice(start,messageMedia.indexOf('  const messageAttachment =',start))+'globalThis.appendRetry=appendMediaRetry;',context);
   context.appendRetry(figure,{});click({stopPropagation(){}});
   assert.equal(replacement,next);
   assert.ok(classes.has('message-media-album-item'));
@@ -113,6 +112,47 @@ test('simultaneous copies of an avatar share one authenticated load until every 
   assert.deepEqual(revoked,['blob:native-avatar-1']);
   load(image,source,{protectedBlob:true,retries:0});
   assert.equal(fetches.length,2, 'Completed loads must not retain stale avatars');
+});
+
+test('a decoded avatar is reused immediately until its revision or account changes', async () => {
+  const { load, clearAvatars, image, timers, fetches, revoked } = harness();
+  const loadAvatar = url => load(image, url, { protectedBlob: true, retainAvatar: true, retries: 0 });
+  const receive = async index => {
+    fetches[index].resolve({ ok: true, blob: async () => ({ type: 'image/gif', size: 90 }) });
+    await new Promise(resolve => setImmediate(resolve));
+    image.dispatchEvent(new Event('load'));
+    timers.shift()();
+  };
+  const original = '/api/users/7/avatar?v=one';
+  loadAvatar(original);
+  await receive(0);
+  loadAvatar(original);
+  assert.equal(fetches.length, 1);
+  assert.equal(image.src, 'blob:native-avatar-1');
+  image.dispatchEvent(new Event('load'));
+  timers.shift()();
+  loadAvatar('/api/users/7/avatar?v=two');
+  assert.equal(fetches.length, 2);
+  await receive(1);
+  clearAvatars();
+  assert.deepEqual(revoked, ['blob:native-avatar-1', 'blob:native-avatar-2']);
+  loadAvatar(original);
+  assert.equal(fetches.length, 3);
+});
+
+test('a late avatar response cannot refill the cache after the account locks', async () => {
+  const { load, clearAvatars, image, timers, fetches, revoked } = harness();
+  const source = '/api/users/7/avatar?v=one';
+  const options = { protectedBlob: true, retainAvatar: true, retries: 0 };
+  load(image, source, options);
+  clearAvatars();
+  fetches[0].resolve({ ok: true, blob: async () => ({ type: 'image/gif', size: 90 }) });
+  await new Promise(resolve => setImmediate(resolve));
+  image.dispatchEvent(new Event('load'));
+  timers.shift()();
+  assert.deepEqual(revoked, ['blob:native-avatar-1']);
+  load(image, source, options);
+  assert.equal(fetches.length, 2);
 });
 
 test('failed or superseded shared avatars release resources and allow a new request',async()=>{

@@ -69,11 +69,11 @@ def test_enqueue_survives_missing_scheduler_and_duplicate_send(tmp_path, monkeyp
 
 @pytest.mark.parametrize('route', ['text', 'forward', 'media', 'attachment'])
 def test_each_message_route_commits_notification_with_message(tmp_path, monkeypatch, route):
-    application, client, headers, _ = fixture(tmp_path, monkeypatch)
     observed = []
     def after_commit(config, chat_id, message_id, sender_id):
         observed.append(jobs_for(application, message_id))
     monkeypatch.setattr(app_module, 'schedule_push_for_message', after_commit)
+    application, client, headers, _ = fixture(tmp_path, monkeypatch)
     if route == 'text':
         message_id = send(client, headers)
     elif route == 'forward':

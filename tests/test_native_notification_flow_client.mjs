@@ -3,8 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const section = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+const source = readFileSync(new URL('../static/js/push-registration.js', import.meta.url), 'utf8');
 
 function fixture({optedOut = true, permission = 'granted', canPost = true, configured = true, remember = true} = {}) {
   const storage = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
@@ -24,11 +23,13 @@ function fixture({optedOut = true, permission = 'granted', canPost = true, confi
       return permission;
     }}},
   };
-  const context = vm.createContext({window, navigator: {}, serverState: {current_user: {id: 17}},
+  const context = vm.createContext({window, AbortController, navigator: {}, serverState: {current_user: {id: 17}},
     recordingOwnerEpoch: 0, deviceId: 'android-regression-device-0123456789',
     localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)},
     nativeUpdateState: () => ({installed_version: '0.8.131'}), waitForNotification: operation => operation,
     packagedDesktop: false, packagedMac: false, soundsEnabled: true, tr: (_ru, en) => en,
+    showToast: () => assert.fail('Registration unexpectedly displayed a popup'),
+    playSound: () => assert.fail('Registration unexpectedly played a sound'),
     requestNotificationJson: async (path, options = {}) => {
       calls.push(`${options.method || 'GET'} ${path}`);
       if (path === '/api/push/config') return {native_android_enabled: configured};
@@ -41,10 +42,16 @@ function fixture({optedOut = true, permission = 'granted', canPost = true, confi
   });
   // Real token event handling, permission, registration, opt-out and sync paths;
   // only the OS and HTTP boundaries are doubles. No fake `state` is supplied.
-  vm.runInContext(`let notificationDeviceChannel = '', backgroundPushEnabled = false;
-    ${section('  const pushSupported =', '  const syncAppBadge =')}
-    globalThis.api = {sync: syncPushSubscription, disable: disablePushSubscription,
-      prompt: nativeNotificationPromptNeeded, enabled: () => backgroundPushEnabled, channel: () => notificationDeviceChannel};`, context);
+  vm.runInContext(source, context);
+  let enabled = false, channel = '';
+  const registration = context.window.TaktPushRegistration({
+    getUserId: () => context.serverState?.current_user?.id, getSessionEpoch: () => context.recordingOwnerEpoch,
+    getDeviceId: () => context.deviceId, requestJson: context.requestNotificationJson, tr: context.tr,
+    nativeUpdateState: context.nativeUpdateState,
+    setPushEnabled: (value) => { enabled = value; }, setDeviceChannel: (value) => { channel = value; },
+  });
+  context.api = {sync: registration.syncPushSubscription, disable: registration.disablePushSubscription,
+    prompt: registration.nativeNotificationPromptNeeded, enabled: () => enabled, channel: () => channel};
   return {context, api: context.api, calls, storage, remembered, token};
 }
 

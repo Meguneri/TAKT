@@ -1,0 +1,30 @@
+[Unit]
+Description=Takt isolated text analysis relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Dedicated account must not belong to the messenger/database group.
+User=takt-ai
+Group=takt-ai
+# Copy ONLY service.mjs and protocol.mjs here, not the messenger repository/data.
+WorkingDirectory=/opt/takt-ai
+ExecStart=/usr/bin/node /opt/takt-ai/service.mjs
+EnvironmentFile=/etc/takt-ai/relay.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Deny the usual messenger data location even if its permissions later change.
+InaccessiblePaths=-/srv/takt/instance
+MemoryMax=256M
+TasksMax=32
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target

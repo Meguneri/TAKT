@@ -138,7 +138,7 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert "<title>Такт</title>" in html
         assert 'data-auth-dialog' in html
         assert 'data-new-chat-dialog' in html
-        assert 'data-youtube-dialog' in html
+        assert '/static/js/message-link-interactions.js' in html
         assert "frame-src https://www.youtube.com;" in response.headers['Content-Security-Policy']
         assert response.headers['Referrer-Policy'] == 'strict-origin-when-cross-origin'
     version = client.get('/api/version')
@@ -1924,24 +1924,30 @@ def test_message_changes_reach_other_sessions_of_the_author(tmp_path):
     token = demo_login(desktop)
     demo_login(phone)
     cursor = phone.get('/api/state').get_json()['event_cursor']
-    message_ids = []
     for position in range(2):
-        response = desktop.post('/api/chats/1/attachments', headers=auth_headers(token), data={
-            'file': (io.BytesIO(b'attachment'), f'file-{position}.txt'),
-            'client_id': f'cross-device-file-{position}', 'message_client_id': 'cross-device-album',
-            'position': str(position), 'total': '2', 'body': 'Album',
-        }, content_type='multipart/form-data')
+        queries = []
+        with application.app_context():
+            connection = app_module.get_db()
+            connection.set_trace_callback(queries.append)
+            response = desktop.post('/api/chats/1/attachments', headers=auth_headers(token), data={
+                'file': (io.BytesIO(b'attachment'), f'file-{position}.txt'),
+                'client_id': f'cross-device-file-{position}', 'message_client_id': 'cross-device-album',
+                'position': str(position), 'total': '2', 'body': 'Album',
+            }, content_type='multipart/form-data')
+            connection.set_trace_callback(None)
         assert response.status_code == 201
-        message_ids.append(response.get_json()['message']['id'])
-    assert message_ids[0] == message_ids[1]
-    message_id = message_ids[0]
+        if position == 0:
+            assert all('attachments_json' not in query for query in queries)
+            assert response.get_json() == {'message': None, 'staged': True, 'duplicate': False}
+            assert not any(event['type'] == 'message' for event in phone.get(f'/api/events?after={cursor}&wait=0').get_json()['events'])
+    message_id = response.get_json()['message']['id']
     assert desktop.patch(f'/api/messages/{message_id}', headers=auth_headers(token), json={'body': 'Updated'}).status_code == 200
     assert desktop.put(f'/api/messages/{message_id}/reactions', headers=auth_headers(token), json={'emoji': '👍'}).status_code == 200
     assert desktop.delete(f'/api/messages/{message_id}', headers=auth_headers(token)).status_code == 200
     events = phone.get(f'/api/events?after={cursor}&wait=0').get_json()['events']
     changes = [event['payload'] for event in events if event['payload'].get('message_id') == message_id]
-    assert len(changes) == 5
-    assert any(payload.get('attachments_updated') for payload in changes)
+    assert len(changes) == 4
+    assert not any(payload.get('attachments_updated') for payload in changes)
     assert {payload['action'] for payload in changes if 'action' in payload} == {'message-edited', 'reaction', 'message-deleted'}
 
 
@@ -2407,7 +2413,7 @@ def test_file_upload_is_stored_and_access_controlled(tmp_path):
         content_type="multipart/form-data",
     )
     assert album_first.status_code == album_second.status_code == 201
-    assert album_first.get_json()["message"]["id"] == album_second.get_json()["message"]["id"]
+    assert album_first.get_json() == {"message": None, "staged": True, "duplicate": False}
     album_message = album_second.get_json()["message"]
     assert album_message["body"] == "Фото с прогулки"
     assert album_message["reply_to_id"] == uploaded.get_json()["message"]["id"]
@@ -2754,8 +2760,6 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert b'data-theme-picker' in page.data
     assert b'data-theme-choice="graphite"' in page.data
     assert b'data-theme-choice="cosmos"' in page.data
-    assert b'data-theme-choice="aestryon"' in page.data
-    assert b'data-mobile-theme-choice="aestryon"' in page.data
     assert b'data-message-color-choice="auto"' in page.data
     assert b'data-message-color-choice="graphite"' in page.data
     assert b'data-cosmos-parallax' in page.data
@@ -2791,30 +2795,46 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert client.post("/api/chats/1/messages", headers=auth_headers(token), json={"body": "  "}).status_code == 400
     assert client.post("/api/chats/999/messages", headers=auth_headers(token), json={"body": "Нет доступа"}).status_code == 404
 
-    script = (ROOT / "static" / "js" / "messenger.js").read_text(encoding="utf-8")
     css = (ROOT / "static" / "css" / "messenger.css").read_text(encoding="utf-8")
-    assert "MediaRecorder" in script
-    assert "/attachments`" in script
+    def client_script(name):
+        response = client.get(f"/static/js/{name}.js")
+        assert response.status_code == 200
+        return response.get_data(as_text=True)
+
+    entry = client_script("messenger")
+    assert "runtime.bindings.start()" in entry
+    assembly_modules = (
+        "messenger-context", "messenger-shell", "messenger-data", "messenger-conversations",
+        "messenger-dialogs", "messenger-account", "messenger-bindings",
+    )
+    script = "\n".join(client_script(name) for name in assembly_modules) + entry
+
+    transport_script = client.get("/static/js/outbox-transport.js").get_data(as_text=True)
+    voice_script = client.get('/static/js/voice-recording.js').get_data(as_text=True)
+    assert "MediaRecorder" in voice_script
+    assert "/attachments`" in transport_script
     assert "schedulePoll" in script
-    assert "1000" in script
-    assert "10000" in script
-    assert "visibilitychange" in script
-    assert "scheduleRealtimeRefresh(refreshConversation, refreshState)" in script
-    assert "activeChatIsVisible" in script
-    assert "visibleChat.unread_count = 0" in script
+    assert "revokeObjectURL(url), 1000" in client_script("account-actions")
+    assert "10000" in client_script("client-refresh")
+    assert "visibilitychange" in client_script("client-lifecycle")
+    assert "scheduleRealtimeRefresh(refreshConversation, refreshState)" in client_script("realtime-event-router")
+    assert "activeChatIsVisible" in client_script("client-state")
+    assert "visibleChat.unread_count = 0" in client_script("client-state")
     assert "completeInitialBoot" in script
-    assert "app.classList.remove('is-booting')" in script
-    assert "list.removeAttribute('aria-busy')" in script
-    assert "messageArea.removeAttribute('aria-busy')" in script
+    boot_script = client.get('/static/js/boot-ui.js').get_data(as_text=True)
+    assert "app.classList.remove('is-booting')" in boot_script
+    inbox_script = client.get('/static/js/inbox-list.js').get_data(as_text=True)
+    assert "list.removeAttribute('aria-busy')" in inbox_script
+    assert "messageArea.removeAttribute('aria-busy')" in client_script("conversation-lifecycle")
     assert ".messenger-app.is-booting .app-boot-screen" in css
-    assert "matchMedia('(max-width: 820px)')" in script
-    assert "item.chat_id === selectedChatId" in script
-    assert "last_message_id" in script
-    assert "next-session:" in script
-    assert "message.queued ? 'queued'" in script
-    assert "iconMarkup('mail-open')" in script
+    assert "matchMedia('(max-width: 820px)')" in client_script("conversation-lifecycle")
+    assert "item.chat_id === selectedChatId" in inbox_script
+    assert "last_message_id" in client_script("client-state")
+    assert "next-session:" in client_script("inbox-actions")
+    assert "message.queued ? 'queued'" in client_script("message-rows")
+    assert "iconMarkup('mail-open')" in client_script("message-rows")
     assert ".message-menu-trigger { position: absolute" in css
-    assert "isCompactMessage" in script
+    assert "isCompactMessage" in client_script("message-rows")
     assert ".message-row.is-compact .message-bubble" in css
     assert '@font-face' in css and 'font-family: "Onest"' in css
     assert ".message-quote-copy" in css
@@ -2823,86 +2843,99 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert '.message-receipt[data-status="read"] { color: var(--message-receipt-read); }' in css
     assert "pendingSendsByChat" in script
     assert "failedSendsByChat" in script
-    assert "retry-message" in script
-    assert "reply_to_id: item.reply?.id" in script
-    assert "reply-message" in script
-    assert "jump-reply" in script
-    assert "message-quote-icon" in script
-    assert "Прочитано" in script
-    assert "takt.locale" in script
+    assert "retry-message" in client_script("conversation-commands")
+    assert "reply_to_id: item.reply?.id" in transport_script
+    assert "reply-message" in client_script("conversation-commands")
+    assert "jump-reply" in client_script("conversation-commands")
+    assert "message-quote-icon" in client_script("message-rows")
+    assert "Прочитано" in client_script("message-rows")
+    assert "takt.locale" in client.get("/static/js/localization.js").get_data(as_text=True)
     assert "Messages, important items, and files" not in script
     assert "data-media-picker" in page.get_data(as_text=True)
     assert 'data-media-tab="favorite"' in page.get_data(as_text=True)
     assert "data-media-viewer" in page.get_data(as_text=True)
     assert "data-media-viewer-video" in page.get_data(as_text=True)
     assert "data-media-viewer-video-controls" in page.get_data(as_text=True)
-    assert "/api/media/giphy?" in script
-    assert "/api/media/favorites" in script
+    picker_script = client.get("/static/js/media-picker.js").get_data(as_text=True)
+    catalog_script = client.get("/static/js/media-catalog.js").get_data(as_text=True)
+    assert "/api/media/giphy?" in catalog_script
+    assert "/api/media/favorites" in picker_script
     assert "openMediaViewer" in script
-    assert "syncViewerVideoControls" in script
+    viewer_script = client.get("/static/js/media-viewer.js").get_data(as_text=True)
+    assert "syncViewerVideoControls" in viewer_script
     assert "closeMediaViewer" in script
-    assert "favoriteMedia" in script
-    assert "takt.emoji.recent" in script
-    assert "type: 'media'" in script
-    assert "preview_url: item.previewUrl" in script
-    assert "image.loading = 'lazy'" in script
+    assert "favoriteMedia" in picker_script
+    assert "takt.emoji.recent" in picker_script
+    assert "type: 'media'" in picker_script
+    assert "preview_url: item.previewUrl" in picker_script
+    assert "image.loading = 'lazy'" in picker_script
     assert "optimisticMessagesByChat" in script
     assert "syncMessageRowState" in script
     assert "downloadViewerMedia" in script
-    assert "event.target === mediaViewerImage" in script
-    assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in script
-    assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in script
-    assert "mediaViewerVideo.requestFullscreen" not in script
-    assert "attachment-video" in script
+    viewer_gestures = client.get("/static/js/media-viewer-gestures.js").get_data(as_text=True)
+    assert "event.target === mediaViewerImage" in viewer_gestures
+    assert "const shell = mediaViewer.querySelector('.media-viewer-shell')" in viewer_script
+    fullscreen_script = client.get('/static/js/viewer-fullscreen.js').get_data(as_text=True)
+    assert "shell.requestFullscreen || shell.webkitRequestFullscreen" in fullscreen_script
+    assert "mediaViewerVideo.requestFullscreen" not in fullscreen_script
+    media_script = client.get("/static/js/message-media.js").get_data(as_text=True)
+    assert "attachment-video" in media_script
     assert "data-media-viewer-error" in page.get_data(as_text=True)
     assert "Отправляем GIF" not in script
-    assert "openClientDatabase('takt-outbox'" in script
-    assert "new BroadcastChannel('takt-outbox-v1')" in script
-    assert "navigator.locks.request('takt-outbox-flush'" in script
-    assert "window.addEventListener('online'" in script
-    assert "window.addEventListener('offline'" in script
-    assert "request.upload.addEventListener('progress'" in script
-    assert "compressImageForUpload" in script
+    assert "openClientDatabase('takt-outbox'" in client.get("/static/js/outbox-storage.js").get_data(as_text=True)
+    assert "new BroadcastChannel('takt-outbox-v1')" in client_script("message-delivery")
+    assert "navigator.locks.request('takt-outbox-flush'" in client_script("outbox-queue")
+    assert "window.addEventListener('online'" in client_script("client-lifecycle")
+    assert "window.addEventListener('offline'" in client_script("client-lifecycle")
+    assert "request.upload.addEventListener('progress'" in transport_script
+    upload_script = client.get('/static/js/attachment-upload.js').get_data(as_text=True)
+    assert "compressImageForUpload" in upload_script
     assert "data-attachment-drop-zone" in page.get_data(as_text=True)
     assert "data-composer-attachments" in page.get_data(as_text=True)
-    assert "const fileDropSurface = document" in script
-    assert "fileDropSurface.addEventListener('drop'" in script
+    intake_script = client.get("/static/js/attachment-intake.js").get_data(as_text=True)
+    assert "const fileDropSurface = document" in intake_script
+    assert "fileDropSurface.addEventListener('drop'" in intake_script
     assert '"dragDropEnabled": false' in (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
     assert "stageComposerFiles" in script
     assert "composerAttachmentDrafts" in script
     assert "upload_progress: message.upload_progress" not in script
-    assert "cancel-outbox" in script
-    assert "discard-failed-message" in script
+    assert "cancel-outbox" in client_script("conversation-commands")
+    assert "discard-failed-message" in client_script("conversation-commands")
     assert "compareMessagesChronologically" in script
     assert "previewableAttachmentKind" in script
-    assert "applyAdaptiveMediaSize" in script
-    assert "openClientDatabase('takt-conversations'" in script
+    assert "applyAdaptiveMediaSize" in media_script
+    storage_script = client.get('/static/js/conversation-storage.js').get_data(as_text=True)
+    viewport_script = client.get('/static/js/conversation-viewport.js').get_data(as_text=True)
+    assert "openClientDatabase('takt-conversations'" in storage_script
     assert "hydrateConversationCache" in script
-    assert "messages?peek=1" in script
-    assert "renderConversationPlaceholder" in script
-    assert "discoverAdaptiveMedia" in script
-    assert "conversationRenderChunkSize = 18" in script
-    assert "conversationViewCache" in script
-    assert "cacheConversationView(renderedChatId)" in script
-    assert "restoreConversationView(chatId)" in script
-    assert "image.loading = 'lazy'" in script
-    assert "row.classList.toggle('has-reactions'" in script
-    assert "footer.prepend(nextReactions)" in script
-    assert "footer.append(reactions)" in script
+    pagination_script = client.get('/static/js/conversation-pagination.js').get_data(as_text=True)
+    assert "messages?peek=1&before=" in pagination_script
+    assert "renderConversationPlaceholder" in client_script("conversation-lifecycle")
+    assert "discoverAdaptiveMedia" in media_script
+    assert "conversationRenderChunkSize = 18" in client_script("conversation-timeline")
+    cache_script = client.get('/static/js/conversation-cache.js').get_data(as_text=True)
+    assert "conversationViewCache" in cache_script
+    assert "cacheConversationView(navigation.renderedChatId)" in client_script("conversation-lifecycle")
+    assert "restoreConversationView(chatId)" in client_script("conversation-lifecycle")
+    assert "image.loading = 'lazy'" in media_script
+    assert "row.classList.toggle('has-reactions'" in client_script("message-rows")
+    assert "footer.prepend(nextReactions)" in client_script("message-rows")
+    assert "footer.append(reactions)" in client_script("message-rows")
     assert "conversationRenderStart" in script
-    assert "conversationViewportStorageKey" in script
+    assert "conversationViewportStorageKey" in viewport_script
     assert "restoreStoredConversationViewport" in script
-    assert "messageArea.scrollTop = messageArea.scrollHeight" in script
-    assert "sessionStorage.setItem(conversationViewportStorageKey" in script
-    assert "has-message-content" in script
-    assert "syncEarlierMessagesControl" in script
+    assert "messageArea.scrollTop = messageArea.scrollHeight" in viewport_script
+    assert "sessionStorage.setItem(conversationViewportStorageKey" in viewport_script
+    assert "has-message-content" in client_script("conversation-render")
+    assert "syncEarlierMessagesControl" in client_script("conversation-timeline")
     assert "revealEarlierMessages" in script
-    assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in script
-    assert "video.preload = 'metadata'" in script
-    assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in script
-    assert "mediaPreviewLayoutCache" in script
-    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in script
-    assert "if (figure.dataset.mediaSized === 'true') return" in script
+    render_script = client.get('/static/js/conversation-render.js').get_data(as_text=True)
+    assert "windowState.visibleIndexes.map((index) => combinedMessages[index])" in render_script
+    assert "video.preload = 'metadata'" in client.get('/static/js/media-previews.js').get_data(as_text=True)
+    assert "Math.min(1, maxPreviewWidth / width, maxPreviewHeight / height)" in media_script
+    assert "mediaPreviewLayoutCache" in client_script("messenger-media")
+    assert "applyAdaptiveMediaSize(figure, rawWidth, rawHeight, options)" not in media_script
+    assert "if (figure.dataset.mediaSized === 'true') return" in media_script
     assert "object-fit: contain;" in css
     assert "openStandaloneMedia" in script
     assert 'data-action="open-card-profile"' in page.get_data(as_text=True)
@@ -2910,10 +2943,11 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'data-action="view-profile-avatar"' in page.get_data(as_text=True)
     assert 'data-file-input>' in page.get_data(as_text=True)
     assert "enqueueOutboxOperation" in script
-    assert "operation: 'draft'" in script
-    assert "operation: 'reaction'" in script
-    assert "operation: 'edit'" in script
-    assert "operation: 'delete'" in script
+    assert "operation: 'draft'" in client.get('/static/js/composer-drafts.js').get_data(as_text=True)
+    assert "operation: 'reaction'" in client_script("message-actions")
+    editor_script = client.get('/static/js/inline-message-edit.js').get_data(as_text=True)
+    assert "operation: 'edit'" in editor_script
+    assert "operation: 'delete'" in client_script("message-actions")
     assert "applyOutboxOperations" in script
     assert '.message-receipt[data-status="queued"]' in css
     assert '.message-receipt[data-status="sent"]' in css
@@ -2935,47 +2969,53 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "translateX(-5px) scale(.98)" not in css
     assert ".attachment-video" in css
     assert "var(--motion-panel)" in css
-    assert "theme-gradient-transition" in script
-    assert "document.startViewTransition" in script
-    assert "root.classList.add('theme-transitioning')" in script
-    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']" in script
+    appearance_script = client.get('/static/js/appearance-controls.js').get_data(as_text=True)
+    assert "theme-gradient-transition" in appearance_script
+    assert "document.startViewTransition" in appearance_script
+    assert "root.classList.add('theme-transitioning')" in appearance_script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']" in appearance_script
     assert "setThemePickerOpen" in script
-    assert "action === 'set-theme'" in script
-    assert "action === 'set-message-color'" in script
+    assert "'set-theme': (target) =>" in client_script("settings-commands")
+    assert "'set-message-color': (target) =>" in client_script("settings-commands")
     assert "theme enabled" not in script
     assert "Включена тема" not in script
-    assert "scheduleCosmosParallax" in script
-    assert "buildCosmosStars" in script
-    assert "drawCosmosStarfield" in script
-    assert "buildCosmosLuminaries" in script
-    assert "drawCosmosLuminaries" in script
-    assert "globalCompositeOperation = 'screen'" in script
-    assert "companionDistance" in script
+    assert "TaktCosmosBackground" in script
+    cosmos = (ROOT / "static" / "js" / "cosmos-background.js").read_text(encoding="utf-8")
+    assert b"/static/js/cosmos-background.js" in page.data
+    assert b"/static/js/shared-materials.js" in page.data
+    assert b"/static/js/appearance-sync.js" in page.data
+    assert "scheduleCosmosParallax" in cosmos
+    assert "buildCosmosStars" in cosmos
+    assert "drawCosmosStarfield" in cosmos
+    assert "buildCosmosLuminaries" in cosmos
+    assert "drawCosmosLuminaries" in cosmos
+    assert "globalCompositeOperation = 'screen'" in cosmos
+    assert "companionDistance" in cosmos
     assert "syncCosmosAnimation" in script
-    assert "twinkleSpeed" in script
-    assert "twinkleDepth" in script
-    assert "flareStrength" in script
-    assert "flarePeriod" in script
-    assert "Math.pow(flareWave, 7)" in script
+    assert "twinkleSpeed" in cosmos
+    assert "twinkleDepth" in cosmos
+    assert "flareStrength" in cosmos
+    assert "flarePeriod" in cosmos
+    assert "Math.pow(flareWave, 7)" in cosmos
     assert "loadCosmosCatalog" in script
-    assert "passiveX * 31 + cosmosPointerX * 34" in script
-    assert "wanderRadius" in script
-    assert "fadeDepth" in script
-    assert "Math.pow(flareWave, 12)" in script
+    assert "passiveX * 31 + cosmosPointerX * 34" in cosmos
+    assert "wanderRadius" in cosmos
+    assert "fadeDepth" in cosmos
+    assert "Math.pow(flareWave, 12)" in cosmos
     assert "prefers-reduced-motion: reduce" in css
-    assert "star.parallax" in script
-    assert "cosmosWidth * cosmosHeight / 1500" in script
-    assert "clusterCenters" in script
-    assert "createRadialGradient" in script
-    assert "timestamp - cosmosLastDrawTime >= 32" in script
-    assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in script
-    assert "getContext('2d', { alpha: true })" in script
-    assert "Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000" in script
-    assert "window.addEventListener('pointermove', updateCosmosParallax" in script
+    assert "star.parallax" in cosmos
+    assert "cosmosWidth * cosmosHeight / 1500" in cosmos
+    assert "clusterCenters" in cosmos
+    assert "createRadialGradient" in cosmos
+    assert "timestamp - cosmosLastDrawTime >= 32" in cosmos
+    assert "document.addEventListener('visibilitychange', syncCosmosAnimation)" in cosmos
+    assert "getContext('2d', { alpha: true })" in cosmos
+    assert "Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt(2000000" in cosmos
+    assert "window.addEventListener('pointermove', updateCosmosParallax" in cosmos
     assert "action === 'theme-menu'" not in script
-    assert "dataset.themeVariant === 'cosmos'" in script
-    assert "applyThemeAttributes(initialTheme)" in script
-    assert "cosmos: tr('Космос', 'Cosmos')" in script
+    assert "dataset.themeVariant === 'cosmos'" in cosmos
+    assert "applyThemeAttributes(initialTheme)" in appearance_script
+    assert "cosmos: tr('Космос', 'Cosmos')" in appearance_script
     assert "theme-diagonal-reveal" in css
     assert "animation: theme-diagonal-reveal 460ms cubic-bezier(.22, .7, .18, 1)" in css
     assert "object-fit: fill" not in css
@@ -2989,7 +3029,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "cosmos-sky-v2.png" not in css
     assert ".theme-control.is-open .theme-picker" in css
     assert ".theme-control:hover .theme-picker" not in css
-    assert "themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true))" in script
+    assert "themeControl?.addEventListener('mouseenter', () => setThemePickerOpen(true))" in client_script("appearance-controls")
     assert ".theme-swatch-cosmos" in css
     assert ".cosmos-starfield" in css
     assert ".cosmos-panorama" in css
@@ -3015,11 +3055,13 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css
     assert ".view-card .avatar.is-group { border-radius: 11px; }" in css
     assert ".chat-header .avatar.is-group { border-radius: 11px; }" in css
-    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
-    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in script
-    assert "grid-template-columns: 68px minmax(276px, 304px) minmax(500px, 1fr)" in css
+    conversation_cards = client.get('/static/js/conversation-cards.js').get_data(as_text=True)
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in conversation_cards
+    presence_script = client.get("/static/js/conversation-presence.js").get_data(as_text=True)
+    assert "chat.kind === 'group' ? 'is-group' : 'is-person'" in presence_script
+    assert "grid-template-columns: 68px var(--takt-chat-list-width, minmax(276px, 304px)) minmax(500px, 1fr)" in css
     assert "width: min(2360px, 100%)" in css
-    assert "grid-template-columns: clamp(84px, 3.8vw, 96px) clamp(340px, 16.5vw, 420px)" in css
+    assert "grid-template-columns: clamp(84px, 3.8vw, 96px) var(--takt-chat-list-width, clamp(340px, 16.5vw, 420px))" in css
     assert ".message-area { padding: 24px clamp(24px, 1.8vw, 36px); }" in css
     assert ".message-bubble p { font-size: 16px" in css
     assert "@media (max-width: 820px)" in css
@@ -3030,10 +3072,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .brand-icon { background: transparent; }' in css
     assert ".rail-nav, html[data-theme=\"dark\"] .rail-bottom" in css
     assert "rotate(12deg) scale(1.08)" not in css
-    assert "const profileAvatar" in script
-    assert "pendingProfileAvatarFile" in script
+    assert "const profileAvatar" in client_script("profile-settings")
+    assert "pendingProfileAvatarFile" in client_script("profile-settings")
     assert "applyAvatarCrop" in script
-    assert "canvas.toBlob" in script
+    assert "canvas.toBlob" in client.get("/static/js/avatar-crop.js").get_data(as_text=True)
     assert 'data-avatar-crop-dialog' in page.get_data(as_text=True)
     assert 'data-avatar-crop-zoom' in page.get_data(as_text=True)
     assert ".avatar-crop-viewport" in css
@@ -3044,38 +3086,37 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "isMessageGroupStart" in script
     assert "messageAuthorKey" in script
     assert "divider.append(make('span', '', tr('Переписка'" not in script
-    assert "syncHeaderPresence" in script
-    assert "dot.hidden = !isOnline" in script
-    assert "node.classList.add('has-avatar-image')" in script
+    assert "syncHeaderPresence" in presence_script
+    assert "dot.hidden = !isOnline" in presence_script
+    assert "node.classList.add('has-avatar-image')" in client.get('/static/js/avatars.js').get_data(as_text=True)
     assert 'class="online-dot" aria-hidden="true" hidden' in page.get_data(as_text=True)
     assert ".chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }" in css
-    assert "backdropDismissibleDialogs" in script
-    assert "pressedBackdrop && event.target === dialog && dialog.open" in script
-    assert "dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])" in script
+    assert "backdropDismissibleDialogs" in client_script("app-dialogs")
+    assert "backdropPointer !== null && event.target === dialog && dialog.open" in client_script("app-dialogs")
+    assert "dialog:not([data-auth-dialog]):not([data-call-dialog]):not([data-media-viewer])" in client_script("app-dialogs")
     assert "Тёмная тема включена" not in script
     assert "Светлая тема включена" not in script
-    assert "English interface enabled" in script
+    assert "English interface enabled" in client.get("/static/js/localization.js").get_data(as_text=True)
     assert 'data-language-toggle' in page.get_data(as_text=True)
     assert 'data-view="inbox" aria-label="Входящие"' in page.get_data(as_text=True)
-    assert "closeReadInboxItems(Number(chat.id), readThrough)" in script
+    assert "closeReadInboxItems(Number(chat.id), readThrough)" in presence_script
     assert 'aria-disabled="true" disabled' in page.get_data(as_text=True)
     assert "syncComposerState" in script
     assert "syncTabNotification" in script
-    assert "const sentVolumes = packagedMac ? [.42, .30] : [.026, .018]" in script
-    assert "[[392, 0, .14, sentVolumes[0]], [523.25, .035, .17, sentVolumes[1]]]" in script
-    assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in script
-    assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in script
-    assert "kind === 'sent' ? 'triangle' : 'sine'" in script
-    assert "toneFilter.type = 'lowpass'" in script
-    assert "markRead ? '?read=1' : '?peek=1'" in script
-    assert 'request.args.get("read") == "1"' in (ROOT / "app.py").read_text(encoding="utf-8")
-    assert "audioContext.createBiquadFilter?.()" in script
-    assert "uploadAttachmentAlbum" in script
+    sounds = (ROOT / "static" / "js" / "chat-sounds.js").read_text(encoding="utf-8")
+    assert "if (kind !== 'incoming' && kind !== 'call') return;" in sounds
+    assert "packagedMac ? [.42, .30] : packagedDesktop ? [.22, .16] : [.105, .075]" in sounds
+    assert "[[523.25, 0, .32, incomingVolumes[0]], [659.25, .085, .38, incomingVolumes[1]]]" in sounds
+    assert "toneFilter.type = 'lowpass'" in sounds
+    assert "markRead ? '?read=1' : '?peek=1'" in client_script("conversation-lifecycle")
+    assert 'request.args.get("read") == "1"' in (ROOT / "takt_conversation_reads.py").read_text(encoding="utf-8")
+    assert "audioContext.createBiquadFilter?.()" in sounds
+    assert "uploadAttachmentAlbum" in upload_script
     assert "messageAttachmentAlbum" in script
-    assert "form.append('message_client_id', item.clientId)" in script
-    assert "form.append('body', item.body)" in script
-    assert "form.append('reply_to_id', String(item.reply.id))" in script
-    assert "body: messageContext.body ||" in script
+    assert "form.append('message_client_id', item.clientId)" in transport_script
+    assert "form.append('body', item.body)" in transport_script
+    assert "form.append('reply_to_id', String(item.reply.id))" in transport_script
+    assert "body: messageContext.body ||" in upload_script
     assert ".message-media-album" in css
     assert "--scrollbar-thumb-hover" in css
     assert "*::-webkit-scrollbar-thumb:hover" in css
@@ -3086,17 +3127,17 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert ".chat-card-menu button { min-height: 40px; font-size: var(--font-supporting)" in css
     assert ".profile-popover > button { min-height: 44px; }" in css
     assert "focusComposer" in script
-    assert "message-bubble-line" in script
-    assert "actions.append(menuButton)" in script
-    assert "bubble.append(actions)" in script
-    assert "syncMessageQuickActions(bubble, message)" in script
+    assert "message-bubble-line" in client_script("message-rows")
+    assert "actions.append(menuButton)" in client_script("message-rows")
+    assert "bubble.append(actions)" in client_script("message-rows")
+    assert "syncMessageQuickActions(bubble, message)" in client_script("message-rows")
     phone_start = css.index("/* Phone conversations use")
     phone_rhythm = css[phone_start:css.index("\n}", phone_start) + 2]
     assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in phone_rhythm
     assert ".message-row.outgoing .message-quick-actions" not in css.replace(phone_rhythm, "")
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
-    assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in script
+    assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in client_script("messenger-interactions")
     assert "content: attr(data-tooltip)" in css
     assert "flex-direction: column" in css
     assert "html[data-theme=\"dark\"] .message-quick-actions" in css
@@ -3106,9 +3147,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "width: 34px; min-width: 34px; height: 34px" in css
     assert 'class="chat-panel has-no-chat" aria-label="Переписка"' in page.get_data(as_text=True)
     assert ".chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }" in css
-    assert "const renderNoActiveChat" in script
-    assert "chatPanel.classList.remove('has-no-chat')" in script
-    assert "requestToken !== chatRequestToken" in script
+    assert "const renderNoActiveChat" in client_script("conversation-lifecycle")
+    assert "chatPanel.classList.remove('has-no-chat')" in client_script("conversation-lifecycle")
+    assert "requestToken !== navigation.chatRequestToken" in client_script("conversation-lifecycle")
     assert "prefers-reduced-motion: reduce" in css
     assert 'grid-template-areas: "eyebrow actions" "title title"' in css
     assert '.list-header[data-list-view="spaces"] h1' not in css
@@ -3117,7 +3158,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "ensureTestCompanion" in worker
     assert "respondAsTestCompanion" in worker
     assert "last_message_id" in worker
-    assert "last_sent_read_at" in worker
+    state_route = (ROOT / "worker" / "state-route.mjs").read_text(encoding="utf-8")
+    assert "last_sent_read_at" in state_route
     assert "CREATE TABLE IF NOT EXISTS users" not in worker
     migration = (ROOT / "drizzle" / "0003_active_inbox_per_chat.sql").read_text(encoding="utf-8")
     assert "idx_inbox_one_active_chat" in migration
@@ -3142,8 +3184,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "prepareDeviceKey" in script
     assert "toggleReaction" in script
     assert "persistDraft" in script
-    assert "Boolean(message.media)" in script
-    assert "menuMessage.media" in script
+    assert "Boolean(message.media)" in (ROOT / "static/js/inline-message-edit.js").read_text(encoding="utf-8")
+    assert "menuMessage.media" in client_script("conversation-commands")
     complete_migration = (ROOT / "drizzle" / "0005_complete_messaging.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS message_reactions" in complete_migration
     assert "CREATE TABLE IF NOT EXISTS calls" in complete_migration

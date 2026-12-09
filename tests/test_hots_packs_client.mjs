@@ -8,8 +8,9 @@ import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const catalog = JSON.parse(read('static/packs/hots/catalog.json'));
-const source = read('static/js/messenger.js');
-const packBlock = source.slice(source.indexOf('  const hotsCatalog ='), source.indexOf('  const emojiGroups ='));
+const source = read('static/js/message-rows.js');
+const picker = read('static/js/media-picker.js');
+const packBlock = picker.slice(picker.indexOf('  const hotsCatalog ='), picker.indexOf('  const emojiGroups ='));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 test('bundled HoTS sprites contain all 900 exact game PNGs and preserve every generated atlas', () => {
@@ -34,12 +35,12 @@ test('bundled HoTS sprites contain all 900 exact game PNGs and preserve every ge
 test('all HoTS shortcodes are unique, unknown codes stay text, links keep their full address', () => {
   const node = (tag, className, textContent = '') => ({tag, className, textContent, children: [],
     append(child) {this.children.push(child);}, setAttribute() {}});
-  const context = vm.createContext({window: {TaktHotsCatalog: catalog}, make: node, currentLocale: 'ru',
+  const context = vm.createContext({window: {TaktHotsCatalog: catalog}, make: node, currentLocale: 'ru', getLocale: () => 'ru',
     document: {createTextNode: text => text}, extractMessageLinks: value => value.includes('https:')
       ? [{index: 0, end: value.length, text: value, href: value}] : [], tr: ru => ru});
   const bodyStart = source.indexOf('  const messageBodyElement =');
   const singleStart = source.indexOf('  const isSingleEmoji =');
-  vm.runInContext(packBlock + source.slice(bodyStart, source.indexOf('  const syncHotsComposerPreview =', bodyStart))
+  vm.runInContext(packBlock + 'const hasHotsEmoji = value => hotsEmojis.has(value);\n' + source.slice(bodyStart, source.indexOf('  const messageSignature =', bodyStart))
     + source.slice(singleStart, source.indexOf('  const isCompactMessage =', singleStart))
     + ';globalThis.api = {hotsEmojis, messageBodyElement, isSingleEmoji, hotsSticker};', context);
   assert.equal(context.api.hotsEmojis.size, 900);

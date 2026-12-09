@@ -1,0 +1,154 @@
+(() => {
+'use strict';
+
+window.TaktConversationViewport = ({
+  messageArea, conversationJumpBottom, conversationCache, motionPreference,
+  getUserId, getActiveChatId, getRenderedChatId, followsEnd, setFollowsEnd, getPendingViewport, setPendingViewport, isLoadingEarlier,
+}) => {
+  let conversationEndFrame = 0;
+  let conversationViewportFrame = 0;
+  const conversationViewportStorageKey = 'takt.conversation.viewport.v1';
+
+  let lastStoredViewport = '';
+
+  const readConversationViewport = (userId) => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(conversationViewportStorageKey) || 'null');
+      if (!saved || saved.version !== 1 || Number(saved.userId) !== Number(userId) || !Number(saved.chatId)) return null;
+      return {
+        version: 1,
+        userId: Number(saved.userId),
+        chatId: Number(saved.chatId),
+        // Ignore reading anchors written by older releases as well.
+        atEnd: true,
+        messageId: '',
+        offset: 0,
+      };
+    } catch { return null; }
+  };
+
+  const writeConversationViewport = (viewport) => {
+    if (!viewport?.userId || !viewport?.chatId) return;
+    try {
+      const serialized = JSON.stringify({ version: 1, ...viewport });
+      if (serialized === lastStoredViewport) return;
+      sessionStorage.setItem(conversationViewportStorageKey, serialized);
+      lastStoredViewport = serialized;
+    } catch {}
+  };
+
+  const captureConversationViewport = () => {
+    const userId = Number(getUserId());
+    const chatId = Number(getActiveChatId());
+    if (!userId || !chatId || Number(getRenderedChatId()) !== chatId || !messageArea.querySelector('.message-row')) return null;
+    // In-session chat switching keeps its own DOM/scroll cache. A full reload
+    // always opens this chat at the end, even if the user was reading history.
+    const viewport = { userId, chatId, atEnd: true, messageId: '', offset: 0 };
+    writeConversationViewport(viewport);
+    return viewport;
+  };
+
+  const scheduleConversationViewportCapture = () => {
+    window.cancelAnimationFrame(conversationViewportFrame);
+    conversationViewportFrame = window.requestAnimationFrame(captureConversationViewport);
+  };
+
+  const syncConversationJumpBottom = () => {
+    if (!conversationJumpBottom) return;
+    const chatId = Number(getActiveChatId());
+    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
+    const focusedHistory = Boolean(chatId && conversationCache.get(chatId)?.focus_message_id);
+    const visible = Boolean(chatId && Number(getRenderedChatId()) === chatId && messageArea.querySelector('.message-row')
+      && (focusedHistory || distance > 72));
+    if (conversationJumpBottom.hidden !== !visible) conversationJumpBottom.toggleAttribute('hidden', !visible);
+  };
+
+  let conversationHasLeftEnd = false;
+  const scrollConversationToEnd = (smooth = false) => {
+    const chatId = Number(getActiveChatId());
+    setFollowsEnd(true);
+    conversationHasLeftEnd = false;
+    conversationJumpBottom?.setAttribute('hidden', '');
+    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
+    // Native smooth scrolling over hundreds of messages can take tens of
+    // seconds. Keep nearby motion pleasant and make a distant jump immediate.
+    const useSmoothScroll = smooth && !motionPreference.matches && distance <= messageArea.clientHeight * 2.5;
+    window.cancelAnimationFrame(conversationEndFrame);
+    if (useSmoothScroll) {
+      messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
+      scheduleConversationViewportCapture();
+      return;
+    }
+    const applyEndPosition = () => {
+      if (!followsEnd() || Number(getActiveChatId()) !== chatId || Number(getRenderedChatId()) !== chatId) return;
+      messageArea.scrollTop = messageArea.scrollHeight;
+    };
+    applyEndPosition();
+    // A virtualized jump can replace its estimated spacer with measured rows,
+    // increasing scrollHeight after the first frame. Follow that short layout
+    // convergence so the user reaches the real last message, not the old max.
+    let settlingFrames = 6;
+    const settleEndPosition = () => {
+      applyEndPosition();
+      settlingFrames -= 1;
+      if (settlingFrames > 0 && followsEnd()
+          && Number(getActiveChatId()) === chatId && Number(getRenderedChatId()) === chatId) {
+        conversationEndFrame = window.requestAnimationFrame(settleEndPosition);
+      } else {
+        conversationEndFrame = 0;
+        scheduleConversationViewportCapture();
+      }
+    };
+    conversationEndFrame = window.requestAnimationFrame(settleEndPosition);
+  };
+
+  const releaseConversationEnd = () => {
+    setFollowsEnd(false);
+    // Input arrives before the browser applies its default scroll. A queued
+    // event from the old bottom position must not cancel that reading intent.
+    conversationHasLeftEnd = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight > 2;
+    setPendingViewport(null);
+    window.cancelAnimationFrame(conversationEndFrame);
+  };
+
+  const stabilizeConversationEnd = () => {
+    if (followsEnd() && !isLoadingEarlier() && Number(getActiveChatId()) === Number(getRenderedChatId())) {
+      scrollConversationToEnd(false);
+    }
+    syncConversationJumpBottom();
+  };
+
+  // scrollHeight also changes when media/fonts finish loading, not just when
+  // the viewport resizes. Observe the rendered rows as well as the scrollport.
+  const conversationResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(stabilizeConversationEnd) : null;
+  const observeConversationGeometry = () => {
+    conversationResizeObserver?.disconnect();
+    conversationResizeObserver?.observe(messageArea);
+    for (const row of messageArea.children) conversationResizeObserver?.observe(row);
+  };
+
+  const restoreStoredConversationViewport = (chatId) => {
+    const viewport = getPendingViewport();
+    if (!viewport || Number(viewport.chatId) !== Number(chatId)) return false;
+    setPendingViewport(null);
+    scrollConversationToEnd(false);
+    return true;
+  };
+
+  const syncConversationScrollIntent = (remaining, focusedCursor) => {
+    if (followsEnd()) return;
+    if (remaining > 2) conversationHasLeftEnd = true;
+    if (conversationHasLeftEnd && !focusedCursor && remaining <= 2) setFollowsEnd(true);
+  };
+
+  const clearConversationViewport = () => {
+    lastStoredViewport = '';
+    sessionStorage.removeItem(conversationViewportStorageKey);
+  };
+
+  return { readConversationViewport, writeConversationViewport, captureConversationViewport, scheduleConversationViewportCapture,
+    syncConversationJumpBottom, scrollConversationToEnd, releaseConversationEnd, stabilizeConversationEnd,
+    observeConversationGeometry, restoreStoredConversationViewport, syncConversationScrollIntent, clearConversationViewport };
+};
+})();

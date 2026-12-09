@@ -1,14 +1,32 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { initNotificationIndicators } from './helpers/client-workflows.mjs';
+import { chatNotificationsSource, clientRequestsSource, clientStateSource, notificationPolicyBindings, notificationPreferencesSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
+import { conversationLifecycleSection, lifecycleBindings } from './helpers/conversation-lifecycle-context.mjs';
+import { initEventRouter } from './helpers/realtime-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const listSource = readFileSync(new URL('../static/js/conversation-list.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
 const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
-const section = (start, end) => {
-  const from = source.indexOf(start), to = source.indexOf(end, from);
+const nativeDeliverySource = readFileSync(new URL('../static/js/native-notifications.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const nativeDeliverySection = (start, end) => {
+  const from = nativeDeliverySource.indexOf(start);
+  const to = end === '  const pushKeyMatches =' ? nativeDeliverySource.indexOf('  return {\n', from) : nativeDeliverySource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'Missing native delivery section');
+  return 'var getSoundsEnabled = () => soundsEnabled;\n' + nativeDeliverySource.slice(from, to);
+};
+const composerReplySource = readFileSync(new URL('../static/js/composer-reply.js', import.meta.url), 'utf8');
+const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+const composerControls = readFileSync(new URL('../static/js/composer-controls.js', import.meta.url), 'utf8');
+const mobileLayout = readFileSync(new URL('../static/js/mobile-layout.js', import.meta.url), 'utf8');
+const localPresenceSource = readFileSync(new URL('../static/js/local-presence.js', import.meta.url), 'utf8');
+const section = (start, end, code = source) => {
+  const from = code.indexOf(start), to = code.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `Missing function ${start}`);
-  return source.slice(from, to);
+  return code.slice(from, to);
 };
 const deferred = () => {
   let resolve, reject;
@@ -37,14 +55,52 @@ function notificationHarness() {
     showNativeNotification: async (...args) => { notifications.push(args); if (args[4]) sounds.push('toast'); return true; },
     messageSummaryText: message => message.body,
   });
-  vm.runInContext(`${section('  const syncFeedNotificationControl =', '  // Startup registration')}
-    ${section('  const handleRealtimeEvents =', '  let realtimeRefreshConversationPending =')}
+  context.realtime = context;
+  vm.runInContext(`${notificationPolicyBindings + workflowSection(chatNotificationsSource, "  const syncFeedNotificationControl =", "  return { syncFeedNotificationControl")}
+    ${initEventRouter}
     globalThis.api = { syncFeedNotificationControl, applyChatNotificationMode, preserveAcknowledgedNotificationModes,
       flushDeferredChatNotifications, handleRealtimeEvents };`, context);
   const message = (chatId, body = 'Новое сообщение') => ({ kind: 'message', chat_id: chatId,
     payload: { sender_id: 2, sender: 'Источник', body } });
   return { context, api: context.api, chats, notifications, sounds, refreshes, previews, button, attributes, icon, message };
 }
+
+test('multi-chat catch-up indexes the chat list after its first lookup', async () => {
+  const h = notificationHarness();
+  const ids = Array.from({ length: 100 }, (_, index) => index + 200);
+  h.chats.push(...ids.map(id => ({ id, last_message_id: id + 1 })));
+  const find = h.chats.find;
+  let scans = 0;
+  h.chats.find = function (...args) { scans++; return find.apply(this, args); };
+  h.context.scheduleTypingExpiry = () => {};
+  await h.api.handleRealtimeEvents(ids.map(id => ({
+    kind: 'typing', chat_id: id, payload: { user_id: 2, typing: true },
+  })));
+  assert.equal(scans, 1);
+  assert.equal(h.context.remoteTypingByChat.size, 100);
+  assert.equal(h.context.remoteTypingByChat.get(ids[99]).get(2).after_message_id, ids[99] + 1);
+});
+
+test('bursts refresh typing and profile previews once per chat while keeping the final typing state', async () => {
+  const h = notificationHarness();
+  const profiles = [], cards = [], typingTimers = [];
+  let headerUpdates = 0;
+  h.context.currentView = 'chats';
+  h.context.invalidatePeerProfilePages = id => profiles.push(Number(id));
+  h.context.syncChatCardStatus = id => cards.push(id);
+  h.context.refreshHeaderStatus = () => { headerUpdates++; };
+  h.context.scheduleTypingExpiry = () => typingTimers.push(true);
+  const typing = (chatId, enabled) => ({ kind: 'typing', chat_id: chatId, payload: { user_id: 2, typing: enabled } });
+  await h.api.handleRealtimeEvents([
+    h.message(7), typing(7, true), h.message('7'), typing(7, false), typing(8, true), h.message(8),
+  ]);
+  assert.deepEqual(profiles, [7, 8]);
+  assert.deepEqual(cards, [7, 8]);
+  assert.equal(headerUpdates, 1);
+  assert.equal(typingTimers.length, 1);
+  assert.equal(h.context.remoteTypingByChat.has(7), false);
+  assert.equal(h.context.remoteTypingByChat.get(8).get(2).typing, true);
+});
 
 test('reaction events notify through the existing Windows path without changing message previews', async () => {
   const h = notificationHarness();
@@ -103,18 +159,17 @@ test('muted feeds and people do not raise the desktop badge or tab alert and ret
     { id: 10, kind: 'direct', notification_mode: 'muted', unread_count: 4 }];
   const context = vm.createContext({document, serverState: {chats}, latestTabSender: '', tr: ru => ru,
     window: {__TAURI__: {core: {invoke: async (command, payload) => badges.push({command, ...payload})}}}});
-  vm.runInContext(`${section('  const syncTabNotification =', '  const waitForClientOperation =')}
-    ${section('  const syncAppBadge =', '  const renderNotificationDeviceState =')}
-    globalThis.sync = async () => { syncTabNotification(); await syncAppBadge(); };`, context);
-  await context.sync();
+  const { syncTabNotification, syncAppBadge } = initNotificationIndicators(context);
+  const sync = async () => { syncTabNotification(); await syncAppBadge(); };
+  await sync();
   assert.equal(badges.at(-1).count, 2);
   assert.match(document.title, /^\(2\)/);
   assert.deepEqual(chats.map(chat => chat.unread_count), [2, 9, 5, 4]);
   chats[0].unread_count = 0;
-  await context.sync();
+  await sync();
   assert.equal(badges.at(-1).count, 0); assert.equal(document.title, 'Такт');
   chats[2].notification_mode = 'all';
-  await context.sync();
+  await sync();
   assert.equal(badges.at(-1).count, 5);
   assert.match(document.title, /^\(5\)/);
 });
@@ -125,7 +180,9 @@ test('feed chat-list opt-in persists per account and ordinary chats remain liste
     const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
       localStorage: {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value)},
       renderChats() {}});
-    vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+    context.getState = () => context.serverState;
+    context.getCurrentView = () => context.currentView;
+    vm.runInContext(`${section('  const feedChatListFallback =', '  const { renderChats, renderSpaces } =', listSource)}
       globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
     return context;
   };
@@ -148,7 +205,9 @@ test('feed chat-list opt-in persists per account and ordinary chats remain liste
 test('a blocked local preference store preserves the chosen feed visibility for this session', () => {
   const context = vm.createContext({serverState: {current_user: {id: 1}}, currentView: 'feeds',
     localStorage: {getItem: () => '0', setItem: () => {throw new Error('Storage unavailable');}}, renderChats() {}});
-  vm.runInContext(`${section('  const feedChatListFallback =', '  const renderChats =')}
+  context.getState = () => context.serverState;
+  context.getCurrentView = () => context.currentView;
+  vm.runInContext(`${section('  const feedChatListFallback =', '  const { renderChats, renderSpaces } =', listSource)}
     globalThis.preferences = {chatShownInChats, setFeedShownInChats};`, context);
   assert.equal(context.preferences.setFeedShownInChats('news', true), false);
   assert.equal(context.preferences.chatShownInChats({feed_key: 'news'}), true);
@@ -181,7 +240,8 @@ test('fallback inbox notifications respect personal mute and do not replay messa
     {id: 1, message_id: 10, chat_id: 7, status: 'active', title: 'Muted feed', body: 'quiet'},
     {id: 2, message_id: 11, chat_id: 8, status: 'active', title: 'Allowed person', body: 'allowed'},
   ];
-  vm.runInContext(`globalThis.inbox = () => {${section('    const currentIds = new Set(serverState.inbox', '    lastKnownInboxIds = currentIds;')}
+  vm.runInContext(`const session = globalThis; const hasBackgroundPush = () => backgroundPushEnabled;
+    globalThis.inbox = () => {${workflowSection(clientStateSource, '    const currentIds = new Set(session.serverState.inbox', '    lastKnownInboxIds = currentIds;')}
     lastKnownInboxIds = currentIds;};`, h.context);
   h.context.inbox(); assert.equal(shown.length, 1); assert.equal(shown[0].body, 'allowed');
   h.chats[1].notification_mode = 'muted';
@@ -202,7 +262,7 @@ test('muting a feed during native portrait I/O cancels the queued popup and its 
     nativeNotificationAvatar: () => portrait.promise, waitForNotification: operation => operation,
     window: { setTimeout, clearTimeout },
   });
-  vm.runInContext(section('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery ='), h.context);
+  vm.runInContext(nativeDeliverySection('  const boundedNativeNotificationAvatar =', '  const requireNotificationTestDelivery ='), h.context);
   h.api.applyChatNotificationMode(7, 'all');
   await h.api.handleRealtimeEvents([h.message(7)]);
   await new Promise(resolve => setImmediate(resolve));
@@ -268,7 +328,7 @@ test('saving feed notification settings applies muted mode to the active chat an
     requestNotificationJson: async (url, options) => { requests.push({ url, payload: JSON.parse(options.body) }); return { event_cursor: 200 }; },
   });
   h.api.applyChatNotificationMode(7, 'all');
-  vm.runInContext(section("  notificationSettingsForm.addEventListener('submit'", '  newChatForm.addEventListener('), h.context);
+  vm.runInContext(workflowSection(notificationPreferencesSource, "    notificationSettingsForm.addEventListener('submit'", '  return { renderNotificationDeviceState').trimEnd().slice(0, -2), h.context);
   await save({ preventDefault() {} });
   assert.equal(requests[0].payload.chat_id, 7); assert.equal(requests[0].payload.chat_mode, 'muted');
   assert.equal(requests[0].payload.quiet_enabled, true); assert.equal(requests[0].payload.quiet_start, '23:00');
@@ -343,7 +403,7 @@ test('state, realtime and subscription requests advertise feed support through n
       return { ok: true, json: async () => ({}) };
     },
   });
-  vm.runInContext(`${section('  const requestJson =', '  const flushOperationalMetrics =')}globalThis.request = requestJson;`, context);
+  vm.runInContext(`${'const session = globalThis; const getDevicePublicKey = () => globalThis.devicePublicKey;\n' + workflowSection(clientRequestsSource, "  let passwordChange =", "  const startupJsonRequests =")}globalThis.request = requestJson;`, context);
   for (const url of ['/api/state', '/api/events?cursor=1', '/api/feeds/news/subscribe']) {
     await context.request(url);
   }
@@ -366,7 +426,8 @@ test('feed composer is read-only and ordinary Android input stays enabled during
     sendButton: { setAttribute(key, value) { attributes[key] = value; } }, tr: (ru) => ru,
     app: { querySelector: (selector) => selector === '.composer' ? composer : selector === '[data-feed-notice]' ? notice : { toggleAttribute() {} } },
   });
-  vm.runInContext(`${section('  const syncComposerState =', '  const focusComposer =')}globalThis.sync = syncComposerState;`, context);
+  vm.runInContext(`const getState = () => serverState, getChatId = () => activeChatId, getReply = () => null, isReady = () => cachedStartupLocalReady;
+    ${section('  const syncComposerState =', '  const focusComposer =', composerControls)}globalThis.sync = syncComposerState;`, context);
   context.sync();
   assert.equal(context.messageInput.disabled, true);
   assert.equal(context.sendButton.disabled, true);
@@ -396,7 +457,7 @@ test('bottom navigation reserves its measured height as text scales and resets o
     } } },
     mobileLayoutPreference: { matches: true }, navRail: { getBoundingClientRect: () => ({ height }) },
   });
-  vm.runInContext(`${section('  const syncMobileNavigationHeight =', '  const nativeAppIsForeground =')}globalThis.sync = syncMobileNavigationHeight;`, context);
+  vm.runInContext(`${section('  const syncMobileNavigationHeight =', '  const syncMobilePanelAccessibility =', mobileLayout)}globalThis.sync = syncMobileNavigationHeight;`, context);
   context.sync();
   assert.equal(styles.get('--takt-navigation-height'), '76px');
   height = 131.78; context.sync();
@@ -415,7 +476,10 @@ function subscriptionHarness() {
     loadState: async () => { refreshed += 1; }, navigateToChat: async (id) => { navigation.push(id); },
     showToast: (message) => toasts.push(message),
   });
-  vm.runInContext(`${section('  const subscribeFeed =', '  const renderCalls =')}globalThis.subscribe = subscribeFeed;`, context);
+  context.getState = () => context.serverState;
+  context.getCurrentView = () => context.currentView;
+  context.getNavigationEpoch = () => context.historyNavigationEpoch;
+  vm.runInContext(`${section('  const subscribeFeed =', '  const renderCalls =', listSource)}globalThis.subscribe = subscribeFeed;`, context);
   return { context, requests, navigation, toasts, refreshed: () => refreshed };
 }
 
@@ -458,7 +522,7 @@ test('refreshing an already empty conversation does not cancel a pending feed su
     syncComposerState() {}, setChatPanelOpen() {}, tr: (ru) => ru, iconMarkup: () => '',
     app: { querySelector: () => ({}) },
   });
-  vm.runInContext(`${section('  const renderNoActiveChat =', '  const closeActiveConversation =')}globalThis.render = renderNoActiveChat;`, context);
+  vm.runInContext(`${lifecycleBindings}${conversationLifecycleSection('  const renderNoActiveChat =', '  const closeActiveConversation =')}globalThis.render = renderNoActiveChat;`, context);
   context.render(); context.render();
   assert.equal(context.historyNavigationEpoch, 3, 'A state refresh cannot be mistaken for user navigation');
   assert.equal(context.chatRequestToken, 7, 'Pending conversation responses are still cancelled');
@@ -490,12 +554,27 @@ test('subscription pending state belongs to its account and stale results do not
 
 test('feed catalog changes refresh its list without adding feeds to the groups view', () => {
   const context = vm.createContext({ currentView: 'feeds', currentInboxFilter: 'all', currentLocale: 'ru' });
-  vm.runInContext(`${section('  const listStateSignature =', '  const make =')}globalThis.signature = listStateSignature;`, context);
+  vm.runInContext(`${workflowStateBindings + workflowSection(clientStateSource, "  const captureCurrentList =", "  let stateRequestSequence =")}globalThis.sameView = (a, b, view) => sameListData(captureCurrentList(a, view), captureCurrentList(b, view));`, context);
   const first = { chats: [{ id: 1, kind: 'group' }], feeds: [{ key: 'news', subscribed: false }] };
   const subscribed = { chats: [...first.chats, { id: 2, kind: 'group', feed_key: 'news' }], feeds: [{ key: 'news', subscribed: true }] };
-  assert.notEqual(context.signature(first, 'feeds'), context.signature(subscribed, 'feeds'));
-  assert.equal(context.signature(first, 'spaces'), context.signature(subscribed, 'spaces'));
-  assert.notEqual(context.signature(first, 'chats'), context.signature(subscribed, 'chats'));
+  assert.equal(context.sameView(first, subscribed, 'feeds'), false);
+  assert.equal(context.sameView(first, subscribed, 'spaces'), true);
+  assert.equal(context.sameView(first, subscribed, 'chats'), false);
+});
+
+test('unchanged list snapshots can be skipped while order, unread counts and nested media still trigger updates', () => {
+  const context = vm.createContext({ currentView: 'chats', currentInboxFilter: 'all', currentLocale: 'ru' });
+  vm.runInContext(`${workflowStateBindings + workflowSection(clientStateSource, "  const captureCurrentList =", "  let stateRequestSequence =")}
+    globalThis.sameView = (a, b) => sameListData(captureCurrentList(a), captureCurrentList(b));`, context);
+  const initial = { chats: [{ id: 1, last_attachment: { id: 3, width: 100 }, unread_count: 1 }, { id: 2 }] };
+  assert.equal(context.sameView(initial, structuredClone(initial)), true);
+  assert.equal(context.sameView(initial, { chats: [...initial.chats].reverse() }), false);
+  const updated = structuredClone(initial);
+  updated.chats[0].last_attachment.width = 563;
+  assert.equal(context.sameView(initial, updated), false);
+  updated.chats[0].last_attachment.width = 100;
+  updated.chats[0].unread_count = 0;
+  assert.equal(context.sameView(initial, updated), false);
 });
 
 test('posts can be forwarded out of feeds to saved and ordinary chats but never into feeds', () => {
@@ -509,19 +588,28 @@ test('posts can be forwarded out of feeds to saved and ordinary chats but never 
     forwardList: { replaceChildren() { buttons.length = 0; }, append(button) { buttons.push(button); } },
     make: element, makeAvatar: element, formatPresence: () => '', tr: (ru) => ru, openAppDialog() {},
   });
-  vm.runInContext(`${section('  const openForwardDialog =', '  const forwardToChat =')}globalThis.open = openForwardDialog;`, context);
-  context.open({ id: 22, body: 'Мем', chat_id: 4 });
+  const forwarding = readFileSync(new URL('../static/js/message-forwarding.js', import.meta.url), 'utf8');
+  const elements = { '[data-forward-dialog]': context.forwardDialog, '[data-forward-preview]': context.forwardPreview,
+    '[data-forward-list]': context.forwardList };
+  context.window = {};
+  vm.runInContext(forwarding, context);
+  const { openForwardDialog } = context.window.TaktMessageForwarding({
+    ...context, app: {querySelector: selector => elements[selector]}, getState: () => context.serverState,
+  });
+  openForwardDialog({ id: 22, body: 'Мем', chat_id: 4 });
   assert.deepEqual(buttons.map((button) => button.dataset.forwardChatId), [1, 2, 5]);
   assert.equal(buttons[2].disabled, true, 'The existing blocked-contact restriction remains');
-  assert.equal(context.forwardMessage.id, 22);
+  assert.equal(context.forwardPreview.textContent, 'Мем');
 });
 
 test('read-only feeds reject stale reply and media picker actions before creating composer state', async () => {
   const context = vm.createContext({
-    serverState: { chats: [{ id: 7, feed_key: 'memes' }] }, activeChatId: 7, replyTarget: null,
+    serverState: { chats: [{ id: 7, feed_key: 'memes' }] }, activeChatId: 7, replyTarget: null, window: {},
   });
-  vm.runInContext(`${section('  const showReplyTarget =', '  let connectionState =')}
-    ${section('  const openMediaPicker =', '  const formatReminder =')}
+  vm.runInContext(`${composerReplySource}
+    const getState = () => serverState, getChatId = () => activeChatId;
+    const { showReplyTarget } = window.TaktComposerReply({ getState, getChatId, setReplyTarget: (value) => { replyTarget = value; } });
+    ${section('  const openMediaPicker =', '  const hasHotsEmoji =', mediaPickerSource)}
     globalThis.actions = { showReplyTarget, openMediaPicker, sendGiphyMedia };`, context);
   context.actions.showReplyTarget({ id: 4, body: 'Мем' });
   context.actions.openMediaPicker('gif');
@@ -535,7 +623,7 @@ test('leaving a feed emits no typing mutation and ordinary chats still publish s
     serverState: { chats: [{ id: 7, feed_key: 'news' }, { id: 8 }] },
     requestJson: async (url, options) => requests.push({ url, typing: JSON.parse(options.body).typing }),
   });
-  vm.runInContext(`${section('  const publishTyping =', '  const confirmReadWhileComposing =')}globalThis.publish = publishTyping;`, context);
+  vm.runInContext(`${localPresenceSource.slice(localPresenceSource.indexOf('  const publishTyping ='), localPresenceSource.indexOf('  const stopTyping ='))}const getState = () => serverState; globalThis.publish = publishTyping;`, context);
   await context.publish(7, true); await context.publish(7, false);
   assert.deepEqual(requests, []);
   await context.publish(8, true); await context.publish(8, false);

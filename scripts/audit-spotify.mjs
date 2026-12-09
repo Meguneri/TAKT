@@ -24,11 +24,10 @@ try{
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
     if(width>821)await page.evaluate(()=>{document.documentElement.dataset.appShell='native';document.documentElement.dataset.nativePlatform='macos';});
     const card=page.locator(`.message-row[data-message-id="${message.message.id}"] .spotify-preview`);
-    await card.waitFor();await card.scrollIntoViewIfNeeded();
-    await page.waitForFunction(()=>document.querySelector('.spotify-preview[data-spotify-unavailable]'));
+    await card.and(page.locator('[data-spotify-unavailable]')).waitFor();
     assert.equal(await card.getAttribute('href'),`https://open.spotify.com/track/${id}`);
     offline=false;await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-    await page.waitForFunction(()=>document.querySelector('.spotify-preview strong')?.textContent==='Track <b>literal</b>');
+    await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .spotify-preview strong`)?.textContent==='Track <b>literal</b>',message.message.id);
     assert.equal(await card.locator('small').textContent(),'Artist & Friend');
     assert.equal(await card.locator('strong b,iframe,script').count(),0);
     await card.locator('img').evaluate(image=>image.complete&&image.naturalWidth?true:new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;}));

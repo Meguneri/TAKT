@@ -180,10 +180,10 @@ const auditLayout = async () => {
 };
 const auditChatCardMenu = async () => {
   const opened = await evaluate(`(() => {
-    const trigger = [...document.querySelectorAll('.view-card-menu-button')]
-      .find((button) => !button.hidden && button.closest('.view-card:not(.is-saved)'));
+    const trigger = document.querySelector('.view-card[data-chat-id]:not(.is-saved)');
     if (!trigger) return false;
-    trigger.click();
+    const rect = trigger.getBoundingClientRect();
+    trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.right, clientY: rect.top }));
     return true;
   })()`);
   if (!opened) throw new Error('Responsive audit has no chat card menu trigger.');
@@ -326,7 +326,6 @@ const dialogCases = [
   ['sessions', '[data-action="sessions"]', '[data-sessions-dialog]'],
   ['trash', '[data-action="trash"]', '[data-trash-dialog]'],
   ['notifications', '[data-action="notifications"]', '[data-notifications-dialog]'],
-  ['youtube', '[data-action="youtube-settings"]', '[data-youtube-settings-dialog]'],
 ];
 for (const [width, height] of [[320, 720], [1280, 800]]) {
   await setViewport(width, height);

@@ -1,10 +1,15 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { clientStateSource, workflowSection, workflowStateBindings } from './helpers/client-workflows.mjs';
 import {createMediaContext} from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
+const peerProfile = readFileSync(new URL('../static/js/peer-profile.js', import.meta.url), 'utf8');
+const shared = readFileSync(new URL('../static/js/shared-materials.js', import.meta.url), 'utf8');
+const sharedSection = (start, end) => shared.slice(shared.indexOf(start), shared.indexOf(end, shared.indexOf(start)));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const tick = () => new Promise(setImmediate);
 
@@ -18,13 +23,15 @@ function flowHarness() {
     AbortController, sharedResults: results, sharedStatus: {}, sharedMore: {dataset: {}},
     sharedDialog: {open: true, addEventListener(name, fn) {dialogListeners[name] = fn;}, querySelector: () => shell},
     sharedRequestToken: 0, sharedController: null, sharedChatId: 7, sharedKind: 'media', sharedBefore: null,
-    serverState: {current_user: {id: 1}}, resetPeerProfilePreview() {}, invalidatePeerProfilePages() {}, app: {querySelector() {}},
+    serverState: {current_user: {id: 1}}, resetPeerProfilePreview() {}, invalidatePeerProfilePages() {}, clearSearchFocus() {}, setSourceResultsContext() {}, app: {querySelector() {}},
     window: {setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame(fn) {frames.push(fn); return frames.length;}, cancelAnimationFrame() {}},
     tr: ru => ru, renderSharedItems: (message, kind, chatId) => [{...message, kind, chatId}],
     renderSharedMessage: (message, kind, chatId) => ({...message, kind, chatId}),
     requestJson: (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject})),
   });
-  vm.runInContext(`${section('  const loadShared =', '  const openShared =')} globalThis.load = loadShared;`, context);
+  context.getState = () => context.serverState;
+  vm.runInContext(`${sharedSection('  const loadShared =', '  const openShared =')}
+    globalThis.load = loadShared; globalThis.resetSharedMaterials = resetSharedMaterials;`, context);
   return {context, requests, frames, listeners, dialogListeners, shell, results};
 }
 
@@ -119,13 +126,17 @@ for (const nextUserId of [1, 2]) {
     let closedMedia = 0;
     Object.assign(context, {startupViewGeneration: 0, recordingOwnerEpoch: 0, recorder: null, cancelVoiceRecording() {}, realtimeCursor: 91,
       catchupNotification: {body: 'private old account'}, catchupNotificationTimer: 1,
-      remoteTypingByChat: new Map(), typingReadConfirmed: new Map(), typingReadPending: new Map(),
+      remoteTypingByChat: new Map(), resetReadActivity() {},
       typingIndicatorLabel: {textContent: ''}, chatPanel: {classList: {remove() {}}},
       peerProfileUser: {id: 3}, peerProfileDialog: {open: true, close() {this.open = false;}, querySelector: () => entry},
-      mediaViewer: {open: true}, viewerSource: {closest: () => true}, closeMediaViewer() {closedMedia++;},
+      mediaViewer: {open: true}, getViewerSource: () => ({closest: () => true}), closeMediaViewer() {closedMedia++;},
     });
+    vm.runInContext(peerProfile.slice(peerProfile.indexOf('  const resetPeerProfile ='), peerProfile.indexOf('  const getPeerAvatarDetails =')) +
+      'globalThis.resetPeerProfile = resetPeerProfile;', context);
     context.sharedDialog.close = function () {this.open = false;};
-    vm.runInContext(`${section('  let stateRequestSequence =', '  const loadState =')} globalThis.reset = resetStateSynchronization;`, context);
+    context.realtime = context;
+    vm.runInContext(`${section('  const resetSharedContext =', '  const { openSearch, closeSearch')}
+      ${workflowStateBindings + workflowSection(clientStateSource, "  let stateRequestSequence =", "  const loadState =")} globalThis.reset = resetStateSynchronization;`, context);
     context.reset(); context.serverState.current_user.id = nextUserId;
     assert.equal(requests[1].options.signal.aborted, true);
     assert.equal(context.sharedDialog.open, false); assert.equal(context.peerProfileDialog.open, false);
@@ -133,7 +144,7 @@ for (const nextUserId of [1, 2]) {
     assert.deepEqual(results.items, []); assert.equal(context.sharedBefore, null);
     requests[1].resolve({messages: [{id: 30}], next_before: null}); await pending;
     assert.deepEqual(results.items, []);
-    vm.runInContext(`globalThis.closed = () => {${section("  sharedDialog.addEventListener('close', () => {", "  sharedMore.addEventListener('click'").slice("  sharedDialog.addEventListener('close', () => {".length).replace(/\}\);\s*$/, '')}};`, context);
+    vm.runInContext(`globalThis.closed = () => {${sharedSection("  sharedDialog.addEventListener('close', () => {", "  sharedMore.addEventListener('click'").slice("  sharedDialog.addEventListener('close', () => {".length).replace(/\}\);\s*$/, '')}};`, context);
     context.closed();
     assert.equal(vm.runInContext('retainedShared', context), null, 'a deferred close cannot assign the old cache to the next user');
   });
@@ -145,7 +156,7 @@ test('closing shared media while prefetching keeps the visible page and cancels 
   shell.scrollTop = 70;
   const next = context.load(true);
   context.sharedDialog.open = false;
-  vm.runInContext(`globalThis.close = () => {${section("  sharedDialog.addEventListener('close', () => {", "  sharedMore.addEventListener('click'").slice("  sharedDialog.addEventListener('close', () => {".length).replace(/\}\);\s*$/, '')}};`, context);
+  vm.runInContext(`globalThis.close = () => {${sharedSection("  sharedDialog.addEventListener('close', () => {", "  sharedMore.addEventListener('click'").slice("  sharedDialog.addEventListener('close', () => {".length).replace(/\}\);\s*$/, '')}};`, context);
   context.close();
   assert.equal(requests[1].options.signal.aborted, true);
   requests[1].resolve({messages: [{id: 30}], next_before: null}); await next;
@@ -160,11 +171,11 @@ test('closing shared media while prefetching keeps the visible page and cancels 
 test('shared media lists every attachment of an album and keeps each source and video download', () => {
   const make = (tag, className = '', textContent = '') => ({tag, className, textContent, dataset: {}, children: [],
     append(...children) {this.children.push(...children);}, setAttribute() {}, classList: {add() {}}});
-  const context = createMediaContext({make, tr: ru => ru, currentLocale: 'ru',
+  const context = createMediaContext({make, tr: ru => ru, getLocale: () => 'ru',
     attachmentPreviewUrl: item => item.url + '?preview=1', attachmentPlaybackUrl: item => item.url + '?playback=1',
     attachmentPreviewImage: () => make('img'), loadImageSource(image, url) {image.src = url;},
     previewableAttachmentKind: mime => mime.startsWith('video/') ? 'video' : 'image', attachmentPreviewLabel: () => 'Фото'});
-  vm.runInContext(`${section('  const sharedAttachments =', '  const loadShared =')}
+  vm.runInContext(`${sharedSection('  const sharedAttachments =', '  const loadShared =')}
     globalThis.renderItems = typeof renderSharedItems === 'function' ? renderSharedItems : null;`, context);
   assert.equal(typeof context.renderItems, 'function');
   const attachments = Array.from({length: 9}, (_, i) => ({id: i + 1, name: `${i + 1}.png`, url: `/api/attachments/${i + 1}`, content_type: i === 8 ? 'video/mp4' : 'image/png'}));
@@ -179,7 +190,7 @@ test('shared media lists every attachment of an album and keeps each source and 
 
 test('a malformed provider message does not create a blank shared media tile', () => {
   const context = createMediaContext({sharedAttachments: () => [], renderSharedMessage() {throw new Error('An empty preview must not render');}});
-  vm.runInContext(`${section('  const renderSharedItems =', '  const loadShared =')} globalThis.render = renderSharedItems;`, context);
+  vm.runInContext(`${sharedSection('  const renderSharedItems =', '  const loadShared =')} globalThis.render = renderSharedItems;`, context);
   assert.equal(context.render({id: 70, body: '__TAKT_GIPHY__:2:{invalid-json'}, 'media', 7).length, 0);
 });
 
@@ -191,7 +202,8 @@ test('the shared profile entry opens the profile source chat even when a differe
     closeFloatingMenus() {}, openAppDialog() {}, loadShared() {opened.push(context.sharedChatId);},
     scheduleSharedMore() {}, sharedMore: {}, sharedStatus: {}, sharedResults: {childElementCount: 0},
   });
-  vm.runInContext(`${section('  const openShared =', "  sharedDialog.addEventListener('close'")} globalThis.open = openShared;`, context);
+  context.getState = () => context.serverState;
+  vm.runInContext(`${sharedSection('  const openShared =', "  sharedDialog.addEventListener('close'")} globalThis.open = openShared;`, context);
   context.open(7);
   assert.equal(context.sharedChatId, 7);
   assert.equal(names.textContent, 'Анна');
@@ -207,7 +219,10 @@ test('a peer profile keeps avatar, blocking and presence while exposing its own 
     positionPeerProfilePanel() {}, startPeerProfilePreview() {},
     tr: ru => ru, showToast() {}, setAvatar() {}, formatPresence: () => 'в сети', openAppDialog() {},
   });
-  vm.runInContext(`${section('  const openPeerProfile =', '  const togglePeerBlock =')} globalThis.open = openPeerProfile;`, context);
+  context.getState = () => context.serverState;
+  context.getActiveChatId = () => context.activeChatId;
+  const opening = peerProfile.slice(peerProfile.indexOf('  const openPeerProfile ='), peerProfile.indexOf('  const togglePeerBlock ='));
+  vm.runInContext(opening + 'globalThis.open = openPeerProfile;', context);
   context.open(null, {id: 7, kind: 'direct', peer_user_id: 3, title: 'Анна', peer_username: 'anna', peer_bio: 'Привет', blocked_by_me: true});
   assert.equal(entry.hidden, false); assert.equal(entry.dataset.sharedChatId, '7');
   assert.equal(context.peerProfileUsername.textContent, '@anna');

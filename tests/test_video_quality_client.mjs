@@ -2,22 +2,21 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/media-viewer.js', import.meta.url), 'utf8');
+const fullscreenSource = readFileSync(new URL('../static/js/viewer-fullscreen.js', import.meta.url), 'utf8');
+const nativeSource = readFileSync(new URL('../static/js/native-video-source.js', import.meta.url), 'utf8');
 const playbackSource = readFileSync(new URL('../static/js/video-playback.js', import.meta.url), 'utf8');
 const code = playbackSource.slice(playbackSource.indexOf('  const viewerVideoQualities ='), playbackSource.indexOf('  return { waitForVideoPlayback'));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fullscreenHarness() {
-  const start = source.indexOf('  const openViewerVideoFullscreen =');
-  const prefix = source.lastIndexOf('  let viewerFullscreenTransition', start);
-  const section = source.slice(prefix >= 0 ? prefix : start, source.indexOf('  const renderMediaViewer =', start));
   let complete;
   const calls = [];
   const document = {fullscreenElement:null,exitFullscreen:async()=>{calls.push('exit');document.fullscreenElement=null;}};
   const shell = {requestFullscreen(){calls.push('enter');return new Promise(resolve=>{complete=()=>{document.fullscreenElement=shell;resolve();};});}};
   const mediaViewer = {open:true,dataset:{inlineVideoExpanded:'true'},querySelector:()=>shell};
-  const context = vm.createContext({mediaViewer,document,mediaViewerVideo:{},setVideoFullscreenOrientation:(_,value)=>calls.push(value?'orient-enter':'orient-exit'),tr:text=>text,showToast(){},showViewerVideoControls(){},syncViewerFullscreen(){},playMotion(){calls.push('fade');},motionValue:(_,value)=>value});
-  vm.runInContext(`${section};globalThis.toggle = openViewerVideoFullscreen;`,context);
+  const context = vm.createContext({mediaViewer,document,mediaViewerVideo:{videoWidth:1920,videoHeight:1080},packagedAndroid:true,window:{TaktVideoLayout:{setFullscreen:value=>calls.push(value?'orient-enter':'orient-exit')}},tr:text=>text,showToast(){},showViewerVideoControls(){},syncViewerFullscreen(){},playMotion(){calls.push('fade');},motionValue:(_,value)=>value});
+  vm.runInContext(fullscreenSource + 'globalThis.toggle = window.TaktViewerFullscreen(globalThis).openViewerVideoFullscreen;',context);
   return {context,calls,mediaViewer,document,complete:()=>complete()};
 }
 
@@ -89,19 +88,43 @@ test('Android system fullscreen exit restores orientation while app fallback sta
 });
 
 test('Android original uses bounded streaming without selecting a converted rendition', () => {
-  const section = source.slice(source.indexOf('  const streamNativeVideoSource ='), source.indexOf('  const fetchMacVideoBlobSource ='));
-  const context = vm.createContext({URL, packagedAndroid: true, isNativeApiResource: url => url.includes('/api/attachments/'), location: {href:'https://takt.test/'}});
-  vm.runInContext(`${section}; globalThis.stream = streamNativeVideoSource;`, context);
+  const context = vm.createContext({URL, window: {}, packagedAndroid: true, isNativeApiResource: url => url.includes('/api/attachments/'), location: {href:'https://takt.test/'}});
+  vm.runInContext(nativeSource + 'globalThis.stream = window.TaktNativeVideoSource(globalThis).streamNativeVideoSource;', context);
   assert.equal(new URL(context.stream('/api/attachments/7')).searchParams.get('playback'), 'original');
   assert.equal(new URL(context.stream('/api/attachments/7?playback=compat')).searchParams.get('playback'), 'compat');
   assert.equal(context.stream('https://external.test/video.mp4'), 'https://external.test/video.mp4');
 });
 
+test('a superseded native video load releases its own URL and keeps the current video', async () => {
+  const requests = [], revoked = [];
+  let token = 1;
+  class TestUrl extends URL {
+    static createObjectURL(blob) { return `blob:${blob.id}`; }
+    static revokeObjectURL(url) { revoked.push(url); }
+  }
+  const context = vm.createContext({ window: {}, URL: TestUrl, AbortController, packagedMac: true,
+    isNativeApiResource: () => true, location: { href: 'https://takt.test/' }, getRenderToken: () => token,
+    fetch: (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve })),
+  });
+  vm.runInContext(nativeSource + 'globalThis.video = window.TaktNativeVideoSource(globalThis);', context);
+  const first = context.video.prepareViewerVideoSource({ url: '/api/attachments/1' }, token);
+  const second = context.video.prepareViewerVideoSource({ url: '/api/attachments/2' }, ++token);
+  assert.equal(requests[0].signal.aborted, true);
+  const response = id => ({ ok: true, headers: { get: () => 'video/mp4' }, blob: async () => ({ id }) });
+  requests[0].resolve(response('old'));
+  assert.equal(await first, '');
+  assert.equal(requests[1].signal.aborted, false);
+  requests[1].resolve(response('current'));
+  assert.equal(await second, 'blob:current');
+  assert.deepEqual(revoked, ['blob:old']);
+  context.video.releaseViewerVideoSource();
+  assert.deepEqual(revoked, ['blob:old', 'blob:current']);
+});
+
 test('expanded landscape video rotates on Android and exit restores orientation', async () => {
-  const section = source.slice(source.indexOf('  let videoOrientationGeneration ='), source.indexOf('  const openViewerVideoFullscreen ='));
   const calls = [];
   const context = vm.createContext({packagedAndroid:true, window:{TaktVideoLayout:{setFullscreen:(...args)=>calls.push(args)}}});
-  vm.runInContext(`${section}; globalThis.orient = setVideoFullscreenOrientation;`, context);
+  vm.runInContext(fullscreenSource + 'globalThis.orient = window.TaktViewerFullscreen(globalThis).setVideoFullscreenOrientation;', context);
   await context.orient({videoWidth:1920,videoHeight:1080}, true);
   await context.orient({videoWidth:1080,videoHeight:1920}, true);
   await context.orient(null, false);
@@ -113,10 +136,9 @@ test('expanded landscape video rotates on Android and exit restores orientation'
 });
 
 test('a browser orientation lock completing after close is immediately released', async () => {
-  const section = source.slice(source.indexOf('  let videoOrientationGeneration ='), source.indexOf('  const openViewerVideoFullscreen ='));
   let complete, unlocked = 0;
   const context = vm.createContext({packagedAndroid:false, window:{matchMedia:()=>({matches:true}), screen:{orientation:{lock:()=>new Promise(resolve=>{complete=resolve;}),unlock:()=>unlocked++}}}});
-  vm.runInContext(`${section}; globalThis.orient = setVideoFullscreenOrientation;`, context);
+  vm.runInContext(fullscreenSource + 'globalThis.orient = window.TaktViewerFullscreen(globalThis).setVideoFullscreenOrientation;', context);
   const opening = context.orient({videoWidth:1920,videoHeight:1080}, true);
   await context.orient(null, false); complete(); await opening;
   assert.equal(unlocked, 1);

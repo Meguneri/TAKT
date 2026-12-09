@@ -8,19 +8,23 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from './audit-python.mjs';
 import {generateAuditPhoto, assertVisiblePhoto} from './audit-photo-fixture.mjs';
 
-const source = readFileSync(resolve('static/js/messenger.js'), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-const loader = `${section('  const isNativeApiImageSource =', '  const previewableAttachmentTypes =')}
-const previewableAttachmentKind = type => type.startsWith('video/') ? 'video' : 'image';
-const recordUiMetric = () => {};
-${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
+const moduleSource = (name) => readFileSync(resolve('static/js', name + '.js'), 'utf8');
+const messageMedia = moduleSource('message-media');
+const withRetryAction = messageMedia.replace('return { attachmentUploadState,', 'return { appendMediaRetry, attachmentUploadState,');
+assert.notEqual(withRetryAction, messageMedia, 'The audit needs the real retry action.');
+const loader = `${moduleSource('image-sources')}
+${moduleSource('media-preview-runtime')}
+${moduleSource('media-previews')}
+${withRetryAction}
+${moduleSource('avatars')}
 const make = (tag, className, text) => { const node=document.createElement(tag);node.className=className;node.textContent=text||'';return node; };
-const tr = ru => ru;
-const releaseObservedMedia = () => { throw new Error('Partial recovery discarded the visible figure'); };
-${section('  const appendMediaRetry =', '  const messageAttachment =')}
-const app=document;
-const canReachServer=()=>true;
-${section('  let lastImageRecoveryAt =', '  const makeAvatar =')}
+const { attachmentPreviewImage } = window.TaktMediaPreviews({
+  ...window.TaktImageSources, recordUiMetric: () => {}, motionPreference: matchMedia('(prefers-reduced-motion: reduce)'),
+});
+const { appendMediaRetry } = window.TaktMessageMedia({
+  make, tr: text => text, releaseObservedMedia: () => { throw new Error('Partial recovery discarded the visible figure'); },
+});
+const { retryVisibleImages } = window.TaktAvatars({ app: document, canReachServer: () => true });
 window.createPartial = () => {
   document.querySelector('main').style.display='block';
   const row=make('div','message-row has-media');

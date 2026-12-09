@@ -3,11 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const start = source.indexOf("  messageArea.addEventListener('dblclick', (event) => {");
-const end = source.indexOf('  const resizeInlineMessageEditor =', start);
-assert.ok(start > 0 && end > start, 'quick-heart handler must exist');
-
+const source = readFileSync(new URL('../static/js/message-shortcuts.js', import.meta.url), 'utf8');
+const gesturesSource = readFileSync(new URL('../static/js/conversation-gestures.js', import.meta.url), 'utf8');
 test('desktop double-click adds one heart while preserving text, controls, media and mobile gestures', () => {
   let handler;
   let mobile = false;
@@ -21,13 +18,15 @@ test('desktop double-click adds one heart while preserving text, controls, media
     addEventListener: (name, listener) => { if (name === 'dblclick') handler = listener; },
     contains: (element) => element === row,
   };
+  const eventTarget = { addEventListener() {} };
   const context = vm.createContext({
+    document: eventTarget, window: { ...eventTarget }, app: eventTarget,
     messageArea: area,
     mobileLayoutPreference: { get matches() { return mobile; } },
     messagesById: new Map([['42', message]]),
     toggleReaction: (id, emoji) => { calls.push({ id, emoji }); },
   });
-  vm.runInContext(source.slice(start, end), context);
+  vm.runInContext(source + '\nwindow.TaktMessageShortcuts(globalThis).bindMessageShortcuts();', context);
   assert.equal(typeof handler, 'function');
   const event = (control = false, bubble = true) => ({
     button: 0,
@@ -58,35 +57,28 @@ test('mobile double tap hearts immediately and cancels the single-tap menu', () 
   const calls = [];
   let nextTimer = 0;
   let selected = false;
-  const row = { dataset: { messageId: '42' }, matches: () => false };
+  const row = { dataset: { messageId: '42' }, matches: () => false, classList: { add() {}, remove() {} } };
   const bubble = { closest: () => row };
   const message = { id: 42, kind: 'text', reactions: [] };
   const context = vm.createContext({
-    pendingMobileMessageTap: null,
     mobileLayoutPreference: { matches: true },
-    messagePointerGesture: null,
-    activeChatId: 7,
+    getChatId: () => 7,
     messageArea: { contains: (candidate) => candidate === row },
     messagesById: new Map([['42', message]]),
     hasSelectedTextWithin: () => selected,
     clearMobileMessageSelection: () => { selected = false; },
     toggleReaction: (id, emoji) => { calls.push({ id, emoji }); },
     openMessageMenu: (...args) => { calls.push({ menu: args[0] }); },
-    pressMobileMessage() {}, clearMobileMessagePress() {},
     window: {
       setTimeout: (callback) => { const id = ++nextTimer; timers.set(id, callback); return id; },
       clearTimeout: (id) => timers.delete(id),
     },
     Math, Date,
   });
-  vm.runInContext(`function cancelPendingMobileMessageTap() {
-    if (pendingMobileMessageTap) window.clearTimeout(pendingMobileMessageTap.timer);
-    pendingMobileMessageTap = null;
-  }`, context);
-  const tapStart = source.indexOf("    const tappedMessage = event.target.closest('.message-bubble-stack')");
-  const tapEnd = source.indexOf('    const reportAction =', tapStart);
-  assert.ok(tapStart > 0 && tapEnd > tapStart);
-  vm.runInContext(`function tap(event) { ${source.slice(tapStart, tapEnd)} }`, context);
+  vm.runInContext(`${gesturesSource}
+    ${source}
+    const { allowsMobileMessageTap } = window.TaktConversationGestures(globalThis);
+    globalThis.tap = window.TaktMessageShortcuts({ ...globalThis, allowsMobileMessageTap }).handleMessageTap;`, context);
   const touch = (x = 20, control = false) => ({
     clientX: x, clientY: 20,
     target: { closest: (selector) => selector === '.message-bubble-stack' ? bubble

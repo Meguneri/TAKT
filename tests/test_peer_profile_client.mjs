@@ -1,13 +1,16 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
+const source=messengerAssemblySource;
+const viewer=readFileSync(new URL('../static/js/media-viewer.js',import.meta.url),'utf8');
+const profile=readFileSync(new URL('../static/js/peer-profile.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
 const html=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
-const section=(start,end)=>{const first=source.indexOf(start);assert.ok(first>=0,`Missing ${start}`);const last=source.indexOf(end,first);assert.ok(last>first,`Missing ${end}`);return source.slice(first,last);};
-function geometry(){const context=vm.createContext({});vm.runInContext(`${section('  const peerProfilePanelGeometry =','  const positionPeerProfilePanel =')} globalThis.rect=peerProfilePanelGeometry;`,context);return context.rect;}
+const section=(start,end,code=source)=>{const first=code.indexOf(start);assert.ok(first>=0,`Missing ${start}`);const last=code.indexOf(end,first);assert.ok(last>first,`Missing ${end}`);return code.slice(first,last);};
+function geometry(){const context=vm.createContext({});vm.runInContext(`${section('  const peerProfilePanelGeometry =','  const positionPeerProfilePanel =',profile)} globalThis.rect=peerProfilePanelGeometry;`,context);return context.rect;}
 
 test('peer profile alone is a glass drawer and keeps all existing identity and safety controls',()=>{
   assert.match(css,/dialog\.peer-profile-dialog\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;/);
@@ -53,7 +56,8 @@ function previewHarness(){
     sharedAttachments:message=>message.attachments||[],renderSharedItems:message=>(message.attachments?.length?message.attachments:[message]).map(item=>({...item,dataset:{sharedPreviewKey:String(item.id)}})),
     requestJson:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject})),
   });
-  vm.runInContext(`${section('  const resetPeerProfilePreview =','  const startPeerProfilePreview =')} globalThis.load=loadPeerProfilePreview;globalThis.reset=resetPeerProfilePreview;`,context);
+  context.getState = () => context.serverState;
+  vm.runInContext(`${section('  const resetPeerProfilePreview =','  const startPeerProfilePreview =',profile)} globalThis.load=loadPeerProfilePreview;globalThis.reset=resetPeerProfilePreview;`,context);
   return{context,owner,requests,items,attributes,status,retry};
 }
 
@@ -97,13 +101,30 @@ test('profile thumbnails open their own gallery without replacing normal convers
   for(const inProfile of [false,true]){
     const trigger={closest:selector=>inProfile&&selector.includes('[data-peer-profile-results]')?{}:null};
     const item={trigger,url:'photo.png'};
-    const context=vm.createContext({mediaViewer:{open:false,dataset:{}},viewerItems:[],viewerIndex:-1,viewerSource:null,viewerPointerStart:null,viewerSuppressClick:false,
-      mediaItemsIn:()=>[item],mediaItemsInConversation:()=>[item],stopInlineYoutube(){},document:{body:{classList:{add(){}}}},
+    const context=vm.createContext({mediaViewer:{open:false,dataset:{}},viewerItems:[],viewerIndex:-1,viewerPointerStart:null,viewerSuppressClick:false,
+      mediaItemsIn:()=>[item],mediaItemsInConversation:()=>[item],stopInlinePlayback(){},document:{body:{classList:{add(){}}}},
       openAppDialog(dialog){dialog.open=true;},syncCosmosAnimation(){},renderMediaViewer(){},
     });
-    vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =')} globalThis.open=openMediaViewer;`,context);context.open(trigger);
-    assert.equal(context.mediaViewer.open,true);assert.equal(context.viewerSource,trigger);assert.equal(context.viewerIndex,0);
+    vm.runInContext(`${section('  const openMediaViewer =','  const openStandaloneMedia =',viewer)} globalThis.open=openMediaViewer;`,context);context.open(trigger);
+    assert.equal(context.mediaViewer.open,true);assert.equal(context.viewerItems[context.viewerIndex].trigger,trigger);assert.equal(context.viewerIndex,0);
   }
+});
+
+test('draft photo preview keeps the open image and releases a rejected object URL', () => {
+  const revoked = [];
+  const context = vm.createContext({
+    mediaViewer: { open: false, dataset: {} }, viewerItems: [], viewerIndex: -1,
+    viewerPointerStart: null, viewerSuppressClick: false,
+    URL: { revokeObjectURL: url => revoked.push(url) }, isAvatarImage: url => url.startsWith('blob:'),
+    document: { body: { classList: { add() {} } } }, openAppDialog: dialog => { dialog.open = true; },
+    syncCosmosAnimation() {}, renderMediaViewer() {},
+  });
+  vm.runInContext(`${section('  const openStandaloneMedia =', '  const navigateMediaViewer =', viewer)}
+    globalThis.open = openStandaloneMedia;`, context);
+  context.open({ url: 'blob:current', ownsUrl: true });
+  context.open({ url: 'blob:duplicate', ownsUrl: true });
+  assert.equal(context.viewerItems[0].ownedPreviewUrl, 'blob:current');
+  assert.deepEqual(revoked, ['blob:duplicate']);
 });
 
 function pageCacheHarness(){
@@ -114,7 +135,9 @@ function pageCacheHarness(){
     sharedAttachments:message=>message.attachments||[],attachmentPreviewUrl:item=>`${item.url}?preview=thumb`,cachedMediaPreview:()=>null,
     Image:class{decoding='';addEventListener(){}},readyMediaPreviewEpoch:0,rememberMediaPreview(){},loadImageSource:(_image,url)=>images.push(url),
   });
-  vm.runInContext(`${section('  const peerProfilePageKey =','  const resetPeerProfilePreview =')}globalThis.cache={get:cachedPeerProfilePage,put:rememberPeerProfilePage,warm:warmPeerProfilePreview,invalidate:invalidatePeerProfilePages};`,context);
+  context.getState = () => context.serverState;
+  context.getMediaPreviewEpoch = () => context.readyMediaPreviewEpoch;
+  vm.runInContext(`${section('  const peerProfilePageKey =','  const resetPeerProfilePreview =',profile)}globalThis.cache={get:cachedPeerProfilePage,put:rememberPeerProfilePage,warm:warmPeerProfilePreview,invalidate:invalidatePeerProfilePages};`,context);
   return{context,requests,images};
 }
 

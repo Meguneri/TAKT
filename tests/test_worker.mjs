@@ -1,3 +1,7 @@
+import { createRealtimePoll } from '../worker/realtime-poll.mjs';
+import {createAttachmentReads} from '../worker/attachment-reads.mjs';
+import { createConversationReads } from '../worker/conversation-reads.mjs';
+import { messengerAssemblyFiles, messengerAssemblySource } from './helpers/messenger-assembly.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -8,6 +12,10 @@ import vm from 'node:vm';
 import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
+const conversationReadsSource = readFileSync(new URL('../worker/conversation-reads.mjs', import.meta.url), 'utf8');
+const attachmentReadsSource = readFileSync(new URL('../worker/attachment-reads.mjs', import.meta.url), 'utf8');
+const realtimePollSource = readFileSync(new URL('../worker/realtime-poll.mjs', import.meta.url), 'utf8');
+const stateRouteSource = readFileSync(new URL('../worker/state-route.mjs', import.meta.url), 'utf8');
 
 test('uploaded raster signatures include AVIF/HEIF without confusing MP4 or active documents',()=>{
   const box=brand=>{const bytes=new Uint8Array(24);new DataView(bytes.buffer).setUint32(0,24);bytes.set(new TextEncoder().encode('ftyp'+brand+'\0\0\0\0'+brand+'mif1'),4);return bytes;};
@@ -27,7 +35,7 @@ test('Worker spoilers are masked before notification and preview clipping', () =
   assert.equal(concealMessageSpoilers('Привет ||секрет||!'),'Привет Скрытый текст!');
   for(const literal of ['`||код||`','```||код||```','\\||обычный текст','https://example.com/a||b||c'])assert.equal(concealMessageSpoilers(literal),literal);
 });
-const messengerSource = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const messengerSource = messengerAssemblySource;
 const messengerCss = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
 const messengerPage = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
 const databaseSchema = readFileSync(new URL('../db/schema.ts', import.meta.url), 'utf8');
@@ -185,8 +193,8 @@ test('D1 fanout migration stages each new message atomically with its insert', (
 test('Worker oversized and legacy malformed events preserve delivery of subsequent changes', async () => {
   const context = vm.createContext({ Date, URL, json: data => data });
   const start = workerSource.indexOf('const eventPayload = ');
-  const end = workerSource.indexOf('async function updatePresence(', start);
-  vm.runInContext(`${workerSource.slice(start, end)}; globalThis.api = { eventPayload, realtimeEvents };`, context);
+  const end = workerSource.indexOf('async function chatEventStatements(', start);
+  vm.runInContext(`${workerSource.slice(start, end)}; globalThis.api = { eventPayload };`, context);
   const original = { message_id: 12, sender_id: 3, client_id: 'a'.repeat(80), sender: 'Sender', body: 'Photo album',
     avatar_url: '/api/users/3/avatar', attachments: Array.from({length: 8}, (_, id) => ({id, name: '"'.repeat(240), url: '/photo'})) };
   original.reply = {attachments: original.attachments, body: '"'.repeat(4000)};
@@ -194,63 +202,89 @@ test('Worker oversized and legacy malformed events preserve delivery of subseque
   assert.ok(compact.length <= 12000);
   assert.deepEqual(JSON.parse(compact), {requires_history: true, message_id: 12, sender_id: 3,
     sender: 'Sender', body: 'Photo album', avatar_url: '/api/users/3/avatar', client_id: 'a'.repeat(80)});
+  const { realtimeEvents } = createRealtimePoll({ json: data => data });
   for (const broken of ['{"message_id":12,"body":', '[]', 'null']) {
     const rows = [{id: 10, chat_id: 1, kind: 'message', payload: broken},
       {id: 11, chat_id: 1, kind: 'chat', payload: '{"action":"message-edited","message_id":12}'}];
     const db = { prepare() { return { bind(_userId, after) { this.after = after; return this; },
       async all() { return { results: rows.filter(row => row.id > this.after) }; },
       async first() { return { id: 11 }; } }; } };
-    const result = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=9&wait=0'), {id: 3});
+    const result = await realtimeEvents(db, new URL('https://takt.test/api/events?after=9&wait=0'), {id: 3});
     assert.equal(result.events[0].kind, 'chat');
     assert.equal(result.events[0].payload.requires_history, true);
     assert.equal(result.events[1].payload.action, 'message-edited');
     assert.equal(result.cursor, 11);
     assert.equal(result.latest_cursor, 11);
-    const next = await context.api.realtimeEvents(db, new URL('https://takt.test/api/events?after=11&wait=0'), {id: 3});
+    const next = await realtimeEvents(db, new URL('https://takt.test/api/events?after=11&wait=0'), {id: 3});
     assert.equal(next.events.length, 0);
   }
 });
 
-test('Worker catches up an offline message page with one metadata read and one latency metric', async () => {
+test('Worker catches up 100 messages with one atomic delivery batch and one latency update', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
-    const appSource = readFileSync(new URL('../app.py', import.meta.url), 'utf8');
-    sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
+    const schema = readFileSync(new URL('../app.py', import.meta.url), 'utf8').split('SCHEMA = """')[1].split('"""')[0];
+    sqlite.exec(schema);
     sqlite.exec(`INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
         (1, 'sender', 'Sender', '', '2026-09-17'), (2, 'receiver', 'Receiver', '', '2026-09-17');
       INSERT INTO chats (id, title, kind, avatar, created_at) VALUES (1, 'Chat', 'direct', '', '2026-09-17');
       INSERT INTO chat_members (chat_id,user_id) VALUES (1,1),(1,2);
-      INSERT INTO messages (id, chat_id, sender_id, body, created_at) VALUES
-        (10, 1, 1, 'one', '2026-09-17'), (11, 1, 1, 'two', '2026-09-17'),
-        (12, 1, 1, 'three', '2026-09-17');
-      INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at) VALUES
-        (2, 1, 'message', '{"message_id":10}', '2026-09-17'),
-        (2, 1, 'message', '{"message_id":11}', '2026-09-17'),
-        (2, 1, 'message', '{"message_id":12}', '2026-09-17');`);
-    let metadataReads = 0;
+      WITH RECURSIVE numbers(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM numbers WHERE id < 100)
+      INSERT INTO messages (id, chat_id, sender_id, body, created_at) SELECT id, 1, 1, 'message', '2026-09-17' FROM numbers;
+      INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at)
+      SELECT 2, 1, 'message', json_object('message_id', id), '2026-09-17' FROM messages ORDER BY id DESC;
+      CREATE TRIGGER fail_delivery BEFORE UPDATE OF delivered_at ON messages
+        WHEN NEW.id = 1 BEGIN SELECT RAISE(FAIL, 'injected delivery failure'); END;`);
+    const batchSizes = [];
     const metricBatches = [];
-    const db = {prepare(sql) {
-      if (sql.includes('SELECT id, sender_id, chat_id, created_at FROM messages')) metadataReads += 1;
-      const statement = sqlite.prepare(sql);
-      return {args: [], bind(...args) { this.args = args; return this; },
-        async first() { return statement.get(...this.args) || null; },
-        async all() { return {results: statement.all(...this.args)}; },
-        async run() { const result = statement.run(...this.args); return {meta: {changes: Number(result.changes)}}; }};
-    }};
-    const context = vm.createContext({Date, URL, json: data => data,
-      recordDeliveryLatencyBatch: async (_database, rows) => metricBatches.push(rows.map(row => row.id))});
-    const start = workerSource.indexOf('const eventPayload = ');
-    const end = workerSource.indexOf('async function updatePresence(', start);
-    vm.runInContext(`${workerSource.slice(start, end)}; globalThis.realtimeEvents = realtimeEvents;`, context);
-    const response = await context.realtimeEvents(db, new URL('https://takt.test/api/events?after=0&wait=0'), {id: 2});
-    assert.equal(response.events.length, 3);
-    assert.equal(metadataReads, 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(metricBatches)), [[10, 11, 12]]);
-    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM realtime_events WHERE kind = 'delivery'").get().total, 3);
-    const retry = await context.realtimeEvents(db, new URL('https://takt.test/api/events?after=0&wait=0'), {id: 2});
-    assert.equal(retry.events.length, 3);
-    assert.equal(metricBatches.length, 1, 'replaying a page must not record duplicate delivery');
-    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM realtime_events WHERE kind = 'delivery'").get().total, 3);
+    let metadataReads = 0;
+    const db = {
+      prepare(sql) {
+        if (sql.includes('SELECT id, sender_id, chat_id, created_at FROM messages')) metadataReads++;
+        const statement = sqlite.prepare(sql);
+        return {
+          args: [],
+          bind(...args) { this.args = args; return this; },
+          async first() { return statement.get(...this.args) || null; },
+          async all() { return { results: statement.all(...this.args) }; },
+          async run() { return sql.includes('RETURNING') ? this.all() : statement.run(...this.args); },
+        };
+      },
+      async batch(statements) {
+        batchSizes.push(statements.length);
+        sqlite.exec('BEGIN');
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          sqlite.exec('COMMIT');
+          return results;
+        } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+      },
+    };
+    const { realtimeEvents } = createRealtimePoll({
+      json: data => data,
+      recordDeliveryLatencyBatch: async (_db, rows) => metricBatches.push(rows.map(row => row.id)),
+    });
+    const readPage = () => realtimeEvents(db, new URL('https://takt.test/api/events?after=0&wait=0'), { id: 2 });
+    await assert.rejects(readPage(), /injected delivery failure/);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM realtime_events WHERE kind = 'delivery'").get().total, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM messages WHERE delivered_at IS NOT NULL').get().total, 0);
+    sqlite.exec('DROP TRIGGER fail_delivery');
+    batchSizes.length = 0;
+
+    const expected = Array.from({ length: 100 }, (_, index) => 100 - index);
+    const response = await readPage();
+    assert.deepEqual(response.events.map(event => event.payload.message_id), expected);
+    assert.deepEqual(batchSizes, [4]);
+    assert.equal(metadataReads, 0);
+    assert.equal(metricBatches.length, 1);
+    assert.equal(metricBatches[0].length, expected.length);
+    const receipts = () => sqlite.prepare("SELECT payload FROM realtime_events WHERE kind = 'delivery' ORDER BY id")
+      .all().map(row => JSON.parse(row.payload).message_id);
+    assert.deepEqual(receipts(), expected);
+    assert.equal((await readPage()).events.length, 100);
+    assert.equal(metricBatches.length, 1);
+    assert.deepEqual(receipts(), expected);
   } finally { sqlite.close(); }
 });
 
@@ -290,9 +324,8 @@ test('Worker read receipt does not acknowledge messages newer than the visible o
       chatEventStatements: async (_db, _chatId, kind, payload, excludedUserId) => [{
         run: async () => events.push({kind, payload, excludedUserId}),
       }]});
-    const start = workerSource.indexOf('async function messages('), end = workerSource.indexOf('async function sendMessage(', start);
-    vm.runInContext(`${workerSource.slice(start, end)}globalThis.messages = messages;`, context);
-    const response = await context.messages(db, 1, {id: 2}, true, 0, 0, 10);
+    const { messages } = createConversationReads(context);
+    const response = await messages(db, 1, {id: 2}, true, 0, 0, 10);
     assert.equal(response.status, 200);
     assert.ok(sqlite.prepare('SELECT read_at FROM messages WHERE id = 10').get().read_at);
     assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id = 11').get().read_at, null);
@@ -335,10 +368,9 @@ test('Worker read watermark rolls back when its event cannot be written', async 
       pinnedMessagesForChat: async () => [] });
     const eventStart = workerSource.indexOf('async function chatEventStatements(');
     const eventEnd = workerSource.indexOf('async function emitChatEvent(', eventStart);
-    const messageStart = workerSource.indexOf('async function messages(');
-    const messageEnd = workerSource.indexOf('async function sendMessage(', messageStart);
-    vm.runInContext(`${workerSource.slice(eventStart, eventEnd)} ${workerSource.slice(messageStart, messageEnd)} globalThis.messages = messages;`, context);
-    await assert.rejects(context.messages(db, 1, { id: 2 }, true, 0, 0, 10), /injected event failure/);
+    vm.runInContext(`${workerSource.slice(eventStart, eventEnd)} globalThis.eventStatements = chatEventStatements;`, context);
+    const { messages } = createConversationReads({ ...context, chatEventStatements: context.eventStatements });
+    await assert.rejects(messages(db, 1, { id: 2 }, true, 0, 0, 10), /injected event failure/);
     assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id = 10').get().read_at, null);
     assert.equal(sqlite.prepare('SELECT last_read_message_id FROM chat_read_state WHERE user_id = 2 AND chat_id = 1').get(), undefined);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM realtime_events').get().count, 0);
@@ -455,13 +487,16 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       UPDATE messages SET attachment_id = 1 WHERE id = 620;
       INSERT INTO message_attachments (message_id, attachment_id, position) VALUES (620, 1, 0), (620, 2, 1);
       UPDATE messages SET deleted_at = '2026-09-05' WHERE id = 619;`);
+    const queries = [];
     const db = { prepare(sql) {
+      queries.push(sql);
       const statement = sqlite.prepare(sql);
       return { args: [], bind(...args) { this.args = args; return this; },
         async all() { return { results: statement.all(...this.args) }; },
         async first() { return statement.get(...this.args) || null; } };
     } };
     const context = vm.createContext({
+      createConversationReads,
       json: (data, status = 200) => ({ data, status }),
       messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
       chatForUser: async (_db, row) => row, URL,
@@ -471,11 +506,19 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       ${sourceSection('const STICKER_PREFIX =', 'const MLS_CIPHER_SUITE =')}
       ${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
-      ${sourceSection('  const trimMessageUrl =', 'async function sendMessage(')}
+      ${sourceSection('  const trimMessageUrl =', 'const { messages, sharedMessages } =')}
       ${sourceSection('async function search(', 'async function handleRequest(')}
-      globalThis.api = { sharedMessages, messages, search };`, context);
+      globalThis.api = { ...createConversationReads({ json, isMember, messageSql, messageJson, extractMessageLinks,
+        heroStickerSql, chatForUser, pinnedMessagesForChat }), search };`, context);
     const first = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams('kind=links&limit=2'));
     assert.deepEqual(Array.from(first.data.messages, (item) => item.id), [620, 618]);
+    const scans = queries.filter(sql => sql.includes('LIMIT 501'));
+    assert.equal(scans.length, 1);
+    assert.match(scans[0], /SELECT m\.id, m\.body FROM messages/);
+    assert.doesNotMatch(scans[0], /attachments_json|json_group_array/);
+    const hydrated = queries.filter(sql => sql.includes('attachments_json'));
+    assert.equal(hydrated.length, 1);
+    assert.match(hydrated[0], /m\.id IN \(\?, \?\)/);
     const second = await context.api.sharedMessages(db, 1, { id: 1 }, new URLSearchParams(`kind=links&limit=2&before=${first.data.next_before}`));
     assert.deepEqual(Array.from(second.data.messages, (item) => item.id), [617, 616]);
     for (const kind of ['media', 'files']) {
@@ -807,7 +850,9 @@ test('built Sites worker serves the app with security headers', async () => {
   assert.doesNotMatch(html, /data-update-indicator/);
   assert.match(html, /id="icon-check"/);
   assert.match(html, /data-action="trash-chat"/);
-  assert.match(messengerSource, /dataset\.action = 'restore-chat'/);
+  const trashModule = await worker.fetch(new Request('https://takt.test/assets/js/chat-trash.js'), {});
+  assert.equal(trashModule.status, 200);
+  assert.match(await trashModule.text(), /dataset\.action = 'restore-chat'/);
   assert.match(html, /class="online-dot" aria-hidden="true" hidden/);
   assert.match(html, /class="messenger-app is-booting"/);
   assert.match(html, /data-boot-screen/);
@@ -850,9 +895,9 @@ test('Sites worker includes private chat trash lifecycle and visibility guards',
 });
 
 test('Sites worker keeps delivery distinct from read and proxies bounded YouTube previews', () => {
-  assert.match(workerSource, /kind, payload, created_at\) VALUES \(\?, \?, 'delivery', \?, \?\)/);
-  assert.match(workerSource, /const readEvents = readThrough > [\s\S]*chatEventStatements\(db, chatId, 'read'/);
-  assert.match(workerSource, /db\.prepare\("UPDATE inbox_items[\s\S]*\.bind\(user\.id, chatId, readThrough\),\s*\.\.\.readEvents,/);
+  assert.match(realtimePollSource, /SELECT m\.sender_id, m\.chat_id, 'delivery'/);
+  assert.match(conversationReadsSource, /const readEvents = readThrough > [\s\S]*chatEventStatements\(db, chatId, 'read'/);
+  assert.match(conversationReadsSource, /db\.prepare\("UPDATE inbox_items[\s\S]*\.bind\(user\.id, chatId, readThrough\),\s*\.\.\.readEvents,/);
   assert.match(workerSource, /async function youtubeLinkPreview/);
   assert.match(workerSource, /https:\/\/i\.ytimg\.com\/vi\/\$\{videoId\}\/hqdefault\.jpg/);
   assert.match(workerSource, /content\.byteLength > 2 \* 1024 \* 1024/);
@@ -868,7 +913,7 @@ test('Sites worker persists account appearance and wakes other sessions', () => 
   assert.match(workerSource, /INSERT INTO user_appearance_settings/);
   assert.match(workerSource, /eventPayload\(\{ appearance \}\)/);
   assert.match(workerSource, /url\.pathname === '\/api\/preferences\/appearance'/);
-  assert.match(workerSource, /appearance,\s*chats: chatItems/);
+  assert.match(stateRouteSource, /appearance,\s*chats: chatItems/);
 });
 
 test('Sites worker includes message reports, group moderation, and revocable invites', () => {
@@ -894,37 +939,45 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /composerAttachmentDrafts/);
   assert.match(messengerPage, /data-composer-attachments/);
   assert.match(messengerPage, /data-media-viewer-video-controls/);
-  assert.match(messengerSource, /syncViewerVideoControls/);
-  assert.match(messengerSource, /has-message-content/);
-  assert.match(messengerSource, /message-quick-actions/);
-  assert.match(messengerSource, /message-bubble-line/);
-  assert.match(messengerSource, /conversationViewCache/);
-  assert.match(messengerSource, /cacheConversationView\(renderedChatId\)/);
-  assert.match(messengerSource, /restoreConversationView\(chatId\)/);
-  assert.match(messengerSource, /image\.loading = 'lazy'/);
-  assert.match(messengerSource, /dataset\.tooltip = menuLabel/);
-  assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-reply'/);
-  assert.doesNotMatch(messengerSource, /dataset\.action = 'quick-forward'/);
-  assert.match(messengerSource, /openMessageMenu\(message, \{ x: event\.clientX, y: event\.clientY \}\)/);
-  assert.match(messengerSource, /bubble\.append\(actions\)/);
+  const viewerModule = readFileSync(new URL('../static/js/media-viewer.js', import.meta.url), 'utf8');
+  assert.match(viewerModule, /syncViewerVideoControls/);
+  const lifecycle = readFileSync(new URL('../static/js/conversation-lifecycle.js', import.meta.url), 'utf8');
+  assert.match(lifecycle, /has-message-content/);
+  const messageRows = readFileSync(new URL('../static/js/message-rows.js', import.meta.url), 'utf8');
+  assert.match(messageRows, /message-quick-actions/);
+  assert.match(messageRows, /message-bubble-line/);
+  const conversationCache = readFileSync(new URL('../static/js/conversation-cache.js', import.meta.url), 'utf8');
+  assert.match(conversationCache, /conversationViewCache/);
+  assert.match(lifecycle, /cacheConversationView\(navigation\.renderedChatId\)/);
+  assert.match(lifecycle, /restoreConversationView\(chatId\)/);
+  const pickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
+  assert.match(pickerSource, /image\.loading = 'lazy'/);
+  assert.match(messageRows, /dataset\.tooltip = menuLabel/);
+  assert.doesNotMatch(messageRows, /dataset\.action = 'quick-reply'/);
+  assert.doesNotMatch(messageRows, /dataset\.action = 'quick-forward'/);
+  const interactionsSource = readFileSync(new URL('../static/js/messenger-interactions.js', import.meta.url), 'utf8');
+  assert.match(interactionsSource, /openMessageMenu\(message, \{ x: event\.clientX, y: event\.clientY \}\)/);
+  assert.match(messageRows, /bubble\.append\(actions\)/);
   assert.match(messengerSource, /openPeerProfile/);
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
-  assert.match(messengerSource, /updateBanners\.forEach\(\(banner\) => \{ banner\.hidden = false;/);
-  assert.doesNotMatch(messengerSource, /app\.classList\.add\('has-update'\)/);
+  const updater = readFileSync(new URL('../static/js/app-update-ui.js', import.meta.url), 'utf8');
+  assert.match(updater, /updateBanners\.forEach\(\(banner\) => \{ banner\.hidden = false;/);
+  assert.doesNotMatch(updater, /app\.classList\.add\('has-update'\)/);
   assert.doesNotMatch(messengerCss, /has-update|update-ready-frame/);
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
   assert.match(messengerSource, /syncTabNotification/);
-  assert.match(messengerSource, /const sentVolumes = packagedMac \? \[\.42, \.30\] : \[\.026, \.018\]/);
-  assert.match(messengerSource, /packagedMac \? \[\.42, \.30\] : packagedDesktop \? \[\.22, \.16\] : \[\.105, \.075\]/);
-  assert.match(messengerSource, /\[\[523\.25, 0, \.32, incomingVolumes\[0\]\], \[659\.25, \.085, \.38, incomingVolumes\[1\]\]\]/);
-  assert.match(messengerSource, /kind === 'sent' \? 'triangle' : 'sine'/);
-  assert.match(messengerSource, /toneFilter\.type = 'lowpass'/);
-  assert.match(messengerSource, /uploadAttachmentAlbum/);
+  const chatSoundsSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
+  assert.match(chatSoundsSource, /if \(kind !== 'incoming' && kind !== 'call'\) return;/);
+  assert.match(chatSoundsSource, /packagedMac \? \[\.42, \.30\] : packagedDesktop \? \[\.22, \.16\] : \[\.105, \.075\]/);
+  assert.match(chatSoundsSource, /\[\[523\.25, 0, \.32, incomingVolumes\[0\]\], \[659\.25, \.085, \.38, incomingVolumes\[1\]\]\]/);
+  assert.match(chatSoundsSource, /toneFilter\.type = 'lowpass'/);
+  assert.match(readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8'), /uploadAttachmentAlbum/);
   assert.match(messengerSource, /messageAttachmentAlbum/);
-  assert.match(messengerSource, /form\.append\('message_client_id', item\.clientId\)/);
-  assert.match(messengerSource, /form\.append\('body', item\.body\)/);
-  assert.match(messengerSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
+  const outboxTransportSource = readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8');
+  assert.match(outboxTransportSource, /form\.append\('message_client_id', item\.clientId\)/);
+  assert.match(outboxTransportSource, /form\.append\('body', item\.body\)/);
+  assert.match(outboxTransportSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
   assert.match(workerSource, /const messageBody = String\(form\.get\('body'\)/);
   assert.match(workerSource, /reply_to_id, reply_quote, client_id, created_at/);
   assert.match(messengerCss, /\.message-media-album/);
@@ -943,7 +996,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(workerSource, /updatePresence\(request, env\.DB, user\)/);
   assert.match(workerSource, /url\.searchParams\.get\('read'\) === '1'/);
   assert.match(messengerSource, /focusComposer/);
-  assert.match(messengerSource, /messageInput\.setRangeText\(event\.key/);
+  const keyboard = readFileSync(new URL('../static/js/messenger-keyboard.js', import.meta.url), 'utf8');
+  assert.match(keyboard, /messageInput\.setRangeText\(event\.key/);
 });
 
 test('D1 mutation rate limit is atomic and returns a bounded retry window', async () => {
@@ -998,7 +1052,7 @@ test('Worker aggregates an offline delivery backlog with one metrics write', asy
     assert.equal(metricWrites, 1);
     const metric = sqlite.prepare("SELECT sample_count, value_total, value_max FROM operational_metrics WHERE metric = 'delivery_latency_ms'").get();
     assert.deepEqual({...metric}, {sample_count: 240, value_total: 240000, value_max: 1000});
-    assert.match(workerSource, /recordDeliveryLatencyBatch\(db, newlyDelivered\.results, readAt\)/);
+    assert.match(conversationReadsSource, /recordDeliveryLatencyBatch\(db, newlyDelivered\.results, readAt\)/);
   } finally {sqlite.close();}
 });
 
@@ -1050,9 +1104,6 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.equal(customAppearanceScript.status, 200);
   assert.match(customAppearanceScript.headers.get('content-type'), /javascript/);
   assert.equal(await customAppearanceScript.text(), readFileSync(new URL('../static/js/custom-appearance.js', import.meta.url), 'utf8'));
-  const aestryonScript = await worker.fetch(new Request('https://takt.test/assets/js/aestryon-theme.js'), {});
-  assert.equal(aestryonScript.status, 200);
-  assert.equal(await aestryonScript.text(), readFileSync(new URL('../static/js/aestryon-theme.js', import.meta.url), 'utf8'));
   const mobileSkyResponse = await worker.fetch(new Request('https://takt.test/assets/images/cosmos-mobile.svg'), {});
   assert.equal(mobileSkyResponse.status, 200);
   assert.equal(mobileSkyResponse.headers.get('content-type'), 'image/svg+xml');
@@ -1122,9 +1173,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.view-card \.avatar \{ width: 35px; height: 35px; border-radius: 50%; \}/);
   assert.match(css, /\.view-card \.avatar\.is-group \{ border-radius: 11px; \}/);
   assert.match(css, /\.chat-header \.avatar\.is-group \{ border-radius: 11px; \}/);
-  assert.match(css, /grid-template-columns: 68px minmax\(276px, 304px\) minmax\(500px, 1fr\)/);
+  assert.match(css, /grid-template-columns: 68px var\(--takt-chat-list-width, minmax\(276px, 304px\)\) minmax\(500px, 1fr\)/);
   assert.match(css, /width: min\(2360px, 100%\)/);
-  assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) clamp\(340px, 16\.5vw, 420px\)/);
+  assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) var\(--takt-chat-list-width, clamp\(340px, 16\.5vw, 420px\)\)/);
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
   assert.match(css, /width: min\(100%, 760px\)/);
   assert.match(css, /margin-inline: 0 auto/);
@@ -1142,172 +1193,251 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /rotate\(12deg\) scale\(1\.08\)/);
   assert.equal(scriptResponse.status, 200);
   assert.equal(scriptResponse.headers.get('content-type'), 'application/javascript; charset=utf-8');
-  const script = await scriptResponse.text();
-  assert.match(script, /const state =/);
+  const entry = await scriptResponse.text();
+  assert.match(entry, /runtime\.bindings\.start\(\)/);
+  const assemblyModules = messengerAssemblyFiles.filter((name) => name !== 'messenger');
+  const assembled = await Promise.all(assemblyModules.map(async (name) => {
+    const response = await worker.fetch(new Request('https://takt.test/assets/js/' + name + '.js'), {});
+    assert.equal(response.status, 200, name);
+    return response.text();
+  }));
+  const script = assembled.join('\n') + '\n' + entry;
+  const stateAsset = await worker.fetch(new Request('https://takt.test/assets/js/client-state.js'), {});
+  const clientStateSource = await stateAsset.text();
+  assert.match(clientStateSource, /const nextState = await requestStartupJson/);
   assert.doesNotMatch(script, /Messages, important items, and files/);
-  assert.match(script, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
-  assert.match(script, /const themeSequence = \[[^\]]*'aestryon'/);
+  const appearanceResponse = await worker.fetch(new Request('https://takt.test/assets/js/appearance-controls.js'), {});
+  const appearanceScript = await appearanceResponse.text();
+  assert.match(appearanceScript, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
+  assert.match(appearanceScript, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
-  assert.match(script, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
-  assert.match(script, /action === 'set-theme'/);
-  assert.match(script, /scheduleCosmosParallax/);
-  assert.match(script, /buildCosmosStars/);
-  assert.match(script, /drawCosmosStarfield/);
-  assert.match(script, /buildCosmosLuminaries/);
-  assert.match(script, /drawCosmosLuminaries/);
-  assert.match(script, /globalCompositeOperation = 'screen'/);
-  assert.match(script, /companionDistance/);
+  const presenceAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-presence.js'), {});
+  const presenceSource = await presenceAsset.text();
+  assert.match(presenceSource, /chat\.kind === 'group' \? 'is-group' : 'is-person'/);
+  const settingsCommandsAsset = await worker.fetch(new Request('https://takt.test/assets/js/settings-commands.js'), {});
+  assert.match(await settingsCommandsAsset.text(), /'set-theme':/);
+  assert.match(script, /TaktCosmosBackground/);
+  const cosmosResponse = await worker.fetch(new Request('https://takt.test/assets/js/cosmos-background.js'), {});
+  assert.equal(cosmosResponse.status, 200);
+  assert.match(cosmosResponse.headers.get('content-type'), /javascript/);
+  const cosmos = await cosmosResponse.text();
+  assert.equal(cosmos, readFileSync(new URL('../static/js/cosmos-background.js', import.meta.url), 'utf8'));
+  assert.match(cosmos, /scheduleCosmosParallax/);
+  assert.match(cosmos, /buildCosmosStars/);
+  assert.match(cosmos, /drawCosmosStarfield/);
+  assert.match(cosmos, /buildCosmosLuminaries/);
+  assert.match(cosmos, /drawCosmosLuminaries/);
+  assert.match(cosmos, /globalCompositeOperation = 'screen'/);
+  assert.match(cosmos, /companionDistance/);
   assert.match(script, /syncCosmosAnimation/);
-  assert.match(script, /twinkleSpeed/);
-  assert.match(script, /twinkleDepth/);
-  assert.match(script, /flareStrength/);
-  assert.match(script, /flarePeriod/);
-  assert.match(script, /Math\.pow\(flareWave, 7\)/);
+  assert.match(cosmos, /twinkleSpeed/);
+  assert.match(cosmos, /twinkleDepth/);
+  assert.match(cosmos, /flareStrength/);
+  assert.match(cosmos, /flarePeriod/);
+  assert.match(cosmos, /Math\.pow\(flareWave, 7\)/);
   assert.match(script, /loadCosmosCatalog/);
-  assert.match(script, /passiveX \* 31 \+ cosmosPointerX \* 34/);
-  assert.match(script, /wanderRadius/);
-  assert.match(script, /fadeDepth/);
-  assert.match(script, /Math\.pow\(flareWave, 12\)/);
+  assert.match(cosmos, /passiveX \* 31 \+ cosmosPointerX \* 34/);
+  assert.match(cosmos, /wanderRadius/);
+  assert.match(cosmos, /fadeDepth/);
+  assert.match(cosmos, /Math\.pow\(flareWave, 12\)/);
   assert.match(script, /prefers-reduced-motion: reduce/);
-  assert.match(script, /star\.parallax/);
-  assert.match(script, /cosmosWidth \* cosmosHeight \/ 1500/);
-  assert.match(script, /clusterCenters/);
-  assert.match(script, /createRadialGradient/);
-  assert.match(script, /timestamp - cosmosLastDrawTime >= 32/);
-  assert.match(script, /document\.addEventListener\('visibilitychange', syncCosmosAnimation\)/);
-  assert.match(script, /getContext\('2d', \{ alpha: true \}\)/);
-  assert.match(script, /Math\.min\(1\.5, Math\.max\(1, window\.devicePixelRatio \|\| 1\), Math\.sqrt\(2000000/);
-  assert.match(script, /window\.addEventListener\('pointermove', updateCosmosParallax/);
+  assert.match(cosmos, /star\.parallax/);
+  assert.match(cosmos, /cosmosWidth \* cosmosHeight \/ 1500/);
+  assert.match(cosmos, /clusterCenters/);
+  assert.match(cosmos, /createRadialGradient/);
+  assert.match(cosmos, /timestamp - cosmosLastDrawTime >= 32/);
+  assert.match(cosmos, /document\.addEventListener\('visibilitychange', syncCosmosAnimation\)/);
+  assert.match(cosmos, /getContext\('2d', \{ alpha: true \}\)/);
+  assert.match(cosmos, /Math\.min\(1\.5, Math\.max\(1, window\.devicePixelRatio \|\| 1\), Math\.sqrt\(2000000/);
+  assert.match(cosmos, /window\.addEventListener\('pointermove', updateCosmosParallax/);
   assert.doesNotMatch(script, /action === 'theme-menu'/);
-  assert.match(script, /dataset\.themeVariant === 'cosmos'/);
-  assert.match(script, /cosmos: tr\('Космос', 'Cosmos'\)/);
+  assert.match(cosmos, /dataset\.themeVariant === 'cosmos'/);
+  assert.match(appearanceScript, /cosmos: tr\('Космос', 'Cosmos'\)/);
   assert.match(script, /completeInitialBoot/);
-  assert.match(script, /app\.classList\.remove\('is-booting'\)/);
-  assert.match(script, /list\.removeAttribute\('aria-busy'\)/);
-  assert.match(script, /messageArea\.removeAttribute\('aria-busy'\)/);
+  const bootAsset = await worker.fetch(new Request('https://takt.test/assets/js/boot-ui.js'), {});
+  assert.match(await bootAsset.text(), /app\.classList\.remove\('is-booting'\)/);
+  const lifecycleAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-lifecycle.js'), {});
+  const lifecycleSource = await lifecycleAsset.text();
+  assert.match(lifecycleSource, /messageArea\.removeAttribute\('aria-busy'\)/);
   assert.equal(cosmosSkyResponse.status, 200);
   assert.equal(cosmosSkyResponse.headers.get('content-type'), 'image/jpeg');
   assert.ok((await cosmosSkyResponse.arrayBuffer()).byteLength < 600_000);
   assert.equal(gaiaCatalogResponse.status, 200);
   assert.equal(gaiaCatalogResponse.headers.get('content-type'), 'text/csv; charset=utf-8');
   assert.match(await gaiaCatalogResponse.text(), /^ra,dec,parallax,phot_g_mean_mag,bp_rp/m);
-  assert.match(script, /message\.queued \? 'queued'/);
-  assert.match(script, /message\.delivered_at \? 'delivered' : 'sent'/);
-  assert.match(script, /iconMarkup\('mail-open'\)/);
-  assert.match(script, /isCompactMessage/);
+  const messageRowsAsset = await worker.fetch(new Request('https://takt.test/assets/js/message-rows.js'), {});
+  const messageRowsSource = await messageRowsAsset.text();
+  assert.match(messageRowsSource, /message\.queued \? 'queued'/);
+  assert.match(messageRowsSource, /message\.delivered_at \? 'delivered' : 'sent'/);
+  assert.match(messageRowsSource, /iconMarkup\('mail-open'\)/);
+  assert.match(messageRowsSource, /isCompactMessage/);
   assert.match(script, /pendingSendsByChat/);
   assert.match(script, /failedSendsByChat/);
-  assert.match(script, /retry-message/);
-  assert.match(script, /let currentView = 'chats'/);
-  assert.match(script, /reply_to_id: item\.reply\?\.id/);
-  assert.match(script, /reply-message/);
-  assert.match(script, /jump-reply/);
-  assert.match(script, /message-quote-icon/);
-  assert.match(script, /realtimeConnected \? \(document\.hidden \? 60000 : 15000\)/);
-  assert.match(script, /\/api\/events\?after=/);
+  const commandsAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-commands.js'), {});
+  const commandsSource = await commandsAsset.text();
+  assert.match(commandsSource, /retry-message/);
+  assert.match(script, /const navigation = \{[\s\S]*?currentView: 'chats'/);
+  assert.match(readFileSync(new URL('../static/js/outbox-transport.js', import.meta.url), 'utf8'), /reply_to_id: item\.reply\?\.id/);
+  assert.match(commandsSource, /reply-message/);
+  assert.match(commandsSource, /jump-reply/);
+  assert.match(messageRowsSource, /message-quote-icon/);
+  const refreshAsset = await worker.fetch(new Request('https://takt.test/assets/js/client-refresh.js'), {});
+  assert.match(await refreshAsset.text(), /realtimeConnected \? \(document\.hidden \? 60000 : 15000\)/);
+  const realtimeAsset = await worker.fetch(new Request('https://takt.test/assets/js/realtime-transport.js'), {});
+  assert.match(await realtimeAsset.text(), /\/api\/events\?after=/);
   assert.match(script, /scheduleTyping/);
   assert.match(script, /syncPushSubscription/);
   assert.match(script, /disablePushSubscription/);
   assert.match(script, /syncAppBadge/);
-  assert.match(script, /\/api\/notifications\/settings/);
-  assert.match(script, /activeChatIsVisible/);
-  assert.match(script, /visibleChat\.unread_count = 0/);
-  assert.match(script, /closeReadInboxItems\(Number\(chat\.id\), readThrough\)/);
-  assert.match(workerSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
-  assert.match(script, /document\.startViewTransition\(applyTheme\)/);
-  const themeSource = script.slice(script.indexOf('  const setTheme ='), script.indexOf('  const syncMessageColorControls ='));
+  const notificationPreferencesAsset = await worker.fetch(new Request('https://takt.test/assets/js/notification-preferences.js'), {});
+  assert.match(await notificationPreferencesAsset.text(), /\/api\/notifications\/settings/);
+  assert.match(clientStateSource, /activeChatIsVisible/);
+  assert.match(clientStateSource, /visibleChat\.unread_count = 0/);
+  assert.match(presenceSource, /closeReadInboxItems\(Number\(chat\.id\), readThrough\)/);
+  assert.match(conversationReadsSource, /status = 'done', remind_at = NULL WHERE user_id = \? AND chat_id = \? AND status = 'active'/);
+  const themeAsset = await worker.fetch(new Request('https://takt.test/assets/js/appearance-controls.js'), {});
+  const themeSource = await themeAsset.text();
+  assert.match(themeSource, /document\.startViewTransition\(applyTheme\)/);
   assert.doesNotMatch(themeSource, /offsetWidth/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /TaktCallController/);
-  for (const name of ['call-controller', 'video-playback', 'date-formatting']) {
-    const response = await worker.fetch(new Request(`https://takt.test/assets/js/${name}.js`), {});
+  for (const name of [...assemblyModules, 'call-controller', 'video-playback', 'date-formatting', 'shared-materials', 'appearance-sync', 'message-search', 'native-notifications', 'push-registration', 'chat-sounds',
+    'chat-trash', 'people-picker', 'group-moderation', 'chat-summary', 'account-sessions', 'peer-profile', 'message-forwarding', 'avatar-crop', 'inbox-list', 'conversation-cards', 'conversation-list',
+    'conversation-viewport', 'conversation-storage', 'conversation-history', 'conversation-pagination', 'conversation-history-controls', 'conversation-cache',
+    'message-order', 'conversation-dates', 'conversation-window', 'conversation-render',
+    'message-navigation', 'inline-message-edit', 'conversation-menus', 'pinned-messages', 'outbox-storage', 'outbox-transport', 'image-sources', 'media-previews', 'avatars', 'composer-storage', 'composer-drafts', 'composer-send', 'realtime-messages', 'realtime-refresh', 'realtime-transport', 'media-gallery', 'media-preview-runtime', 'media-download', 'native-video-source', 'viewer-fullscreen', 'message-links', 'link-previews', 'inline-video', 'attachment-upload', 'composer-attachments', 'composer-sizing', 'composer-controls', 'mobile-layout', 'conversation-presence', 'voice-recording', 'attachment-intake', 'appearance-controls', 'localization', 'message-media', 'media-catalog', 'media-favorite-gestures', 'media-picker', 'media-viewer-gestures', 'media-viewer', 'dispute-privacy', 'dispute-ui', 'message-rows', 'message-reactions', 'local-presence', 'read-activity', 'profile-settings', 'outbox-messages', 'app-update-ui', 'messenger-motion', 'client-connection', 'select-dialog', 'outbox-queue', 'realtime-message-effects', 'realtime-event-router', 'conversation-lifecycle', 'client-storage', 'client-requests', 'client-metrics', 'client-state', 'client-session', 'client-refresh', 'account-actions', 'chat-notifications', 'notification-preferences', 'composer-input', 'messenger-keyboard', 'composer-reply', 'message-actions', 'inbox-actions', 'message-shortcuts', 'view-navigation', 'message-link-interactions', 'group-members', 'cache-settings', 'app-dialogs', 'popovers', 'status-toast', 'client-lifecycle', 'pinterest-space', 'message-previews', 'media-dimensions', 'account-security-workflow', 'settings-commands', 'conversation-commands', 'messenger-interactions', 'boot-ui', 'client-platform', 'notification-indicators', 'app-chrome', 'message-delivery', 'conversation-timeline', 'realtime-sync', 'messenger-media']) {
+    const assetPath = `/assets/js/${name}.js`;
+    const modulePosition = page.indexOf(`<script defer src="${assetPath}?v=`);
+    assert.ok(modulePosition >= 0 && modulePosition < page.indexOf('<script defer src="/assets/messenger.js?v='), name);
+    const response = await worker.fetch(new Request(`https://takt.test${assetPath}`), {});
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /javascript/);
-    assert.equal(await response.text(), readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8'));
+    const moduleSource = await response.text();
+    assert.equal(moduleSource, readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8'));
+    if (name === 'inbox-list' || name === 'conversation-list' || name === 'conversation-cards') assert.match(moduleSource, /list\.removeAttribute\('aria-busy'\)/);
   }
   assert.match(script, /prepareDeviceKey/);
-  assert.match(script, /\/draft/);
+  const composerDraftsAsset = await worker.fetch(new Request('https://takt.test/assets/js/composer-drafts.js'), {});
+  assert.match(await composerDraftsAsset.text(), /\/draft/);
   assert.match(script, /toggleReaction/);
-  assert.match(script, /takt\.locale/);
-  assert.match(script, /English interface enabled/);
-  assert.match(script, /\/api\/media\/giphy\?/);
-  assert.match(script, /takt\.emoji\.recent/);
-  assert.match(script, /sendGiphyMedia/);
-  assert.match(script, /\/api\/media\/favorites/);
-  assert.match(script, /favoriteMedia/);
-  assert.match(script, /\/api\/profile\/avatar/);
-  assert.match(script, /saveProfileSettings/);
+  const localeAsset = await worker.fetch(new Request('https://takt.test/assets/js/localization.js'), {});
+  const localeSource = await localeAsset.text();
+  assert.match(localeSource, /takt\.locale/);
+  assert.match(localeSource, /English interface enabled/);
+  const viewerAsset = await worker.fetch(new Request('https://takt.test/assets/js/media-viewer.js'), {});
+  const viewerSource = await viewerAsset.text();
+  const mediaPickerAsset = await worker.fetch(new Request('https://takt.test/assets/js/media-picker.js'), {});
+  const mediaPicker = await mediaPickerAsset.text();
+  const catalogAsset = await worker.fetch(new Request('https://takt.test/assets/js/media-catalog.js'), {});
+  assert.match(await catalogAsset.text(), /\/api\/media\/giphy\?/);
+  assert.match(mediaPicker, /takt\.emoji\.recent/);
+  assert.match(mediaPicker, /sendGiphyMedia/);
+  assert.match(mediaPicker, /\/api\/media\/favorites/);
+  assert.match(mediaPicker, /favoriteMedia/);
+  const profileSettingsAsset = await worker.fetch(new Request('https://takt.test/assets/js/profile-settings.js'), {});
+  const profileSettingsSource = await profileSettingsAsset.text();
+  assert.match(profileSettingsSource, /\/api\/profile\/avatar/);
+  assert.match(profileSettingsSource, /saveProfileSettings/);
   assert.match(script, /isMessageGroupStart/);
   assert.match(script, /messageAuthorKey/);
   assert.doesNotMatch(script, /divider\.append\(make\('span', '', tr\('Переписка'/);
-  assert.match(script, /syncHeaderPresence/);
-  assert.match(script, /dot\.hidden = !isOnline/);
-  assert.match(script, /node\.classList\.add\('has-avatar-image'\)/);
+  assert.match(presenceSource, /syncHeaderPresence/);
+  assert.match(presenceSource, /dot\.hidden = !isOnline/);
+  const avatarModule = await worker.fetch(new Request('https://takt.test/assets/js/avatars.js'), {});
+  assert.match(await avatarModule.text(), /node\.classList\.add\('has-avatar-image'\)/);
   assert.match(css, /\.chat-header \.avatar \{ width: 36px; height: 36px; border-radius: 50%; font-size: 16px; \}/);
-  assert.match(script, /backdropDismissibleDialogs/);
-  assert.match(script, /pressedBackdrop && event\.target === dialog && dialog\.open/);
-  assert.match(script, /dialog:not\(\[data-auth-dialog\]\):not\(\[data-call-dialog\]\):not\(\[data-media-viewer\]\)/);
-  assert.match(script, /pendingProfileAvatarFile/);
+  const appDialogsAsset = await worker.fetch(new Request('https://takt.test/assets/js/app-dialogs.js'), {});
+  const appDialogsScript = await appDialogsAsset.text();
+  assert.match(appDialogsScript, /backdropDismissibleDialogs/);
+  assert.match(appDialogsScript, /backdropPointer !== null && event\.target === dialog && dialog\.open/);
+  assert.match(appDialogsScript, /dialog:not\(\[data-auth-dialog\]\):not\(\[data-call-dialog\]\):not\(\[data-media-viewer\]\)/);
+  assert.match(profileSettingsSource, /pendingProfileAvatarFile/);
   assert.match(script, /applyAvatarCrop/);
-  assert.match(script, /canvas\.toBlob/);
+  const avatarCrop = await worker.fetch(new Request('https://takt.test/assets/js/avatar-crop.js'), {});
+  assert.match(await avatarCrop.text(), /canvas\.toBlob/);
   assert.match(script, /openMediaViewer/);
   assert.equal(fontResponse.status, 200);
   assert.equal(fontResponse.headers.get('content-type'), 'font/woff2');
   assert.equal(Buffer.from(await fontResponse.arrayBuffer()).subarray(0, 4).toString('ascii'), 'wOF2');
   assert.match(script, /closeMediaViewer/);
-  assert.match(script, /Boolean\(message\.media\)/);
-  assert.match(script, /menuMessage\.media/);
-  assert.match(script, /type: 'media'/);
-  assert.match(script, /preview_url: item\.previewUrl/);
-  assert.match(script, /image\.loading = 'lazy'/);
+  const editorAsset = await worker.fetch(new Request('https://takt.test/assets/js/inline-message-edit.js'), {});
+  assert.match(await editorAsset.text(), /Boolean\(message\.media\)/);
+  assert.match(commandsSource, /menuMessage\.media/);
+  assert.match(mediaPicker, /type: 'media'/);
+  assert.match(mediaPicker, /preview_url: item\.previewUrl/);
+  assert.match(mediaPicker, /image\.loading = 'lazy'/);
   assert.match(script, /optimisticMessagesByChat/);
   assert.match(script, /syncMessageRowState/);
   assert.match(script, /downloadViewerMedia/);
-  assert.match(script, /event\.target === mediaViewerImage/);
-  assert.match(script, /const shell = mediaViewer\.querySelector\('\.media-viewer-shell'\)/);
-  assert.match(script, /shell\.requestFullscreen \|\| shell\.webkitRequestFullscreen/);
-  assert.doesNotMatch(script, /mediaViewerVideo\.requestFullscreen/);
-  assert.match(script, /attachment-video/);
+  const viewerGestures = await worker.fetch(new Request('https://takt.test/assets/js/media-viewer-gestures.js'), {});
+  assert.match(await viewerGestures.text(), /event\.target === mediaViewerImage/);
+  assert.match(viewerSource, /const shell = mediaViewer\.querySelector\('\.media-viewer-shell'\)/);
+  const fullscreenAsset = await worker.fetch(new Request('https://takt.test/assets/js/viewer-fullscreen.js'), {});
+  const fullscreenScript = await fullscreenAsset.text();
+  assert.match(fullscreenScript, /shell\.requestFullscreen \|\| shell\.webkitRequestFullscreen/);
+  assert.doesNotMatch(fullscreenScript, /mediaViewerVideo\.requestFullscreen/);
+  const messageMediaAsset = await worker.fetch(new Request('https://takt.test/assets/js/message-media.js'), {});
+  const messageMedia = await messageMediaAsset.text();
+  assert.match(messageMedia, /attachment-video/);
   assert.doesNotMatch(script, /Отправляем GIF/);
-  assert.match(script, /openClientDatabase\('takt-outbox'/);
-  assert.match(script, /BroadcastChannel\('takt-outbox-v1'\)/);
-  assert.match(script, /navigator\.locks\.request\('takt-outbox-flush'/);
-  assert.match(script, /request\.upload\.addEventListener\('progress'/);
-  assert.match(script, /compressImageForUpload/);
-  assert.match(script, /const fileDropSurface = document/);
-  assert.match(script, /fileDropSurface\.addEventListener\('drop'/);
+  const outboxStorageAsset = await worker.fetch(new Request('https://takt.test/assets/js/outbox-storage.js'), {});
+  assert.match(await outboxStorageAsset.text(), /openClientDatabase\('takt-outbox'/);
+  const deliveryAsset = await worker.fetch(new Request('https://takt.test/assets/js/message-delivery.js'), {});
+  assert.match(await deliveryAsset.text(), /BroadcastChannel\('takt-outbox-v1'\)/);
+  const queueAsset = await worker.fetch(new Request('https://takt.test/assets/js/outbox-queue.js'), {});
+  assert.match(await queueAsset.text(), /navigator\.locks\.request\('takt-outbox-flush'/);
+  const outboxTransportAsset = await worker.fetch(new Request('https://takt.test/assets/js/outbox-transport.js'), {});
+  const outboxTransportScript = await outboxTransportAsset.text();
+  assert.match(outboxTransportScript, /request\.upload\.addEventListener\('progress'/);
+  const uploadAsset = await worker.fetch(new Request('https://takt.test/assets/js/attachment-upload.js'), {});
+  const uploadScript = await uploadAsset.text();
+  assert.match(uploadScript, /compressImageForUpload/);
+  const intakeAsset = await worker.fetch(new Request('https://takt.test/assets/js/attachment-intake.js'), {});
+  const intakeScript = await intakeAsset.text();
+  assert.match(intakeScript, /const fileDropSurface = document/);
+  assert.match(intakeScript, /fileDropSurface\.addEventListener\('drop'/);
   assert.match(page, /data-attachment-drop-zone/);
   assert.doesNotMatch(script, /upload_progress: message\.upload_progress/);
-  assert.match(script, /cancel-outbox/);
-  assert.match(script, /discard-failed-message/);
+  assert.match(commandsSource, /cancel-outbox/);
+  assert.match(commandsSource, /discard-failed-message/);
   assert.match(script, /compareMessagesChronologically/);
   assert.match(script, /previewableAttachmentKind/);
-  assert.match(script, /applyAdaptiveMediaSize/);
+  assert.match(messageMedia, /applyAdaptiveMediaSize/);
   assert.match(script, /conversationCache/);
   assert.match(script, /rememberConversation/);
-  assert.match(script, /openClientDatabase\('takt-conversations'/);
+  const conversationStoreAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-storage.js'), {});
+  assert.match(await conversationStoreAsset.text(), /openClientDatabase\('takt-conversations'/);
   assert.match(script, /hydrateConversationCache/);
-  assert.match(script, /messages\?peek=1/);
-  assert.match(script, /renderConversationPlaceholder/);
-  assert.match(script, /discoverAdaptiveMedia/);
-  assert.match(script, /conversationRenderChunkSize = 18/);
+  const paginationAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-pagination.js'), {});
+  assert.match(await paginationAsset.text(), /messages\?peek=1&before=/);
+  assert.match(lifecycleSource, /renderConversationPlaceholder/);
+  assert.match(messageMedia, /discoverAdaptiveMedia/);
+  const timelineAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-timeline.js'), {});
+  const timelineSource = await timelineAsset.text();
+  assert.match(timelineSource, /conversationRenderChunkSize = 18/);
   assert.match(script, /conversationRenderStart/);
-  assert.match(script, /conversationViewportStorageKey/);
+  const viewportAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-viewport.js'), {});
+  const viewport = await viewportAsset.text();
+  assert.match(viewport, /conversationViewportStorageKey/);
   assert.match(script, /restoreStoredConversationViewport/);
-  assert.match(script, /messageArea\.scrollTop = messageArea\.scrollHeight/);
-  assert.match(script, /sessionStorage\.setItem\(conversationViewportStorageKey/);
-  assert.match(script, /syncEarlierMessagesControl/);
+  assert.match(viewport, /messageArea\.scrollTop = messageArea\.scrollHeight/);
+  assert.match(viewport, /sessionStorage\.setItem\(conversationViewportStorageKey/);
+  assert.match(timelineSource, /syncEarlierMessagesControl/);
   assert.match(script, /revealEarlierMessages/);
-  assert.match(script, /windowState\.visibleIndexes\.map\(\(index\) => combinedMessages\[index\]\)/);
-  assert.match(script, /video\.preload = 'metadata'/);
-  assert.match(script, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
-  assert.match(script, /mediaPreviewLayoutCache/);
-  assert.match(script, /if \(figure\.dataset\.mediaSized === 'true'\) return/);
-  assert.doesNotMatch(script, /applyAdaptiveMediaSize\(figure, rawWidth, rawHeight, options\)/);
+  const conversationRenderAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-render.js'), {});
+  assert.match(await conversationRenderAsset.text(), /windowState\.visibleIndexes\.map\(\(index\) => combinedMessages\[index\]\)/);
+  const mediaPreviewsAsset = await worker.fetch(new Request('https://takt.test/assets/js/media-previews.js'), {});
+  assert.match(await mediaPreviewsAsset.text(), /video\.preload = 'metadata'/);
+  assert.match(messageMedia, /Math\.min\(1, maxPreviewWidth \/ width, maxPreviewHeight \/ height\)/);
+  const mediaCoordinator = await worker.fetch(new Request('https://takt.test/assets/js/messenger-media.js'), {});
+  assert.match(await mediaCoordinator.text(), /mediaPreviewLayoutCache/);
+  assert.match(messageMedia, /if \(figure\.dataset\.mediaSized === 'true'\) return/);
+  assert.doesNotMatch(messageMedia, /applyAdaptiveMediaSize\(figure, rawWidth, rawHeight, options\)/);
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\)[\s\S]+?object-fit: contain;/);
-  assert.match(script, /readUploadMediaDimensions/);
-  assert.match(script, /form\.append\('width'/);
-  assert.match(script, /chat\?\.kind === 'direct'.+chat\.avatar/);
+  assert.match(uploadScript, /readUploadMediaDimensions/);
+  assert.match(outboxTransportScript, /form\.append\('width'/);
+  const peerProfileAsset = await worker.fetch(new Request('https://takt.test/assets/js/peer-profile.js'), {});
+  assert.match(await peerProfileAsset.text(), /chat\?\.kind === 'direct'.+chat\.avatar/);
   assert.match(css, /\.message-area\.has-message-content::before/);
   assert.match(css, /var\(--media-preview-width, 340px\)/);
   assert.match(css, /--media-preview-max-width: 260px/);
@@ -1330,14 +1460,15 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.ok(phoneRhythm);
   assert.match(phoneRhythm, /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
   assert.doesNotMatch(css.replace(phoneRhythm,''), /\.message-row\.outgoing \.message-quick-actions/);
-  assert.match(script, /footer\.append\(reactions\);\s+bubbleStack\.append\(footer\)/);
+  assert.match(messageRowsSource, /footer\.append\(reactions\);\s+bubbleStack\.append\(footer\)/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
-  assert.match(script, /event\.target\.closest\('\.message-row\[data-message-id\]'/);
+  const interactionsAsset = await worker.fetch(new Request('https://takt.test/assets/js/messenger-interactions.js'), {});
+  assert.match(await interactionsAsset.text(), /event\.target\.closest\('\.message-row\[data-message-id\]'/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
   assert.match(workerSource, /attachment_width/);
   assert.match(workerSource, /private, no-cache, max-age=0, must-revalidate/);
-  assert.match(workerSource, /private, max-age=3600, stale-while-revalidate=60/);
+  assert.match(attachmentReadsSource, /private, max-age=3600, stale-while-revalidate=60/);
   assert.match(script, /openStandaloneMedia/);
   assert.match(page, /data-action="open-card-profile"/);
   assert.match(page, /data-action="view-peer-avatar"/);
@@ -1349,11 +1480,12 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(workerSource, /approveE2eeDevice/);
   assert.match(workerSource, /claimE2eeKeyPackages/);
   assert.match(workerSource, /UPDATE mls_key_packages SET claimed_at/);
-  assert.match(workerSource, /accept-ranges/);
-  assert.match(workerSource, /content-range/);
+  assert.match(attachmentReadsSource, /accept-ranges/);
+  assert.match(attachmentReadsSource, /content-range/);
+  assert.match(workerSource, /attachmentMatch && \['GET', 'HEAD'\]/);
   assert.match(workerSource, /application\/octet-stream/);
-  assert.match(workerSource, /inlineTypes\.has/);
-  assert.match(workerSource, /searchParams\.get\('download'\) === '1'/);
+  assert.match(attachmentReadsSource, /inlineTypes\.has/);
+  assert.match(attachmentReadsSource, /params\.get\('download'\) === '1'/);
   assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
   assert.equal(serviceWorkerResponse.status, 200);
   assert.equal(serviceWorkerResponse.headers.get('service-worker-allowed'), '/');
@@ -1651,13 +1783,42 @@ test('Worker draft acknowledgements identify the exact emitted event for save an
 
 test('Worker preparation status never labels the original as converted and requires access', async()=>{
   let authorized=true, reads=0;
-  const context=vm.createContext({URL,Response,Headers,json:body=>new Response(JSON.stringify(body))});
-  vm.runInContext(workerSource.slice(workerSource.indexOf('async function getAttachment('),workerSource.indexOf('async function updateAttachmentDimensions('))+';globalThis.get=getAttachment;',context);
+  const { getAttachment } = createAttachmentReads({ json: body => new Response(JSON.stringify(body)) });
   const env={FILES:{get:async()=>{reads++;throw new Error('must not fetch file for status');}},DB:{prepare:()=>({bind(){return this;},first:async()=>authorized?{storage_key:'private',content_type:'video/mp4'}:null})}};
   const request=new Request('https://takt.test/api/attachments/7?playback=compat&playback_status=1');
-  assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{state:'unavailable'});
+  assert.deepEqual(await (await getAttachment(request,env,7,{id:1})).json(),{state:'unavailable'});
   const options=new Request('https://takt.test/api/attachments/7?playback_options=1');
-  assert.deepEqual((await (await context.get(options,env,7,{id:1})).json()).qualities.map(q=>q.id),['original']);
-  authorized=false;assert.deepEqual(await (await context.get(request,env,7,{id:1})).json(),{error:'Файл не найден'});
+  assert.deepEqual((await (await getAttachment(options,env,7,{id:1})).json()).qualities.map(q=>q.id),['original']);
+  authorized=false;assert.deepEqual(await (await getAttachment(request,env,7,{id:1})).json(),{error:'Файл не найден'});
   assert.equal(reads,0);
+});
+
+test('published Worker dispatches HEAD for previews without streaming the file or adding an error body', async () => {
+  const database = new MemoryD1();
+  const prepare = database.prepare.bind(database);
+  database.prepare = sql => {
+    if (!sql.includes('SELECT a.* FROM attachments a WHERE')) return prepare(sql);
+    return {
+      bind(id) {
+        return { first: async () => id === 7 ? { storage_key: 'file', content_type: 'image/png' } : null };
+      },
+    };
+  };
+  const checks = [];
+  const env = { DB: database, FILES: {
+    async head(key) { checks.push(key); return key.endsWith('-display') ? { size: 19 } : null; },
+    async get() { assert.fail('HEAD requests must use metadata only'); },
+  } };
+  const probe = variant => worker.fetch(new Request('https://takt.test/api/attachments/7?preview=' + variant, {
+    method: 'HEAD',
+    headers: { 'oai-authenticated-user-id': 'preview-probe', 'oai-authenticated-user-email': 'probe@example.test' },
+  }), env);
+  const available = await probe('display');
+  assert.equal(available.status, 200);
+  assert.equal(available.headers.get('content-length'), '19');
+  assert.equal(await available.text(), '');
+  const pending = await probe('thumb');
+  assert.equal(pending.status, 503);
+  assert.equal(await pending.text(), '');
+  assert.deepEqual(checks, ['file.preview-display', 'file.preview-thumb']);
 });

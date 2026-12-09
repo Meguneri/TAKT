@@ -1,3 +1,4 @@
+import {verifyMessengerStyles} from './build-messenger-css.mjs';
 import {readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -5,6 +6,7 @@ import {syncGeneratedTree} from './generated-tree.mjs';
 import {nativeStaticAssetFilter} from './native-asset-profile.mjs';
 
 export async function prepareNativeClient() {
+  await verifyMessengerStyles();
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const output = resolve(root, 'native-client-dist');
   const config = JSON.parse(readFileSync(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8'));

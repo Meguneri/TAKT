@@ -267,3 +267,25 @@ def test_state_read_stays_available_during_another_device_write(tmp_path, monkey
     finally:
         writer.rollback()
         writer.close()
+
+
+def test_background_api_cannot_reissue_an_old_cookie_after_password_rotation(tmp_path):
+    application = make_test_app(tmp_path)
+    client = application.test_client()
+    token = demo_login(client)
+    old_cookie = client.get_cookie('session').value
+    assert not client.get('/api/state').headers.getlist('Set-Cookie')
+    assert client.get('/api/session').headers.getlist('Set-Cookie')
+
+    rotated = client.post('/api/account/password', headers=auth_headers(token),
+                          json={'current_password': 'demo12345', 'new_password': 'new-test-password'})
+    assert rotated.status_code == 200
+    assert rotated.headers.getlist('Set-Cookie')
+
+    old_client = application.test_client()
+    old_client.set_cookie('session', old_cookie)
+    stale = old_client.get('/api/state')
+    assert stale.status_code == 401
+    assert not stale.headers.getlist('Set-Cookie')
+    assert not old_client.get('/api/session').headers.getlist('Set-Cookie')
+    assert client.get('/api/state').status_code == 200

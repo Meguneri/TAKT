@@ -1,7 +1,9 @@
 param(
     [string]$Target = 'root@151.243.181.177',
     [string]$KeyPath = (Join-Path $env:USERPROFILE '.ssh\takt_vps_codex_ed25519'),
-    [string]$AppsDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\apps')
+    [string]$AppsDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\apps'),
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$ExpectedServerCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,8 +21,9 @@ function Get-Sha256([string]$Path) {
 
 $allowed = @(
     "Takt-$version-android-universal-release.apk",
-    "Takt-$version-windows-x64-setup.exe",
+    # The Windows downloads listing can see the EXE as soon as it is renamed.
     "Takt-$version-windows-x64-setup.exe.sig",
+    "Takt-$version-windows-x64-setup.exe",
     "Takt-$version-macos-x64.dmg",
     "Takt-$version-macos-x64.app.tar.gz",
     "Takt-$version-macos-x64.app.tar.gz.sig",
@@ -84,6 +87,14 @@ container=takt-messenger
 manifest="$(printf '%s' '__MANIFEST__' | base64 -d)"
 cleanup() { printf '%s\n' "$manifest" | while read -r hash name temporary; do rm -f -- "$temporary"; done; }
 trap cleanup EXIT
+expected_commit='__EXPECTED_SERVER_COMMIT__'
+if [ -n "$expected_commit" ]; then
+  active="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$container")"
+  marker="$active/.takt-release-commit"
+  if [ -f "$active/.takt-frontend-overlay" ]; then marker="$active/.takt-frontend-overlay"; fi
+  test "$(cat "$marker")" = "$expected_commit"
+  test "$(docker inspect -f '{{.State.Health.Status}}' "$container")" = healthy
+fi
 printf '%s\n' "$manifest" | while read -r expected name temporary; do
   test "$(sha256sum "$temporary" | awk '{print $1}')" = "$expected"
   staged="/data/downloads/.${name}.__DEPLOYMENT_ID__.uploading"
@@ -95,7 +106,7 @@ printf '%s\n' "$manifest" | while read -r expected name temporary; do
   docker exec -u 0 "$container" sh -c 'set -eu; chmod 0644 "$1"; mv -f -- "$1" "/data/downloads/$2"' sh "$staged" "$name"
   test "$(docker exec "$container" sha256sum "/data/downloads/$name" | awk '{print $1}')" = "$expected"
 done
-'@.Replace('__MANIFEST__', $payload).Replace('__DEPLOYMENT_ID__', $deploymentId)
+'@.Replace('__MANIFEST__', $payload).Replace('__DEPLOYMENT_ID__', $deploymentId).Replace('__EXPECTED_SERVER_COMMIT__', $ExpectedServerCommit)
     # Git/PowerShell may preserve CRLF in a here-string on Windows. Bash must
     # receive LF regardless of this script's checkout line endings.
     $remote = $remote.Replace("`r`n", "`n")

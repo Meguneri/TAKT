@@ -1,3 +1,4 @@
+import { clientStorageSource, workflowSection } from './helpers/client-workflows.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
@@ -6,12 +7,13 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const code = `
-const composerStorageErrorCopy = () => 'Unreadable local file';
 const waitForClientOperation = operation => operation;
-${section('  const clientDatabases =', '  const startupJsonRequests =')}
-${section('  const androidBlobStorage =', '  const writeComposerJournal =')}
+${workflowSection(clientStorageSource, "  const clientDatabases =", "  let devicePublicKey")}
+${storageSource}
+const { durableComposerSnapshot, durableBlobCopy } = window.TaktComposerStorage({ tr: ru => ru, openClientDatabase, waitForClientOperation });
 window.copySnapshot = durableComposerSnapshot;
 window.copyFile = durableBlobCopy;
 window.database = openClientDatabase;
@@ -73,11 +75,39 @@ test('large albums use bounded detached reads and survive a real IndexedDB reloa
         const scratch=await window.database('takt-blob-staging',()=>{});
         await new Promise((resolve,reject)=>{const tx=scratch.transaction('chunks','readwrite');tx.objectStore('chunks').put({key:'terminated-tab',createdAt:Date.now()-2*86400000,blob:new Blob(['abandoned scratch'])});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
         const file=new File([new Uint8Array(3*1024*1024)],'retry.mp4',{type:'video/mp4'});
-        const originalSlice=file.slice;let reads=0;
-        file.slice=function(...args){const chunk=originalSlice.apply(this,args);if(++reads===2)chunk.arrayBuffer=async()=>{throw new Error('Picker backing file disappeared');};return chunk;};
-        let unreadable='';try{await window.copyFile(file);}catch(error){unreadable=error.code;}
-        delete file.slice;
+        const originalSlice=file.slice, originalReader=FileReader.prototype.readAsArrayBuffer;
+        const inaccessible=new WeakSet();
+        let reads=0;
+        file.slice=function(...args){
+          const chunk=originalSlice.apply(this,args);
+          if(++reads===2){
+            inaccessible.add(chunk);
+            chunk.arrayBuffer=async()=>{throw new Error('Picker backing file disappeared');};
+          }
+          return chunk;
+        };
+        FileReader.prototype.readAsArrayBuffer=function(blob){
+          if(inaccessible.has(blob)) throw new DOMException('Backing file disappeared','NotReadableError');
+          return originalReader.call(this,blob);
+        };
+        let unreadable='';
+        try{await window.copyFile(file);}catch(error){unreadable=error.code;}
+        finally{delete file.slice;FileReader.prototype.readAsArrayBuffer=originalReader;}
         const retried=await window.copyFile(file);
+        const cameraBytes=new Uint8Array(2*1024*1024);
+        cameraBytes.set([255,216,255]);
+        cameraBytes[cameraBytes.length-1]=217;
+        const camera=new File([cameraBytes],'camera.jpg',{type:'image/jpeg'});
+        camera.slice=(...args)=>{
+          const chunk=originalSlice.apply(camera,args);
+          chunk.arrayBuffer=async()=>new ArrayBuffer(0);
+          return chunk;
+        };
+        const copiedCamera=await window.copyFile(camera);
+        const actualCameraBytes=new Uint8Array(await copiedCamera.arrayBuffer());
+        if(copiedCamera.name!==camera.name || copiedCamera.type!==camera.type
+          || actualCameraBytes.length!==cameraBytes.length
+          || !actualCameraBytes.every((byte,index)=>byte===cameraBytes[index])) throw new Error('FileReader must preserve camera bytes after an incomplete read');
         const put=IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put=function(...args){if(this.name==='chunks')throw new DOMException('Disk full','QuotaExceededError');return put.apply(this,args);};
         let quota='';try{await window.copyFile(new File([file],'quota.mp4'));}catch(error){quota=error.code;}finally{IDBObjectStore.prototype.put=put;}

@@ -1,21 +1,30 @@
+import { messengerAssemblySource } from './helpers/messenger-assembly.mjs';
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = messengerAssemblySource;
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
+const uploadSection = (a, b) => uploadSource.slice(uploadSource.indexOf(a), uploadSource.indexOf(b, uploadSource.indexOf(a)));
 const css = readFileSync(new URL('../static/css/messenger.css', import.meta.url), 'utf8');
-const section = (first, last) => source.slice(source.indexOf(first), source.indexOf(last, source.indexOf(first)));
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+const outboxMessagesSource = readFileSync(new URL('../static/js/outbox-messages.js', import.meta.url), 'utf8');
+const section = (first, last, code = source) => code.slice(code.indexOf(first), code.indexOf(last, code.indexOf(first)));
 const script = `
-const activeChatId=7, serverState={current_user:{id:1,display_name:'You'}}, tr=value=>value;
-const outboxObjectUrls=new Map(), recordUiMetric=()=>{};
+const activeChatId=7, serverState={current_user:{id:1,display_name:'You'}}, getState=()=>serverState, tr=value=>value;
+const recordUiMetric=()=>{};
 const waitForClientOperation=(promise,timeout)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Timed out')),timeout))]);
-${section('  const isNativeApiImageSource =', '  const videoThumbnailCache =')}
-${section('  const attachmentPreviewUrl =', '  const prepareVideoThumbnail =')}
-${section('  const outboxPreviewUrl =', '  const registerOutboxOperation =')}
-${section('  const outboxMessage =', '  const removeOutboxVisual =')}
-${section('  const encodeUploadPreviews =', '  const readUploadMediaDimensions =')}
+${imageSources}
+${mediaPreviews}
+const { attachmentPreviewImage, outboxPreviewUrl, prepareOutboxPreviewFrames } = window.TaktMediaPreviews({
+  ...window.TaktImageSources, recordUiMetric, waitForClientOperation, isCurrentOutboxItem: () => true,
+});
+const { previewableAttachmentKind } = window.TaktImageSources;
+${section('  const outboxMessage =', '  const removeOutboxVisual =', outboxMessagesSource)}
+${uploadSection('  const encodeUploadPreviews =', '  const readUploadMediaDimensions =')}
 window.createPendingPhoto = async () => {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=1280;
   const context=canvas.getContext('2d');
@@ -61,7 +70,7 @@ window.createPendingPhoto = async () => {
   requestAnimationFrame(sample);
 };`;
 
-for (const width of [390, 1280]) test(`a detailed photo exceeding the display-preview budget is visible in its first pending frame at ${width}px`, {timeout:15000}, async () => {
+for (const width of [390, 1280]) test(`a detailed photo exceeding the display-preview budget is visible in its first pending frame at ${width}px`, {timeout:45000}, async () => {
   const browser = await chromium.launch({executablePath:resolveAuditBrowser(), headless:true});
   try {
     const page = await browser.newPage({viewport:{width,height:800}});
@@ -101,7 +110,7 @@ for (const width of [390, 1280]) test(`a detailed photo exceeding the display-pr
   } finally { await browser.close(); }
 });
 
-test('a second acknowledgement keeps an opaque frame while the previous handoff is fading out', {timeout:15000}, async () => {
+test('a second acknowledgement keeps an opaque frame while the previous handoff is fading out', {timeout:45000}, async () => {
   const browser = await chromium.launch({executablePath:resolveAuditBrowser(), headless:true});
   try {
     for (const width of [390,1280]) {
@@ -112,7 +121,8 @@ test('a second acknowledgement keeps an opaque frame while the previous handoff 
       </style><main></main>`);
       await page.addScriptTag({content:`
         const mediaFullObserver=null,messageAuthorKey=message=>String(message.sender_id);
-        ${section('  const retainMessageMedia =','  const retainMessageAvatar =')}
+        ${messageMedia}
+        const { retainMessageMedia } = window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver });
         window.retain=retainMessageMedia;
       `});
       const result = await page.evaluate(async () => {

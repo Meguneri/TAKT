@@ -1,11 +1,10 @@
+import { avatars } from './helpers/image-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const start=source.indexOf('  const messageReactions =');
-const code=source.slice(start,source.indexOf('  const animateReactionRemoval =',start));
+const source=readFileSync(new URL('../static/js/message-reactions.js',import.meta.url),'utf8');
 for (const width of [1280, 390]) test(`reaction continuity and revoked avatar URL recovery at ${width}px`,async()=>{
  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
  try {
@@ -15,8 +14,9 @@ for (const width of [1280, 390]) test(`reaction continuity and revoked avatar UR
  const make=(tag,cls,text='')=>{const node=document.createElement(tag);node.className=cls;node.textContent=text;return node;};
  let loads=0;
  const setAvatar=(node,value,name,id)=>{if(node.dataset.avatarValue!==value){loads++;node.dataset.avatarValue=value;node.replaceChildren(document.createElement('img'));}node.dataset.avatarExpectedUserId=String(id);return node;};
- const animateReactionRemoval=()=>{};
- ${code}
+ ${source}
+ const app = document.querySelector('main');
+ const { messageReactions } = window.TaktMessageReactions({ app, messageArea: app, make, setAvatar, motionPreference: { matches: true } });
  window.run=()=>{
  const user={id:7,display_name:'User',avatar:'/avatar/7'};
  const message={id:1,reactions:[{emoji:'❤️',mine:true,count:1,users:[user]}]};
@@ -31,14 +31,13 @@ for (const width of [1280, 390]) test(`reaction continuity and revoked avatar UR
  return result;
  };`});
  assert.deepEqual(await page.evaluate(()=>window.run()),{unchanged:true,sameButton:true,sameImage:true,loads:2,faces:2,pressed:'true'});
- const avatarStart=source.indexOf('  const decodedAvatarCopies =');
- const avatarCode=source.slice(avatarStart,source.indexOf('  let lastImageRecoveryAt =',avatarStart));
  await page.addScriptTag({content:`(()=>{
  const app=document.querySelector('main');let fetched=0,token=0;const crypto={randomUUID:()=>String(++token)};
- const avatarInitials=()=>'?';const isAvatarImage=value=>String(value).startsWith('/api/');
+ const isAvatarImage=value=>String(value).startsWith('/api/');
  const avatarUserId=value=>Number(String(value).match(/users\\/(\\d+)/)?.[1]||0);
  const loadImageSource=()=>{fetched++};
- ${avatarCode}
+ ${avatars}
+ const { setAvatar } = window.TaktAvatars({ app, isAvatarImage, avatarUserId, loadImageSource });
  window.warm=async()=>{
  const cached=document.createElement('span');cached.dataset.avatarValue='/api/users/7/avatar?v=1';
  cached.dataset.avatarState='visible';cached.dataset.avatarExpectedUserId='7';

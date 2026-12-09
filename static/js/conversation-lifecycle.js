@@ -1,0 +1,327 @@
+(() => {
+'use strict';
+
+window.TaktConversationLifecycle = ({
+  navigation, getState, getView, closeDisputeAnalysis, app, list, messageArea, chatPanel, typingIndicatorLabel, messageInput,
+  conversationJumpBottom, pinnedListDialog, conversationCache, conversationDirty, messagesById, manuallyUnreadChats,
+  mobileLayoutPreference, motionPreference, make, tr, iconMarkup, conversationCanMarkRead, renderInbox, releaseObservedMedia,
+  clearConversationViewCache, clearReply, renderComposerAttachments, syncComposerState, setChatPanelOpen, noteConversationClose,
+  stopTyping, persistDraft, clearConversationViewport, animateConversationClose, cacheConversationView, motionValue,
+  animateConversation, recordUiMetric, cancelInlineMessageEdit, syncPinnedMessages, requestJson, writeConversationViewport,
+  syncOpenChatChrome, mergeLatestChatSummary, restoreConversationView, renderMessages, restoreInlineMessageDraft,
+  observeConversationGeometry, applyDraft, focusComposer, suspendConversationWarm, closeReadInboxItems, syncAppBadge,
+  syncTabNotification, acknowledgeConversationRead, latestConfirmedMessageId, requestStartupJson, mergeHistoryDelta,
+  mergeHistoryPage, mergePendingMessagePreviews, mergeFocusedHistoryPage, rememberConversation, confirmReadWhileComposing,
+  warmPeerProfilePreview, scrollConversationToEnd, focusConversationMessage, isSearchSource, loadLaterHistory,
+  showToast, checkConnection, scheduleConversationWarm, scheduleRealtimeRefresh,
+  discardConversationView, conversationWindows, conversationRenderStart, loadState,
+}) => {
+  const syncActiveConversationCard = (chatId, { markRead = conversationCanMarkRead(chatId) } = {}) => {
+    if (getView() === 'inbox') {
+      renderInbox();
+      return;
+    }
+    list.querySelectorAll('[data-chat-id]').forEach((card) => {
+      card.classList.toggle('is-active', Number(card.dataset.chatId) === Number(chatId));
+      if (card.matches('.view-card, .inbox-card')) {
+        if (Number(card.dataset.chatId) === Number(chatId)) card.setAttribute('aria-current', 'true');
+        else card.removeAttribute('aria-current');
+      }
+    });
+    if (markRead) {
+      const active = list.querySelector(`[data-chat-id="${Number(chatId)}"]`);
+      active?.classList.remove('has-unread');
+      active?.querySelector('.view-card-count')?.remove();
+    }
+  };
+
+  const renderConversationPlaceholder = (chatId, error = '') => {
+    releaseObservedMedia(messageArea);
+    messageArea.classList.remove('has-message-content');
+    messagesById.clear();
+    navigation.renderedChatId = Number(chatId);
+    navigation.lastMessageId = 0;
+    const placeholder = make('div', `conversation-placeholder${error ? ' has-error' : ''}`);
+    if (error) {
+      placeholder.append(make('strong', '', tr('История пока недоступна', 'Conversation is unavailable')), make('span', '', error));
+      const retry = make('button', 'shared-more', tr('Повторить загрузку', 'Retry loading'));
+      retry.type = 'button';
+      retry.addEventListener('click', async () => {
+        if (Number(navigation.activeChatId) !== Number(chatId)) return;
+        retry.disabled = true;
+        try { await openChat(chatId, false, false, true); }
+        finally { retry.disabled = false; }
+      });
+      placeholder.append(retry);
+    } else {
+      placeholder.setAttribute('aria-label', tr('Обновляем сообщения', 'Refreshing messages'));
+      placeholder.append(make('i'), make('i'), make('i'));
+    }
+    messageArea.replaceChildren(placeholder);
+  };
+
+  const renderNoActiveChat = ({ preserveViews = true } = {}) => {
+    closeDisputeAnalysis();
+    syncPinnedMessages([]);
+    chatPanel.classList.remove('is-peer-composing');
+    if (chatPanel.finishClose) return;
+    ++navigation.chatRequestToken;
+    if (navigation.activeChatId || navigation.renderedChatId) ++navigation.historyNavigationEpoch;
+    if (!preserveViews) clearConversationViewCache();
+    messageArea.removeAttribute('aria-busy');
+    messageArea.classList.remove('has-message-content');
+    navigation.activeChatId = null;
+    typingIndicatorLabel.textContent = '';
+    navigation.renderedChatId = null;
+    navigation.lastMessageId = 0;
+    messagesById.clear();
+    syncPinnedMessages([]);
+    clearReply();
+    messageInput.value = '';
+    app.querySelector('[data-hots-composer-preview]')?.remove?.();
+    messageInput.style.height = 'auto';
+    renderComposerAttachments(null);
+    syncComposerState();
+    chatPanel.classList.add('has-no-chat');
+    chatPanel.classList.remove('is-loading');
+    conversationJumpBottom?.setAttribute('hidden', '');
+    chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
+    setChatPanelOpen(false);
+    app.querySelector('[data-group-action]').hidden = true;
+    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Выберите чат', 'Select a chat')}</strong><p>${tr('Откройте переписку из списка или начните новую.', 'Open a conversation from the list or start a new one.')}</p></div>`;
+  };
+
+  const closeActiveConversation = (swipeOffset = 0) => {
+    globalThis.TaktMessageSelection?.reset();
+    if (!navigation.activeChatId) return;
+    closeDisputeAnalysis();
+    const closingChatId = navigation.activeChatId;
+    noteConversationClose(swipeOffset);
+    stopTyping(navigation.activeChatId);
+    void persistDraft(navigation.activeChatId).catch(() => {});
+    navigation.pendingConversationViewport = null;
+    // Deactivate now so realtime cannot reopen or mark the hidden chat read.
+    // Retain its exact geometry until the outgoing transition has finished.
+    ++navigation.chatRequestToken;
+    ++navigation.historyNavigationEpoch;
+    navigation.activeChatId = null;
+    try { clearConversationViewport(); } catch {}
+    syncActiveConversationCard(null);
+    setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
+    // The outgoing surface is decoration only: the list is interactive immediately.
+    const closingAnimation = animateConversationClose(closingChatId, swipeOffset);
+    if (closingAnimation) chatPanel.classList.add('is-collapsing');
+    let timer = 0;
+    const finish = () => {
+      if (chatPanel.finishClose !== finish) return;
+      delete chatPanel.finishClose;
+      window.clearTimeout(timer);
+      closingAnimation?.cancel();
+      chatPanel.classList.remove('is-collapsing');
+      cacheConversationView(closingChatId);
+      renderNoActiveChat({ preserveViews: true });
+    };
+    chatPanel.finishClose = finish;
+    if (closingAnimation) {
+      closingAnimation.addEventListener('finish', finish, { once: true });
+      timer = window.setTimeout(finish, motionValue('--motion-surface', 300) + 60);
+    } else if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
+    else finish();
+  };
+
+  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined) => {
+    const openStarted = Date.now();
+    if (!chatId) return;
+    if (!userInitiated && navigation.chatNavigationToken) return;
+    chatPanel.finishClose?.();
+    chatId = Number(chatId);
+    if (Number(navigation.activeChatId) !== chatId) closeDisputeAnalysis();
+    focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
+    const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
+      && (userInitiated || !manuallyUnreadChats.has(chatId));
+    const previousChatId = navigation.activeChatId;
+    const chatChanged = Number(navigation.renderedChatId) !== chatId;
+    const requestToken = ++navigation.chatRequestToken;
+    let openMeasured = false;
+    const measureOpen = (kind) => {
+      if (openMeasured || !userInitiated || !chatChanged) return;
+      openMeasured = true;
+      if (reveal) animateConversation();
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        if (requestToken === navigation.chatRequestToken) recordUiMetric('chat_open_ms', kind, Date.now() - openStarted);
+      }));
+    };
+    if (userInitiated) navigation.chatNavigationToken = requestToken;
+    if (userInitiated || chatChanged) ++navigation.historyNavigationEpoch;
+    let displayedCachedConversation = false;
+    let stateChat = null;
+    let pinnedHistorySettled = false;
+    if (chatChanged) {
+      stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
+      cancelInlineMessageEdit({ discard: false });
+      cacheConversationView(navigation.renderedChatId);
+      if (previousChatId) stopTyping(previousChatId);
+      // A restored selection is not yet a rendered composer. Saving it here
+      // would overwrite its recovered draft with the initially empty textarea.
+      if (previousChatId && Number(navigation.renderedChatId) === Number(previousChatId)) void persistDraft(previousChatId).catch(() => {});
+      navigation.activeChatId = chatId;
+      if (pinnedListDialog.open) pinnedListDialog.close();
+      const cachedPins = conversationCache.get(chatId)?.pinned_messages || [];
+      syncPinnedMessages(cachedPins);
+      void requestJson(`/api/chats/${chatId}/pinned`, { cache: 'no-store' }).then((result) => {
+        if (requestToken !== navigation.chatRequestToken || pinnedHistorySettled || Number(navigation.activeChatId) !== chatId) return;
+        const pins = Array.isArray(result.pinned_messages) ? result.pinned_messages : [];
+        const cached = conversationCache.get(chatId);
+        if (cached) cached.pinned_messages = pins;
+        syncPinnedMessages(pins);
+      }).catch(() => { /* The full history response remains the compatible fallback. */ });
+      navigation.conversationFollowsEnd = true;
+      if (!navigation.pendingConversationViewport || Number(navigation.pendingConversationViewport.chatId) !== chatId) {
+        writeConversationViewport({ userId: Number(getState()?.current_user?.id), chatId, atEnd: true, messageId: '', offset: 0 });
+      }
+      messageArea.setAttribute('aria-busy', 'true');
+      syncActiveConversationCard(chatId, { markRead: shouldMarkRead() });
+      // Show the header/composer before measuring a cached conversation.
+      chatPanel.classList.remove('has-no-chat');
+      if (stateChat) syncOpenChatChrome(stateChat, { markRead: shouldMarkRead() });
+      const cached = conversationCache.get(chatId);
+      const summaryBase = cached || (stateChat?.last_message_id
+        ? { chat: stateChat, messages: [], next_before: null, focus_message_id: 0 } : null);
+      if (summaryBase) {
+        const summary = stateChat ? mergeLatestChatSummary(summaryBase, stateChat) : { payload: summaryBase, added: false };
+        const visiblePayload = summary.payload;
+        if (summary.added) conversationCache.set(chatId, visiblePayload);
+        const restoredView = restoreConversationView(chatId);
+        if (!restoredView || conversationDirty.has(chatId) || summary.added) renderMessages(visiblePayload, restoredView, !restoredView);
+        else {
+          syncPinnedMessages(visiblePayload.pinned_messages || []);
+          messagesById.clear();
+          visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
+          restoreInlineMessageDraft(chatId);
+          observeConversationGeometry();
+          messageArea.removeAttribute('aria-busy');
+        }
+        displayedCachedConversation = true;
+      } else renderConversationPlaceholder(chatId);
+      applyDraft(chatId);
+      if (reveal) {
+        setChatPanelOpen(true, { userInitiated });
+        if (!mobileLayoutPreference.matches) focusComposer({ force: true });
+        if (displayedCachedConversation) measureOpen('warm');
+      }
+    } else if (reveal) setChatPanelOpen(true, { userInitiated });
+    suspendConversationWarm();
+    navigation.foregroundHistoryRequests += 1;
+    try {
+      const markRead = shouldMarkRead();
+      const state = getState();
+      const visibleChat = state?.chats.find((chat) => Number(chat.id) === chatId);
+      const readUserId = Number(state?.current_user?.id);
+      const readStartedThrough = markRead ? Number(visibleChat?.last_message_id || 0) : 0;
+      if (markRead) manuallyUnreadChats.delete(chatId);
+      if (markRead && readStartedThrough) {
+        if (visibleChat) visibleChat.unread_count = 0;
+        closeReadInboxItems(chatId, readStartedThrough);
+        syncActiveConversationCard(chatId, { markRead: true });
+        void syncAppBadge();
+        syncTabNotification();
+      }
+      const requestBase = `/api/chats/${chatId}/messages${markRead ? '?read=1' : '?peek=1'}`;
+      const readQuery = markRead ? `&through=${readStartedThrough}` : '';
+      const confirmHistoryRead = (result) => {
+        // A committed read still applies if the user has already left this chat.
+        if (markRead) acknowledgeConversationRead(chatId, readStartedThrough, readUserId);
+        return result;
+      };
+      const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
+      const confirmedCached = (cachedBeforeRequest?.messages || []).filter((message) => !message.provisional);
+      const newestCachedId = latestConfirmedMessageId(confirmedCached);
+      const deltaStartId = confirmedCached[Math.max(0, confirmedCached.length - 21)]?.id || 0;
+      const expectedLatestId = Number(visibleChat?.last_message_id || 0);
+      const canFetchDelta = newestCachedId > 0 && expectedLatestId > newestCachedId
+        && !conversationDirty.has(chatId) && !cachedBeforeRequest?.focus_message_id;
+      let payload = null;
+      if (canFetchDelta) {
+        const delta = await requestStartupJson(`${requestBase}&after=${deltaStartId}&limit=80&complete=1${readQuery}`).then(confirmHistoryRead);
+        if (requestToken !== navigation.chatRequestToken) return;
+        if (!delta.next_after && delta.messages.length
+            && Number(delta.messages.at(-1)?.id || 0) >= expectedLatestId) {
+          payload = mergeHistoryDelta(cachedBeforeRequest, delta, deltaStartId);
+        }
+      }
+      if (!payload) payload = await requestStartupJson(`${requestBase}&limit=80${readQuery}${focusMessageId ? `&focus=${focusMessageId}` : ''}`).then(confirmHistoryRead);
+      if (requestToken !== navigation.chatRequestToken) return;
+      navigation.activeChatId = chatId;
+      chatPanel.classList.remove('has-no-chat');
+      if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
+        stateChat ||= getState()?.chats.find((chat) => Number(chat.id) === chatId);
+        const current = conversationCache.get(chatId);
+        if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
+          payload = mergeHistoryPage(current, payload);
+        }
+        payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
+      }
+      if (focusMessageId && preserveScroll) {
+        payload = mergeFocusedHistoryPage(conversationCache.get(chatId), payload);
+      }
+      rememberConversation(payload);
+      if (chatChanged) pinnedHistorySettled = true;
+      syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
+      renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      if (!focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
+      measureOpen(displayedCachedConversation ? 'warm' : 'cold');
+      if (chatChanged) void warmPeerProfilePreview(chatId);
+      if (chatChanged && reveal) recordUiMetric('chat_open_ms', 'history', Date.now() - openStarted);
+      if (navigation.pendingConversationViewport && Number(navigation.pendingConversationViewport.chatId) === chatId) {
+        navigation.pendingConversationViewport = null;
+        scrollConversationToEnd(false);
+      }
+      syncActiveConversationCard(chatId, { markRead: markRead && Number(payload.chat.last_message_id || 0) <= readStartedThrough });
+      if (focusMessageId && !preserveScroll) {
+        const row = messageArea.querySelector(`[data-message-id="${Number(focusMessageId)}"]`);
+        focusConversationMessage(row, false, isSearchSource(chatId, Number(focusMessageId)) ? 'search' : 'reply');
+        if (payload.next_after && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight <= 180) {
+          void loadLaterHistory(chatId);
+        }
+      }
+      return payload;
+    } catch (error) {
+      if (requestToken !== navigation.chatRequestToken) return;
+      if (error?.name === 'AbortError') return null;
+      if (chatChanged && !displayedCachedConversation) renderConversationPlaceholder(chatId, error.message);
+      // A background/realtime refresh may briefly fail while a desktop WebView
+      // is waking. Keep the usable cached conversation visible and let the
+      // connection surface recover automatically instead of asking to reload.
+      if (chatChanged && !displayedCachedConversation) showToast(error.message);
+      else void checkConnection();
+      return null;
+    } finally {
+      navigation.foregroundHistoryRequests = Math.max(0, navigation.foregroundHistoryRequests - 1);
+      if (!navigation.foregroundHistoryRequests && getState()?.chats?.length) scheduleConversationWarm(getState().chats);
+      if (navigation.chatNavigationToken === requestToken) {
+        navigation.chatNavigationToken = 0;
+        // A realtime change received during navigation may be newer than this
+        // response. Keep its invalidation queued until navigation can finish.
+        scheduleRealtimeRefresh(false, false);
+      }
+      if (requestToken === navigation.chatRequestToken) {
+        messageArea.removeAttribute('aria-busy');
+      }
+    }
+  };
+
+  const refreshAfterChatRemoval = async (removedChatId) => {
+    const chatId = Number(removedChatId);
+    discardConversationView(removedChatId);
+    conversationCache.delete(chatId);
+    conversationWindows.delete(chatId);
+    conversationRenderStart.delete(chatId);
+    if (Number(navigation.activeChatId) === chatId) navigation.activeChatId = null;
+    await loadState(true);
+    if (navigation.activeChatId) await openChat(navigation.activeChatId, false, !window.matchMedia('(max-width: 820px)').matches);
+    else renderNoActiveChat();
+  };
+
+  return { syncActiveConversationCard, renderConversationPlaceholder, renderNoActiveChat, closeActiveConversation, openChat, refreshAfterChatRemoval };
+};
+})();

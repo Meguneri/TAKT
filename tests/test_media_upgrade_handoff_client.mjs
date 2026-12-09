@@ -1,3 +1,4 @@
+import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
@@ -5,14 +6,18 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../static/css/messenger.css',import.meta.url),'utf8');
-const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
-const implementation=`${section('  const isNativeApiImageSource =','  const previewableAttachmentTypes =')}
-const previewableAttachmentKind=()=> 'image',recordUiMetric=()=>{},mediaFullObserver=null;
+const messageMedia = readFileSync(new URL('../static/js/message-media.js', import.meta.url), 'utf8');
+const implementation=`${imageSources}
+${mediaPreviews}
+const recordUiMetric=()=>{};
 const messageAuthorKey=message=>String(message.sender_id);
-${section('  const attachmentPreviewUrl =','  const prepareVideoThumbnail =')}
-${section('  const retainMessageMedia =','  const retainMessageAvatar =')}
+const { attachmentPreviewImage, mediaFullObserver } = window.TaktMediaPreviews({
+  ...window.TaktImageSources, recordUiMetric,
+});
+
+${messageMedia}
+const { retainMessageMedia } = window.TaktMessageMedia({ messageAuthorKey, mediaFullObserver });
 window.runTransfer=(stage)=>{
   const createRow=()=>{
     const row=document.createElement('article');row.className='message-row has-media';

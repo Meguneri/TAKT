@@ -3,12 +3,8 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
-const start = source.indexOf("  app.addEventListener('keydown', (event) => {");
-const keyboardSource = source.slice(start, source.indexOf("  authForm.addEventListener('submit'", start));
-const clickStart = source.indexOf('    const chatCard = event.target.closest(', source.indexOf("    if (viewButton)"));
-const clickSource = source.slice(clickStart, source.indexOf('    const actionTarget =', clickStart));
-
+const source = readFileSync(new URL('../static/js/messenger-interactions.js', import.meta.url), 'utf8');
+const keyboardModule = readFileSync(new URL('../static/js/messenger-keyboard.js', import.meta.url), 'utf8');
 function node(tag, {chatId, classes = [], action, parent} = {}) {
   return {tagName: tag.toUpperCase(), dataset: {...(chatId ? {chatId: String(chatId)} : {}), ...(action ? {action} : {})},
     closest(selector) {
@@ -26,14 +22,17 @@ function node(tag, {chatId, classes = [], action, parent} = {}) {
 }
 
 function harness() {
-  const navigated = []; let keydown;
-  const context = vm.createContext({app: {addEventListener(type, callback) {assert.equal(type, 'keydown'); keydown = callback;}},
-    navigateToChat: id => navigated.push(id), searchDialog: {open: false}});
-  vm.runInContext(keyboardSource, context);
+  const navigated = [], handlers = new Map();
+  const context = vm.createContext({
+    window: {}, app: {addEventListener(type, callback) { handlers.set(type, callback); }},
+    handleComposerAttachmentClick: () => false, handleMessageTap: () => false, handleAction() {}, handleMediaPickerClick() {},
+    handleMediaPickerKey: () => false, navigateToChat: id => navigated.push(id), closeSearch() {},
+  });
+  vm.runInContext(source + 'window.TaktMessengerInteractions(globalThis).bindMessengerInteractions();', context);
   const event = (target, key, options = {}) => ({target, key, defaultPrevented: false, isComposing: false,
     preventDefault() {this.defaultPrevented = true;}, ...options});
-  return {navigated, keydown: (target, key, options) => {const value = event(target, key, options); keydown(value); return value;},
-    click(target) {context.event = {target}; vm.runInContext(`{${clickSource}}`, context);}};
+  return {navigated, keydown: (target, key, options) => {const value = event(target, key, options); handlers.get('keydown')(value); return value;},
+    click(target) { handlers.get('click')(event(target)); }};
 }
 
 test('space and newline in an inline message editor never activate its structural chat id', () => {
@@ -68,15 +67,15 @@ test('card keyboard navigation leaves nested controls, handled events and IME co
 });
 
 test('Space still toggles playback in the open video viewer', () => {
-  const marker = source.indexOf('    if (topAppDialog() === mediaViewer) {');
-  const from = source.lastIndexOf("  document.addEventListener('keydown',", marker);
-  const until = source.indexOf('  let foregroundSyncTask =', from);
+  const marker = keyboardModule.indexOf('if (topAppDialog() === mediaViewer) {');
+  const from = keyboardModule.lastIndexOf("    document.addEventListener('keydown',", marker);
+  const until = keyboardModule.indexOf('\n  };', from);
   assert.ok(from >= 0 && until > from);
   let handler, toggles = 0;
   const viewer = {classList: {contains: name => name === 'is-video-viewer'}};
   const context = vm.createContext({document: {addEventListener(type, callback) {assert.equal(type, 'keydown'); handler = callback;}},
     mediaViewer: viewer, topAppDialog: () => viewer, toggleViewerVideoPlayback: () => {toggles++;}});
-  vm.runInContext(source.slice(from, until), context);
+  vm.runInContext(keyboardModule.slice(from, until), context);
   const event = {key: ' ', target: node('video'), defaultPrevented: false, preventDefault() {this.defaultPrevented = true;}};
   handler(event); assert.equal(event.defaultPrevented, true); assert.equal(toggles, 1);
 });

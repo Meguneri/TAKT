@@ -1,7 +1,70 @@
-/* Shared video source lifecycle; independent of message rendering and player layout. */
+/* Video source lifecycle and media viewer controls. */
 (() => {
 'use strict';
 window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) => {
+  const formatPlaybackTime = (seconds) => {
+    const value = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+    return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+  };
+
+  const createViewerVideoControls = ({ viewer, stage, video, panel, progress, speed, centerButton }) => {
+    const time = panel.querySelector('[data-viewer-video-time]');
+    const centerIcon = centerButton.querySelector('[data-viewer-center-play-icon]');
+    const playIcon = panel.querySelector('[data-viewer-play-icon]');
+    const volumeIcon = panel.querySelector('[data-viewer-volume-icon]');
+    const playButton = panel.querySelector('[data-action="viewer-toggle-play"]');
+    const muteButton = panel.querySelector('[data-action="viewer-toggle-mute"]');
+    const desktopPointer = window.matchMedia('(pointer: fine)');
+    let autohideTimer = 0;
+    const stopAutohide = () => window.clearTimeout(autohideTimer);
+
+    const sync = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      progress.value = duration > 0 ? String(Math.round((currentTime / duration) * 1000)) : '0';
+      progress.disabled = !(duration > 0);
+      progress.style.setProperty('--video-progress', `${duration > 0 ? currentTime / duration * 100 : 0}%`);
+      let buffered = 0;
+      for (let index = 0; index < video.buffered.length; index += 1) {
+        if (video.buffered.start(index) <= currentTime + .25) buffered = Math.max(buffered, video.buffered.end(index));
+      }
+      progress.style.setProperty('--video-buffered', `${duration > 0 ? Math.min(100, buffered / duration * 100) : 0}%`);
+      const timeLabel = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
+      progress.setAttribute('aria-valuetext', timeLabel);
+      time.textContent = timeLabel;
+      const paused = video.paused;
+      const muted = video.muted || video.volume === 0;
+      const playbackIcon = paused ? '#icon-play' : '#icon-pause';
+      const playbackLabel = paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause');
+      playIcon.setAttribute('href', playbackIcon);
+      centerIcon.setAttribute('href', playbackIcon);
+      centerButton.classList.toggle('shows-play', paused);
+      volumeIcon.setAttribute('href', muted ? '#icon-volume-off' : '#icon-volume');
+      speed.value = String(video.playbackRate);
+      const hideDesktopPlay = !paused && desktopPointer.matches;
+      const movePlayFocus = hideDesktopPlay && centerButton.matches(':focus-visible');
+      centerButton.hidden = stage.classList.contains('has-error') || hideDesktopPlay
+        || (stage.classList.contains('is-loading') && !paused);
+      playButton.setAttribute('aria-label', playbackLabel);
+      muteButton.setAttribute('aria-label', muted ? tr('Включить звук', 'Unmute') : tr('Выключить звук', 'Mute'));
+      centerButton.setAttribute('aria-label', playbackLabel);
+      if (movePlayFocus) playButton.focus({ preventScroll: true });
+    };
+
+    const show = (persistent = false) => {
+      stopAutohide();
+      viewer.classList.remove('video-controls-hidden');
+      if (persistent || video.paused || !viewer.open || stage.classList.contains('is-loading')
+        || panel.querySelector(':focus-visible') || panel.dataset.selecting) return;
+      autohideTimer = window.setTimeout(() => {
+        if (viewer.open && !video.paused && !panel.querySelector(':focus-visible')
+          && !panel.dataset.selecting) viewer.classList.add('video-controls-hidden');
+      }, 2200);
+    };
+
+    return { sync, show, stopAutohide };
+  };
+
   const waitForVideoPlayback = async (source, signal, onPreparing) => {
     const url = new URL(source, location.href);
     if (!['1', 'compat', 'full'].includes(url.searchParams.get('playback'))) return;
@@ -297,6 +360,6 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       clearPlaybackTimer(); detachEvents(); preparationController?.abort(); discovery.abort();
     } };
   };
-  return { waitForVideoPlayback, loadVideoQualities, viewerVideoQualities, syncVideoQualitySelect, createViewerVideoPlayback };
+  return { waitForVideoPlayback, loadVideoQualities, viewerVideoQualities, syncVideoQualitySelect, createViewerVideoPlayback, createViewerVideoControls };
 };
 })();

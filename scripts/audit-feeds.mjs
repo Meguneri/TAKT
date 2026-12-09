@@ -124,21 +124,30 @@ try {
     const page = await context.newPage();
     // Expose only the isolated page's real event handler and count alert entry
     // points; this hook never appears in the production bundle.
-    await page.route('**/static/js/messenger.js?*', async route => {
-      const response = await route.fetch();
-      let script = await response.text();
-      for (const [signature, counter] of [
-        ['const playIncomingRealtimeSound = () => {', 'sound'],
-        ["const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
-      ]) {
-        assert.ok(script.includes(signature));
-        script = script.replace(signature, `${signature} window.__feedNotificationAudit.${counter}++;`);
-      }
-      const end = script.lastIndexOf('})();');
-      assert.ok(end > 0);
-      script = script.slice(0, end) + `window.__feedNotificationAudit = { sound: 0, native: 0, incoming: handleRealtimeEvents };\n` + script.slice(end);
-      await route.fulfill({ response, body: script });
-    });
+    await page.addInitScript(() => { window.__feedNotificationAudit = { sound: 0, native: 0 }; });
+    for (const [file, signature, counter] of [
+      ['realtime-message-effects', '  return () => {\n    if (!desktopNativeSoundSupported())', 'sound'],
+      ['realtime-sync', null, null],
+      ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
+    ]) {
+      await page.route(`**/static/js/${file}.js?*`, async route => {
+        const response = await route.fetch();
+        let script = await response.text();
+        if (signature) {
+          const brace = signature.indexOf('{');
+          assert.ok(script.replaceAll('\r\n', '\n').includes(signature), 'Missing notification entry point in '+file);
+          script = script.replaceAll('\r\n', '\n').replace(signature,
+            signature.slice(0, brace + 1) + ' window.__feedNotificationAudit.' + counter + '++;' + signature.slice(brace + 1));
+        }
+        if (file === 'realtime-sync') {
+          const marker = '  return {';
+          const output = script.lastIndexOf(marker);
+          assert.ok(output > 0);
+          script = script.slice(0, output) + '  window.__feedNotificationAudit.incoming = handleRealtimeEvents;\n' + script.slice(output);
+        }
+        await route.fulfill({ response, body: script });
+      });
+    }
     currentPage = page;
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
     const mutations = [];
@@ -220,7 +229,7 @@ try {
     };
     const markUnread = async chatId => {
       const card = page.locator(`.view-card[data-chat-id="${chatId}"]`);
-      await card.locator('[data-action="chat-card-menu"]').click();
+      await card.click({ button: 'right' });
       const changed = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname === `/api/chats/${chatId}/unread`);
       await page.locator('[data-chat-card-menu] [data-action="mark-chat-unread"]').click();

@@ -3,24 +3,35 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../static/js/messenger.js',import.meta.url),'utf8');
-const section=source.slice(source.indexOf('  const currentAppearance ='),source.indexOf('  const toggleLocale ='));
+const source = readFileSync(new URL('../static/js/appearance-sync.js', import.meta.url), 'utf8');
 const themes=['dark','graphite','cosmos','kda-firestar','light'],colors=['auto','blue','rose'];
 const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',clock=Date,request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
   const root={dataset:{messageColor:color}};
   const appliedThemes=[];
-  let storageListener;
-  const context=vm.createContext({document:{documentElement:root},themeSequence:themes,messageColorSequence:colors,Date:clock,
-    normalizeMessageColor:value=>colors.includes(value)?value:'auto',currentTheme:()=>theme,
-    setTheme:value=>{appliedThemes.push(value);theme=value;},setMessageColor:value=>{root.dataset.messageColor=value;},
-    serverState:{current_user:{id:userId}},requestJson:request,
+  const timers = new Map();
+  const state = { current_user: { id: userId } };
+  let storageListener, scopeListener, nextTimer = 0;
+  const control = { addEventListener: (_type, listener) => { scopeListener = listener; } };
+  const context=vm.createContext({document:{documentElement:root, querySelector: () => control}, Date:clock,
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
-    window:{setTimeout:()=>1,clearTimeout(){},addEventListener(type,listener){if(type==='storage')storageListener=listener;}}});
-  vm.runInContext(`let appearanceSyncUserId=null,appearanceDirty=false,appearanceSaveRunning=false,appearanceSaveTimer=0,appearanceRetryMs=1000;
-    ${section}
-    globalThis.appearance={schedule:scheduleAppearanceSave,flush:flushAppearanceSave,sync:syncAppearanceFromState,dirty:()=>appearanceDirty,
-      scope:typeof setAppearanceScope==='function'?setAppearanceScope:null};`,context);
-  return {...context.appearance,storage,root,appliedThemes,theme:()=>theme,storageChanged:key=>storageListener?.({key}),choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
+    window:{setTimeout(callback){timers.set(++nextTimer, callback); return nextTimer;},
+      clearTimeout(id){timers.delete(id);},addEventListener(type,listener){if(type==='storage')storageListener=listener;}}});
+  vm.runInContext(source, context);
+  const { scheduleAppearanceSave: schedule, syncAppearanceFromState: sync } = context.window.TaktAppearanceSync({
+    getState: () => state, themeSequence: themes, messageColorSequence: colors,
+    normalizeMessageColor: value => colors.includes(value) ? value : 'auto', currentTheme: () => theme,
+    setTheme: value => { appliedThemes.push(value); theme = value; }, setMessageColor: value => { root.dataset.messageColor = value; },
+    requestJson: request, showToast: () => assert.fail('Scope could not be saved'), tr: ru => ru,
+  });
+  const flush = async () => {
+    const [entry] = timers;
+    if (!entry) return;
+    const [id, callback] = entry;
+    timers.delete(id);
+    await callback();
+  };
+  return {schedule, sync, flush, dirty: () => timers.size > 0, scope: value => scopeListener({target: {value}}),
+    storage,root,appliedThemes,theme:()=>theme,storageChanged:key=>storageListener?.({key}),choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
 };
 
 for (const firstField of ['theme','message_color']) test(`two live windows preserve the other window's pending ${firstField}`,async()=>{

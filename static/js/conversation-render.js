@@ -1,0 +1,198 @@
+(() => {
+'use strict';
+
+window.TaktConversationRender = ({
+  messageArea, messagesById, conversationRenderStart, conversationWindows, conversationRenderLimit, conversationRenderChunkSize,
+  getRenderedChatId, setRenderedChatId, getLastMessageId, setLastMessageId, followsEnd, isLoadingEarlier, syncHistoryActions,
+  syncPinnedMessages, applyOutboxOperations, captureReadingAnchor, restoreReadingAnchor, measureConversationWindow,
+  combineConversationMessages, optimisticMessagesByChat, failedSendsByChat, normalizeConversationWindowStart,
+  captureInlineMessageDraft, readInlineMessageDraft, restoreInlineMessageDraft, releaseObservedMedia,
+  syncEarlierMessagesControl, syncLaterMessagesControl, syncConversationDateDividers, syncConversationWindowSpacers,
+  messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia,
+  settleRemoteTyping, latestConfirmedMessageId, restoreStoredConversationViewport, scrollConversationToEnd,
+  observeConversationGeometry, syncConversationJumpBottom, animateMessages, recordUiMetric, mobileLayoutPreference, make, tr, iconMarkup,
+}) => {
+  const renderMessages = (payload, preserveScroll = false, force = false) => {
+    const renderStarted = Date.now();
+    captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
+    messageArea.removeAttribute('aria-busy');
+    syncPinnedMessages(payload.pinned_messages || []);
+    payload = { ...payload, messages: payload.messages
+      .map((message) => applyOutboxOperations(message, Number(payload.chat.id)))
+      .filter((message) => message && !message.deleted) };
+    const nearBottom = followsEnd();
+    const oldTop = messageArea.scrollTop;
+    const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
+    const sameConversation = !force && getRenderedChatId() === Number(payload.chat.id);
+    const previousLastId = getLastMessageId();
+    const chatId = Number(payload.chat.id);
+    if (sameConversation) measureConversationWindow(chatId);
+    const combinedMessages = combineConversationMessages(payload.messages,
+      [...(optimisticMessagesByChat.get(chatId)?.values() || [])], failedSendsByChat.get(chatId) || []);
+    messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
+    let windowStart = conversationRenderStart.get(chatId);
+    if (!sameConversation) {
+      windowStart = normalizeConversationWindowStart(undefined, combinedMessages.length);
+    } else {
+      windowStart = normalizeConversationWindowStart(windowStart, combinedMessages.length);
+      if (nearBottom && !isLoadingEarlier() && combinedMessages.length > conversationRenderChunkSize
+          && (combinedMessages.length - windowStart > conversationRenderChunkSize + 6
+            || combinedMessages.length - windowStart < conversationRenderChunkSize)) {
+        windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
+      }
+    }
+    const focusedIndex = payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));
+    if (payload.focus_message_id && focusedIndex >= 0 && !preserveScroll) {
+      windowStart = Math.max(0, focusedIndex - 5);
+    }
+    syncHistoryActions(chatId, payload.focus_message_id);
+    const windowEnd = Math.min(combinedMessages.length, windowStart + conversationRenderLimit);
+    const visibleIndexes = new Set(Array.from({ length: windowEnd - windowStart }, (_, index) => windowStart + index));
+    const editDraft = readInlineMessageDraft(chatId);
+    const draftIndex = editDraft ? combinedMessages.findIndex((message) => Number(message.id) === editDraft.messageId) : -1;
+    if (draftIndex >= 0) visibleIndexes.add(draftIndex);
+    // Keep text selection and inline editing intact while the user works with them.
+    const selection = window.getSelection?.();
+    const savedSelection = sameConversation && selection && !selection.isCollapsed
+      ? { anchorNode: selection.anchorNode, anchorOffset: selection.anchorOffset,
+        focusNode: selection.focusNode, focusOffset: selection.focusOffset } : null;
+    const activeEditor = sameConversation && document.activeElement?.closest?.('.inline-message-editor')
+      ? document.activeElement : null;
+    const editorSelection = typeof activeEditor?.setSelectionRange === 'function'
+      ? [activeEditor.selectionStart, activeEditor.selectionEnd, activeEditor.selectionDirection] : null;
+    const indexOfRow = (row) => row ? combinedMessages.findIndex((message) => String(message.id) === row.dataset.messageId) : -1;
+    if (sameConversation) {
+      const focused = indexOfRow(document.activeElement?.closest?.('.message-row'));
+      if (focused >= 0) visibleIndexes.add(focused);
+      const editing = indexOfRow(messageArea.querySelector('.message-row.is-editing'));
+      if (editing >= 0) visibleIndexes.add(editing);
+      if (selection && !selection.isCollapsed) {
+        const start = indexOfRow(selection.anchorNode?.parentElement?.closest('.message-row'));
+        const end = indexOfRow(selection.focusNode?.parentElement?.closest('.message-row'));
+        if (start >= 0 && end >= 0) {
+          for (let index = Math.min(start, end); index <= Math.max(start, end); index++) visibleIndexes.add(index);
+        }
+      }
+    }
+    conversationRenderStart.set(chatId, windowStart);
+    const windowState = conversationWindows.get(chatId) || { heights: new Map(), width: messageArea.clientWidth };
+    Object.assign(windowState, { messages: combinedMessages, start: windowStart, end: windowEnd,
+      visibleIndexes: [...visibleIndexes].sort((a, b) => a - b) });
+    conversationWindows.set(chatId, windowState);
+    const visibleMessages = windowState.visibleIndexes.map((index) => combinedMessages[index]);
+    const newRows = [];
+    messagesById.clear();
+
+    if (!sameConversation) {
+      releaseObservedMedia(messageArea);
+      messageArea.replaceChildren();
+      syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
+      visibleMessages.forEach((message, index) => {
+        const sourceIndex = windowState.visibleIndexes[index];
+        messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
+      });
+    } else {
+      messageArea.querySelectorAll('.conversation-window-spacer').forEach((spacer) => spacer.remove());
+      messageArea.querySelector('.empty-conversation')?.remove();
+      messageArea.querySelector('.conversation-placeholder')?.remove();
+      const earlierControl = syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
+      const existingRows = new Map();
+      const existingByClientId = new Map();
+      for (const row of messageArea.querySelectorAll('.message-row[data-message-id], .message-row[data-outbox-client-id]')) {
+        if (row.dataset.messageId !== undefined) existingRows.set(row.dataset.messageId, row);
+        if (row.dataset.outboxClientId !== undefined) existingByClientId.set(row.dataset.outboxClientId, row);
+      }
+      const desiredIds = new Set(visibleMessages.map((message) => String(message.id)));
+      const skipDateDividers = (node) => {
+        // Rows about to leave the window are not insertion targets. Skipping
+        // them keeps selected text, editors and players attached in place.
+        while (node && (node.classList.contains('date-divider')
+          || (node.classList.contains('message-row') && !desiredIds.has(node.dataset.messageId)))) node = node.nextSibling;
+        return node;
+      };
+      let cursor = skipDateDividers(earlierControl?.nextSibling || messageArea.firstChild);
+      visibleMessages.forEach((message, index) => {
+        const id = String(message.id);
+        let existing = existingRows.get(id);
+        let settledOptimistic = false;
+        if (!existing && message.client_id && existingByClientId.has(message.client_id)) {
+          existing = existingByClientId.get(message.client_id);
+          existingRows.delete(existing.dataset.messageId);
+          settledOptimistic = true;
+        }
+        const sourceIndex = windowState.visibleIndexes[index];
+        const showIdentity = isMessageGroupStart(message, combinedMessages[sourceIndex - 1]);
+        const contentSignature = messageSignature(message);
+        let row = existing;
+        if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
+          syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
+        } else if (!existing || existing.dataset.messageSignature !== contentSignature || existing.dataset.messageGroupStart !== String(showIdentity)) {
+          row = messageRow(message, payload.chat.kind, showIdentity, contentSignature);
+          if (existing) {
+            const replacesCursor = existing === cursor;
+            retainMessageAvatar(existing, row, message);
+            retainMessageMedia(existing, row, message);
+            releaseObservedMedia(existing);
+            existing.replaceWith(row);
+            if (replacesCursor) cursor = row;
+          } else newRows.push(row);
+        } else syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
+        row.classList.remove('is-window-retained');
+        row.classList.toggle('is-window-protected', sourceIndex < windowStart || sourceIndex >= windowEnd);
+        if (row !== cursor) messageArea.insertBefore(row, cursor);
+        cursor = skipDateDividers(row.nextSibling);
+      });
+      existingRows.forEach((row, id) => {
+        if (!desiredIds.has(id)) {
+          // A playing voice message keeps the same media element outside the window.
+          if ([...row.querySelectorAll('audio, video')].some((media) => !media.paused && !media.ended)) {
+            row.classList.add('is-window-retained');
+          } else { releaseObservedMedia(row); row.remove(); }
+        }
+      });
+    }
+
+    syncConversationDateDividers(visibleMessages);
+    syncConversationWindowSpacers(windowState);
+    syncLaterMessagesControl(chatId, payload.next_after);
+    // Moving an existing node with insertBefore may reset the browser's Range.
+    if (savedSelection?.anchorNode?.isConnected && savedSelection.focusNode?.isConnected
+      && (selection.anchorNode !== savedSelection.anchorNode || selection.anchorOffset !== savedSelection.anchorOffset
+        || selection.focusNode !== savedSelection.focusNode || selection.focusOffset !== savedSelection.focusOffset)) {
+      selection.setBaseAndExtent(savedSelection.anchorNode, savedSelection.anchorOffset,
+        savedSelection.focusNode, savedSelection.focusOffset);
+    }
+    if (activeEditor?.isConnected && document.activeElement !== activeEditor) {
+      activeEditor.focus({ preventScroll: true });
+      if (editorSelection) activeEditor.setSelectionRange(...editorSelection);
+    }
+
+    if (!combinedMessages.length) {
+      const empty = make('div', 'empty-conversation');
+      const emptyIcon = make('span');
+      emptyIcon.innerHTML = iconMarkup(payload.chat.saved ? 'star' : payload.chat.feed_key ? 'feed' : 'chat');
+      empty.append(emptyIcon,
+        make('strong', '', payload.chat.saved ? tr('Ваше личное пространство', 'Your private space') : payload.chat.feed_key ? tr('Ожидаем свежую подборку', 'Waiting for fresh posts') : tr('Начните разговор', 'Start a conversation')),
+        make('p', '', payload.chat.saved ? tr('Сохраняйте сообщения, заметки и файлы для себя.', 'Keep messages, notes and files for yourself.') : payload.chat.feed_key ? tr('Новые публикации появятся здесь автоматически.', 'New posts will appear here automatically.') : tr('Первое сообщение останется в истории чата.', 'The first message will stay in this chat history.')));
+      messageArea.append(empty);
+    }
+    setRenderedChatId(chatId);
+    restoreInlineMessageDraft(chatId, { focus: Boolean(activeEditor) });
+    if (sameConversation) settleRemoteTyping(payload.chat.id, payload.messages, previousLastId);
+    setLastMessageId(latestConfirmedMessageId(payload.messages));
+    const restoredStoredViewport = restoreStoredConversationViewport(chatId);
+    if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
+    else if (isLoadingEarlier()) { /* revealEarlierMessages restores the exact visual anchor */ }
+    else if (payload.focus_message_id && !preserveScroll) { /* openChat positions the requested source after render */ }
+    else if (!preserveScroll) scrollConversationToEnd(false);
+    else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
+    else restoreReadingAnchor(anchor, oldTop);
+    observeConversationGeometry();
+    syncConversationJumpBottom();
+    if (!isLoadingEarlier() && nearBottom) animateMessages(newRows);
+    recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
+  };
+
+  return { renderMessages };
+};
+})();

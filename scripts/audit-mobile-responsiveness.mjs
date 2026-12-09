@@ -36,11 +36,47 @@ try {
       await page.keyboard.press('Escape');
     }
     const reuse=await page.evaluate(()=>{
-      const cards=[...document.querySelectorAll('.view-card')];const copies=cards.map(c=>c.querySelector('.view-card-copy'));
-      const start=performance.now();for(let i=0;i<30;i++)document.querySelector('[data-view="chats"]').click();
-      return {milliseconds:performance.now()-start,retained:copies.filter((c,i)=>c===cards[i].querySelector('.view-card-copy')).length,total:cards.length};
+      const list=document.querySelector('[data-inbox-list]');
+      const cards=[...list.querySelectorAll('.view-card')];
+      const copies=cards.map(card=>card.querySelector('.view-card-copy'));
+      const query=list.querySelectorAll;
+      let avatarScans=0;
+      list.querySelectorAll=function(selector) {
+        if(selector==='.view-card') avatarScans++;
+        return query.call(this,selector);
+      };
+      const start=performance.now();
+      try {
+        for(let i=0;i<30;i++) document.querySelector('[data-view="chats"]').click();
+      } finally {
+        delete list.querySelectorAll;
+      }
+      return {milliseconds:performance.now()-start,avatarScans,
+        retained:copies.filter((copy,index)=>copy===cards[index].querySelector('.view-card-copy')).length,total:cards.length};
     });
-    report.scenarios.push({width,platform,reuse});assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
+    report.scenarios.push({width,platform,reuse});
+    assert.equal(reuse.retained,reuse.total,'Unchanged chat cards must retain their content');
+    assert.equal(reuse.avatarScans,0,'Unchanged chat lists must skip the avatar scan');
+    const chatCard = page.locator('.view-card[data-chat-id="1"]');
+    const online = await chatCard.evaluate(card => {
+      window.auditedChatCard = { copy: card.querySelector('.view-card-copy'), avatar: card.querySelector('.avatar') };
+      return card.querySelector('.online-dot').hidden;
+    });
+    await page.route('**/api/state*', async route => {
+      const response = await route.fetch();
+      const state = await response.json();
+      state.chats.find(chat => Number(chat.id) === 1).online = online;
+      await route.fulfill({ response, json: state });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(expected => document.querySelector('.view-card[data-chat-id="1"] .online-dot')?.hidden === !expected, online);
+    assert.ok(await chatCard.evaluate(card => {
+      const retained = card.querySelector('.view-card-copy') === window.auditedChatCard.copy
+        && card.querySelector('.avatar') === window.auditedChatCard.avatar;
+      delete window.auditedChatCard;
+      return retained;
+    }), 'An online status update must retain the preview and avatar nodes');
+    await page.unrouteAll({ behavior: 'wait' });
     await page.route('**/api/state*',async route=>{
       const response=await route.fetch();const state=await response.json();
       const chat=state.chats.find(chat=>Number(chat.id)===1);
@@ -57,7 +93,7 @@ try {
       });
       assert.ok(geometry.centerOffset<=1&&geometry.columnOffset<=1&&geometry.separate&&geometry.inside,JSON.stringify(geometry));
     }
-    await page.unroute('**/api/state*');
+    await page.unrouteAll({ behavior: 'wait' });
     await page.screenshot({path:resolve(output,`${width}${platform?'-'+platform:''}-cards.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.pinned-message-unpin').waitFor();
     let deletes=0;page.on('request',r=>{if(r.method()==='DELETE'&&r.url().endsWith('/pin'))deletes++;});
@@ -70,19 +106,24 @@ try {
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:width<821?4:1});
     const typing=await page.evaluate(async()=>{
       const editor=document.querySelector('[data-message-input]');editor.focus();
+      const nextPaint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      editor.value='Проверка отзывчивости '.repeat(20);
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+      await nextPaint();
       const samples=[];
       for(let i=0;i<24;i++) {
         const start=performance.now();
-        editor.value='Проверка отзывчивости '.repeat(20)+String(i);
-        editor.dispatchEvent(new Event('input',{bubbles:true}));
-        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        editor.richEditor.insertText(String(i%10));
+        await nextPaint();
         samples.push(performance.now()-start);
       }
       editor.value='Коротко';editor.dispatchEvent(new Event('input',{bubbles:true}));
-      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      await nextPaint();
       samples.sort((a,b)=>a-b);
-      return {p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1),shortHeight:editor.clientHeight};
+      return {p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
     });
+    await page.waitForFunction(()=>document.querySelector('[data-message-input]')?.clientHeight<60);
+    typing.shortHeight=await page.locator('[data-message-input]').evaluate(editor=>editor.clientHeight);
     report.scenarios.at(-1).typing=typing;
     assert.ok(typing.p95<100 && typing.max<200,`Typing responsiveness: ${JSON.stringify(typing)}`);
     assert.ok(typing.shortHeight<60,`Editor must shrink: ${JSON.stringify(typing)}`);

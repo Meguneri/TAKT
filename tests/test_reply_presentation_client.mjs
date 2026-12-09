@@ -3,12 +3,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
-const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/message-links.js', import.meta.url), 'utf8');
 function presentation() {
-  const start = source.indexOf('  const trimMessageUrl =');
-  const end = source.indexOf('  const safeInlineVideoUrl =', start);
-  const context = {URL, tr: ru => ru};
-  vm.runInNewContext(source.slice(start, end) + '\nglobalThis.present = replyLinkPresentation;', context);
+  const context = {URL, window: {}, tr: ru => ru};
+  vm.runInNewContext(source + '\nglobalThis.present = window.TaktMessageLinks(globalThis).replyLinkPresentation;', context);
   return context.present;
 }
 

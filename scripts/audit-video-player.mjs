@@ -85,6 +85,24 @@ const dismissToast = async page => {
       'Dismissing a download toast closed the media viewer');
   }
 };
+const assertDownloadToast = async (page, bottomControls, fullscreen = false) => {
+  const toast = page.locator('[data-toast].is-visible[data-tone="success"]');
+  await toast.waitFor();
+  assert.match(await toast.innerText(), /Файл сохранён|File saved/);
+  const shape = await toast.evaluate((el, selector) => {
+    const viewer = el.closest('[data-media-viewer]');
+    const bounds = el.getBoundingClientRect();
+    const controls = viewer.querySelector(selector).getBoundingClientRect();
+    return {
+      bottomHalf: bounds.top > viewer.clientHeight / 2,
+      clearsControls: bounds.bottom <= controls.top,
+      insideViewport: bounds.left >= 0 && bounds.right <= innerWidth,
+      inFullscreen: Boolean(document.fullscreenElement?.contains(el)),
+    };
+  }, bottomControls);
+  assert.deepEqual(shape, { bottomHalf: true, clearsControls: true, insideViewport: true, inFullscreen: fullscreen });
+  await dismissToast(page);
+};
 const assertControlsFit = async (page, label) => {
   const result = await page.locator('[data-media-viewer-video-controls]').evaluate(controls => {
     const inside = element => {
@@ -119,6 +137,7 @@ const assertAutohideRecovery = async page => {
   await video.evaluate(video => { video.loop = true; video.currentTime = 0; });
   await page.locator('[data-viewer-video-play]').click();
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer-video]').paused);
+  assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Desktop fullscreen must hide the central control as soon as playback starts');
   await page.locator('[data-viewer-video-quality]').focus();
   // Controls must stay available while the keyboard user works with a setting.
   await page.waitForTimeout(2600);
@@ -126,12 +145,18 @@ const assertAutohideRecovery = async page => {
     'Autohide removed the focused quality control');
   await page.locator('[data-viewer-video-quality]').evaluate(select => select.blur());
   await page.mouse.move(20, 20);
-  await page.waitForFunction(() => document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'), null, { timeout: 6000 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0', null, { timeout: 6000 });
   const viewport = page.viewportSize();
   await page.mouse.move(viewport.width / 2 + 5, viewport.height / 2 + 5);
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'));
+  assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Pointer movement must not bring back the central desktop control during playback');
   await video.evaluate(video => { video.pause(); video.loop = false; });
-  return { focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
+  await page.mouse.move(2, 2);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0');
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '1');
+  await page.locator('[data-viewer-video-play]').waitFor({ state: 'visible' });
+  return { pausedHoverRestored: true, focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
 };
 
 try {
@@ -166,6 +191,14 @@ try {
     await context.request.post(`${base}/api/auth/demo`);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    await page.route('**/static/js/messenger-shell.js?*', async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const end = source.lastIndexOf('  return {');
+      assert.ok(end > 0);
+      await route.fulfill({ response, body: source.slice(0, end)
+        + 'window.auditMedia = { messageAttachment, messageAttachmentAlbum };\n' + source.slice(end) });
+    });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     if (!mobile) await page.evaluate(() => {
@@ -184,6 +217,78 @@ try {
     const previewBounds = await imageTrigger(videoMessage.id).boundingBox();
     assert.ok(previewBounds, 'Video preview has no visible bounds');
     await page.screenshot({ path: resolve(output, `${name}-preview.png`), clip: previewBounds });
+    const uploadBadges = await imageTrigger(videoMessage.id).evaluate((trigger, message) => {
+      const preview = window.auditMedia.messageAttachment({
+        ...message, attachment: { ...message.attachment, upload_state: 'uploading', upload_progress: 43 },
+      });
+      preview.style.position = 'absolute';
+      preview.style.height = '160px';
+      trigger.closest('.message-bubble').append(preview);
+      try {
+        return [240, 114, 88].map(width => {
+          preview.style.width = `${width}px`;
+          const meta = preview.querySelector('.video-preview-meta');
+          const badge = preview.querySelector('[data-attachment-upload-state]');
+          const box = preview.getBoundingClientRect();
+          const size = meta.getBoundingClientRect();
+          const progress = badge.getBoundingClientRect();
+          const overlaps = size.left < progress.right && size.right > progress.left
+            && size.top < progress.bottom && size.bottom > progress.top;
+          return {
+            width, overlaps, label: badge.textContent, size: meta.textContent,
+            fits: [size, progress].every(rect => rect.left >= box.left && rect.right <= box.right && rect.bottom <= box.bottom),
+          };
+        });
+      } finally {
+        preview.remove();
+      }
+    }, videoMessage);
+    for (const { width, overlaps, label, size, fits } of uploadBadges) {
+      assert.equal(overlaps, false, `Upload status overlaps the file size at ${width}px`);
+      assert.equal(fits, true, `A video badge is clipped at ${width}px`);
+      assert.equal(label, '43%');
+      assert.match(size, /(?:МБ|MB)/);
+    }
+    const albumWidth = mobile ? 210 : 510;
+    result.albumUpload = await imageTrigger(videoMessage.id).evaluate((trigger, { message, albumWidth }) => {
+      const attachments = Array.from({ length: 3 }, (_, index) => ({
+        ...message.attachment, id: -100 - index, width: 1920, height: 1080,
+        upload_state: 'uploading', upload_progress: 43,
+      }));
+      const album = window.auditMedia.messageAttachmentAlbum({ ...message, attachments });
+      Object.assign(album.style, { position: 'absolute', width: `${albumWidth}px` });
+      trigger.closest('.message-bubble').append(album);
+      try {
+        return [...album.children].map(tile => {
+          const thumbnail = tile.querySelector('.message-media-open').getBoundingClientRect();
+          const play = tile.querySelector('.video-play-indicator').getBoundingClientRect();
+          const badge = tile.querySelector('[data-attachment-upload-state]');
+          const meta = tile.querySelector('.video-preview-meta');
+          const tileBounds = tile.getBoundingClientRect();
+          const inFooter = element => {
+            const rect = element.getBoundingClientRect();
+            return rect.top >= thumbnail.bottom && rect.bottom <= tileBounds.bottom
+              && rect.left >= tileBounds.left && rect.right <= tileBounds.right;
+          };
+          const status = badge.textContent;
+          const controlsFit = play.top >= thumbnail.top && play.bottom <= thumbnail.bottom
+            && inFooter(badge) && inFooter(meta) && meta.scrollWidth <= meta.clientWidth + 1;
+          badge.remove();
+          return {
+            status, controlsFit, size: meta.innerText,
+            stableHeight: Math.abs(tile.getBoundingClientRect().height - tileBounds.height) < 1,
+          };
+        });
+      } finally {
+        album.remove();
+      }
+    }, { message: videoMessage, albumWidth });
+    assert.equal(result.albumUpload.length, 3);
+    for (const tile of result.albumUpload) {
+      assert.equal(tile.status, '43%');
+      assert.match(tile.size, /(?:МБ|MB)/);
+      assert.ok(tile.controlsFit && tile.stableHeight, JSON.stringify(tile));
+    }
     await imageTrigger(firstImage.id).click();
     await page.waitForFunction(() => {
       const image = document.querySelector('[data-media-viewer-image]');
@@ -209,7 +314,7 @@ try {
     assert.equal(await page.locator('[data-viewer-download]').isDisabled(), true, 'Gallery navigation cancelled the active download');
     await page.evaluate(() => window.auditFinishDownload());
     await page.waitForFunction(() => !document.querySelector('[data-viewer-download]').disabled);
-    await dismissToast(page);
+    await assertDownloadToast(page, '.media-viewer-shell > footer');
     result.images = { zoom: true, navigation: true, download: true };
 
     // Deterministic one-shot autoplay rejection. The next trusted play click uses the real decoder.
@@ -237,6 +342,9 @@ try {
       throw new Error(`Blocked autoplay recovery failed: ${JSON.stringify(state)}; ${error.message}`);
     });
     result.blockedAutoplayRecovery = true;
+    if (!mobile) {
+      assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Resuming after blocked autoplay must hide the central desktop control');
+    }
     await showControls(page);
     await page.locator('[data-viewer-video-speed]').selectOption('1.5');
     await page.locator('[data-viewer-video-progress]').fill('250');
@@ -286,16 +394,23 @@ try {
     assert.equal(new URL(downloaded.url).searchParams.has('playback'), false, 'Download must preserve the original video');
     await page.evaluate(() => window.auditFinishDownload());
     await page.waitForFunction(() => !document.querySelector('[data-viewer-video-download]').disabled);
-    await dismissToast(page);
+    await assertDownloadToast(page, '[data-media-viewer-video-controls]');
     result.originalDownload = true;
 
     if (!mobile) {
-      await page.locator('[data-action="viewer-video-fullscreen"]').click();
+      const fullscreenButton = page.locator('[data-action="viewer-video-fullscreen"]');
+      const fullscreenBox = await fullscreenButton.boundingBox();
+      assert.ok(fullscreenBox, 'The fullscreen button must retain its position while the controls are hidden');
+      await page.mouse.move(fullscreenBox.x + fullscreenBox.width / 2, fullscreenBox.y + fullscreenBox.height / 2);
+      await fullscreenButton.click();
       await page.waitForFunction(() => document.fullscreenElement);
       assert.equal(await page.evaluate(() => Boolean(document.fullscreenElement.querySelector('[data-media-viewer-video]')
         && document.fullscreenElement.querySelector('[data-media-viewer-video-controls]'))), true, 'Fullscreen excluded the custom video controls');
       result.responsive.push(await assertControlsFit(page, 'windows-fullscreen'));
       result.galleryArrows.push({ mode: 'fullscreen', arrows: await assertGalleryArrowsFit(page, 'windows-fullscreen-gallery') });
+      await page.locator('[data-viewer-download]').click();
+      await page.evaluate(() => window.auditFinishDownload());
+      await assertDownloadToast(page, '[data-media-viewer-video-controls]', true);
       await page.locator('[data-viewer-video-speed]').selectOption('2');
       assert.equal(await video.evaluate(video => video.playbackRate), 2);
       await page.screenshot({ path: resolve(output, 'windows-fullscreen.png') });
@@ -334,6 +449,10 @@ try {
     assert.equal(await video.getAttribute('src'), null, 'Closing left the video transport alive');
     if (!mobile) {
       await imageTrigger(videoMessage.id).click();
+      await readyVideo(page);
+      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
+      await imageTrigger(videoMessage.id).click({modifiers:['Shift']});
       const inline = page.locator('.message-youtube-player video');
       await page.waitForFunction(() => document.querySelector('.message-youtube-player video')?.readyState >= 2);
       await inline.evaluate(video => { video.pause(); video.currentTime = 3; video.playbackRate = 1.5; video.muted = true; video.volume = .35; });
@@ -418,7 +537,7 @@ try {
     const previewFit = await mixedRow.locator('.message-media-album .message-media-open > img').evaluateAll(images=>images.map(image=>getComputedStyle(image).objectFit));
     assert.ok(previewFit.length===2&&previewFit.every(fit=>fit==='contain'),'Mixed media previews must preserve the complete photo and video frame');
     await mixedRow.screenshot({path:resolve(output,`${name}-mixed-preview.png`)});
-    await mixedTrigger.click();
+    await mixedTrigger.click({ modifiers: mobile ? [] : ['Shift'] });
     if (!mobile) {
       await page.waitForFunction(()=>document.querySelector('.message-media-album .message-youtube-player video')?.readyState>=2);
       await page.locator('.message-media-album .message-youtube-player video').evaluate(video=>{video.pause();video.currentTime=2;video.playbackRate=1.5;video.muted=true;video.volume=.4;});

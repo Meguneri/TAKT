@@ -26,9 +26,9 @@ assert.equal(seed.status, 0, seed.stderr);
 const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
 closeSync(log);
-const source = readFileSync(resolve(root, 'static/js/messenger.js'), 'utf8');
-const injected = source.replace('  const requestJson =',
-  '  window.__connectionAudit = (state) => renderConnectionState(state);\n  const requestJson =');
+const source = readFileSync(resolve(root, 'static/js/messenger-shell.js'), 'utf8');
+const injected = source.replace('  const { requestJson, requestPasswordChange,',
+  '  window.__connectionAudit = (state) => renderConnectionState(state);\n  const { requestJson, requestPasswordChange,');
 assert.notEqual(source, injected);
 let browser;
 try {
@@ -45,7 +45,8 @@ try {
       hasTouch: width < 821, serviceWorkers: 'block' });
     await context.request.post(`${base}api/auth/demo`);
     const page = await context.newPage();
-    await page.route('**/static/js/messenger.js?*', (route) => route.fulfill({
+    page.on('pageerror', (error) => console.error(`${platform}: ${error.stack || error.message}`));
+    await page.route('**/static/js/messenger-shell.js?*', (route) => route.fulfill({
       contentType: 'application/javascript', body: injected,
     }));
     await page.goto(base);
@@ -53,12 +54,12 @@ try {
     await page.locator('.message-row').first().waitFor();
     await page.waitForTimeout(450);
     await context.setOffline(true);
-    await page.evaluate((target) => {
+    const state = await page.evaluate((target) => {
       document.documentElement.dataset.appShell = 'native';
       document.documentElement.dataset.nativePlatform = target;
       window.__connectionAudit('offline');
-    }, platform);
-    const state = await page.evaluate(() => {
+      // Measure the forced offline state in the same task. A successful
+      // response already in flight before setOffline can finish afterward.
       const notice = document.querySelector('.chat-panel > [data-connection-notice]');
       const header = document.querySelector('.chat-header');
       const line = notice.getBoundingClientRect(), top = header.getBoundingClientRect();
@@ -70,7 +71,7 @@ try {
         duplicateMark: Boolean(notice.querySelector('.takt-brand')),
         status: notice.querySelector('[data-connection-copy]')?.textContent,
       };
-    });
+    }, platform);
     assert.ok(state.visible, `${platform}: connection line hidden`);
     assert.ok(Math.abs(state.width - state.headerWidth) <= 2, `${platform}: line does not span its panel`);
     assert.ok(Math.abs(state.top - state.headerBottom) <= 2, `${platform}: line is not below the header`);

@@ -26,19 +26,19 @@ assert.equal(seed.status, 0, seed.stderr);
 const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
 closeSync(log);
-const source = readFileSync(resolve(root, 'static/js/messenger.js'), 'utf8');
-const injected = source.replace('  const startRealtime =', `
+const source = readFileSync(resolve(root, 'static/js/messenger-conversations.js'), 'utf8');
+const injected = source.replace('  const { compareMessagesChronologically,', `
   window.__typingAudit = {
     type(group = false) {
-      const chat = serverState.chats.find(item => Number(item.id) === Number(activeChatId));
+      const chat = getState().chats.find(item => Number(item.id) === Number(getActiveChatId()));
       chat.kind = group ? 'group' : 'direct';
-      remoteTypingByChat.set(Number(activeChatId), new Map([[2, {user_id:2,name:'Аня',typing:true,expires_at:new Date(Date.now()+60000).toISOString()}]]));
-      refreshHeaderStatus(); syncChatCardStatus(activeChatId);
+      remoteTypingByChat.set(Number(getActiveChatId()), new Map([[2, {user_id:2,name:'Аня',typing:true,expires_at:new Date(Date.now()+60000).toISOString()}]]));
+      refreshHeaderStatus(); syncChatCardStatus(getActiveChatId());
     },
-    stop() { remoteTypingByChat.delete(Number(activeChatId)); refreshHeaderStatus(); syncChatCardStatus(activeChatId); },
+    stop() { remoteTypingByChat.delete(Number(getActiveChatId())); refreshHeaderStatus(); syncChatCardStatus(getActiveChatId()); },
     rerender() { renderChats(); },
     receive(reaction = false) {
-      const current = conversationCache.get(Number(activeChatId));
+      const current = conversationCache.get(Number(getActiveChatId()));
       const id = Math.max(...current.messages.map(message => Number(message.id))) + 1;
       const message = { ...current.messages.find(message => !message.mine), id, sender_id:2, sender:'Аня',
         mine:false, provisional:false, body:'Ответ вместо индикатора', kind:'text', attachments:[], attachment:null,
@@ -47,7 +47,7 @@ const injected = source.replace('  const startRealtime =', `
     },
     release() { releaseConversationEnd(); }
   };
-  const startRealtime =`);
+  const { compareMessagesChronologically,`);
 assert.notEqual(source, injected);
 const report = { scenarios: [], errors: [] };
 let browser;
@@ -64,7 +64,7 @@ try {
     await context.request.post(base+'api/auth/demo');
     const page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${platform}: ${error.message}`));
-    await page.route('**/static/js/messenger.js?*', route => route.fulfill({contentType:'application/javascript',body:injected}));
+    await page.route('**/static/js/messenger-conversations.js?*', route => route.fulfill({contentType:'application/javascript',body:injected}));
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();

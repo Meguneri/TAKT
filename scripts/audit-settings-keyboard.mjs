@@ -29,7 +29,9 @@ try {
   };
   await tabTo('.view-card[data-chat-id="1"]');await page.keyboard.press('Enter');
   await page.keyboard.press('Control+f');await page.locator('[data-search-dialog]').waitFor({state:'visible'});
+  await page.waitForFunction(() => document.activeElement?.closest('[data-search-dialog]'));
   await page.keyboard.type('7');await page.keyboard.press('Escape');
+  await page.locator('[data-search-dialog]').waitFor({state:'hidden'});
   if(width>=820){await tabTo('[data-action="profile"]');await page.keyboard.press('Enter');}
   else {await tabTo('[data-action="mobile-back"]');await page.keyboard.press('Enter');}
   await tabTo('[data-action="settings"]');await page.keyboard.press('Enter');
@@ -51,8 +53,17 @@ try {
    const g=await dialog.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,right:el.getBoundingClientRect().right}));
    assert.ok(g.scroll<=g.width+1 && g.right<=width,JSON.stringify(g));
   }
+  const language = dialog.locator('[data-action="language"]');
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  assert.equal(await language.locator('[data-language-label]').textContent(), 'Русский');
+  assert.equal(await page.evaluate(() => localStorage.getItem('takt.locale')), 'en');
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === 'ru');
+  assert.equal(await language.locator('[data-language-label]').textContent(), 'English');
+  assert.equal(await page.evaluate(() => localStorage.getItem('takt.locale')), 'ru');
   await page.keyboard.press('Escape');assert.equal(await dialog.isVisible(),false);
-  assert.deepEqual(errors,[]);report.push({width,keyboardNavigation:true,nestedFocusReturn:true,themeArrows:true,themes:4});await context.close();
+  assert.deepEqual(errors,[]);report.push({width,keyboardNavigation:true,nestedFocusReturn:true,themeArrows:true,themes:4,localeSwitch:true});await context.close();
  }
  console.log(JSON.stringify(report));
 } finally {
