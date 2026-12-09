@@ -29,11 +29,42 @@ window.TaktMediaPicker = ({
     return [token, {token, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
       url: `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`}];
   })));
-  const hotsEmojiImage = (emoji) => {
+  const nativeHotsFrames = new Map();
+  const loadNativeHotsFrames = (atlas) => {
+    if (!nativeHotsFrames.has(atlas)) {
+      // WebKit can repeatedly parse the entire SVG atlas for each fragment.
+      // Read it once and use the original PNG frames for the picker tiles.
+      const request = fetch(atlas).then(async (response) => {
+        if (!response.ok) throw new Error(`Could not load HoTS atlas (${response.status})`);
+        const svg = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
+        const images = [...svg.querySelectorAll('svg > image')];
+        const frames = new Map();
+        for (const [index, view] of [...svg.querySelectorAll('svg > view')].entries()) {
+          const source = images[index]?.getAttribute('href');
+          if (source?.startsWith('data:image/png;base64,')) frames.set(view.id, source);
+        }
+        if (!frames.size) throw new Error('Empty HoTS atlas');
+        return frames;
+      }).catch(() => {
+        nativeHotsFrames.delete(atlas);
+        return new Map();
+      });
+      nativeHotsFrames.set(atlas, request);
+    }
+    return nativeHotsFrames.get(atlas);
+  };
+  const hotsEmojiImage = (emoji, lazy = false) => {
     const image = make('img', 'hots-emoji');
-    image.src = emoji.url; image.alt = emoji.token; image.title = getLocale() === 'en' ? emoji.en : emoji.ru;
+    image.alt = emoji.token; image.title = getLocale() === 'en' ? emoji.en : emoji.ru;
     image.setAttribute('aria-label', image.title);
     image.width = 48; image.height = 32; image.decoding = 'async'; image.draggable = false;
+    if (lazy) image.loading = 'lazy';
+    if (lazy && document.documentElement.dataset.nativePlatform === 'macos') {
+      const [atlas, frame] = emoji.url.split('#');
+      void loadNativeHotsFrames(atlas).then((frames) => { image.src = frames.get(frame) || emoji.url; });
+    } else {
+      image.src = emoji.url;
+    }
     return image;
   };
   const appendHotsText = (node, text) => {
@@ -231,8 +262,7 @@ window.TaktMediaPicker = ({
     button.setAttribute('aria-label', item?.title || value);
     const emoji = hotsEmojis.get(value);
     if (emoji) {
-      const image = hotsEmojiImage(emoji);
-      image.loading = 'lazy';
+      const image = hotsEmojiImage(emoji, true);
       image.setAttribute('aria-hidden', 'true');
       button.replaceChildren(image);
     }

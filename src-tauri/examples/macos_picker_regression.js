@@ -1,7 +1,7 @@
 if (!window.__taktPickerAudit) {
   window.__taktPickerAudit=true;
   (async()=>{
-    const report=stage=>fetch('/__audit/wk-picker/'+encodeURIComponent(stage));
+    const report=stage=>fetch('/__audit/wk-picker/'+encodeURIComponent(stage), {cache:'no-store'});
     const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const wait=async predicate=>{for(let i=0;i<160;i++){if(predicate())return;await pause(50);}throw Error('wait');};
     try {
@@ -38,23 +38,30 @@ if (!window.__taktPickerAudit) {
         await report('hots-clicked');
         if (hotsImages().length !== hotsCount) throw Error('hots-catalog-incomplete');
         await wait(() => loaded(hotsImages()[0]));
+        if (!hotsImages()[0].src.startsWith('data:image/png;base64,')) throw Error('hots-native-frame-missing');
         if (performance.now() - hotsStart > 2000) throw Error('hots-open-too-slow');
         const lastHots = hotsImages().at(-1);
         if (getComputedStyle(lastHots.closest('.emoji-section')).contentVisibility !== 'visible') {
           throw Error('hots-sections-must-stay-in-the-accessibility-tree');
         }
-        lastHots.scrollIntoView({block:'center'});
+        const results = document.querySelector('[data-media-results]');
+        results.scrollTop += lastHots.getBoundingClientRect().top - results.getBoundingClientRect().top;
         await wait(() => loaded(lastHots));
         await report('hots-scrolled');
+        search.focus({preventScroll:true});
         search.value='fenix';search.dispatchEvent(new Event('input',{bubbles:true}));
+        await report('hots-search-entered');
         await wait(() => hotsImages().length === window.TaktHotsCatalog.emotions.length && loaded(hotsImages()[0]));
+        await report('hots-filtered');
         const hotsButton = hotsImages()[0].closest('button');
-        hotsButton.focus();
+        hotsButton.focus({preventScroll:true});
         hotsButton.dispatchEvent(new KeyboardEvent('keydown', {key:'F10', shiftKey:true, bubbles:true, cancelable:true}));
         await wait(() => document.querySelector('.media-favorite-menu'));
+        await report('hots-menu-open');
         hotsButton.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
         await wait(() => !document.querySelector('.media-favorite-menu'));
         selectTab('sticker');
+        await report('sticker-clicked');
         await wait(() => loaded(document.querySelector('[data-hero-sticker] img')));
         selectTab('emoji');
         search.value='heart';search.dispatchEvent(new Event('input',{bubbles:true}));

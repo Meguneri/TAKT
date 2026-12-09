@@ -12,6 +12,9 @@ fn main() {
         tauri::WebviewWindowBuilder::new(app, "picker-audit", tauri::WebviewUrl::External(url))
             .title("Такт — проверка панели (тестовые данные)")
             .inner_size(1280.0, 820.0).incognito(true).disable_drag_drop_handler()
+            // The release check can run behind another window. Keep its
+            // timers active so occlusion cannot suspend an in-progress check.
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .on_page_load(move |_, payload| {
                 println!("WK fixture page: {:?}", payload.event());
             }).build()?;
