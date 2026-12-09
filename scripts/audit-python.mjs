@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 
 export function resolveAuditPython(root) {
@@ -15,5 +16,17 @@ export function resolveAuditBrowser() {
     : process.platform === 'darwin'
       ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
       : ['/usr/bin/microsoft-edge', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  return candidates.find(existsSync);
+  const browser = candidates.find(existsSync);
+  if (browser || process.platform !== 'darwin') return browser;
+  const cache = resolve(homedir(), 'Library/Caches/Takt-build/browser');
+  if (!existsSync(cache)) return undefined;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const versions = readdirSync(cache, {withFileTypes: true})
+    .filter(entry => entry.isDirectory() && /^chrome-for-testing-(\d+\.){3}\d+$/.test(entry.name))
+    .map(entry => entry.name).sort((a, b) => b.localeCompare(a, undefined, {numeric: true}));
+  for (const version of versions) {
+    const executable = resolve(cache, version, `chrome-mac-${arch}`, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+    try { accessSync(executable, constants.X_OK); return executable; }
+    catch { /* Skip incomplete browser installations. */ }
+  }
 }
