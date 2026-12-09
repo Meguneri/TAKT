@@ -1,6 +1,7 @@
-import { cp, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { syncGeneratedTree } from './generated-tree.mjs';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
 
@@ -27,22 +28,6 @@ const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cy
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
 const releaseVersion = new Date().toISOString();
-
-await mkdir(resolve(root, '.build-temp'), { recursive: true });
-try {
-  await rename(dist, resolve(root, '.build-temp', `dist-${Date.now()}-${process.pid}`));
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
-}
-await mkdir(resolve(dist, 'server'), { recursive: true });
-await mkdir(resolve(dist, '.openai'), { recursive: true });
-await mkdir(resolve(dist, 'assets'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'js'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'css'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'icons'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'images'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'data'), { recursive: true });
-await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 
 let html = await readFile(templatePath, 'utf8');
 html = html
@@ -96,110 +81,112 @@ const stylesheet = rawStylesheet
   .replaceAll('../fonts/onest/', '/assets/fonts/onest/')
   .replaceAll('../images/', '/assets/images/');
 
-await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
-await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
-await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
-await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
-await cp(resolve(root, 'static/js/call-controller.js'), resolve(dist, 'assets/js/call-controller.js'));
-await cp(resolve(root, 'static/js/video-playback.js'), resolve(dist, 'assets/js/video-playback.js'));
-await cp(resolve(root, 'static/js/date-formatting.js'), resolve(dist, 'assets/js/date-formatting.js'));
-await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
-await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
-await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
-await cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
-await cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
-await cp(resolve(root, 'static/js/aestryon-theme.js'), resolve(dist, 'assets/js/aestryon-theme.js'));
-await cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
-await cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
-await cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
-await cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
-await cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
-await cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
-await cp(resolve(root, 'static/data/spelling'), resolve(dist, 'assets/data/spelling'), {recursive: true});
-await cp(resolve(root, 'static', 'js', 'boot.js'), resolve(dist, 'assets', 'boot.js'));
-await cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
-await cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
-await cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
-await cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
-await cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
-await cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
-await cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
-await cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
-await cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
-await cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
-for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp', 'cosmos-mobile-nebula.png', 'cosmos-mobile-milky-way.jpg', ...['evelynn','kaisa','ahri','akali'].map(name=>`wallpaper-${name}.png`), ...desktopKdaImages]) {
-  await cp(resolve(root, 'static/images', name), resolve(dist, 'assets/images', name));
-}
-await cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
-await cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
-await cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
-await cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
-await cp(onestCyrillicPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic.woff2'));
-await cp(onestLatinPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-latin.woff2'));
+await syncGeneratedTree(dist, async ({copy: cp, write: writeFile}) => {
+  writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
+  cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
+  cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
+  cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
+  cp(resolve(root, 'static/js/call-controller.js'), resolve(dist, 'assets/js/call-controller.js'));
+  cp(resolve(root, 'static/js/video-playback.js'), resolve(dist, 'assets/js/video-playback.js'));
+  cp(resolve(root, 'static/js/date-formatting.js'), resolve(dist, 'assets/js/date-formatting.js'));
+  cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
+  cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
+  cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
+  cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
+  cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
+  cp(resolve(root, 'static/js/aestryon-theme.js'), resolve(dist, 'assets/js/aestryon-theme.js'));
+  cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
+  cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
+  cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
+  cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});
+  cp(resolve(root, 'static/js/spelling.js'), resolve(dist, 'assets/spelling.js'));
+  cp(resolve(root, 'static/js/spelling-worker.js'), resolve(dist, 'assets/spelling-worker.js'));
+  cp(resolve(root, 'static/data/spelling'), resolve(dist, 'assets/data/spelling'), {recursive: true});
+  cp(resolve(root, 'static', 'js', 'boot.js'), resolve(dist, 'assets', 'boot.js'));
+  cp(serviceWorkerPath, resolve(dist, 'service-worker.js'));
+  cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
+  cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
+  cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
+  cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
+  cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
+  cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
+  cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
+  cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
+  cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
+  for (const name of ['cosmos-real-sky.jpg', 'cosmos-real-sky-6000.webp', 'cosmos-mobile-nebula.png', 'cosmos-mobile-milky-way.jpg', ...['evelynn','kaisa','ahri','akali'].map(name=>`wallpaper-${name}.png`), ...desktopKdaImages]) {
+    cp(resolve(root, 'static/images', name), resolve(dist, 'assets/images', name));
+  }
+  cp(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), resolve(dist, 'assets', 'images', 'cosmos-mobile.svg'));
+  cp(socialPreviewPath, resolve(dist, 'assets', 'images', 'og.png'));
+  cp(gaiaStarsPath, resolve(dist, 'assets', 'data', 'gaia-nearby-stars.csv'));
+  cp(onestCyrillicExtPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic-ext.woff2'));
+  cp(onestCyrillicPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-cyrillic.woff2'));
+  cp(onestLatinPath, resolve(dist, 'assets', 'fonts', 'onest', 'onest-latin.woff2'));
 
-const headers = {
-  'cache-control': 'no-store',
-  'content-type': 'text/html; charset=utf-8',
-  'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube.com; img-src 'self' data: blob: https://giphy.com https://*.giphy.com; media-src 'self' blob: https:; connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com",
-  'permissions-policy': 'geolocation=(), camera=(self), microphone=(self), payment=(), usb=()',
-  'referrer-policy': 'strict-origin-when-cross-origin',
-  'strict-transport-security': 'max-age=31536000',
-  'x-content-type-options': 'nosniff'
-};
+  const headers = {
+    'cache-control': 'no-store',
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube.com; img-src 'self' data: blob: https://giphy.com https://*.giphy.com; media-src 'self' blob: https:; connect-src 'self' https://api.giphy.com https://pingback.giphy.com https://*.giphy.com",
+    'permissions-policy': 'geolocation=(), camera=(self), microphone=(self), payment=(), usb=()',
+    'referrer-policy': 'strict-origin-when-cross-origin',
+    'strict-transport-security': 'max-age=31536000',
+    'x-content-type-options': 'nosniff'
+  };
 
-const formattingSource = await readFile(resolve(root, 'static/js/text-formatting.js'), 'utf8');
-const formattingParser = formattingSource.slice(formattingSource.indexOf('  const marks ='), formattingSource.indexOf('  const render ='));
-const worker = (await readFile(workerPath, 'utf8'))
-  .replace('__FORMATTED_MESSAGE_PLAIN__', () => `(() => {${formattingParser}\nreturn value => plain(parse(value));})()`)
-  .replace('__PAGE_JSON__', JSON.stringify(html))
-  .replace('__HEADERS_JSON__', JSON.stringify(headers))
-  .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
-  .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
-  .replace('__HOTS_CATALOG_JSON__', await readFile(resolve(root, 'static/packs/hots/catalog.json'), 'utf8'))
-  .replace('__UNICODE_EMOJIS_JSON__', await readFile(resolve(root, 'static/packs/emoji.json'), 'utf8'))
-  .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
-    ['js/text-formatting.js', 'text/javascript; charset=utf-8'],
-    ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
-    ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
-    ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
-    ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
-    ['js/aestryon-theme.js', 'text/javascript; charset=utf-8'],
-    ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
-    ['js/account-security.js', 'text/javascript; charset=utf-8'],
-    ['js/call-controller.js', 'text/javascript; charset=utf-8'],
-    ['js/video-playback.js', 'text/javascript; charset=utf-8'],
-    ['js/date-formatting.js', 'text/javascript; charset=utf-8'],
-    ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
-    ['css/account-security.css', 'text/css; charset=utf-8'],
-    ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
-    ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
-  ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
-  .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['spelling.js', 'static/js/spelling.js'], ['spelling-worker.js', 'static/js/spelling-worker.js'],
-    ['data/spelling/ru.bin', 'static/data/spelling/ru.bin'], ['data/spelling/en.bin', 'static/data/spelling/en.bin'],
-    ['data/spelling/LICENSE-ru.txt', 'static/data/spelling/LICENSE-ru.txt'], ['data/spelling/LICENSE-en.txt', 'static/data/spelling/LICENSE-en.txt'],
-  ].map(async ([url, path]) => [url, (await readFile(resolve(root, path))).toString('base64')])))))
-  .replace('__BOOT_SCRIPT_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'js', 'boot.js'), 'utf8')))
-  .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
-  .replace('__FAVICON_JSON__', JSON.stringify(favicon))
-  .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
-  .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
-  .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
-  .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
-  .replace('__APP_ICON_DEEP_192_JSON__', JSON.stringify(appIconDeep192.toString('base64')))
-  .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
-  .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
-  .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
-    ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].map(name=>[`wallpaper-${name}.png`, 'image/png']), ...desktopKdaImages.map(name=>[name, name.endsWith('.jpg') ? 'image/jpeg' : 'image/webp']),
-  ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
-  .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
-  .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
-  .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
-  .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
-  .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
-  .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
-  .replaceAll('__RELEASE_VERSION__', releaseVersion);
+  const formattingSource = await readFile(resolve(root, 'static/js/text-formatting.js'), 'utf8');
+  const formattingParser = formattingSource.slice(formattingSource.indexOf('  const marks ='), formattingSource.indexOf('  const render ='));
+  const worker = (await readFile(workerPath, 'utf8'))
+    .replace('__FORMATTED_MESSAGE_PLAIN__', () => `(() => {${formattingParser}\nreturn value => plain(parse(value));})()`)
+    .replace('__PAGE_JSON__', JSON.stringify(html))
+    .replace('__HEADERS_JSON__', JSON.stringify(headers))
+    .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
+    .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
+    .replace('__HOTS_CATALOG_JSON__', await readFile(resolve(root, 'static/packs/hots/catalog.json'), 'utf8'))
+    .replace('__UNICODE_EMOJIS_JSON__', await readFile(resolve(root, 'static/packs/emoji.json'), 'utf8'))
+    .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+      ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
+      ['js/text-formatting.js', 'text/javascript; charset=utf-8'],
+      ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
+      ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
+      ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
+      ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
+      ['js/aestryon-theme.js', 'text/javascript; charset=utf-8'],
+      ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
+      ['js/account-security.js', 'text/javascript; charset=utf-8'],
+      ['js/call-controller.js', 'text/javascript; charset=utf-8'],
+      ['js/video-playback.js', 'text/javascript; charset=utf-8'],
+      ['js/date-formatting.js', 'text/javascript; charset=utf-8'],
+      ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
+      ['css/account-security.css', 'text/css; charset=utf-8'],
+      ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
+      ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
+    ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
+    .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+      ['spelling.js', 'static/js/spelling.js'], ['spelling-worker.js', 'static/js/spelling-worker.js'],
+      ['data/spelling/ru.bin', 'static/data/spelling/ru.bin'], ['data/spelling/en.bin', 'static/data/spelling/en.bin'],
+      ['data/spelling/LICENSE-ru.txt', 'static/data/spelling/LICENSE-ru.txt'], ['data/spelling/LICENSE-en.txt', 'static/data/spelling/LICENSE-en.txt'],
+    ].map(async ([url, path]) => [url, (await readFile(resolve(root, path))).toString('base64')])))))
+    .replace('__BOOT_SCRIPT_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'js', 'boot.js'), 'utf8')))
+    .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
+    .replace('__FAVICON_JSON__', JSON.stringify(favicon))
+    .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
+    .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
+    .replace('__APP_ICON_192_JSON__', JSON.stringify(appIcon192.toString('base64')))
+    .replace('__APP_ICON_512_JSON__', JSON.stringify(appIcon512.toString('base64')))
+    .replace('__APP_ICON_DEEP_192_JSON__', JSON.stringify(appIconDeep192.toString('base64')))
+    .replace('__APP_ICON_AIRY_192_JSON__', JSON.stringify(appIconAiry192.toString('base64')))
+    .replace('__COSMOS_SKY_JSON__', JSON.stringify(cosmosSky.toString('base64')))
+    .replace('__COSMOS_DETAILS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
+      ['cosmos-real-sky.jpg', 'image/jpeg'], ['cosmos-real-sky-6000.webp', 'image/webp'], ['cosmos-mobile-nebula.png', 'image/png'], ['cosmos-mobile-milky-way.jpg', 'image/jpeg'], ...['evelynn','kaisa','ahri','akali'].map(name=>[`wallpaper-${name}.png`, 'image/png']), ...desktopKdaImages.map(name=>[name, name.endsWith('.jpg') ? 'image/jpeg' : 'image/webp']),
+    ].map(async ([name, type]) => [name, {type, data: (await readFile(resolve(root, 'static/images', name))).toString('base64')}])))))
+    .replace('__COSMOS_MOBILE_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'images', 'cosmos-mobile.svg'), 'utf8')))
+    .replace('__SOCIAL_PREVIEW_JSON__', JSON.stringify((await readFile(socialPreviewPath)).toString('base64')))
+    .replace('__GAIA_STARS_JSON__', JSON.stringify(gaiaStars))
+    .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
+    .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
+    .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
+    .replaceAll('__RELEASE_VERSION__', releaseVersion);
 
-await writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
+  writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8');
+});
 console.log('Built Takt site into dist/');

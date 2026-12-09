@@ -1,6 +1,12 @@
 (() => {
-  const sources = new Set(['konachan.net', 'files.yande.re', 'safebooru.org', 'w.wallhaven.cc']);
+  const sourcePages = new Map([
+    ['konachan.net', /^https:\/\/konachan\.net\/post\/show\/[0-9]+$/],
+    ['files.yande.re', /^https:\/\/yande\.re\/post\/show\/[0-9]+$/],
+    ['safebooru.org', /^https:\/\/safebooru\.org\/index\.php\?page=post&s=view&id=[0-9]+$/],
+    ['w.wallhaven.cc', /^https:\/\/wallhaven\.cc\/w\/[a-z0-9]+$/],
+  ]);
   const types = new Set(['image/jpeg', 'image/png', 'image/webp']);
+  const minimumSize = {desktop: [2560, 1440], mobile: [1080, 1440]};
   const rotationDelay = 5 * 60_000;
   const retryDelay = 60_000;
 
@@ -28,10 +34,13 @@
     try {
       if (typeof value !== 'string' || value.length > 2048) return '';
       const url = new URL(value);
-      return sources.has(url.hostname) && url.origin === `https://${url.hostname}` && !url.username && !url.password
+      return sourcePages.has(url.hostname) && url.origin === `https://${url.hostname}` && !url.username && !url.password
         && !url.search && !url.hash && /\.(?:jpe?g|png|webp)$/i.test(url.pathname) ? url.href : '';
     } catch { return ''; }
   };
+
+  const artworkPage = (original, page) => typeof page === 'string' && page.length <= 2048
+    && sourcePages.get(new URL(original).hostname).test(page) ? page : original;
 
   const cachedWallpaper = (mode, value) => new Promise((resolve, reject) => {
     const open = indexedDB.open('takt-aestryon-wallpapers', 1);
@@ -92,19 +101,21 @@
       try {
         await candidate.decode();
         const {naturalWidth: w, naturalHeight: h} = candidate;
-        if (!w || !h || w > 8192 || h > 8192 || w * h > 24_000_000
+        const [minWidth, minHeight] = minimumSize[mode];
+        if (w < minWidth || h < minHeight || w > 8192 || h > 8192 || w * h > 24_000_000
           || (mode === 'desktop' ? w * 9 + 16 < h * 16 : w * 4 > h * 3 + 4)) return false;
         if (!enabled || revision !== generation || controller.signal.aborted || layout() !== mode || (cached && current)) return false;
         const hue = artworkHue(candidate);
+        const page = artworkPage(source, art.page);
         clearOutgoing();
         outgoing = current?.image || null;
         layer.append(candidate);
-        current = {image: candidate, source, mode, cached};
+        current = {image: candidate, source, page, mode, cached};
         mounted = true;
         root.style.setProperty('--aestryon-surface', `hsl(${hue} 27% 12%)`);
         root.style.setProperty('--aestryon-ink', `hsl(${hue} 72% 84%)`);
         root.style.setProperty('--aestryon-accent', `hsl(${hue} 52% 43%)`);
-        showSource(source);
+        showSource(page);
         if (outgoing) fadeTimer = setTimeout(clearOutgoing, 700);
         return true;
       } finally {
@@ -126,12 +137,12 @@
       try {
         const response = await fetch(`/api/appearance/aestryon?layout=${mode}`, {signal: controller.signal, cache: 'no-cache'});
         if (!response.ok) return;
-        const {image, type, original} = await response.json();
+        const {image, type, original, source_page: page} = await response.json();
         const source = originalUrl(original);
         if (!source || !types.has(type) || typeof image !== 'string' || image.length > 5_592_408) return;
         if (current?.source === source && !current.cached) return;
         const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
-        const art = {source, blob: new Blob([bytes], {type})};
+        const art = {source, page: artworkPage(source, page), blob: new Blob([bytes], {type})};
         // A restarted client can restore the same URL with new, sharper bytes.
         if (await paint(art, mode, controller)) {
           void cachedWallpaper(mode, art).catch(() => {});
@@ -173,7 +184,7 @@
         if (active) { due = 0; void refresh(); }
         else { cancel(); resetImage(); }
       },
-      original: () => current?.source || '',
+      source: () => current?.page || '',
     };
   };
   window.TaktAestryonTheme = {create};

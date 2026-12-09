@@ -107,11 +107,15 @@ test('Worker rejects invalid field masks without changing account preferences',a
   }finally{f.close();}
 });
 
-test('Aestryon only serves approved safe artwork of the requested orientation', async () => {
+test('Aestryon checks decoded dimensions before serving an original or a fallback sample', async () => {
   const cdn = 'https://w.wallhaven.cc/';
-  const valid = {source: 'wallhaven', rating: 'g', width: 750, height: 1000, image: cdn + 'portrait.jpg', original: cdn + 'full.png'};
+  const valid = {source: 'wallhaven', rating: 'g', width: 1440, height: 1920, image: cdn + 'portrait.webp',
+    original: cdn + 'full.webp', source_post_url: 'https://wallhaven.cc/w/abcdef'};
+  const undersized = {...valid, image: cdn + 'small.webp', original: cdn + 'undersized.webp'};
   const requests = [];
-  const jpeg = Uint8Array.of(255, 216, 255, 1);
+  // Lossless, solid-color WebP fixtures produced by Pillow at 1440×1920 and 960×1280.
+  const sharp = Buffer.from('UklGRpgAAABXRUJQVlA4TIsAAAAvn8XfAQdQvxZVtP8BAUnS//9hRP8z/vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///F8KAA==', 'base64');
+  const small = Buffer.from('UklGRlgAAABXRUJQVlA4TEsAAAAvv8M/AQdQvxZVtP8BAUnS//9kRP8z/vOf//znP//5z3/+85///Oc///nPf/7zn//85z//+c9//vOf//znP//5z3/+85///Of/IwAA', 'base64');
   const context = vm.createContext({
     URL, AbortSignal, TextDecoder, btoa,
     json: (data, status = 200) => ({data, status}),
@@ -122,20 +126,27 @@ test('Aestryon only serves approved safe artwork of the requested orientation', 
         {...valid, rating: 's', image: cdn + 'suggestive.jpg'},
         {...valid, nsfw: true, image: cdn + 'explicit.jpg'},
         {...valid, image: 'https://elsewhere.test/avatar.jpg'},
-        {...valid, width: 1920, height: 1080, image: cdn + 'wide.jpg'},
+        {...valid, width: 3840, height: 2160, image: cdn + 'wide.jpg'},
+        {...valid, width: 750, height: 1000, image: cdn + 'small.jpg'},
+        undersized,
         valid,
       ]});
-      return new Response(jpeg, {headers: {'content-type': 'image/jpeg'}});
+      if (url === valid.original) return new Response(null, {status: 404});
+      const body = url === undersized.original || url === undersized.image ? small : sharp;
+      return new Response(body, {headers: {'content-type': 'image/webp'}});
     },
   });
   const start = source.indexOf('const aestryonSources =');
-  vm.runInContext(source.slice(start, source.indexOf('async function spotifyLinkPreview', start)) +
+  const raster = source.slice(source.indexOf('const AVATAR_MAX_DIMENSION'), source.indexOf('export async function validateAvatarImage'));
+  vm.runInContext(raster + source.slice(start, source.indexOf('async function spotifyLinkPreview', start)) +
     '\nglobalThis.wallpaper = aestryonWallpaper;', context);
   assert.equal((await context.wallpaper('other')).status, 400);
   const result = await context.wallpaper('mobile');
   assert.equal(result.status, 200);
   assert.equal(result.data.original, valid.original);
-  assert.deepEqual(Buffer.from(result.data.image, 'base64'), Buffer.from(jpeg));
+  assert.equal(result.data.source_page, valid.source_post_url);
+  assert.deepEqual(Buffer.from(result.data.image, 'base64'), sharp);
   await context.wallpaper('mobile');
-  assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', valid.original]);
+  assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48',
+    undersized.original, valid.original, undersized.image, valid.image]);
 });

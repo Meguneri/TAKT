@@ -14414,12 +14414,12 @@
     if (action === 'menu-delete') void deleteSelectedMessage();
     if (action === 'transcript') { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); }
     if (action === 'open-aestryon-original') {
-      const url = aestryonTheme?.original();
+      const url = aestryonTheme?.source();
       if (!url) return;
       hidePopover(headerMenu);
       const invoke = window.__TAURI__?.core?.invoke;
       if (typeof invoke === 'function') {
-        void invoke('open_external_url', { url }).catch(() => showToast(tr('Не удалось открыть оригинал', 'Could not open the original')));
+        void invoke('open_external_url', { url }).catch(() => showToast(tr('Не удалось открыть источник обоев', 'Could not open the wallpaper source')));
       } else window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }

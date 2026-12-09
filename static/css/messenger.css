@@ -4542,13 +4542,22 @@ html[data-theme][data-theme-variant="aestryon"] :is(.theme-picker, .header-menu,
 }
 .theme-swatch-aestryon { background: linear-gradient(135deg, #25335d, #805478); color: #f6eafb; }
 .mobile-theme-options > div [data-mobile-theme-choice="aestryon"] { grid-column: 1 / -1; }
+.aestryon-source-empty { display: none; }
+.chat-panel.has-no-chat .aestryon-source-empty {
+  display: inline-flex; align-items: center; gap: 7px;
+  position: absolute; inset-block-start: 14px; inset-inline-end: 14px; z-index: 3;
+  width: auto; height: auto; min-height: 34px; padding: 6px 10px;
+  color: var(--text); background: var(--surface); border-color: var(--line-strong); font-size: 12px;
+}
+.chat-panel.has-no-chat .aestryon-source-empty .ui-icon { width: 14px; height: 14px; }
+.chat-panel.has-no-chat .aestryon-source-empty:hover { color: var(--primary); background: var(--soft); }
 .chat-actions .aestryon-original-desktop { color: var(--muted); }
 .chat-actions .aestryon-original-desktop:hover { color: var(--primary); }
 .header-menu .aestryon-original-mobile { display: none; }
-html[data-native-platform="android"] .chat-actions .aestryon-original-desktop { display: none; }
+html[data-native-platform="android"] :is(.chat-actions .aestryon-original-desktop, .chat-panel.has-no-chat .aestryon-source-empty) { display: none; }
 html[data-native-platform="android"] .header-menu .aestryon-original-mobile:not([hidden]) { display: flex; }
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
-  .chat-actions .aestryon-original-desktop { display: none; }
+  .chat-actions .aestryon-original-desktop, .chat-panel.has-no-chat .aestryon-source-empty { display: none; }
   .header-menu .aestryon-original-mobile:not([hidden]) { display: flex; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -126,8 +126,14 @@ test('every supported release wrapper runs the shared gate and native tests', ()
   ]) {
     const script = read(path);
     assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
-    assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
-    assert.match(script, /--test-threads=1/, `${path} must serialize loopback native tests`);
+    if (path.endsWith('build-macos.sh')) {
+      const gate = read('../scripts/check-release.mjs');
+      assert.match(gate, /nativeArgs\s*=\s*\[\s*'test'[\s\S]*?Cargo\.toml[\s\S]*?'--locked'[\s\S]*?'--test-threads=1'/);
+      assert.match(gate, /spawnSync\('cargo', nativeArgs/);
+    } else {
+      assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
+      assert.match(script, /--test-threads=1/, `${path} must serialize loopback native tests`);
+    }
     assert.match(script, /RUST_TEST_THREADS/, `${path} must enforce serialized native tests through the harness environment`);
   }
 });
@@ -155,7 +161,8 @@ test('the release receipt certifies serialized native regressions before protect
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');
   const windows = read('../scripts/build-windows.ps1');
-  assert.match(gate, /run\('Native frontend preparation', 'build-native-client\.mjs'\);[\s\S]*?Native Rust regressions/);
+  assert.match(gate, /import \{prepareNativeClient\} from '\.\/build-native-client\.mjs'/);
+  assert.match(gate, /run\('Shared stability checks', 'check-stability\.mjs'\);[\s\S]*?await prepareNativeClient\(\);[\s\S]*?Native Rust regressions/);
   assert.match(gate, /Native Rust regressions/);
   assert.match(gate, /spawnSync\('cargo', nativeArgs, nativeOptions\)/);
   assert.match(gate, /native\.error\?\.code === 'ENOENT'[\s\S]*?spawnSync\('rustup', \['which', 'cargo'\]/);

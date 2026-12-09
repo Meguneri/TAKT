@@ -60,6 +60,7 @@
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="m5 12 14-8-4 16-3-6-7-2Z"/><path d="m12 14 7-10"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="icon-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 17 5-5 4 4 2-2 5 5"/></symbol>
+    <symbol id="icon-external-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-9 9m9-1v6H5V5h6"/></symbol>
     <symbol id="icon-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7V3Z"/><path d="M14 3v5h5M10 13h5M10 17h5"/></symbol>
     <symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></symbol>
     <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 2.8 8.1 7 10 4.2-1.9 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
@@ -195,6 +196,7 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
+        <button class="icon-button aestryon-source-empty" type="button" data-action="open-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span>Источник обоев</span></button>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
             <div class="attachment-drop-choice" data-drop-compress="true"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><strong>Со сжатием</strong><small>Оптимизировать фотографии<br>Остальные файлы — без изменений</small></div>
             <div class="attachment-drop-choice" data-drop-compress="false"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><strong>Без сжатия</strong><small>Сохранить исходное качество<br>До 100 МБ на файл</small></div>
@@ -208,7 +210,7 @@
           <div class="chat-actions">
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
             <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden data-chat-notifications aria-label="Уведомления чата" title="Уведомления чата"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
-            <button class="icon-button aestryon-original-desktop" type="button" data-action="open-aestryon-original" aria-label="Оригинал обоев" title="Оригинал обоев" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-image"/></svg></button>
+            <button class="icon-button aestryon-original-desktop" type="button" data-action="open-aestryon-original" aria-label="Источник обоев" title="Источник обоев" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
@@ -883,7 +885,7 @@
     </div>
 
     <div class="header-menu" hidden data-header-menu>
-      <button class="aestryon-original-mobile" type="button" data-action="open-aestryon-original" hidden>Оригинал обоев</button>
+      <button class="aestryon-original-mobile" type="button" data-action="open-aestryon-original" hidden>Источник обоев</button>
       <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
       <button type="button" data-action="search-chat">Поиск в этом чате</button>
       <button type="button" data-action="summary">Сводка разговора</button>

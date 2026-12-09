@@ -937,14 +937,14 @@ const avatarSizeIsSafe = (width, height) => width > 0 && height > 0
   && width <= AVATAR_MAX_DIMENSION && height <= AVATAR_MAX_DIMENSION
   && width * height <= AVATAR_MAX_PIXELS;
 
-const avatarImageDimensions = (bytes, type) => {
+const rasterImageDimensions = (bytes, type, sizeIsSafe = avatarSizeIsSafe) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (offset, length) => offset + length <= bytes.length
     ? String.fromCharCode(...bytes.subarray(offset, offset + length)) : '';
   if (type === 'image/gif') {
     if (bytes.length < 14 || !['GIF87a', 'GIF89a'].includes(tag(0, 6))) return null;
     const width = view.getUint16(6, true), height = view.getUint16(8, true);
-    if (!avatarSizeIsSafe(width, height)) return null;
+    if (!sizeIsSafe(width, height)) return null;
     let offset = 13 + ((bytes[10] & 0x80) ? 3 * (1 << ((bytes[10] & 7) + 1)) : 0);
     let frames = 0;
     // Walk every frame, colour table and length-prefixed data block, not just the header.
@@ -992,7 +992,7 @@ const avatarImageDimensions = (bytes, type) => {
       if (kind === 'IEND') { hasEnd = size === 0 && next === bytes.length; break; }
       offset = next;
     }
-    return hasImageData && hasEnd && avatarSizeIsSafe(width, height) ? { width, height } : null;
+    return hasImageData && hasEnd && sizeIsSafe(width, height) ? { width, height } : null;
   }
   if (type === 'image/webp') {
     if (bytes.length < 30 || tag(0, 4) !== 'RIFF' || tag(8, 4) !== 'WEBP' || view.getUint32(4, true) + 8 !== bytes.length) return null;
@@ -1014,7 +1014,7 @@ const avatarImageDimensions = (bytes, type) => {
       }
       offset = dataOffset + size + (size % 2);
     }
-    return offset === bytes.length && hasImageData && avatarSizeIsSafe(width, height) ? { width, height } : null;
+    return offset === bytes.length && hasImageData && sizeIsSafe(width, height) ? { width, height } : null;
   }
   if (type === 'image/jpeg') {
     if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return null;
@@ -1033,7 +1033,7 @@ const avatarImageDimensions = (bytes, type) => {
       }
       offset += size;
     }
-    return reachedScan && avatarSizeIsSafe(width, height) ? { width, height } : null;
+    return reachedScan && sizeIsSafe(width, height) ? { width, height } : null;
   }
   return null;
 };
@@ -1041,7 +1041,7 @@ const avatarImageDimensions = (bytes, type) => {
 export async function validateAvatarImage(file) {
   if (!(file instanceof File)) return false;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const dimensions = avatarImageDimensions(bytes, file.type);
+  const dimensions = rasterImageDimensions(bytes, file.type);
   if (!dimensions) return false;
   if (typeof globalThis.createImageBitmap === 'function') {
     try {
@@ -2414,10 +2414,10 @@ async function youtubeLinkPreviewMetadata(videoId) {
 }
 
 const aestryonSources = new Map([
-  ['konachan', ['s', 'konachan.net']],
-  ['yandere', ['s', 'files.yande.re']],
-  ['safebooru', ['general', 'safebooru.org']],
-  ['wallhaven', ['g', 'w.wallhaven.cc']],
+  ['konachan', ['s', 'konachan.net', /^https:\/\/konachan\.net\/post\/show\/[0-9]+$/]],
+  ['yandere', ['s', 'files.yande.re', /^https:\/\/yande\.re\/post\/show\/[0-9]+$/]],
+  ['safebooru', ['general', 'safebooru.org', /^https:\/\/safebooru\.org\/index\.php\?page=post&s=view&id=[0-9]+$/]],
+  ['wallhaven', ['g', 'w.wallhaven.cc', /^https:\/\/wallhaven\.cc\/w\/[a-z0-9]+$/]],
 ]);
 const aestryonWallpapers = new Map();
 
@@ -2455,32 +2455,36 @@ async function loadAestryonWallpaper(layout) {
   if (feed.type !== 'application/json') return null;
   const catalog = JSON.parse(new TextDecoder().decode(feed.bytes));
   if (catalog?.nsfw !== false || !Array.isArray(catalog.items)) return null;
-  let attempts = 0;
+  const [minWidth, minHeight] = layout === 'desktop' ? [2560, 1440] : [1080, 1440];
+  const fitsLayout = (width, height) => Number.isInteger(width) && Number.isInteger(height)
+    && width >= minWidth && height >= minHeight && width <= 8192 && height <= 8192
+    && width * height <= 24_000_000 && (layout === 'desktop' ? width * 9 >= height * 16 : width * 4 <= height * 3);
+  const artworks = [];
   for (const item of catalog.items.slice(0, 48)) {
-    const [rating, host] = aestryonSources.get(item?.source) || [];
+    const [rating, host, postPattern] = aestryonSources.get(item?.source) || [];
     if (!host || rating !== item.rating || (Object.hasOwn(item, 'nsfw') && item.nsfw !== false)) continue;
-    const {width, height} = item;
-    if (![width, height].every(value => Number.isInteger(value) && value > 0 && value <= 8192) || width * height > 24_000_000) continue;
-    if (layout === 'desktop' ? width * 9 < height * 16 : width * 4 > height * 3) continue;
-    const image = aestryonImageUrl(item.image, host);
+    if (!fitsLayout(item.width, item.height)) continue;
+    const sample = aestryonImageUrl(item.image, host);
     const original = aestryonImageUrl(item.original, host);
-    if (!image || !original) continue;
-    if (++attempts > 2) break;
-    for (const url of new Set([original, image])) {
-      try {
-        const {bytes, type} = await fetchAestryonBytes(url, 4 * 1024 * 1024);
-        const signature = String.fromCharCode(...bytes.subarray(0, 12));
-        const raster = (type === 'image/jpeg' && signature.startsWith('\xff\xd8\xff'))
-          || (type === 'image/png' && signature.startsWith('\x89PNG\r\n\x1a\n'))
-          || (type === 'image/webp' && signature.startsWith('RIFF') && signature.slice(8) === 'WEBP');
-        if (!raster) continue;
-        const binary = [];
-        for (let offset = 0; offset < bytes.length; offset += 16384) {
-          binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
-        }
-        return {image: btoa(binary.join('')), type, original};
-      } catch { /* The next safe image may still be available. */ }
-    }
+    if (!sample || !original) continue;
+    const page = item.source_post_url;
+    const sourcePage = typeof page === 'string' && page.length <= 2048 && postPattern.test(page) ? page : original;
+    artworks.push({sample, original, sourcePage});
+    if (artworks.length === 3) break;
+  }
+  const originals = artworks.map(({original, sourcePage}) => [original, original, sourcePage]);
+  const samples = artworks.filter(({sample, original}) => sample !== original)
+    .map(({sample, original, sourcePage}) => [sample, original, sourcePage]);
+  for (const [url, original, sourcePage] of [...originals, ...samples].slice(0, 4)) {
+    try {
+      const {bytes, type} = await fetchAestryonBytes(url, 4 * 1024 * 1024);
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(type) || !rasterImageDimensions(bytes, type, fitsLayout)) continue;
+      const binary = [];
+      for (let offset = 0; offset < bytes.length; offset += 16384) {
+        binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
+      }
+      return {image: btoa(binary.join('')), type, original, source_page: sourcePage};
+    } catch { /* The next safe image may still be available. */ }
   }
   return null;
 }

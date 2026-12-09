@@ -22,7 +22,9 @@ try{
     if(!sent.ok)throw Error('Could not prepare WK history');
   }
   const statusPath=resolve(output,'wk-status.txt');
-  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base+'/__audit/wk-start',TAKT_WK_FIXTURE_STATUS:statusPath,TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:resolve(process.env.HOME,'Library/Caches/Takt/build-cache/macos-cargo-target-aarch64')},stdio:'inherit'});
+  const arch=process.arch==='arm64'?'aarch64':'x86_64';
+  const target=process.env.CARGO_TARGET_DIR||resolve(process.env.HOME,'Library/Caches/Takt-build',`macos-cargo-target-${arch}`);
+  const child=spawn('cargo',['run','--manifest-path','src-tauri/Cargo.toml','--locked','--release','--example','macos_picker_regression'],{env:{...process.env,TAKT_WK_FIXTURE_URL:base+'/__audit/wk-start',TAKT_WK_FIXTURE_STATUS:statusPath,TAKT_UPDATER_PUBLIC_KEY:readFileSync('scripts/takt-updater.pub','utf8').trim(),CARGO_TARGET_DIR:target},stdio:'inherit'});
   const result=await new Promise((done,reject)=>{child.on('error',reject);child.on('exit',done);});
   const status=existsSync(statusPath)?readFileSync(statusPath,'utf8').trim():'page did not report';
   if(result!==0||status!=='pass')throw Error(`WK picker did not confirm success (last stage: ${status})`);

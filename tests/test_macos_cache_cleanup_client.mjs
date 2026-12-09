@@ -1,11 +1,36 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { syncGeneratedTree } from '../scripts/generated-tree.mjs';
 
 const source = resolve('scripts/clean-native-build-caches.sh');
+
+test('generated assets keep identical files and remove stale variants only after a successful build', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'takt-generated-assets-'));
+  const output = join(fixture, 'assets');
+  const shared = join(output, 'shared.js');
+  const desktop = join(output, 'desktop', 'wallpaper.webp');
+  try {
+    await syncGeneratedTree(output, ({write}) => {
+      write(shared, 'same');
+      write(desktop, 'desktop asset');
+    });
+    const timestamp = new Date('2020-01-01T00:00:00Z');
+    utimesSync(shared, timestamp, timestamp);
+    await assert.rejects(syncGeneratedTree(output, () => { throw new Error('incomplete build'); }), /incomplete build/);
+    assert.equal(existsSync(desktop), true);
+    await syncGeneratedTree(output, ({write}) => write(shared, 'same'));
+    assert.equal(statSync(shared).mtimeMs, timestamp.getTime());
+    assert.equal(existsSync(desktop), false);
+  } finally {
+    await syncGeneratedTree(output, () => {});
+    rmdirSync(output);
+    rmdirSync(fixture);
+  }
+});
 
 test('macOS release keeps its warmed Cargo target outside the repository', () => {
   const builder = readFileSync(resolve('scripts/build-macos.sh'), 'utf8');

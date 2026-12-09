@@ -1,4 +1,5 @@
 import {runReleaseAudits} from './release-audit-queue.mjs';
+import {prepareNativeClient} from './build-native-client.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -35,7 +36,9 @@ const run = (label, script, { attempts = 1 } = {}) => {
 };
 
 run('Shared stability checks', 'check-stability.mjs');
-run('Native frontend preparation', 'build-native-client.mjs');
+// The stability gate built and tested the same assets this package embeds.
+console.log('\n== Native frontend preparation ==');
+await prepareNativeClient();
 console.log('\n== Native Rust regressions ==');
 const nativeArgs = [
   'test', '--manifest-path', resolve(root, 'src-tauri', 'Cargo.toml'), '--locked', '-q', '--', '--test-threads=1',
@@ -75,6 +78,7 @@ run('Feed placement, quiet unread indicators and personal mute controls', 'audit
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
+run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
 run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
 run('Personal wallpaper upload, saved themes and reset on desktop/mobile', 'audit-custom-appearance.mjs');

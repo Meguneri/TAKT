@@ -24,7 +24,8 @@ unset decoded_updater_key
 build_tmp=$(mktemp -d "${TMPDIR:-/tmp}/takt-build.XXXXXX")
 updater_config="$build_tmp/tauri-updater.json"
 cleanup_build_tmp() {
-  rm -rf -- "$build_tmp"
+  rm -f -- "$updater_config"
+  rmdir -- "$build_tmp"
 }
 trap cleanup_build_tmp EXIT
 TAKT_UPDATER_CONFIG_PATH="$updater_config" node -e '
@@ -66,8 +67,12 @@ fi
 # removes generated intermediates but must not turn the next release into a
 # cold compile. Never accept a target inside this checkout.
 if [ -z "${CARGO_TARGET_DIR:-}" ]; then
-  cargo_cache_root="$HOME/Library/Caches/Takt/build-cache"
-  mkdir -p "$cargo_cache_root"
+  cargo_cache_root="$HOME/Library/Caches/Takt-build"
+  legacy_target="$HOME/Library/Caches/Takt/build-cache/macos-cargo-target-$rust_arch"
+  # Keep a previously warmed target when migrating from older build scripts.
+  if [ -d "$legacy_target/release" ] && [ ! -d "$cargo_cache_root/macos-cargo-target-$rust_arch" ]; then
+    cargo_cache_root=$(dirname -- "$legacy_target")
+  fi
   CARGO_TARGET_DIR="$cargo_cache_root/macos-cargo-target-$rust_arch"
 fi
 mkdir -p "$CARGO_TARGET_DIR"
@@ -77,6 +82,9 @@ case "$CARGO_TARGET_DIR/" in
 esac
 export CARGO_TARGET_DIR
 export RUST_TEST_THREADS=1
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
 
 if ! command -v sips >/dev/null 2>&1; then
   echo "macOS icon tools are unavailable. Install the Xcode Command Line Tools." >&2
@@ -85,16 +93,25 @@ fi
 
 icon_source="$tauri_root/icons/icon.png"
 icon_output="$tauri_root/icons/icon.icns"
-sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
+if [ ! -f "$icon_output" ] || [ "$icon_source" -nt "$icon_output" ]; then
+  sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
+fi
 
 cd "$repo_root"
-node scripts/check-release.mjs
-"$cargo_bin" test --manifest-path "$tauri_root/Cargo.toml" --locked -q -- --test-threads=1
+# The shared release gate runs the serialized Cargo tests and prepares the
+# native assets. Its receipt lets Tauri reuse those client checks for this commit.
+if [ -z "${TAKT_RELEASE_RECEIPT:-}" ] && [ -z "$(git status --porcelain --untracked-files=normal)" ]; then
+  export TAKT_RELEASE_RECEIPT="$repo_root/.build-temp/macos-release-receipt.json"
+fi
+env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD node scripts/check-release.mjs
+if [ -n "${TAKT_RELEASE_RECEIPT:-}" ]; then
+  export TAKT_VERIFIED_RELEASE_RECEIPT="$TAKT_RELEASE_RECEIPT"
+fi
 # Browser tests cannot exercise WK popup configuration or panic=abort. Run the
 # real native regression in release mode, using only an ephemeral localhost
 # fixture and incognito store; never open the installed app or its data.
-"$cargo_bin" run --manifest-path "$tauri_root/Cargo.toml" --locked --release --example pinterest_popup_regression
-node scripts/audit-macos-picker.mjs
+env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$cargo_bin" run --manifest-path "$tauri_root/Cargo.toml" --locked --release --example pinterest_popup_regression
+env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD node scripts/audit-macos-picker.mjs
 if [ "$tauri_cli" = "$cargo_bin tauri" ]; then
   "$cargo_bin" tauri build --bundles app,dmg --config "$updater_config"
 else
@@ -146,12 +163,16 @@ updater_signature_output="$updater_output.sig"
 cp "$dmg_path" "$dmg_output"
 cp "$updater_path" "$updater_output"
 if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then cp "$updater_signature_path" "$updater_signature_output"; fi
-ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_output"
+if [ "${TAKT_MACOS_APP_ZIP:-}" = 1 ] || [ "${TAKT_UNSIGNED_RELEASE:-}" = 1 ]; then
+  ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_output"
+  shasum -a 256 "$zip_output"
+  printf 'Archive: %s\n' "$zip_output"
+fi
 
 codesign --verify --deep --strict "$app_path"
 hdiutil verify "$dmg_output" >/dev/null
-shasum -a 256 "$dmg_output" "$zip_output" "$updater_output"
+shasum -a 256 "$dmg_output" "$updater_output"
 if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then shasum -a 256 "$updater_signature_output"; fi
-printf 'Application: %s\nDisk image: %s\nArchive: %s\nUpdater: %s\n' "$app_path" "$dmg_output" "$zip_output" "$updater_output"
+printf 'Application: %s\nDisk image: %s\nUpdater: %s\n' "$app_path" "$dmg_output" "$updater_output"
 if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then printf 'Updater signature: %s\n' "$updater_signature_output"; fi
 printf 'Preserved Cargo and native compilation caches for the next macOS build.\n'
