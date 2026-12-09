@@ -298,7 +298,7 @@ h1, h2, h3, p { margin-top: 0; }
 .filter-chip { padding: 7px 11px; border: 1px solid transparent; border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; }
 .filter-chip span { margin-left: 3px; }
 .filter-chip.is-active { color: #294caf; border-color: #dce5fb; background: var(--soft-blue); font-weight: 700; }
-.inbox-list { min-height: 0; flex: 1; overflow: auto; padding: 0 6px 10px; }
+.inbox-list { min-width: 0; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; padding: 0 6px 10px; }
 .inbox-card { position: relative; display: flex; gap: 12px; padding: 15px 12px; border: 1px solid transparent; border-radius: 17px; cursor: pointer; transition: transform var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) linear, background-color var(--motion-short) linear, border-color var(--motion-short) linear; }
 .inbox-card + .inbox-card { margin-top: 3px; }
 .inbox-card:hover { background: #f7f8fb; }
@@ -329,7 +329,8 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-header { flex: 0 0 auto; min-height: 54px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.86); }
 .chat-header .avatar { width: 36px; height: 36px; border-radius: 50%; font-size: 16px; }
 .chat-header .avatar.is-group { border-radius: 11px; }
-.chat-person { display: grid; gap: 1px; margin-left: 8px; }
+.chat-person { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-left: 8px; }
+.chat-person > :is(strong, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-person strong { font-size: 14px; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
@@ -341,7 +342,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-header-typing-dots i:nth-child(3) { animation-delay: .32s; }
 @keyframes takt-header-typing-dot { 0%, 60%, 100% { opacity: .42; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .chat-header-typing-dots i { animation: none; opacity: 1; } }
-.chat-actions { margin-left: auto; display: flex; gap: 7px; }
+.chat-actions { flex: 0 0 auto; margin-left: auto; display: flex; gap: 7px; }
 .mobile-back { display: none; }
 .chat-panel.has-no-chat .chat-header, .chat-panel.has-no-chat .composer { display: none; }
 .message-stage { position: relative; min-width: 0; min-height: 0; flex: 1 1 auto; display: flex; overflow: hidden; }
@@ -383,6 +384,7 @@ h1, h2, h3, p { margin-top: 0; }
 .message-content { grid-column: 2; min-width: 0; display: grid; justify-items: start; }
 .message-author { margin: 0 0 4px 2px; color: var(--message-author); font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif; font-size: 11px; font-weight: 650; line-height: 1.3; letter-spacing: .005em; text-shadow: var(--message-author-shadow); }
 .message-author strong { font: inherit; }
+.message-author { min-width: 0; max-width: calc(100% - 2px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-author.is-mine { color: var(--message-author-mine); }
 .message-row > .message-bubble { grid-column: 2; }
 .message-bubble { position: relative; max-width: min(450px, 72%); padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.78); box-shadow: 0 3px 10px rgba(49,66,100,.03); }
@@ -1276,8 +1278,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .view-card + .view-card { margin-top: 3px; }
 .view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }
 .view-card .avatar.is-group { border-radius: 11px; }
-.view-card-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
-.view-card-heading { display: flex; justify-content: space-between; gap: 8px; }
+/* A grid’s automatic minimum can let the name grow under the time. */
+.view-card-copy { min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.view-card-heading { min-width: 0; display: flex; justify-content: space-between; gap: 8px; }
 .view-card-heading strong { font-size: 12px; }
 .view-card.has-unread .view-card-heading strong { font-weight: 850; }
 .view-card.has-unread .view-card-copy > span { color: var(--text); font-weight: 650; }
@@ -4177,11 +4180,11 @@ html .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
 html .messenger-app .view-card:not(.feed-card) .view-card-heading { align-items: center; }
 html .messenger-app .view-card:not(.feed-card):focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 html .messenger-app .view-card:not(.feed-card):not(.is-saved) { min-height: 76px; }
-html .messenger-app .view-card:not(.feed-card) .view-card-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html .messenger-app .view-card:not(.feed-card) .view-card-heading strong { min-width: 0; overflow: hidden; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 html .messenger-app .view-card .view-card-heading .view-card-count { position: static; flex: 0 0 auto; margin: 0; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: 26px; }
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: max(26px, calc(8px + var(--font-micro) * 1.5)); }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button):has(.view-card-count) { min-height: 88px; }
-html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: 39px; }
+html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { padding-inline-end: max(39px, calc(var(--font-micro) * 3.5)); }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy > :is(.chat-card-preview, .chat-card-status) { padding-right: 0; }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-heading :is(time, .view-card-count),
 html .messenger-app .view-card:not(.feed-card) .view-card-menu-button {

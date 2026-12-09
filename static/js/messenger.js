@@ -5906,7 +5906,8 @@
       }
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', chat.title));
+      const title = make('strong', '', chat.title); title.title = chat.title;
+      heading.append(title);
       if (chat.saved) {
         copy.append(heading);
       } else {
@@ -5971,7 +5972,8 @@
       const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
-      heading.append(make('strong', '', space.title), make('time', '', `${space.member_count || 1}`));
+      const title = make('strong', '', space.title); title.title = space.title;
+      heading.append(title, make('time', '', `${space.member_count || 1}`));
       copy.append(heading, chatCardMediaPreview(space, tr('Начните обсуждение', 'Start a discussion')));
       const menu = make('button', 'view-card-menu-button');
       menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;
@@ -8326,6 +8328,7 @@
         author.setAttribute('aria-label', `${tr('Открыть профиль', 'Open profile')}: ${senderName}`);
       }
       author.append(make('strong', '', senderName));
+      author.title = senderName;
       content.append(author);
     }
     const bubbleStack = make('div', 'message-bubble-stack');
@@ -10290,6 +10293,7 @@
     headerAvatar.className = `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`;
     setAvatar(headerAvatar, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
     headerName.textContent = chat.title;
+    headerName.title = chat.title;
     profileTrigger.disabled = Boolean(chat.saved || chat.feed_key);
     profileTrigger.setAttribute('aria-label', chat.saved
       ? tr('Избранное', 'Saved Messages')
