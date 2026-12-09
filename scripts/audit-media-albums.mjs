@@ -164,7 +164,7 @@ try {
       });
       assert.ok(keyboard >= 90 && keyboard <= 100, `Keyboard composer height: ${keyboard}`);
     }
-    await input.press('Control+a');
+    await input.press('ControlOrMeta+a');
     await input.press('Backspace');
     await page.waitForFunction(() => document.querySelector('[data-message-input]').getBoundingClientRect().height < 60);
     await page.locator('[data-remove-composer-attachment]').first().click();
