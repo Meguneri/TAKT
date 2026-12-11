@@ -72,7 +72,11 @@ try {
     await handle.focus();await page.keyboard.press('End');
     await page.waitForFunction(()=>Math.round(document.querySelector('.list-panel').getBoundingClientRect().width)===Number(document.querySelector('[data-list-resizer]').getAttribute('aria-valuemax')));
     const saved=(await dimensions(page)).list.width;
-    await page.reload();await page.locator('.view-card[data-chat-id="1"]').waitFor();assert.equal((await dimensions(page)).list.width,saved,'A real reload restores the saved width');
+    assert.equal(await page.evaluate(()=>Number(localStorage.getItem('takt.chat-list-width.v1'))),saved,'Resizing persists the preference before reload');
+    await page.reload();await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    // The resize observer restores the preference when the authenticated shell first has a width.
+    await page.waitForFunction(expected=>document.querySelector('.list-panel').getBoundingClientRect().width===expected,saved,{timeout:1500});
+    assert.equal((await dimensions(page)).list.width,saved,'A real reload restores the saved width');
     await page.setViewportSize({width:900,height:844});await page.waitForTimeout(100);
     const small=await checkLayout(page,`${name}-small-window`);assert.ok(small.chat.width>=399);
     await page.setViewportSize({width:1280,height:844});await page.waitForTimeout(100);assert.equal((await dimensions(page)).list.width,saved);
