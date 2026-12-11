@@ -1,0 +1,43 @@
+/* One frosted plane spans both navigation columns. Keeping the filter off
+   their containers preserves viewport coordinates for menus and window dragging. */
+html[data-native-platform="macos"] {
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 81%, transparent);
+  --glass-bar: color-mix(in srgb, var(--surface-solid) 84%, transparent);
+  --glass-raised: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+  --glass-control: color-mix(in srgb, var(--text) 7%, transparent);
+  --glass-rim: inset 0 1px 0 color-mix(in srgb, white 14%, transparent);
+  --glass-filter: blur(16px) saturate(1.12);
+}
+@media (min-width: 821px) {
+  html[data-app-shell="native"][data-native-platform="macos"] .app-shell::before {
+    content: ''; pointer-events: none; position: absolute; inset: 0; grid-column: 1 / 3; grid-row: 1;
+    -webkit-backdrop-filter: var(--sidebar-filter, var(--glass-filter)); backdrop-filter: var(--sidebar-filter, var(--glass-filter));
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.nav-rail, .list-panel) {
+    background: var(--glass-sidebar); border-color: var(--line);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app .list-header { background: transparent; }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.chat-header, .composer) {
+    background: var(--glass-bar); border-color: var(--line);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.brand-mark, .rail-bottom, .composer-row) {
+    background: var(--glass-control); border-color: var(--line); box-shadow: var(--glass-rim);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.chat-header, .list-header, .composer-row) .icon-button:not(:hover) {
+    background: var(--glass-control); border-color: var(--line); box-shadow: var(--glass-rim);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme] :is(.theme-picker, .attachment-popover, .header-menu, .message-menu, .profile-popover, .chat-card-menu, .media-picker, .dialog-shell) {
+    background: var(--glass-raised); border-color: var(--line-strong);
+    -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  }
+  html[data-app-shell="native"][data-native-platform="macos"][data-theme-variant="aestryon"] :is(.has-no-chat .empty-conversation, .aestryon-source-empty) {
+    -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-theme][data-native-platform="macos"], html[data-theme][data-theme-variant="aestryon"] {
+    --glass-sidebar: var(--surface-solid); --glass-bar: var(--surface-solid); --glass-raised: var(--surface-solid);
+    --glass-control: var(--soft); --glass-filter: none; --sidebar-filter: none;
+  }
+  html[data-theme][data-theme-variant="aestryon"] { --surface: var(--surface-solid); }
+}

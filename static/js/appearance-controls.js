@@ -4,7 +4,7 @@
 window.TaktAppearancePreferences = () => {
   const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'];
   const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', aestryon: '#161a27', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aestryon: 'image', light: 'sun' };
+  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aestryon: 'aestryon', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const applyThemeAttributes = (theme) => {
     if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();

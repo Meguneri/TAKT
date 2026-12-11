@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdirSync, mkdtempSync, openSync, closeSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, openSync, closeSync, readFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -34,6 +34,48 @@ const original = 'https://konachan.net/image/original.png';
 const control = '[data-action="open-aestryon-original"]';
 let browser;
 
+// Exercise the actual image decoder and rotation with reproducible, local artwork.
+async function artworkFrames(page, mobile, size) {
+  const file = mobile ? 'wallpaper-ahri.png' : 'kda-desktop-akali-metro.webp';
+  const data = readFileSync(resolve(root, 'static/images', file)).toString('base64');
+  return page.evaluate(async ({size: [w, h], data, type}) => {
+    const art = new Image();
+    art.src = 'data:image/' + type + ';base64,' + data;
+    await art.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    const scale = Math.max(w / art.width, h / art.height);
+    return ['#4386ab', '#c18637', '#888888', null].map(tint => {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(art, (w - art.width * scale) / 2, (h - art.height * scale) / 2, art.width * scale, art.height * scale);
+      if (tint) {
+        ctx.globalCompositeOperation = 'color';
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, w, h);
+      }
+      return canvas.toDataURL('image/webp', .82).split(',')[1];
+    });
+  }, {size, data, type: mobile ? 'png' : 'webp'});
+}
+
+function visiblePalette(page) {
+  return page.evaluate(() => {
+    const selectors = {
+      saved: '.view-card.is-saved .avatar', selected: '.rail-button.is-active',
+      button: '.list-header-actions .icon-button', theme: '[data-theme-toggle]',
+      bubble: '.message-row.outgoing .message-bubble', receipt: '.message-row.outgoing .message-receipt',
+      badge: '.brand-mark', picker: '.theme-picker', compose: '.composer-row',
+    };
+    return Object.fromEntries(Object.entries(selectors).map(([name, selector]) => {
+      const style = getComputedStyle(document.querySelector(selector));
+      const paint = name === 'receipt' ? style.color : style.backgroundColor + ' ' + style.backgroundImage;
+      return [name, paint];
+    }));
+  });
+}
+
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -49,8 +91,12 @@ try {
     const context = await browser.newContext({serviceWorkers: 'block', reducedMotion: 'reduce',
       viewport: mobile ? {width: 390, height: 844} : {width: 1470, height: 859},
       deviceScaleFactor: mobile ? 3 : 2, isMobile: mobile, hasTouch: mobile});
+    await context.route(url => ![base, 'null'].includes(url.origin), route => route.abort());
     const auth = await (await context.request.post(`${base}/api/auth/demo`)).json();
     assert.ok((await setAuditAppearance(context, base, auth.csrf_token, {theme: 'aestryon', message_color: 'auto'})).ok());
+    assert.ok((await context.request.post(base + '/api/chats/1/messages', {
+      headers: {'X-CSRF-Token': auth.csrf_token}, data: {body: 'Вечером покажу ещё один вариант.'},
+    })).ok());
     await context.addInitScript(() => {
       localStorage.setItem('takt.theme', 'aestryon');
       window.open = url => { window.auditOpenedSource = url; };
@@ -62,20 +108,16 @@ try {
       await route.fulfill({response, body});
     });
     const size = mobile ? [1440, 1920] : [3840, 2160];
-    const image = await page.evaluate(([width, height]) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext('2d');
-      context.fillStyle = '#4978a0';
-      context.fillRect(0, 0, width, height);
-      return canvas.toDataURL('image/webp').split(',')[1];
-    }, size);
+    const frames = await artworkFrames(page, mobile, size);
+    let frame = 0;
+    const start = Date.now();
+    await page.clock.setFixedTime(start);
     let offline = false;
     await page.route('**/api/appearance/aestryon?*', route => {
       assert.equal(new URL(route.request().url()).searchParams.get('layout'), mode);
       return offline ? route.fulfill({status: 503}) : route.fulfill({
-        json: {image, type: 'image/webp', original, source_page: mobile ? 'https://unapproved.test/post' : sourcePage},
+        json: {image: frames[frame], type: 'image/webp', original: frame ? original.replace('original', 'art-' + frame) : original,
+          source_page: mobile ? 'https://unapproved.test/post' : sourcePage},
       });
     });
     await page.goto(base);
@@ -92,11 +134,15 @@ try {
     const emptySource = page.locator('.aestryon-source-empty');
     if (!mobile) {
       await checkSource(emptySource, sourcePage);
+      const hint = await page.locator('.has-no-chat .empty-conversation').boundingBox();
+      const pane = await page.locator('.chat-panel').boundingBox();
+      assert.ok(hint && hint.y > pane.y + pane.height * .65 && hint.width <= 400, 'The empty hint must leave the centre of the artwork free');
       await page.screenshot({path: resolve(fixture, 'macos-empty.png'), scale: 'css'});
       offline = true;
       await page.reload();
       await chat.waitFor();
       await checkSource(emptySource, sourcePage);
+      offline = false;
     } else assert.equal(await emptySource.isVisible(), false);
     await chat.click();
     assert.equal(await emptySource.isVisible(), false);
@@ -106,8 +152,72 @@ try {
       await checkSource(page.locator(`[data-header-menu] ${control}`), original);
       assert.equal(await page.locator('[data-header-menu]').isVisible(), false);
     } else await checkSource(page.locator('.chat-actions ' + control), sourcePage);
+    await page.locator('.message-row.outgoing .message-receipt use').first().waitFor({state: 'attached'});
+    const receipt = page.locator('.message-row.outgoing .message-receipt use').first();
+    const envelope = await receipt.getAttribute('href');
+    assert.match(envelope, /^#icon-mail(?:-open)?$/);
+    for (const selector of ['[data-theme-icon]', '[data-theme-choice="aestryon"] use', '[data-mobile-theme-choice="aestryon"] use']) {
+      assert.equal(await page.locator(selector).getAttribute('href'), '#icon-aestryon');
+    }
+    const cool = await visiblePalette(page);
+    const rotate = async () => {
+      const old = await page.locator('html').evaluate(el => el.style.getPropertyValue('--aestryon-ink'));
+      frame++;
+      // Returning to a due wallpaper uses the normal rotation path. Leave the
+      // browser's animation clock alone so computed styles reflect real paint.
+      await page.clock.setFixedTime(start + frame * 301_000);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(previous => document.documentElement.style.getPropertyValue('--aestryon-ink') !== previous, old);
+      await page.waitForFunction(() => !document.querySelector('.rail-button.is-active').getAnimations().length);
+    };
+    await rotate();
+    const warm = await visiblePalette(page);
+    for (const name of Object.keys(cool)) assert.notEqual(warm[name], cool[name], mode + ': ' + name + ' must follow the displayed art');
+    assert.equal(await receipt.getAttribute('href'), envelope);
+    await page.screenshot({path: resolve(fixture, mode + '-chat.png'), scale: 'css'});
+    const bubble = page.locator('.outgoing .message-bubble').first();
+    const bubblePaint = () => bubble.evaluate(el => getComputedStyle(el).background);
+    const chooseColor = async color => {
+      const saved = page.waitForResponse(response => response.url().endsWith('/api/preferences/appearance')
+        && response.request().method() === 'PATCH' && response.ok());
+      await page.locator('[data-message-color-choice="' + color + '"]').evaluate(button => button.click());
+      await saved;
+    };
+    await chooseColor('violet');
+    const custom = await bubblePaint();
+    await rotate();
+    assert.equal(await bubblePaint(), custom);
+    const neutral = await page.locator('.rail-button.is-active').evaluate(el => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.fillStyle = getComputedStyle(el).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    });
+    assert.ok(Math.max(...neutral) - Math.min(...neutral) < 9, 'Monochrome art should keep controls neutral: ' + neutral);
+    await chooseColor('auto');
+    await rotate();
+    await page.screenshot({path: resolve(fixture, mode + '-original.png'), scale: 'css'});
+    if (!mobile) {
+      const sidebarPaint = () => page.locator('.list-panel').evaluate(el => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = getComputedStyle(el).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return {alpha: ctx.getImageData(0, 0, 1, 1).data[3], filter: getComputedStyle(el.parentElement, '::before').backdropFilter};
+      });
+      assert.ok((await sidebarPaint()).alpha < 180, 'The Mac sidebar must let the wallpaper show through');
+      await page.emulateMedia({contrast: 'more'});
+      await page.waitForFunction(() => matchMedia('(prefers-contrast: more)').matches
+        && getComputedStyle(document.querySelector('.app-shell'), '::before').backdropFilter === 'none');
+      assert.deepEqual(await sidebarPaint(), {alpha: 255, filter: 'none'});
+      await page.emulateMedia({contrast: 'no-preference'});
+      await page.locator('[data-theme-toggle]').hover();
+      await page.locator('[data-theme-choice="light"]').click();
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+      assert.equal(await wallpaper.count(), 0);
+      assert.equal(await page.locator('[data-theme-icon]').getAttribute('href'), '#icon-sun');
+    }
     await context.close();
-    console.log(`Aestryon ${mode}: ${size.join('×')}, source opens correctly${mobile ? ' from the chat menu' : ' with and without a chat, including offline'}.`);
+    console.log(`Aestryon ${mode}: ${size.join('×')}, warm, cool and neutral palettes, custom bubbles, envelopes and artwork source passed.`);
   }
 } finally {
   await browser?.close();

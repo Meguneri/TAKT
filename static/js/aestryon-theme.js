@@ -10,24 +10,40 @@
   const rotationDelay = 5 * 60_000;
   const retryDelay = 60_000;
 
-  // Vote for the dominant chromatic hue, ignoring washed-out pixels.
-  const artworkHue = image => {
+  // Sample the decoded frame once, including when restoring it from the cache.
+  const artworkPalette = image => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 32;
     const context = canvas.getContext('2d', {willReadFrequently: true});
     context.drawImage(image, 0, 0, 32, 32);
     const pixels = context.getImageData(0, 0, 32, 32).data;
     const weights = new Float32Array(24);
+    let chroma = 0, total = 0;
     for (let index = 0; index < pixels.length; index += 4) {
       const [r, g, b, alpha] = pixels.subarray(index, index + 4);
       const max = Math.max(r, g, b), min = Math.min(r, g, b), difference = max - min;
-      if (alpha < 128 || difference < 20 || max < 36 || min > 225) continue;
+      if (alpha < 128 || difference < 14 || max < 36 || min > 230) continue;
       const turn = max === r ? (g - b) / difference : max === g ? 2 + (b - r) / difference : 4 + (r - g) / difference;
       const bucket = Math.floor(((turn + 6) % 6) * 4);
       weights[bucket] += difference;
+      total += difference;
+      chroma += difference * difference / (255 - Math.abs(max + min - 255));
     }
-    const strongest = weights.indexOf(Math.max(...weights));
-    return weights[strongest] ? strongest * 15 + 7.5 : 226;
+    // Adjacent bins vote together so reds either side of 0° are one accent.
+    const scores = weights.map((weight, i) => weight + .5 * (weights[(i + 23) % 24] + weights[(i + 1) % 24]));
+    const main = scores.indexOf(Math.max(...scores));
+    let detail = main;
+    for (let i = 0; i < scores.length; i++) {
+      const distance = Math.abs(i - main);
+      if (Math.min(distance, 24 - distance) >= 3 && scores[i] > scores[main] * .30
+        && (detail === main || scores[i] > scores[detail])) detail = i;
+    }
+    const sat = total < 200 ? 0 : Math.min(78, Math.round(chroma / total * 100));
+    const color = (bin, saturation, lightness) => `hsl(${bin * 15 + 7.5} ${Math.round(sat * saturation)}% ${lightness}%)`;
+    return {
+      surface: color(main, .55, 10), accent: color(main, 1, 49),
+      ink: color(main, 1, 83), detail: color(detail, 1, 78),
+    };
   };
 
   const originalUrl = value => {
@@ -82,6 +98,7 @@
       root.style.removeProperty('--aestryon-surface');
       root.style.removeProperty('--aestryon-ink');
       root.style.removeProperty('--aestryon-accent');
+      root.style.removeProperty('--aestryon-detail');
       showSource('');
     };
     const schedule = delay => {
@@ -105,16 +122,14 @@
         if (w < minWidth || h < minHeight || w > 8192 || h > 8192 || w * h > 24_000_000
           || (mode === 'desktop' ? w * 9 + 16 < h * 16 : w * 4 > h * 3 + 4)) return false;
         if (!enabled || revision !== generation || controller.signal.aborted || layout() !== mode || (cached && current)) return false;
-        const hue = artworkHue(candidate);
+        const palette = artworkPalette(candidate);
         const page = artworkPage(source, art.page);
         clearOutgoing();
         outgoing = current?.image || null;
         layer.append(candidate);
         current = {image: candidate, source, page, mode, cached};
         mounted = true;
-        root.style.setProperty('--aestryon-surface', `hsl(${hue} 27% 12%)`);
-        root.style.setProperty('--aestryon-ink', `hsl(${hue} 72% 84%)`);
-        root.style.setProperty('--aestryon-accent', `hsl(${hue} 52% 43%)`);
+        for (const [role, color] of Object.entries(palette)) root.style.setProperty('--aestryon-' + role, color);
         showSource(page);
         if (outgoing) fadeTimer = setTimeout(clearOutgoing, 700);
         return true;
