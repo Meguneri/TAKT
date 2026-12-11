@@ -55,6 +55,11 @@ async function artworkFrames(page, mobile, size) {
         ctx.fillStyle = tint;
         ctx.fillRect(0, 0, w, h);
       }
+      if (tint === '#4386ab') {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = 'rgba(255,255,255,.56)';
+        ctx.fillRect(0, 0, w, h);
+      }
       return canvas.toDataURL('image/webp', .82).split(',')[1];
     });
   }, {size, data, type: mobile ? 'png' : 'webp'});
@@ -74,6 +79,41 @@ function visiblePalette(page) {
       return [name, paint];
     }));
   });
+}
+
+async function glassPaint(locator) {
+  await locator.evaluate(async element => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await Promise.all(element.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})));
+  });
+  // Closing a chat can replace the invitation during the transition.
+  return locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    const ctx = document.createElement('canvas').getContext('2d');
+    const rgba = color => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    return {fill: rgba(style.backgroundColor), edge: rgba(style.borderTopColor), filter: style.backdropFilter};
+  });
+}
+
+async function checkCenteredHint(page) {
+  const hint = page.locator('.has-no-chat .empty-conversation');
+  const paint = await glassPaint(hint);
+  const {width, height, dx, dy} = await hint.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const pane = el.closest('.chat-panel').getBoundingClientRect();
+    return {width: box.width, height: box.height,
+      dx: (box.left + box.right - pane.left - pane.right) / 2,
+      dy: (box.top + box.bottom - pane.top - pane.bottom) / 2};
+  });
+  assert.ok(width <= 340 && height < 120, 'The invitation should fit in a compact panel');
+  assert.ok(Math.abs(dx) <= 2 && Math.abs(dy) <= 2, 'Offset from the conversation centre: ' + [dx, dy].join(', '));
+  assert.ok(paint.fill[3] > 0 && paint.fill[3] < 160 && paint.edge[3] > 0, 'Artwork should show through the invitation: ' + JSON.stringify(paint));
+  assert.match(paint.filter, /blur\(/);
 }
 
 try {
@@ -134,9 +174,10 @@ try {
     const emptySource = page.locator('.aestryon-source-empty');
     if (!mobile) {
       await checkSource(emptySource, sourcePage);
-      const hint = await page.locator('.has-no-chat .empty-conversation').boundingBox();
-      const pane = await page.locator('.chat-panel').boundingBox();
-      assert.ok(hint && hint.y > pane.y + pane.height * .65 && hint.width <= 400, 'The empty hint must leave the centre of the artwork free');
+      await checkCenteredHint(page);
+      await page.setViewportSize({width: 1000, height: 620});
+      await checkCenteredHint(page);
+      await page.setViewportSize({width: 1470, height: 859});
       await page.screenshot({path: resolve(fixture, 'macos-empty.png'), scale: 'css'});
       offline = true;
       await page.reload();
@@ -144,8 +185,35 @@ try {
       await checkSource(emptySource, sourcePage);
       offline = false;
     } else assert.equal(await emptySource.isVisible(), false);
+    const savedCard = page.locator('.view-card.is-saved');
+    const rest = await glassPaint(chat);
+    for (const paint of [rest, await glassPaint(savedCard)]) {
+      assert.ok(paint.fill[3] > 0 && paint.fill[3] < 230 && paint.edge[3] > 0, 'Each resting conversation must have its own translucent fill and visible edge');
+    }
+    if (!mobile) {
+      await chat.hover();
+      const hover = await glassPaint(chat);
+      assert.notDeepEqual(hover.fill, rest.fill);
+      assert.notDeepEqual(hover.edge, rest.edge);
+      await chat.click();
+      await page.mouse.move(900, 110);
+      await page.locator('.view-card.is-active[data-chat-id="1"]').waitFor();
+      const opened = await glassPaint(chat);
+      assert.notDeepEqual(opened.fill, hover.fill);
+      assert.notDeepEqual(opened.edge, rest.edge);
+      await chat.hover();
+      assert.deepEqual(await glassPaint(chat), opened, 'Hovering the open conversation should keep its selection');
+      const nextChat = page.locator('.view-card[data-chat-id]:not(.is-saved, .is-active)').first();
+      await nextChat.hover();
+      await glassPaint(nextChat);
+      await page.locator('.list-panel').screenshot({path: resolve(fixture, 'macos-card-states.png'), scale: 'css'});
+      await savedCard.click();
+      await page.locator('.view-card.is-saved.is-active').waitFor();
+      assert.deepEqual(await glassPaint(chat), rest, 'Opening a different chat restores the previous card');
+    }
     await chat.click();
     assert.equal(await emptySource.isVisible(), false);
+    assert.equal(await page.locator('.has-no-chat .empty-conversation').isVisible(), false);
     if (mobile) {
       assert.equal(await page.locator('.aestryon-original-desktop').isVisible(), false);
       await page.locator('[data-action="chat-menu"]').click();
@@ -175,6 +243,14 @@ try {
     for (const name of Object.keys(cool)) assert.notEqual(warm[name], cool[name], mode + ': ' + name + ' must follow the displayed art');
     assert.equal(await receipt.getAttribute('href'), envelope);
     await page.screenshot({path: resolve(fixture, mode + '-chat.png'), scale: 'css'});
+    if (!mobile) {
+      await page.keyboard.press('Escape');
+      await page.locator('.has-no-chat .empty-conversation').waitFor();
+      await checkCenteredHint(page);
+      await page.screenshot({path: resolve(fixture, 'macos-empty-warm.png'), scale: 'css'});
+      await chat.click();
+      await receipt.waitFor({state: 'attached'});
+    }
     const bubble = page.locator('.outgoing .message-bubble').first();
     const bubblePaint = () => bubble.evaluate(el => getComputedStyle(el).background);
     const chooseColor = async color => {
@@ -209,12 +285,20 @@ try {
       await page.waitForFunction(() => matchMedia('(prefers-contrast: more)').matches
         && getComputedStyle(document.querySelector('.app-shell'), '::before').backdropFilter === 'none');
       assert.deepEqual(await sidebarPaint(), {alpha: 255, filter: 'none'});
+      const accessibleCard = await glassPaint(savedCard);
+      assert.equal(accessibleCard.fill[3], 255);
+      assert.equal(accessibleCard.filter, 'none');
       await page.emulateMedia({contrast: 'no-preference'});
       await page.locator('[data-theme-toggle]').hover();
       await page.locator('[data-theme-choice="light"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       assert.equal(await wallpaper.count(), 0);
       assert.equal(await page.locator('[data-theme-icon]').getAttribute('href'), '#icon-sun');
+    } else {
+      await page.locator('[data-action="mobile-back"]').click();
+      await chat.waitFor({state: 'visible'});
+      assert.equal(await page.locator('.view-card.is-active').count(), 0);
+      assert.deepEqual(await glassPaint(chat), await glassPaint(savedCard), 'Touch navigation should restore the resting card');
     }
     await context.close();
     console.log(`Aestryon ${mode}: ${size.join('×')}, warm, cool and neutral palettes, custom bubbles, envelopes and artwork source passed.`);
