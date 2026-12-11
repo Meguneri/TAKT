@@ -12,8 +12,7 @@
     popovers, '.nav-rail', '.list-panel', '.chat-header', '.composer', '.composer-row',
     '.brand-mark', '.rail-nav', '.rail-button', '.rail-bottom', '.quiet-mode',
     '.list-header .icon-button', '.chat-header .icon-button', '.composer-row .icon-button',
-    '.view-card:not(.feed-card)', '.inbox-card', '[data-theme-variant="aestryon"] .has-no-chat .empty-conversation', '.aestryon-source-empty',
-    '[data-theme-variant="aestryon"] .message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble',
+    '.view-card', '.inbox-card',
   ].join(', ');
   // Insert before a stable paint group, never among chat rows or editable content.
   // This lets the filter sample the real backdrop without filtering the foreground.
@@ -107,7 +106,7 @@
   }
 
   function sync() {
-    const enabled = desktop.matches && !reduced.matches && root.matches('[data-native-platform="macos"], [data-theme-variant="aestryon"]');
+    const enabled = desktop.matches && !reduced.matches && root.matches('[data-native-platform="macos"]:not([data-theme-variant="aestryon"])');
     if (!enabled) { listeners?.abort(); listeners = null; leave(true); return; }
     if (listeners) { schedule(); return; }
     listeners = new AbortController();

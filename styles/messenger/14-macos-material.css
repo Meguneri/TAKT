@@ -14,18 +14,20 @@ html:is([data-native-platform="macos"], [data-theme-variant="aestryon"]) {
   --glass-tile-edge: color-mix(in srgb, var(--text) 20%, transparent);
   --glass-tile-filter: none;
 }
-html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card),
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .view-card.is-saved {
   background: var(--glass-sheen), var(--glass-tile); border-color: var(--glass-tile-edge);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .10);
   -webkit-backdrop-filter: var(--glass-tile-filter); backdrop-filter: var(--glass-tile-filter);
 }
 @media (hover: hover) and (pointer: fine) {
-  html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card, .is-active):hover {
+  html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.is-active):hover {
     background-color: var(--glass-tile-hover); border-color: color-mix(in srgb, var(--primary) 48%, transparent);
     box-shadow: var(--glass-rim), 0 2px 6px rgb(0 0 0 / .08);
   }
 }
-html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active {
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card).is-active,
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .view-card.is-saved.is-active {
   background-color: var(--glass-tile-selected); border-color: color-mix(in srgb, var(--primary) 75%, transparent);
   box-shadow: inset 2px 0 var(--primary), var(--glass-rim);
 }
@@ -64,6 +66,11 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-theme][data-theme-variant="aestryon"] { --glass-floating: var(--glass-bar); }
 }
+/* The decoded artwork supplies the optical layers once across the window.
+   The surfaces above it supply colour, edges and sharp foreground content. */
+html[data-theme][data-theme-variant="aestryon"].has-aestryon-lens {
+  --sidebar-filter: none; --glass-floating-filter: none; --glass-tile-filter: none; --glass-filter: none;
+}
 /* The lens paints below the existing glass. Its rounded clip follows the
    surface, while only a small disc around the pointer needs a live filter. */
 :where(.glass-pointer-anchor) { position: relative; }
@@ -88,5 +95,7 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
     --glass-tile: var(--soft); --glass-tile-hover: color-mix(in srgb, var(--primary) 20%, var(--surface-solid));
     --glass-tile-selected: var(--soft-blue); --glass-tile-edge: var(--line-strong); --glass-tile-filter: none;
   }
-  html[data-theme][data-theme-variant="aestryon"] { --surface: var(--surface-solid); }
+  html[data-theme][data-theme-variant="aestryon"] {
+    --surface: var(--surface-solid); --incoming-opacity: 100%; --outgoing-opacity: 100%;
+  }
 }

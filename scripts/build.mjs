@@ -161,6 +161,7 @@ const clientModules = [
   'js/dispute-privacy.js',
   'js/dispute-ui.js',
   'js/aestryon-theme.js',
+  'js/aestryon-lens.js',
   'js/glass-pointer.js',
 ];
 const releaseVersion = new Date().toISOString();

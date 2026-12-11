@@ -18,9 +18,10 @@
     context.drawImage(image, 0, 0, 32, 32);
     const pixels = context.getImageData(0, 0, 32, 32).data;
     const weights = new Float32Array(24);
-    let chroma = 0, total = 0;
+    let chroma = 0, total = 0, light = 0;
     for (let index = 0; index < pixels.length; index += 4) {
       const [r, g, b, alpha] = pixels.subarray(index, index + 4);
+      light += .2126 * r + .7152 * g + .0722 * b;
       const max = Math.max(r, g, b), min = Math.min(r, g, b), difference = max - min;
       if (alpha < 128 || difference < 14 || max < 36 || min > 230) continue;
       const turn = max === r ? (g - b) / difference : max === g ? 2 + (b - r) / difference : 4 + (r - g) / difference;
@@ -40,9 +41,31 @@
     }
     const sat = total < 200 ? 0 : Math.min(78, Math.round(chroma / total * 100));
     const color = (bin, saturation, lightness) => `hsl(${bin * 15 + 7.5} ${Math.round(sat * saturation)}% ${lightness}%)`;
+    const secondary = scores.reduce((best, weight, i) => {
+      const gap = Math.abs(i - main);
+      return Math.min(gap, 24 - gap) >= 4 && weight > scores[main] * .10
+        && (best === main || weight > scores[best]) ? i : best;
+    }, main);
+    const brightness = light / (32 * 32 * 255);
+    // Test the composited fill over white, the brightest possible part of the art.
+    const bubble = (bin, saturation, lightness, opacity) => {
+      for (; lightness > 10; lightness--) {
+        const l = lightness / 100, s = Math.round(sat * saturation) / 100;
+        const channel = offset => {
+          const k = (offset + (bin * 15 + 7.5) / 30) % 12;
+          const raw = l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+          const value = raw * opacity + 1 - opacity;
+          return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+        };
+        if (.2126 * channel(0) + .7152 * channel(8) + .0722 * channel(4) <= .14) break;
+      }
+      return color(bin, saturation, lightness);
+    };
     return {
       surface: color(main, .55, 10), accent: color(main, 1, 49),
       ink: color(main, 1, 83), detail: color(detail, 1, 78),
+      incoming: bubble(main, .84, Math.round(14 + brightness * 13), .78),
+      outgoing: bubble(secondary, 1, Math.round(20 + brightness * 18), .82),
     };
   };
 
@@ -80,7 +103,7 @@
     const layout = () => root.dataset.nativePlatform === 'android' || mobile.matches ? 'mobile' : 'desktop';
     const dispose = image => {
       if (!image) return;
-      image.remove();
+      image.parentElement?.remove();
       URL.revokeObjectURL(image.src);
     };
     const clearOutgoing = () => {
@@ -99,6 +122,8 @@
       root.style.removeProperty('--aestryon-ink');
       root.style.removeProperty('--aestryon-accent');
       root.style.removeProperty('--aestryon-detail');
+      root.style.removeProperty('--aestryon-incoming');
+      root.style.removeProperty('--aestryon-outgoing');
       showSource('');
     };
     const schedule = delay => {
@@ -126,7 +151,13 @@
         const page = artworkPage(source, art.page);
         clearOutgoing();
         outgoing = current?.image || null;
-        layer.append(candidate);
+        // The sharp image and its glass share the decoded bitmap and crossfade together.
+        const frame = document.createElement('div');
+        frame.className = 'aestryon-frame';
+        frame.style.setProperty('--frame-image', `url("${candidate.src}")`);
+        frame.innerHTML = '<div class="aestryon-optics"><div class="aestryon-focus"></div></div>';
+        frame.prepend(candidate);
+        layer.append(frame);
         current = {image: candidate, source, page, mode, cached};
         mounted = true;
         for (const [role, color] of Object.entries(palette)) root.style.setProperty('--aestryon-' + role, color);

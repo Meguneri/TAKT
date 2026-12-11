@@ -24,7 +24,7 @@ const server = spawn(resolveAuditPython(root), ['scripts/run-audit-server.py'], 
   env: {...process.env, PORT: String(port), TAKT_AUDIT_FIXTURE: fixture,
     TAKT_DATABASE: resolve(fixture, 'audit.sqlite3'), TAKT_UPLOAD_FOLDER: resolve(fixture, 'uploads'),
     TAKT_BACKUP_FOLDER: resolve(fixture, 'backups'), TAKT_PRODUCTION: '0', TAKT_DEMO_MODE: '1',
-    TAKT_COOKIE_SECURE: '0', TAKT_FEEDS_ENABLED: '0', TAKT_FCM_SERVICE_ACCOUNT_B64: '',
+    TAKT_COOKIE_SECURE: '0', TAKT_FEEDS_ENABLED: '1', TAKT_FEEDS_POLLING_ENABLED: '0', TAKT_FCM_SERVICE_ACCOUNT_B64: '',
     TAKT_FCM_SERVICE_ACCOUNT_JSON: '', TAKT_FCM_SERVICE_ACCOUNT_FILE: '', TAKT_VAPID_PRIVATE_KEY: '', TAKT_ALERT_WEBHOOK_URL: ''},
 });
 closeSync(log);
@@ -59,6 +59,8 @@ async function artworkFrames(page, mobile, size) {
         ctx.globalCompositeOperation = 'source-over';
         ctx.fillStyle = 'rgba(255,255,255,.56)';
         ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#b97e53';
+        ctx.fillRect(0, 0, w * .13, h);
       }
       return canvas.toDataURL('image/webp', .82).split(',')[1];
     });
@@ -70,7 +72,8 @@ function visiblePalette(page) {
     const selectors = {
       saved: '.view-card.is-saved .avatar', selected: '.rail-button.is-active',
       button: '.list-header-actions .icon-button', theme: '[data-theme-toggle]',
-      bubble: '.message-row.outgoing .message-bubble', receipt: '.message-row.outgoing .message-receipt',
+      bubble: '.message-row.outgoing .message-bubble', incoming: '.message-row:not(.outgoing) .message-bubble',
+      receipt: '.message-row.outgoing .message-receipt',
       badge: '.brand-mark', picker: '.theme-picker', compose: '.composer-row',
     };
     return Object.fromEntries(Object.entries(selectors).map(([name, selector]) => {
@@ -119,78 +122,110 @@ async function checkCenteredHint(page) {
 async function moveOverGlass(page, x, y) {
   await page.mouse.move(x, y);
   await page.waitForFunction(({x, y}) => {
-    const spot = document.querySelector('.glass-pointer-spot');
-    if (!spot || getComputedStyle(spot).opacity !== '1') return false;
-    const b = spot.getBoundingClientRect();
-    return Math.abs(b.x + b.width / 2 - x) <= 2 && Math.abs(b.y + b.height / 2 - y) <= 2;
+    const glass = document.querySelector('.aestryon-wallpaper.is-lens-active');
+    if (!glass) return false;
+    const style = glass.style, box = glass.getBoundingClientRect();
+    return Math.abs(parseFloat(style.getPropertyValue('--lens-x')) * box.width / glass.clientWidth + box.left - x) <= 1
+      && Math.abs(parseFloat(style.getPropertyValue('--lens-y')) * box.height / glass.clientHeight + box.top - y) <= 1;
   }, {x, y}, {timeout: 3000});
 }
 
 async function checkPointerBlur(page) {
   const hint = page.locator('.has-no-chat .empty-conversation');
   const art = page.locator('[data-aestryon-wallpaper]');
-  const stripeContrast = async target => {
-    const png = await target.screenshot({scale: 'css'});
+  const contrastAt = async (x, y) => {
+    const clip = {x: Math.round(x) - 13, y: Math.round(y), width: 26, height: 2};
+    const png = await page.screenshot({clip, scale: 'css'});
     return page.evaluate(async data => {
       const img = new Image();
       img.src = 'data:image/png;base64,' + data;
       await img.decode();
       const canvas = document.createElement('canvas');
-      canvas.width = img.width;
-      canvas.height = img.height;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      // Sample blank glass above the lettering, one stripe period on each side.
-      return [64, img.width - 64].map(x => {
-        const row = ctx.getImageData(x - 24, 9, 48, 1).data;
-        const light = Array.from({length: 48}, (_, i) => row[i * 4 + 1]);
-        return Math.max(...light) - Math.min(...light);
-      });
+      const pixels = ctx.getImageData(0, 0, img.width, 1).data;
+      const green = Array.from({length: img.width}, (_, i) => pixels[i * 4 + 1]);
+      return Math.max(...green) - Math.min(...green);
     }, png.toString('base64'));
   };
-  const pointAt = async (target, side) => {
-    const box = await target.boundingBox();
-    await moveOverGlass(page, box.x + (side ? box.width - 64 : 64), box.y + 14);
-  };
   await page.emulateMedia({reducedMotion: 'no-preference'});
-  await art.evaluate(el => {
-    el.style.backgroundImage = 'repeating-linear-gradient(90deg, #eee 0 24px, #222 24px 48px)';
-    el.querySelector('img').style.visibility = 'hidden';
+  // Use real, decoded stripes for both the wallpaper and its optical copies.
+  await art.evaluate(async el => {
+    const canvas = document.createElement('canvas');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ececec';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#242424';
+    for (let x = 0; x < canvas.width; x += 24) ctx.fillRect(x, 0, 12, canvas.height);
+    const img = el.querySelector('img');
+    img.dataset.original = img.src;
+    img.src = canvas.toDataURL();
+    await img.decode();
+    img.parentElement.style.setProperty('--frame-image', 'url("' + img.src + '")');
   });
+  const settle = () => page.waitForFunction(() => {
+    const layer = document.querySelector('.aestryon-optics .aestryon-focus');
+    return layer && getComputedStyle(layer).opacity === '1';
+  });
+  const clean = () => page.keyboard.press('Shift');
   try {
-    const box = await hint.boundingBox();
-    const outside = () => page.mouse.move(box.x + box.width + 90, box.y + 16);
-    await outside();
-    const rest = await stripeContrast(hint);
-    assert.ok(rest.every(range => range > 10), 'The unmodified glass should show both test stripes: ' + rest);
-    for (const index of [0, 1]) {
-      await pointAt(hint, index);
-      const active = await stripeContrast(hint);
-      assert.ok(active[index] < rest[index] * .7, 'Cursor must soften the stripes beneath it: ' + [rest, active]);
-      assert.ok(Math.abs(active[1 - index] - rest[1 - index]) <= 2, 'The far side of the panel must keep its original detail');
+    const list = await page.locator('.list-panel').boundingBox();
+    const y = list.y + list.height - 155;
+    const positions = [list.x - 26, list.x + 26];
+    const sample = () => Promise.all(positions.map(x => contrastAt(x, y)));
+    for (const section of ['chats', 'feeds']) {
+      await page.locator('.rail-button[data-view="' + section + '"]').click();
+      if (section === 'feeds') {
+        const card = page.locator('.feed-card[data-feed-key="news"]');
+        await card.waitFor();
+        const paint = await glassPaint(card);
+        assert.ok(paint.fill[3] > 0 && paint.fill[3] < 230, 'News must use the same translucent card material');
+      }
+      await clean();
+      const rest = await sample();
+      await moveOverGlass(page, list.x + 3, y);
+      await settle();
+      const active = await sample();
+      assert.ok(active.every((value, i) => value > rest[i] + 30),
+        'One lens must resolve stripes on BOTH sides of the navigation seam in ' + section + ': ' + [rest, active]);
+      await moveOverGlass(page, list.x + list.width - 22, y);
+      const restored = await sample();
+      assert.ok(restored.every((v, i) => Math.abs(v - rest[i]) <= 2), 'Both sides must return to frost: ' + [rest, restored]);
     }
-    await outside();
-    await page.locator('.glass-pointer-plane').waitFor({state: 'detached'});
-    assert.deepEqual(await stripeContrast(hint), rest);
-
-    const chat = page.locator('.view-card[data-chat-id="1"]');
-    await pointAt(chat, 0);
-    const left = await stripeContrast(chat);
-    await pointAt(chat, 1);
-    const right = await stripeContrast(chat);
-    assert.ok(left[0] < .75 * right[0] && right[1] < .75 * left[1], 'The blur should move inside a chat card: ' + [left, right]);
-    assert.equal(await page.locator('.glass-pointer-plane').count(), 1);
-    assert.equal(await chat.evaluate(el => el.contains(document.elementFromPoint(el.getBoundingClientRect().x + 20, el.getBoundingClientRect().y + 20))), true);
+    await page.locator('.feed-card[data-feed-key="news"] .feed-subscribe-button').click();
+    await page.locator('[data-feed-notice]').waitFor();
+    const header = await page.locator('.chat-header').boundingBox();
+    const hx = header.x + header.width / 2, hy = header.y + header.height / 2;
+    await clean();
+    const feedRest = await contrastAt(hx, hy);
+    await moveOverGlass(page, hx, hy);
+    await settle();
+    assert.ok(await contrastAt(hx, hy) > feedRest + 20, 'The opened news header shares the same optical field');
+    await page.keyboard.press('Escape');
+    await page.locator('.rail-button[data-view="chats"]').click();
+    const h = await hint.boundingBox();
+    const x = h.x + h.width - 38, top = h.y + 9;
+    await clean();
+    const idle = await contrastAt(x, top);
+    await moveOverGlass(page, x, top);
+    await settle();
+    assert.ok(await contrastAt(x, top) > idle + 18, 'The centered invitation should use the same clear lens');
+    const outside = {x: h.x + h.width + 58, y: top};
+    const untouched = await contrastAt(outside.x, outside.y);
+    await moveOverGlass(page, outside.x, outside.y);
+    assert.ok(Math.abs(await contrastAt(outside.x, outside.y) - untouched) <= 2, 'Exposed artwork stays sharp and unscaled');
     await page.emulateMedia({contrast: 'more'});
-    await page.locator('.glass-pointer-plane').waitFor({state: 'detached'});
-    await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
-    await chat.hover();
-    assert.equal(await page.locator('.glass-pointer-plane').count(), 0);
+    await art.locator('.aestryon-focus').first().waitFor({state: 'hidden'});
   } finally {
     await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
-    await art.evaluate(el => {
-      el.style.removeProperty('background-image');
-      el.querySelector('img').style.removeProperty('visibility');
+    await art.evaluate(async el => {
+      const img = el.querySelector('img');
+      img.src = img.dataset.original;
+      img.parentElement.style.setProperty('--frame-image', 'url("' + img.src + '")');
+      delete img.dataset.original;
+      await img.decode();
     });
   }
 }
@@ -316,6 +351,18 @@ try {
       assert.equal(await page.locator(selector).getAttribute('href'), '#icon-aestryon');
     }
     const cool = await visiblePalette(page);
+    const bubbleColours = await page.evaluate(() => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      return ['.message-row:not(.outgoing)', '.message-row.outgoing'].map(row => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = getComputedStyle(document.querySelector(row + ' .message-bubble')).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      });
+    });
+    const [incoming, outgoing] = bubbleColours;
+    assert.ok(incoming[2] > incoming[0] + 8 && outgoing[0] > outgoing[2] + 8,
+      'Blue art with an amber detail gives the two speakers different artwork colours: ' + bubbleColours);
     const rotate = async () => {
       const old = await page.locator('html').evaluate(el => el.style.getPropertyValue('--aestryon-ink'));
       frame++;
@@ -359,6 +406,7 @@ try {
     });
     assert.ok(Math.max(...neutral) - Math.min(...neutral) < 9, 'Monochrome art should keep controls neutral: ' + neutral);
     await chooseColor('auto');
+    assert.notEqual(await bubblePaint(), custom, 'Auto immediately restores the displayed artwork colour');
     await rotate();
     await page.screenshot({path: resolve(fixture, mode + '-original.png'), scale: 'css'});
     if (!mobile) {
@@ -387,6 +435,7 @@ try {
       await chat.waitFor({state: 'visible'});
       assert.equal(await page.locator('.view-card.is-active').count(), 0);
       assert.equal(await page.locator('.glass-pointer-plane').count(), 0);
+      assert.equal(await page.locator('html.has-aestryon-lens').count(), 0);
       assert.deepEqual(await glassPaint(chat), await glassPaint(savedCard), 'Touch navigation should restore the resting card');
     }
     await context.close();
