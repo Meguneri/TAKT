@@ -54,7 +54,11 @@
   function paint() {
     frame = 0;
     if (!point) return;
-    const target = document.elementFromPoint(point.x, point.y)?.closest(materials);
+    const hit = document.elementFromPoint(point.x, point.y);
+    // macOS keeps a transparent drag region above the glass in the title bar.
+    const target = hit?.matches('.mac-window-toolbar')
+      ? document.elementsFromPoint(point.x, point.y).find(element => element.matches(materials))
+      : hit?.closest(materials);
     const anchor = target?.closest(groups);
     if (!anchor || !app.contains(anchor)) { leave(); return; }
 

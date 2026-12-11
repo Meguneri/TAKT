@@ -116,6 +116,16 @@ async function checkCenteredHint(page) {
   assert.match(paint.filter, /blur\(/);
 }
 
+async function moveOverGlass(page, x, y) {
+  await page.mouse.move(x, y);
+  await page.waitForFunction(({x, y}) => {
+    const spot = document.querySelector('.glass-pointer-spot');
+    if (!spot || getComputedStyle(spot).opacity !== '1') return false;
+    const b = spot.getBoundingClientRect();
+    return Math.abs(b.x + b.width / 2 - x) <= 2 && Math.abs(b.y + b.height / 2 - y) <= 2;
+  }, {x, y}, {timeout: 3000});
+}
+
 async function checkPointerBlur(page) {
   const hint = page.locator('.has-no-chat .empty-conversation');
   const art = page.locator('[data-aestryon-wallpaper]');
@@ -140,14 +150,7 @@ async function checkPointerBlur(page) {
   };
   const pointAt = async (target, side) => {
     const box = await target.boundingBox();
-    const p = {x: box.x + (side ? box.width - 64 : 64), y: box.y + 14};
-    await page.mouse.move(p.x, p.y);
-    await page.waitForFunction(({x, y}) => {
-      const spot = document.querySelector('.glass-pointer-spot');
-      if (!spot || getComputedStyle(spot).opacity !== '1') return false;
-      const b = spot.getBoundingClientRect();
-      return Math.abs(b.x + b.width / 2 - x) <= 2 && Math.abs(b.y + b.height / 2 - y) <= 2;
-    }, p, {timeout: 3000});
+    await moveOverGlass(page, box.x + (side ? box.width - 64 : 64), box.y + 14);
   };
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await art.evaluate(el => {
@@ -272,9 +275,17 @@ try {
       const hover = await glassPaint(chat);
       assert.notDeepEqual(hover.fill, rest.fill);
       assert.notDeepEqual(hover.edge, rest.edge);
+      await page.emulateMedia({reducedMotion: 'no-preference'});
       await chat.click();
-      await page.mouse.move(900, 110);
       await page.locator('.view-card.is-active[data-chat-id="1"]').waitFor();
+      const header = await page.locator('.chat-header').boundingBox();
+      const dragPoint = {x: header.x + header.width / 2, y: header.y + 14};
+      const canDrag = () => page.evaluate(({x, y}) => document.elementFromPoint(x, y)?.matches('[data-tauri-drag-region]'), dragPoint);
+      assert.equal(await canDrag(), true, 'The title bar should accept window drags');
+      await moveOverGlass(page, dragPoint.x, dragPoint.y);
+      assert.equal(await canDrag(), true, 'Hovering the glass must preserve the native drag target');
+      await page.emulateMedia({reducedMotion: 'reduce'});
+      await page.mouse.move(900, 110);
       const opened = await glassPaint(chat);
       assert.notDeepEqual(opened.fill, hover.fill);
       assert.notDeepEqual(opened.edge, rest.edge);
