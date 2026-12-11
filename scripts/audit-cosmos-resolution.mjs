@@ -190,9 +190,12 @@ try {
         await page.locator('.app-choice-dialog').getByRole('option',{name:'Эвелинн',exact:true}).click();
         assert.equal(await chooser.inputValue(),'evelynn');
         assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
+        await page.locator('.app-choice-dialog').waitFor({state:'detached'});
         await chooser.focus();await page.keyboard.press('Enter');
+        await page.locator('.app-choice-dialog[open]').waitFor();
         await page.keyboard.press('End');await page.keyboard.press('Enter');
         assert.equal(await chooser.inputValue(),'stars');
+        await page.locator('.app-choice-dialog').waitFor({state:'detached'});
         await chooser.click();await page.keyboard.press('Escape');
         // Native dialog cancellation queues its close event; the picker removes
         // itself in that handler. Check the completed close, not the same task.
