@@ -116,6 +116,82 @@ async function checkCenteredHint(page) {
   assert.match(paint.filter, /blur\(/);
 }
 
+async function checkPointerBlur(page) {
+  const hint = page.locator('.has-no-chat .empty-conversation');
+  const art = page.locator('[data-aestryon-wallpaper]');
+  const stripeContrast = async target => {
+    const png = await target.screenshot({scale: 'css'});
+    return page.evaluate(async data => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      // Sample blank glass above the lettering, one stripe period on each side.
+      return [64, img.width - 64].map(x => {
+        const row = ctx.getImageData(x - 24, 9, 48, 1).data;
+        const light = Array.from({length: 48}, (_, i) => row[i * 4 + 1]);
+        return Math.max(...light) - Math.min(...light);
+      });
+    }, png.toString('base64'));
+  };
+  const pointAt = async (target, side) => {
+    const box = await target.boundingBox();
+    const p = {x: box.x + (side ? box.width - 64 : 64), y: box.y + 14};
+    await page.mouse.move(p.x, p.y);
+    await page.waitForFunction(({x, y}) => {
+      const spot = document.querySelector('.glass-pointer-spot');
+      if (!spot || getComputedStyle(spot).opacity !== '1') return false;
+      const b = spot.getBoundingClientRect();
+      return Math.abs(b.x + b.width / 2 - x) <= 2 && Math.abs(b.y + b.height / 2 - y) <= 2;
+    }, p, {timeout: 3000});
+  };
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await art.evaluate(el => {
+    el.style.backgroundImage = 'repeating-linear-gradient(90deg, #eee 0 24px, #222 24px 48px)';
+    el.querySelector('img').style.visibility = 'hidden';
+  });
+  try {
+    const box = await hint.boundingBox();
+    const outside = () => page.mouse.move(box.x + box.width + 90, box.y + 16);
+    await outside();
+    const rest = await stripeContrast(hint);
+    assert.ok(rest.every(range => range > 10), 'The unmodified glass should show both test stripes: ' + rest);
+    for (const index of [0, 1]) {
+      await pointAt(hint, index);
+      const active = await stripeContrast(hint);
+      assert.ok(active[index] < rest[index] * .7, 'Cursor must soften the stripes beneath it: ' + [rest, active]);
+      assert.ok(Math.abs(active[1 - index] - rest[1 - index]) <= 2, 'The far side of the panel must keep its original detail');
+    }
+    await outside();
+    await page.locator('.glass-pointer-plane').waitFor({state: 'detached'});
+    assert.deepEqual(await stripeContrast(hint), rest);
+
+    const chat = page.locator('.view-card[data-chat-id="1"]');
+    await pointAt(chat, 0);
+    const left = await stripeContrast(chat);
+    await pointAt(chat, 1);
+    const right = await stripeContrast(chat);
+    assert.ok(left[0] < .75 * right[0] && right[1] < .75 * left[1], 'The blur should move inside a chat card: ' + [left, right]);
+    assert.equal(await page.locator('.glass-pointer-plane').count(), 1);
+    assert.equal(await chat.evaluate(el => el.contains(document.elementFromPoint(el.getBoundingClientRect().x + 20, el.getBoundingClientRect().y + 20))), true);
+    await page.emulateMedia({contrast: 'more'});
+    await page.locator('.glass-pointer-plane').waitFor({state: 'detached'});
+    await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
+    await chat.hover();
+    assert.equal(await page.locator('.glass-pointer-plane').count(), 0);
+  } finally {
+    await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
+    await art.evaluate(el => {
+      el.style.removeProperty('background-image');
+      el.querySelector('img').style.removeProperty('visibility');
+    });
+  }
+}
+
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -178,6 +254,7 @@ try {
       await page.setViewportSize({width: 1000, height: 620});
       await checkCenteredHint(page);
       await page.setViewportSize({width: 1470, height: 859});
+      await checkPointerBlur(page);
       await page.screenshot({path: resolve(fixture, 'macos-empty.png'), scale: 'css'});
       offline = true;
       await page.reload();
@@ -298,6 +375,7 @@ try {
       await page.locator('[data-action="mobile-back"]').click();
       await chat.waitFor({state: 'visible'});
       assert.equal(await page.locator('.view-card.is-active').count(), 0);
+      assert.equal(await page.locator('.glass-pointer-plane').count(), 0);
       assert.deepEqual(await glassPaint(chat), await glassPaint(savedCard), 'Touch navigation should restore the resting card');
     }
     await context.close();
