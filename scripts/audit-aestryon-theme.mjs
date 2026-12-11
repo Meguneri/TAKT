@@ -216,6 +216,19 @@ async function checkPointerBlur(page) {
     const untouched = await contrastAt(outside.x, outside.y);
     await moveOverGlass(page, outside.x, outside.y);
     assert.ok(Math.abs(await contrastAt(outside.x, outside.y) - untouched) <= 2, 'Exposed artwork stays sharp and unscaled');
+    await page.locator('.view-card[data-chat-id="1"]').click();
+    // The latest outgoing preview is replaced when the full conversation arrives.
+    await page.locator('.message-area .message-row:not(.outgoing) .message-bubble').first().waitFor();
+    const row = page.locator('.message-area .message-row.outgoing').filter({hasText: 'Вечером покажу ещё один вариант.'});
+    const menu = row.locator('.message-menu-trigger');
+    await menu.waitFor({state: 'visible'});
+    await glassPaint(row.locator('.message-bubble'));
+    assert.equal(await menu.evaluate(button => getComputedStyle(button.parentElement).opacity), '0');
+    const mb = await menu.boundingBox();
+    const hiddenContrast = await contrastAt(mb.x + mb.width / 2, mb.y + mb.height / 2);
+    assert.ok(hiddenContrast > 85, 'A hidden message menu left a frosted square on the artwork: ' + hiddenContrast);
+    await page.keyboard.press('Escape');
+    await hint.waitFor();
     await page.emulateMedia({contrast: 'more'});
     await art.locator('.aestryon-focus').first().waitFor({state: 'hidden'});
   } finally {

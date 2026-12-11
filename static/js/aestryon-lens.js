@@ -16,7 +16,8 @@
     '.nav-rail', '.list-panel', '.chat-header', '.composer', '.pinned-message-bar', '.pinterest-toolbar',
     '.has-no-chat .empty-conversation', '.aestryon-source-empty', '.conversation-jump-bottom',
     '.message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble',
-    '.message-menu-trigger', '.message-reply-trigger', '.theme-picker', '.attachment-popover',
+    '.message-row:is(:hover, :focus-within, .has-open-menu) .message-quick-actions button',
+    '.theme-picker', '.attachment-popover',
     '.header-menu', '.message-menu', '.profile-popover', '.chat-card-menu', '.media-picker', 'dialog[open] .dialog-shell',
   ].join(',');
   let listeners, geometryFrame = 0, pointerFrame = 0, origin, point;
