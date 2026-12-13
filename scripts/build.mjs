@@ -198,8 +198,14 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replaceAll('__RELEASE_VERSION__', releaseVersion)
   .replace('__CLIENT_ASSETS_JSON__', () => JSON.stringify({bundles, modules}));
 
+// Only runtime modules belong beside the generated Worker entry point.
+const workerModules = [
+  'feed-sources.mjs', 'conversation-reads.mjs', 'attachment-reads.mjs', 'attachment-writes.mjs',
+  'message-records.mjs', 'message-content.mjs', 'message-publication.mjs', 'message-actions.mjs',
+  'message-fanout.mjs', 'realtime-poll.mjs', 'state-route.mjs',
+];
 await Promise.all([
   writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8'),
-  ...['feed-sources.mjs', 'conversation-reads.mjs', 'attachment-reads.mjs', 'realtime-poll.mjs', 'state-route.mjs'].map(module => cp(resolve(root, 'worker', module), resolve(dist, 'server', module))),
+  ...workerModules.map(module => cp(resolve(root, 'worker', module), resolve(dist, 'server', module))),
 ]);
 console.log('Built Takt site into dist/');

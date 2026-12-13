@@ -1,3 +1,7 @@
+import {createMessageRecords, messageSql} from '../worker/message-records.mjs';
+import {createMessagePublication} from '../worker/message-publication.mjs';
+import {createConversationReads} from '../worker/conversation-reads.mjs';
+import {createMessageActions} from '../worker/message-actions.mjs';
 import { createRealtimePoll } from '../worker/realtime-poll.mjs';
 import {createAttachmentReads} from '../worker/attachment-reads.mjs';
 import assert from 'node:assert/strict';
@@ -18,6 +22,192 @@ function fixture() {
  return {sqlite,db};
 }
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers});
+// The factory exercises real D1 statements on SQLite. Stub only network and companion callbacks.
+function messageFixture(dependencies = {}) {
+  const ctx = vm.createContext({json});
+  vm.runInContext(section('async function isMember(', 'async function memberRole('), ctx);
+  const {messageJson} = createMessageRecords({TEST_COMPANION_PLATFORM_ID: 'test', providerMediaFromBody: () => null});
+  const routes = createMessagePublication({json, messageSql, messageJson,
+    isMember:ctx.isMember, blockedResponse:ctx.blockedResponse,
+    heroStickerMedia: id => id === 'known', STICKER_PREFIX: 'sticker:', replyQuoteMatches: (source, quote) => source.includes(quote),
+    notifyMembers: async () => {}, respondAsTestCompanion: async () => null, repairPendingMessageFanout: async () => {},
+    ...dependencies});
+  return {...routes, messageJson, blockedResponse:ctx.blockedResponse};
+}
+
+test('Worker deliveries retain text, quotes, Unicode limits and idempotency across send and retry', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    const deliveries = [], repairs = [], pushes = [], pending = [];
+    const api = messageFixture({
+      notifyMembers: async (_db, chat, id, sender) => deliveries.push([chat, id, sender]),
+      repairPendingMessageFanout: async (_db, row) => repairs.push([row.chat_id, row.id, row.sender_id]),
+      sendPushForMessage: async (_env, chat, id, sender) => pushes.push([chat, id, sender]),
+    });
+    const runtime = {env: {}, context: {waitUntil: promise => pending.push(promise)}};
+    const send = (data, route = api.sendMessage) => route({json: async () => data}, db, 1, {id:1}, runtime);
+    const body = '🙂'.repeat(12000);
+    assert.equal((await send({body:body+'a'})).status, 400);
+    assert.equal((await send({body:'reply', reply_quote:'private'})).status, 400);
+    assert.equal((await send({body:'reply', reply_to_id:1, reply_quote:'wrong'})).status, 400);
+    const text = {body, client_id:'retry-text', reply_to_id:1, reply_quote:'priv'};
+    const created = await send(text);
+    assert.equal(created.status, 201);
+    const result = await created.json();
+    assert.equal(result.message.reply.quote, 'priv');
+    assert.equal(result.message.body, body);
+    assert.equal(result.reply, null);
+    const retry = await send(text);
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), {...result, duplicate:true});
+    const media = {provider:'takt', kind:'sticker', provider_id:'known', client_id:'retry-media'};
+    const sent = await send(media, api.sendProviderMedia);
+    assert.equal(sent.status, 201);
+    const repeated = await send(media, api.sendProviderMedia);
+    assert.deepEqual(await repeated.json(), {...await sent.json(), duplicate:true});
+    await Promise.all(pending);
+    assert.deepEqual(deliveries, [[1,2,1],[1,3,1]]);
+    assert.deepEqual(pushes, deliveries);
+    assert.deepEqual(repairs, deliveries);
+  } finally { sqlite.close(); }
+});
+
+test('Worker concurrent publication recovers the stored sender and chat for pending fanout', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    sqlite.exec("CREATE UNIQUE INDEX sender_client ON messages(sender_id,client_id)");
+    const repaired = [], notified = [];
+    const api = messageFixture({
+      repairPendingMessageFanout: async (_db, row) => repaired.push([row.id, row.chat_id, row.sender_id]),
+      notifyMembers: async () => notified.push(true),
+    });
+    const prepare = db.prepare.bind(db);
+    db.prepare = sql => {
+      if (sql.includes('INSERT OR IGNORE INTO messages')) {
+        sqlite.exec("INSERT INTO messages(id,chat_id,sender_id,client_id,body,created_at) VALUES(5,1,1,'race','winner','now')");
+      }
+      return prepare(sql);
+    };
+    const response = await api.sendMessage({json: async () => ({body:'race',client_id:'race'})},db,1,{id:1});
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.message.body, 'winner');
+    assert.equal(result.duplicate, true);
+    assert.deepEqual(notified, []);
+    assert.deepEqual(repaired, [[5,1,1]]);
+  } finally { sqlite.close(); }
+});
+
+test('direct block flags remain directional and do not bleed into group messages', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    const {blockedResponse} = messageFixture();
+    const prepare = db.prepare.bind(db);
+    let reads = 0;
+    db.prepare = query => {reads++; return prepare(query);};
+    assert.equal(await blockedResponse(db,1,1), null);
+    const directReads = reads;
+    sqlite.exec("INSERT INTO user_blocks VALUES(1,2,'now')");
+    const own = await blockedResponse(db,1,1);
+    assert.equal(own.status, 409);
+    assert.deepEqual(await own.json(), {error:'Переписка недоступна из-за блокировки', code:'USER_BLOCKED', blocked_by_me:true,blocked_me:false});
+    assert.equal((await (await blockedResponse(db,1,2)).json()).blocked_me,true);
+    sqlite.exec("INSERT INTO user_blocks VALUES(2,1,'now')");
+    assert.equal((await (await blockedResponse(db,1,1)).json()).blocked_me,true);
+    sqlite.exec("UPDATE chats SET kind='group'");
+    assert.equal(await blockedResponse(db,1,1), null);
+    sqlite.exec("UPDATE chats SET kind='direct'; UPDATE chat_members SET removed_at='now' WHERE user_id=2");
+    assert.equal(await blockedResponse(db,1,1), null);
+    assert.equal(directReads, 1);
+  } finally { sqlite.close(); }
+});
+
+test('Worker preserves album order, fallback captions and reactions while filtering deleted reply media', () => {
+  const {messageJson} = messageFixture();
+  const row = {body:'message',sender_id:1,reply_to_id:9,reply_body:'quoted',reply_attachment_id:7,
+    attachments_json:JSON.stringify([{id:3,spoiler:1},null,{id:2,width:96}]),
+    reactions_json:JSON.stringify([{emoji:'👍',user_id:2},{emoji:'👍',user_id:1},{emoji:'❤️',user_id:3}])};
+  const current = messageJson(row,1);
+  assert.deepEqual(Array.from(current.attachments, item=>item.id), [3,2]);
+  assert.equal(current.attachment.spoiler, true);
+  assert.equal(current.reply.attachment.url, '/api/attachments/7');
+  assert.equal(current.reply.attachment.name, 'Вложение');
+  assert.deepEqual(Array.from(current.reactions, item=>[item.emoji,item.count,item.mine]), [['👍',2,true],['❤️',1,false]]);
+  assert.equal(messageJson({...row,reply_deleted_at:'now'},1).reply,null);
+  assert.equal(messageJson({...row,deleted_at:'now'},1).attachments.length,0);
+});
+
+test('Worker history skips hydration for chats without pins and keeps the public chat shape', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    let requests = 0;
+    const {messages} = createConversationReads({
+      json, isMember:async()=>true, messageSql, messageJson:row=>row, chatForUser:async(_db,chat)=>chat,
+      pinnedMessagesForChat:async()=>{ requests++; return [{id:1}]; },
+    });
+    const page = async () => (await messages(db,1,{id:1})).json();
+    const empty = await page();
+    assert.deepEqual(empty.pinned_messages,[]);
+    assert.equal('has_pins' in empty.chat,false);
+    assert.equal(requests,0);
+    sqlite.exec("INSERT INTO chat_pinned_messages VALUES(1,1,1,'now')");
+    assert.deepEqual((await page()).pinned_messages,[{id:1}]);
+    assert.equal(requests,1);
+  } finally { sqlite.close(); }
+});
+
+test('Worker pin cap is atomic, repeats are silent and the ordered result uses one read', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    sqlite.exec(`WITH RECURSIVE ids(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM ids WHERE n<51)
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at) SELECT n,1,1,'text','2026-12-13' FROM ids;
+      INSERT INTO chat_pinned_messages SELECT 1,id,1,'2026-01-01' FROM messages WHERE id<50;`);
+    const events = [];
+    const {pinnedMessagesForChat} = createMessageRecords({providerMediaFromBody: () => null, TEST_COMPANION_PLATFORM_ID:'test'});
+    const {updatePinnedMessage} = createMessageActions({json, pinnedMessagesForChat,
+      isMember: async () => true, blockedResponse: async () => null, emitChatEvent: async (...event) => events.push(event)});
+    const pin = id => updatePinnedMessage({method:'PUT'},db,id,{id:1});
+    const [a,b] = await Promise.all([pin(50),pin(51)]);
+    assert.deepEqual([a.status,b.status].sort(), [200,409]);
+    const saved = (await (a.ok ? a : b).json()).pinned_messages;
+    assert.equal(saved.length,50);
+    assert.equal(saved[1].id,49);
+    assert.equal(saved[0].pinned_by,1);
+    assert.equal((await pin(saved[0].id)).status,200);
+    assert.equal(events.length,1);
+    sqlite.exec("UPDATE messages SET deleted_at='now' WHERE id=49");
+    let reads=0;
+    const stored = await pinnedMessagesForChat({prepare(sql){reads++; return db.prepare(sql);}},1,1);
+    assert.equal(reads,1);
+    assert.equal(stored.length,49);
+    assert.equal(stored[1].id,48);
+  } finally { sqlite.close(); }
+});
+
+test('Worker summary preserves the latest four per category, overlaps, transcripts and access checks', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    sqlite.exec(`INSERT INTO attachments(id,chat_id,uploader_id,storage_key,original_name,content_type,size,kind,created_at)
+      VALUES(1,1,1,'attachment','notes.txt','text/plain',12,'file','now');
+      WITH RECURSIVE ids(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM ids WHERE n<130)
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at) SELECT n,1,1,'text','now' FROM ids;
+      UPDATE messages SET body='решил?' WHERE id>=124;
+      UPDATE messages SET body='', attachment_id=1 WHERE id=124;
+      UPDATE messages SET attachment_id=1, transcript='нужно проверить' WHERE id=128;
+      UPDATE messages SET deleted_at='now' WHERE id=130;`);
+    const {chatSummary} = createConversationReads({json,isMember:async (_db,_chat,id)=>id===1,
+      messageSql:()=>assert.fail('summary must not hydrate full albums or reactions')});
+    assert.equal((await chatSummary({},1,{id:3})).status,404);
+    const data = await (await chatSummary(db,1,{id:1})).json();
+    assert.equal(data.source_count,120);
+    assert.deepEqual(data.decisions.map(row=>row.message_id),[126,127,128,129]);
+    assert.deepEqual(data.actions.map(row=>row.message_id),[126,127,128,129]);
+    assert.deepEqual(data.files.map(row=>row.text),['notes.txt','нужно проверить']);
+    assert.equal(data.other_count,115);
+    assert.equal(data.method,'extractive');
+  } finally { sqlite.close(); }
+});
+
 test('Worker revokes queued plaintext without trapping the realtime cursor',async()=>{
  const {sqlite,db}=fixture();try {
  sqlite.exec(`INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(1,1,'message','{"message_id":1,"body":"secret"}','now');
@@ -33,7 +223,7 @@ test('Worker revokes queued plaintext without trapping the realtime cursor',asyn
 test('Worker exports exclude removed and trashed membership while preserving active history',async()=>{
  const {sqlite,db}=fixture();try {
  const ctx=vm.createContext({json,messageSql:where=>'SELECT m.* FROM messages m WHERE '+where,messageJson:row=>row});
- vm.runInContext(section('async function exportUserData(','const summaryItem =')+'globalThis.exportData=exportUserData;',ctx);
+ vm.runInContext(section('async function exportUserData(','async function createCall(')+'globalThis.exportData=exportUserData;',ctx);
  assert.equal((await (await ctx.exportData(db,{id:1})).json()).messages.length,1);
  for(const column of ['removed_at','trashed_at']) {sqlite.exec(`UPDATE chat_members SET ${column}='2026-10-03' WHERE user_id=1`);
  const result=await (await ctx.exportData(db,{id:1})).json();assert.equal(result.messages.length,0);assert.equal(result.chats.length,0);sqlite.exec(`UPDATE chat_members SET ${column}=NULL`);}
@@ -44,13 +234,7 @@ test('Worker restricts saved forward origins to the owner with current source ac
   try {
     sqlite.exec(`INSERT INTO chats(id,kind,title,avatar,saved_owner_id,created_at) VALUES(2,'direct','Saved','',1,'now');
       INSERT INTO chat_members(chat_id,user_id) VALUES(2,1);`);
-    const ctx = vm.createContext({ json, TEST_COMPANION_PLATFORM_ID: 'test', providerMediaFromBody: () => null,
-      blockedResponse: async () => null, notifyMembers: async () => {} });
-    vm.runInContext(section('const messageSql =', 'async function pinnedMessagesForChat(')
-      + section('async function isMember(', 'async function blockState(')
-      + section('async function forwardMessage(', 'async function sendProviderMedia(')
-      + 'globalThis.api = { messageSql, messageJson, forwardMessage };', ctx);
-    const { messageSql, messageJson, forwardMessage } = ctx.api;
+    const {messageJson, forwardMessage} = messageFixture();
     const forward = async (id, chat_id) => {
       const response = await forwardMessage({ json: async () => ({ chat_id }) }, db, id, { id: 1 });
       assert.equal(response.status, 201);

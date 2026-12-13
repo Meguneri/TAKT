@@ -15,18 +15,6 @@ function Use-UserEnvironmentVariable([string]$Name) {
     return $value
 }
 
-function Get-Sha256([string]$Path) {
-    $stream = [IO.File]::OpenRead($Path)
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    try {
-        return ([BitConverter]::ToString($sha256.ComputeHash($stream))).Replace('-', '')
-    }
-    finally {
-        $sha256.Dispose()
-        $stream.Dispose()
-    }
-}
-
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot 'src-tauri'
 $androidRoot = Join-Path $tauriRoot 'gen\android'
@@ -40,7 +28,6 @@ $sdkRoot = Use-UserEnvironmentVariable 'ANDROID_HOME'
 $javaHome = Use-UserEnvironmentVariable 'JAVA_HOME'
 $ndkHome = Use-UserEnvironmentVariable 'NDK_HOME'
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
-$validatedReleaseReceipt = $false
 
 if (-not $sdkRoot -or -not (Test-Path -LiteralPath $sdkRoot -PathType Container)) {
     throw 'ANDROID_HOME does not point to an installed Android SDK.'
@@ -55,6 +42,9 @@ if (-not $ndkHome -or -not (Test-Path -LiteralPath $ndkHome -PathType Container)
 $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
 if (-not (Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Cargo is not installed.' }
 $env:Path = "$(Split-Path -Parent $cargo);$(Join-Path $javaHome 'bin');$env:Path"
+
+. (Join-Path $PSScriptRoot 'native-release.ps1')
+$validatedReleaseReceipt = Initialize-TaktReleaseGate -RepoRoot $repoRoot -Version $configuredVersion -ReleaseGateReceipt $ReleaseGateReceipt
 
 $keyStorePath = Join-Path $SigningDirectory 'takt-android-release.p12'
 $credentialPath = Join-Path $SigningDirectory 'takt-android-signing.xml'
@@ -122,47 +112,6 @@ function Initialize-AndroidCargoCache {
 }
 
 try {
-    if (-not $ReleaseGateReceipt) {
-        $candidate = Join-Path $repoRoot ('.build-temp\gate-' + [Guid]::NewGuid().ToString('N') + '.json')
-        & node (Join-Path $repoRoot 'scripts\check-release.mjs') --receipt-if-clean $candidate
-        if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $ReleaseGateReceipt = $candidate }
-    }
-    if ($ReleaseGateReceipt) {
-        $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
-        $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
-        if (-not $receiptPath.StartsWith($receiptRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Release gate receipt must be inside the repository .build-temp directory.'
-        }
-        if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Release gate receipt does not exist.' }
-        $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
-        $currentCommit = (& git -C $repoRoot rev-parse HEAD | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or -not $currentCommit) { throw 'Could not resolve the current Git commit.' }
-        $trackedStatus = (& git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $trackedStatus) { throw 'Release gate receipt requires a clean tracked working tree.' }
-        try {
-            $passedAtValue = $receipt.passedAt
-            if ($passedAtValue -is [DateTimeOffset]) { $passedAt = $passedAtValue }
-            elseif ($passedAtValue -is [DateTime]) { $passedAt = [DateTimeOffset]$passedAtValue }
-            else {
-                $passedAt = [DateTimeOffset]::Parse(
-                    [string]$passedAtValue,
-                    [Globalization.CultureInfo]::InvariantCulture,
-                    [Globalization.DateTimeStyles]::RoundtripKind
-                )
-            }
-        }
-        catch { throw 'Release gate receipt has an invalid timestamp.' }
-        $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
-        if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
-            $receipt.nativeTests -ne $true -or
-            $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
-            throw 'Release gate receipt is stale or does not match this clean commit and version.'
-        }
-        $validatedReleaseReceipt = $true
-        $env:TAKT_VERIFIED_RELEASE_RECEIPT = $receiptPath
-        Write-Host "Verified release gate receipt for $currentCommit."
-    }
     $env:TAKT_NATIVE_ASSET_PROFILE = 'android'
     & node (Join-Path $repoRoot 'scripts\build-native-client.mjs') --android
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
@@ -268,7 +217,7 @@ try {
         $stripped = Join-Path $androidRoot 'app\build\intermediates\stripped_native_libs\universalRelease\stripUniversalReleaseDebugSymbols\out'
         foreach ($target in $targets) {
             $entry = "lib/$($target.Abi)/libtakt_lib.so"
-            $expected = Get-Sha256 (Join-Path $stripped $entry)
+            $expected = Get-TaktSha256 (Join-Path $stripped $entry)
             foreach ($library in @($apkArchive.GetEntry($entry), $aabArchive.GetEntry("base/$entry"))) {
                 if (-not $library) { throw "Signed Android package is missing $entry." }
                 $stream = $library.Open()
@@ -288,15 +237,18 @@ try {
     $releaseFiles += Get-ChildItem -LiteralPath $appsDirectory -File |
         Where-Object { $_.Name.StartsWith("Takt-$version-") -and $_.Name -match '^Takt-\d+\.\d+\.\d+-(?:windows-x64-setup\.exe(?:\.sig)?|macos-(?:x64|arm64)\.(?:dmg|app\.tar\.gz(?:\.sig)?))$' } |
         Select-Object -ExpandProperty FullName
+    # Reuse the distribution digests for reporting without rereading both packages.
+    $hashes = @{}
     $checksumLines = $releaseFiles | Sort-Object -Unique | ForEach-Object {
-        "$(Get-Sha256 $_)  $([IO.Path]::GetFileName($_))"
+        $hashes[$_] = Get-TaktSha256 $_
+        "$($hashes[$_])  $([IO.Path]::GetFileName($_))"
     }
     [IO.File]::WriteAllLines((Join-Path $appsDirectory 'SHA256SUMS.txt'), $checksumLines, [Text.UTF8Encoding]::new($false))
 
     Write-Host "APK: $signedApk"
-    Write-Host "APK SHA256: $(Get-Sha256 $signedApk)"
+    Write-Host "APK SHA256: $($hashes[$signedApk])"
     Write-Host "AAB: $signedAab"
-    Write-Host "AAB SHA256: $(Get-Sha256 $signedAab)"
+    Write-Host "AAB SHA256: $($hashes[$signedAab])"
     Write-Host "Certificate SHA-256: $($metadata.certificateSha256)"
     $finalCacheBytes = Get-DirectorySize $androidCargoCache
     (Get-Item -LiteralPath $androidCargoCache -Force).LastWriteTimeUtc = [DateTime]::UtcNow

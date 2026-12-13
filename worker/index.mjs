@@ -1,3 +1,8 @@
+import { createMessageRecords, messageSql } from './message-records.mjs';
+import { createMessageFanout } from './message-fanout.mjs';
+import { createMessagePublication } from './message-publication.mjs';
+import { createMessageActions } from './message-actions.mjs';
+import { createAttachmentWrites } from './attachment-writes.mjs';
 import { createStateRoute } from './state-route.mjs';
 import { createRealtimePoll } from './realtime-poll.mjs';
 import { createAttachmentReads } from './attachment-reads.mjs';
@@ -9,7 +14,11 @@ import {
 
 const page = __PAGE_JSON__;
 const visibleMessageText = __FORMATTED_MESSAGE_PLAIN__;
-const replyQuoteMatches = (source, quote) => source.includes(quote) || Boolean(visibleMessageText(quote) && visibleMessageText(source).includes(visibleMessageText(quote)));
+const replyQuoteMatches = (source, quote) => {
+  if (source.includes(quote)) return true;
+  const visibleQuote = visibleMessageText(quote);
+  return Boolean(visibleQuote && visibleMessageText(source).includes(visibleQuote));
+};
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
@@ -1247,189 +1256,9 @@ async function chatForUser(db, row, userId, summaries = null) {
   return result;
 }
 
-const messageSql = (where, chatPage = false) => `
-  SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
-         EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
-         a.original_name, a.content_type,
-         a.size AS attachment_size, a.kind AS attachment_kind,
-         a.width AS attachment_width, a.height AS attachment_height, a.spoiler AS attachment_spoiler,
-         quoted.body AS reply_body, quoted.deleted_at AS reply_deleted_at,
-         quoted_sender.display_name AS reply_sender,
-         quoted.attachment_id AS reply_attachment_id,
-         quoted_attachment.original_name AS reply_original_name,
-         quoted_attachment.content_type AS reply_content_type,
-         quoted_attachment.size AS reply_attachment_size,
-         quoted_attachment.kind AS reply_attachment_kind,
-         quoted_attachment.width AS reply_attachment_width,
-         quoted_attachment.height AS reply_attachment_height, quoted_attachment.spoiler AS reply_attachment_spoiler,
-         forwarded_sender.display_name AS forwarded_sender,
-         CASE WHEN m.forwarded_from_id IS NOT NULL AND m.deleted_at IS NULL AND forwarded.deleted_at IS NULL
-              AND EXISTS (
-                SELECT 1 FROM chats saved
-                JOIN chat_members origin ON origin.user_id = saved.saved_owner_id AND origin.chat_id = forwarded.chat_id
-                WHERE saved.id = m.chat_id AND saved.saved_owner_id = m.sender_id
-                  AND origin.trashed_at IS NULL AND origin.removed_at IS NULL
-              ) THEN forwarded.chat_id END AS saved_source_chat_id,
-         COALESCE((
-           SELECT json_group_array(json_object(
-             'id', grouped.id, 'name', grouped.original_name,
-             'content_type', grouped.content_type, 'size', grouped.size,
-             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
-           ))
-           FROM (
-             SELECT grouped_attachment.*
-             FROM message_attachments grouped_link
-             JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
-             WHERE grouped_link.message_id = m.id
-             ORDER BY grouped_link.position, grouped_attachment.id
-           ) AS grouped
-         ), '[]') AS attachments_json,
-         COALESCE((
-           SELECT json_group_array(json_object(
-             'id', grouped.id, 'name', grouped.original_name,
-             'content_type', grouped.content_type, 'size', grouped.size,
-             'kind', grouped.kind, 'width', grouped.width, 'height', grouped.height, 'spoiler', grouped.spoiler
-           ))
-           FROM (
-             SELECT grouped_attachment.*
-             FROM message_attachments grouped_link
-             JOIN attachments grouped_attachment ON grouped_attachment.id = grouped_link.attachment_id
-             WHERE grouped_link.message_id = quoted.id
-             ORDER BY grouped_link.position, grouped_attachment.id
-           ) AS grouped
-         ), '[]') AS reply_attachments_json,
-         COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id, 'display_name', reactor.display_name, 'avatar', reactor.avatar))
-                   FROM message_reactions r JOIN users reactor ON reactor.id = r.user_id WHERE r.message_id = m.id), '[]') AS reactions_json
-  FROM messages m ${chatPage ? 'INDEXED BY idx_messages_chat_id' : ''} JOIN users u ON u.id = m.sender_id
-  LEFT JOIN attachments a ON a.id = m.attachment_id
-  LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
-  LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
-  LEFT JOIN attachments quoted_attachment ON quoted_attachment.id = quoted.attachment_id
-  LEFT JOIN messages forwarded ON forwarded.id = m.forwarded_from_id
-  LEFT JOIN users forwarded_sender ON forwarded_sender.id = forwarded.sender_id
-  WHERE ${where}`;
-
-const messageJson = (row, userId) => {
-  let rawReactions = [];
-  try { rawReactions = JSON.parse(row.reactions_json || '[]'); } catch { rawReactions = []; }
-  let rawAttachments = [];
-  try { rawAttachments = JSON.parse(row.attachments_json || '[]'); } catch { rawAttachments = []; }
-  let rawReplyAttachments = [];
-  try { rawReplyAttachments = JSON.parse(row.reply_attachments_json || '[]'); } catch { rawReplyAttachments = []; }
-  const reactionMap = new Map();
-  rawReactions.forEach((reaction) => {
-    const current = reactionMap.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false, users: [] };
-    current.users.push({ id: Number(reaction.user_id), display_name: reaction.display_name || '', avatar: reaction.avatar || '' });
-    current.count += 1;
-    current.mine ||= reaction.user_id === userId;
-    reactionMap.set(reaction.emoji, current);
-  });
-  const media = row.deleted_at ? null : providerMediaFromBody(row.body);
-  const replyMedia = row.reply_to_id && !row.reply_deleted_at ? providerMediaFromBody(row.reply_body) : null;
-  const attachments = row.deleted_at ? [] : rawAttachments
-    .filter((attachment) => attachment && attachment.id)
-    .map((attachment) => ({
-      id: attachment.id,
-      name: attachment.name || 'Вложение',
-      content_type: attachment.content_type || 'application/octet-stream',
-      size: attachment.size || 0,
-      kind: attachment.kind || 'file',
-      width: attachment.width || null,
-      height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
-      url: `/api/attachments/${attachment.id}`,
-    }));
-  if (!row.deleted_at && !attachments.length && row.attachment_id) attachments.push({
-    id: row.attachment_id,
-    name: row.original_name,
-    content_type: row.content_type,
-    size: row.attachment_size,
-    kind: row.attachment_kind,
-    width: row.attachment_width || null,
-    height: row.attachment_height || null, spoiler: Boolean(row.attachment_spoiler),
-    url: `/api/attachments/${row.attachment_id}`,
-  });
-  const replyAttachments = row.reply_to_id && !row.reply_deleted_at ? rawReplyAttachments
-    .filter((attachment) => attachment && attachment.id)
-    .map((attachment) => ({
-      id: attachment.id,
-      name: attachment.name || 'Вложение',
-      content_type: attachment.content_type || 'application/octet-stream',
-      size: attachment.size || 0,
-      kind: attachment.kind || 'file',
-      width: attachment.width || null,
-      height: attachment.height || null, spoiler: Boolean(attachment.spoiler),
-      url: `/api/attachments/${attachment.id}`,
-    })) : [];
-  if (row.reply_to_id && !row.reply_deleted_at && !replyAttachments.length && row.reply_attachment_id) replyAttachments.push({
-    id: row.reply_attachment_id,
-    name: row.reply_original_name || 'Вложение',
-    content_type: row.reply_content_type || 'application/octet-stream',
-    size: row.reply_attachment_size || 0,
-    kind: row.reply_attachment_kind || 'file',
-    width: row.reply_attachment_width || null,
-    height: row.reply_attachment_height || null, spoiler: Boolean(row.reply_attachment_spoiler),
-    url: `/api/attachments/${row.reply_attachment_id}`,
-  });
-  return ({
-  id: row.id,
-  chat_id: row.chat_id,
-  body: row.deleted_at ? '' : (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : row.body),
-  kind: row.kind,
-  reply_to_id: row.reply_to_id,
-  created_at: row.created_at,
-  delivered_at: row.delivered_at,
-  read_at: row.read_at,
-  edited_at: row.edited_at,
-  deleted_at: row.deleted_at,
-  deleted: Boolean(row.deleted_at),
-  transcript: row.deleted_at ? '' : (row.transcript || ''),
-  mine: row.sender_id === userId,
-  sender_id: row.sender_id,
-  sender: row.display_name,
-  username: row.username,
-  bio: row.bio || '',
-  last_seen: row.last_seen || null,
-  online: row.sender_platform_user_id === TEST_COMPANION_PLATFORM_ID || Boolean(row.sender_online),
-  avatar: row.avatar,
-  client_id: row.client_id || null,
-  forward: row.forwarded_from_id ? {
-    id: row.forwarded_from_id, sender: row.forwarded_sender,
-    ...(row.sender_id === userId && row.saved_source_chat_id != null ? { chat_id: row.saved_source_chat_id } : {}),
-  } : null,
-  reply: row.reply_to_id && !row.reply_deleted_at ? {
-    id: row.reply_to_id,
-    ...(row.reply_quote ? {quote: row.reply_quote} : {}),
-    body: replyMedia ? (replyMedia.kind === 'sticker' ? 'Стикер' : 'GIF') : row.reply_body,
-    sender: row.reply_sender,
-    attachment: replyAttachments[0] || null,
-    attachments: replyAttachments,
-    media: replyMedia,
-  } : null,
-  media,
-  attachment: attachments[0] || null,
-  attachments,
-  reactions: [...reactionMap.values()],
-  });
-};
-
-async function pinnedMessagesForChat(db, chatId, userId) {
-  const pins = await db.prepare(`
-    SELECT pinned.message_id, pinned.pinned_by, pinned.pinned_at
-    FROM chat_pinned_messages pinned
-    JOIN messages ON messages.id = pinned.message_id AND messages.chat_id = pinned.chat_id
-    WHERE pinned.chat_id = ? AND messages.deleted_at IS NULL
-    ORDER BY pinned.pinned_at DESC, pinned.message_id DESC LIMIT 50
-  `).bind(chatId).all();
-  if (!pins.results.length) return [];
-  const placeholders = pins.results.map(() => '?').join(',');
-  const rows = await db.prepare(messageSql(`m.id IN (${placeholders})`))
-    .bind(...pins.results.map((pin) => pin.message_id)).all();
-  const byId = new Map(rows.results.map((row) => [Number(row.id), messageJson(row, userId)]));
-  return pins.results.flatMap((pin) => {
-    const message = byId.get(Number(pin.message_id));
-    return message ? [{ ...message, pinned_by: pin.pinned_by, pinned_at: pin.pinned_at }] : [];
-  });
-}
+const { messageJson, pinnedMessagesForChat } = createMessageRecords({
+  TEST_COMPANION_PLATFORM_ID, providerMediaFromBody,
+});
 
 async function isMember(db, chatId, userId) {
   return Boolean(await db.prepare('SELECT 1 AS ok FROM chat_members WHERE chat_id = ? AND user_id = ? AND trashed_at IS NULL AND removed_at IS NULL').bind(chatId, userId).first());
@@ -1447,10 +1276,15 @@ async function blockState(db, userId, peerId) {
 }
 
 async function directChatBlock(db, chatId, userId) {
-  const chat = await db.prepare('SELECT kind FROM chats WHERE id = ?').bind(chatId).first();
-  if (!chat || chat.kind !== 'direct') return null;
-  const peer = await db.prepare('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND removed_at IS NULL LIMIT 1').bind(chatId, userId).first();
-  return peer ? blockState(db, userId, peer.user_id) : null;
+  // Both directions must refer to the same direct peer. Saved messages and
+  // groups have no direct peer. Keep the two primary-key probes in one call.
+  const flags = await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = ? AND blocked_id = peer.user_id) AS blocked_by_me,
+    EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = peer.user_id AND blocked_id = ?) AS blocked_me
+    FROM chat_members peer JOIN chats c ON c.id = peer.chat_id
+    WHERE peer.chat_id = ? AND c.kind = 'direct' AND peer.user_id != ? AND peer.removed_at IS NULL LIMIT 1
+  `).bind(userId, userId, chatId, userId).first();
+  return flags ? { blocked_by_me: Boolean(flags.blocked_by_me), blocked_me: Boolean(flags.blocked_me) } : null;
 }
 
 async function blockedResponse(db, chatId, userId) {
@@ -1598,69 +1432,9 @@ async function updateTyping(request, db, chatId, user) {
   return json({ ok: true, typing, expires_at: typing ? expiresAt : null });
 }
 
-async function notifyMembers(db, chatId, messageId, senderId, createdAt) {
-  const inboxStatement = db.prepare(`
-    INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, created_at)
-    SELECT cm.user_id, ?, ?, 'reply', 'active', ?
-    FROM chat_members cm
-    JOIN chats c ON c.id = cm.chat_id
-    JOIN users recipient ON recipient.id = cm.user_id
-    JOIN messages incoming ON incoming.id = ?
-    LEFT JOIN messages quoted ON quoted.id = incoming.reply_to_id
-    WHERE cm.chat_id = ? AND cm.user_id != ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-      AND EXISTS (SELECT 1 FROM message_fanout_pending WHERE message_id = ?)
-      AND NOT EXISTS (
-        SELECT 1 FROM chat_read_state read_state
-        WHERE read_state.chat_id = cm.chat_id AND read_state.user_id = cm.user_id
-          AND read_state.last_read_message_id >= ?
-      )
-      AND (
-        c.feed_key IS NULL AND (c.kind = 'direct'
-          OR quoted.sender_id = cm.user_id
-          OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0)
-      )
-    ON CONFLICT(user_id, chat_id) WHERE status = 'active'
-    DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
-                  created_at = excluded.created_at, remind_at = NULL, note = ''
-  `).bind(chatId, messageId, createdAt, messageId, chatId, senderId, messageId, messageId);
-  const sender = await db.prepare('SELECT display_name FROM users WHERE id = ?').bind(senderId).first();
-  const message = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
-  const serialized = message ? messageJson(message, senderId) : null;
-  const media = providerMediaFromBody(message?.body || '');
-  const messageLabel = systemEventLabel(message?.body || '');
-  const events = await chatEventStatements(db, chatId, 'message', {
-    message_id: messageId,
-    sender_id: senderId,
-    client_id: serialized?.client_id || null,
-    sender: sender?.display_name || '',
-    body: messageLabel || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : messagePreviewSlice(message?.body)),
-    kind: serialized?.kind || 'text',
-    avatar: serialized?.avatar || '',
-    attachment: serialized?.attachment || null,
-    attachments: serialized?.attachments || [],
-    media: serialized?.media || media,
-    ...(serialized?.reply ? { reply_to_id: serialized.reply.id, reply: {
-      id: serialized.reply.id, sender: String(serialized.reply.sender || ''),
-      quote: String(serialized.reply.quote || ''),
-      body: messagePreviewSlice(serialized.reply.body),
-      attachment: serialized.reply.attachment, attachments: serialized.reply.attachments || [],
-      media: serialized.reply.media,
-    } } : {}),
-  }, null, messageId, String(message?.body || ''));
-  await db.batch([
-    inboxStatement,
-    ...events,
-    db.prepare('DELETE FROM message_fanout_pending WHERE message_id = ?').bind(messageId),
-  ]);
-}
-
-async function repairPendingMessageFanout(db, message) {
-  if (!message) return false;
-  const pending = await db.prepare('SELECT created_at FROM message_fanout_pending WHERE message_id = ?').bind(message.id).first();
-  if (!pending) return false;
-  await notifyMembers(db, message.chat_id, message.id, message.sender_id, pending.created_at);
-  return true;
-}
+const { notifyMembers, repairPendingMessageFanout } = createMessageFanout({
+  messageSql, messageJson, messagePreviewSlice, providerMediaFromBody, systemEventLabel, chatEventStatements,
+});
 
 async function ensureSavedChat(db, userId) {
   let saved = await db.prepare('SELECT id FROM chats WHERE saved_owner_id = ?').bind(userId).first();
@@ -1832,140 +1606,15 @@ const state = createStateRoute({
     return links;
   };
 
-const { messages, sharedMessages } = createConversationReads({
+const { messages, sharedMessages, chatSummary } = createConversationReads({
   json, isMember, messageSql: where => messageSql(where, true), messageJson, extractMessageLinks, heroStickerSql, chatEventStatements,
   recordDeliveryLatencyBatch, chatForUser, pinnedMessagesForChat,
 });
 
-async function sendMessage(request, db, chatId, user, runtime = null) {
-  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const blocked = await blockedResponse(db, chatId, user.id);
-  if (blocked) return blocked;
-  const payload = await request.json().catch(() => ({}));
-  const body = String(payload.body || '').trim();
-  if (!body && !Number.isInteger(payload.reply_to_id)) return json({ error: 'Сообщение не может быть пустым' }, 400);
-  if ([...body].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
-  const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
-  if (clientId) {
-    const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) {
-      await repairPendingMessageFanout(db, existing);
-      return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
-    }
-  }
-  const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
-  const replyQuote = String(payload.reply_quote || '');
-  if (replyToId !== null) {
-    const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
-    if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
-  } else if (replyQuote) {
-    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
-  }
-  const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?, ?, ?)")
-    .bind(chatId, user.id, body, replyToId, replyQuote, clientId, createdAt).run();
-  const storedMessage = result.meta.changes
-    ? { id: result.meta.last_row_id }
-    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (!result.meta.changes) await repairPendingMessageFanout(db, storedMessage);
-  const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, body) : null;
-  if (result.meta.changes && companionReplyId === null) {
-    await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
-  }
-  const row = await db.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
-  const replyRow = companionReplyId === null
-    ? null
-    : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
-  if (runtime?.context && runtime?.env) {
-    const pushes = result.meta.changes ? [sendPushForMessage(runtime.env, chatId, storedMessage.id, user.id)] : [];
-    if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
-    runtime.context.waitUntil(Promise.allSettled(pushes));
-  }
-  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
-}
-
-async function forwardMessage(request, db, messageId, user, runtime = null) {
-  const payload = await request.json().catch(() => ({}));
-  const targetChatId = Number.isInteger(payload.chat_id) ? payload.chat_id : 0;
-  if (!targetChatId || !await isMember(db, targetChatId, user.id)) return json({ error: 'Чат для пересылки не найден' }, 404);
-  const blocked = await blockedResponse(db, targetChatId, user.id);
-  if (blocked) return blocked;
-  const source = await db.prepare(`
-    SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id
-    WHERE m.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-      AND m.deleted_at IS NULL AND m.kind != 'system'
-  `).bind(messageId, user.id).first();
-  if (!source) return json({ error: 'Сообщение для пересылки не найдено' }, 404);
-  const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
-  if (clientId) {
-    const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) {
-      await repairPendingMessageFanout(db, existing);
-      return json({ message: messageJson(existing, user.id), duplicate: true });
-    }
-  }
-  const createdAt = new Date().toISOString();
-  const result = await db.prepare(`
-    INSERT OR IGNORE INTO messages
-      (chat_id, sender_id, body, kind, forwarded_from_id, attachment_id, transcript, client_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(targetChatId, user.id, source.body, source.kind, messageId, source.attachment_id, source.transcript || '', clientId, createdAt).run();
-  const stored = result.meta.changes
-    ? { id: result.meta.last_row_id }
-    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (!result.meta.changes) await repairPendingMessageFanout(db, stored);
-  if (result.meta.changes) {
-    await db.prepare(`
-      INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position)
-      SELECT ?, attachment_id, position FROM message_attachments WHERE message_id = ?
-    `).bind(stored.id, messageId).run();
-    await notifyMembers(db, targetChatId, stored.id, user.id, createdAt);
-  }
-  const row = await db.prepare(messageSql('m.id = ?')).bind(stored.id).first();
-  if (result.meta.changes && runtime?.context && runtime?.env) runtime.context.waitUntil(sendPushForMessage(runtime.env, targetChatId, stored.id, user.id));
-  return json({ message: messageJson(row, user.id), duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
-}
-
-async function sendProviderMedia(request, db, chatId, user, runtime = null) {
-  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const blocked = await blockedResponse(db, chatId, user.id);
-  if (blocked) return blocked;
-  const payload = await request.json().catch(() => ({}));
-  if (!['giphy', 'takt'].includes(payload.provider)) return json({ error: 'Неизвестный каталог медиа' }, 400);
-  const body = payload.provider === 'takt'
-    ? payload.kind === 'sticker' && heroStickerMedia(String(payload.provider_id || '')) ? STICKER_PREFIX + payload.provider_id : null
-    : providerMediaBody(
-    String(payload.kind || ''), String(payload.provider_id || ''), String(payload.url || ''),
-    payload.preview_url, payload.title, payload.width, payload.height,
-  );
-  if (!body) return json({ error: 'Некорректная ссылка на GIF или стикер' }, 400);
-  const clientId = String(payload.client_id || '').trim().slice(0, 80) || null;
-  if (clientId) {
-    const existing = await db.prepare(messageSql('m.sender_id = ? AND m.client_id = ?')).bind(user.id, clientId).first();
-    if (existing) {
-      await repairPendingMessageFanout(db, existing);
-      return json({ message: messageJson(existing, user.id), reply: null, duplicate: true });
-    }
-  }
-  const createdAt = new Date().toISOString();
-  const result = await db.prepare("INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'text', ?, ?)")
-    .bind(chatId, user.id, body, clientId, createdAt).run();
-  const storedMessage = result.meta.changes
-    ? { id: result.meta.last_row_id }
-    : await db.prepare('SELECT id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (!result.meta.changes) await repairPendingMessageFanout(db, storedMessage);
-  const companionReplyId = result.meta.changes ? await respondAsTestCompanion(db, chatId, user.id, storedMessage.id, 'GIF') : null;
-  if (result.meta.changes && companionReplyId === null) await notifyMembers(db, chatId, storedMessage.id, user.id, createdAt);
-  const row = await db.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
-  const replyRow = companionReplyId === null ? null : await db.prepare(messageSql('m.id = ?')).bind(companionReplyId).first();
-  if (runtime?.context && runtime?.env) {
-    const pushes = result.meta.changes ? [sendPushForMessage(runtime.env, chatId, storedMessage.id, user.id)] : [];
-    if (replyRow) pushes.push(sendPushForMessage(runtime.env, chatId, companionReplyId, replyRow.sender_id));
-    runtime.context.waitUntil(Promise.allSettled(pushes));
-  }
-  return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
-}
+const { sendMessage, sendProviderMedia, forwardMessage } = createMessagePublication({
+  json, isMember, blockedResponse, messageSql, messageJson, replyQuoteMatches, providerMediaBody,
+  heroStickerMedia, STICKER_PREFIX, respondAsTestCompanion, notifyMembers, repairPendingMessageFanout, sendPushForMessage,
+});
 
 const bundledEmojiNames = new Map(hotsCatalog.heroes.flatMap(hero => hotsCatalog.emotions.map(([id, ru]) => [`:hots_${hero.id}_${id}:`, `${hero.ru} · ${ru}`])));
 const taktEmojiFallbacks = new Map();
@@ -2590,204 +2239,10 @@ async function permanentlyDeleteChat(db, chatId, user) {
   return json({ ok: true });
 }
 
-async function validatedPreview(file) {
-  if (!(file instanceof File) || file.size < 25 || file.size > 512 * 1024) return null;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const view = new DataView(bytes.buffer);
-  const tag = (at, count) => String.fromCharCode(...bytes.subarray(at, at + count));
-  let width = 0, height = 0, contentType;
-  if (bytes[0] === 137 && tag(1, 7) === 'PNG\r\n\x1a\n' && tag(12, 4) === 'IHDR') {
-    width = view.getUint32(16); height = view.getUint32(20); contentType = 'image/png';
-  } else if (tag(0, 4) === 'RIFF' && tag(8, 4) === 'WEBP') {
-    contentType = 'image/webp';
-    if (tag(12, 4) === 'VP8X' && bytes.length >= 30) {
-      width = 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16);
-      height = 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16);
-    } else if (tag(12, 4) === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 1 && bytes[25] === 0x2a) {
-      width = view.getUint16(26, true) & 0x3fff; height = view.getUint16(28, true) & 0x3fff;
-    } else if (tag(12, 4) === 'VP8L' && bytes[20] === 0x2f) {
-      const size = view.getUint32(21, true);
-      width = 1 + (size & 0x3fff); height = 1 + ((size >>> 14) & 0x3fff);
-    }
-  }
-  return width > 0 && height > 0 && width * height <= 1600 * 1600 ? { bytes, contentType } : null;
-}
-
-async function uploadAttachment(request, env, chatId, user, context = null) {
-  if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
-  if (!await isMember(env.DB, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const blocked = await blockedResponse(env.DB, chatId, user.id);
-  if (blocked) return blocked;
-  const form = await request.formData();
-  const clientId = String(form.get('client_id') || '').trim().slice(0, 80) || null;
-  const messageClientId = String(form.get('message_client_id') || '').trim().slice(0, 80) || clientId;
-  const messageBody = String(form.get('body') || '').trim();
-  if ([...messageBody].length > 12000) return json({ error: 'Сообщение длиннее 12000 символов' }, 400);
-  const replyValue = String(form.get('reply_to_id') || '').trim();
-  const replyQuote = String(form.get('reply_quote') || '');
-  const replyToId = replyValue && /^\d+$/.test(replyValue) ? Number(replyValue) : null;
-  if (replyValue && !replyToId) return json({ error: 'Некорректное исходное сообщение' }, 400);
-  if (replyToId !== null) {
-    const reply = await env.DB.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
-    if (!reply || Number(reply.chat_id) !== Number(chatId)) return json({ error: 'Исходное сообщение не найдено в этом чате' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
-  } else if (replyQuote) {
-    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
-  }
-  const position = Number(form.get('position') || 0);
-  const total = Number(form.get('total') || 1);
-  const maxMediaGroupAttachments = 20;
-  if (!Number.isInteger(position) || !Number.isInteger(total)
-    || position < 0 || position >= total || total > maxMediaGroupAttachments || (total > 1 && !clientId)) {
-    return json({ error: 'Некорректная медиагруппа' }, 400);
-  }
-  const groupConflict = () => json({ error: 'Параметры медиагруппы изменились', code: 'MEDIA_GROUP_CONFLICT' }, 409);
-  const groupState = () => messageClientId ? env.DB.prepare(`
-    SELECT p.chat_id, p.total, p.position, a.client_id AS attachment_client_id
-    FROM media_group_parts p JOIN attachments a ON a.id=p.attachment_id
-    WHERE p.sender_id=? AND p.client_id=? ORDER BY (p.position=?) DESC LIMIT 1
-  `).bind(user.id, messageClientId, position).first() : null;
-  let group = await groupState();
-  const conflictsWithGroup = () => group && (Number(group.chat_id) !== Number(chatId) || Number(group.total) !== total
-    || (Number(group.position) === position && group.attachment_client_id !== clientId));
-  if (conflictsWithGroup()) return groupConflict();
-  if (clientId && !group) {
-    const existingAttachment = await env.DB.prepare('SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
-    if (existingAttachment) {
-      const existing = await env.DB.prepare(messageSql('m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)')).bind(existingAttachment.id).first();
-      if (existing) {
-        if (Number(existing.chat_id) !== Number(chatId) || existing.client_id !== messageClientId) return groupConflict();
-        await repairPendingMessageFanout(env.DB, existing);
-        return json({ message: messageJson(existing, user.id), duplicate: true });
-      }
-    }
-  }
-  const priorMessage = messageClientId ? await env.DB.prepare('SELECT chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first() : null;
-  if (priorMessage && Number(priorMessage.chat_id) !== Number(chatId)) return json({error: 'Идентификатор медиагруппы уже используется'}, 409);
-  const file = form.get('file');
-  if (!(file instanceof File) || !file.name) return json({ error: 'Выберите файл' }, 400);
-  const candidateContentType = String(file.type || '').toLowerCase().trim();
-  let contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(candidateContentType)
-    ? candidateContentType
-    : 'application/octet-stream';
-  const uploadLimit = 100 * 1024 * 1024;
-  if (file.size > uploadLimit) {
-    return json({ error: 'Файл больше 100 МБ' }, 413);
-  }
-  contentType = sniffRasterAttachmentType(new Uint8Array(await file.slice(0, 65536).arrayBuffer())) || contentType;
-  const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]?.toLowerCase() || '';
-  // Attempts own immutable objects; the unique DB client_id selects the winner.
-  // A delayed retry can never replace bytes already published by another attempt.
-  const keySeed = crypto.randomUUID().replaceAll('-', '');
-  const key = `${keySeed}${extension}`;
-  await env.DB.prepare('INSERT OR IGNORE INTO attachment_storage_reservations(storage_key, user_id, size, created_at) VALUES (?, ?, ?, ?)')
-    .bind(key, user.id, file.size, new Date().toISOString()).run();
-  const reserved = await env.DB.prepare('SELECT size FROM attachment_storage_reservations WHERE storage_key = ?').bind(key).first();
-  if (!reserved || Number(reserved.size) !== file.size) return json({error: 'Повторная загрузка содержит другой файл', code: 'UPLOAD_RETRY_CONFLICT'}, 409);
-  const uploadedObject = await env.FILES.put(key, file.stream(), { httpMetadata: { contentType } });
-  if (/^(image|video)\//.test(contentType)) {
-    for (const [field, variant] of [['preview', 'display'], ['thumbnail', 'thumb']]) {
-      try {
-        const preview = await validatedPreview(form.get(field));
-        if (preview) await env.FILES.put(`${key}.preview-${variant}`, preview.bytes, { httpMetadata: { contentType: preview.contentType } });
-      } catch {
-        // The original is already stored. Optional variants must not prevent delivery;
-        // getAttachment and the client retain the original-media fallback.
-      }
-    }
-  }
-  const kind = form.get('kind') === 'voice' || contentType.startsWith('audio/') ? 'voice' : 'file';
-  const mediaDimension = (name) => {
-    const value = Number(form.get(name));
-    return Number.isInteger(value) && value >= 1 && value <= 8192 ? value : null;
-  };
-  const mediaWidth = mediaDimension('width');
-  const mediaHeight = mediaDimension('height');
-  const transcript = kind === 'voice' ? String(form.get('transcript') || '').trim().slice(0, 8000) : '';
-  const now = new Date().toISOString();
-  const attachment = await env.DB.prepare('INSERT OR IGNORE INTO attachments (chat_id, uploader_id, storage_key, original_name, content_type, size, width, height, kind, client_id, created_at, spoiler) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(chatId, user.id, key, file.name.slice(0, 240), contentType, file.size, mediaWidth, mediaHeight, kind, clientId, now, Number(form.get('spoiler') === '1' && contentType.startsWith('image/'))).run();
-  const storedAttachment = attachment.meta.changes
-    ? { id: attachment.meta.last_row_id }
-    : await env.DB.prepare('SELECT id, chat_id, storage_key, content_type, size FROM attachments WHERE uploader_id = ? AND client_id = ?').bind(user.id, clientId).first();
-  if (!attachment.meta.changes) {
-    const published = await env.FILES.head(storedAttachment.storage_key);
-    const checksum = (object) => object?.checksums?.md5
-      ? [...new Uint8Array(object.checksums.md5)].map((byte) => byte.toString(16).padStart(2, '0')).join('') : null;
-    const uploadedChecksum = checksum(uploadedObject);
-    const identical = Number(storedAttachment.chat_id) === Number(chatId)
-      && Number(storedAttachment.size) === file.size && storedAttachment.content_type === contentType
-      && uploadedChecksum !== null && uploadedChecksum === checksum(published);
-    // These exact keys belong only to this losing attempt, never to the winner.
-    try {
-      await env.FILES.delete([key, `${key}.preview-display`, `${key}.preview-thumb`]);
-      await env.DB.prepare('DELETE FROM attachment_storage_reservations WHERE storage_key = ?').bind(key).run();
-    } catch { /* Retain the reservation if orphan cleanup fails; do not undercount storage. */ }
-    if (!identical) return json({error: 'Повторная загрузка содержит другой файл', code: 'UPLOAD_RETRY_CONFLICT'}, 409);
-  }
-  let storedMessage = messageClientId
-    ? await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first()
-    : null;
-  if (storedMessage && Number(storedMessage.chat_id) !== Number(chatId)) return json({ error: 'Идентификатор медиагруппы уже используется' }, 409);
-  group = await groupState();
-  if (conflictsWithGroup()) return groupConflict();
-  if (total > 1 && (group || !storedMessage)) {
-    const staged = await env.DB.prepare(`
-      INSERT INTO media_group_parts
-        (sender_id, client_id, chat_id, position, total, attachment_id, body, kind,
-         transcript, reply_to_id, reply_quote, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-      WHERE NOT EXISTS (SELECT 1 FROM media_group_parts
-        WHERE (sender_id=? AND client_id=? AND (chat_id!=? OR total!=? OR position=?)) OR attachment_id=?)
-        AND NOT EXISTS (SELECT 1 FROM messages WHERE sender_id=? AND client_id=?)
-        AND NOT EXISTS (SELECT 1 FROM message_attachments WHERE attachment_id=?)
-    `).bind(user.id, messageClientId, chatId, position, total, storedAttachment.id,
-      messageBody || `Медиа · ${total}`, kind === 'voice' ? 'voice' : 'text', transcript, replyToId, replyQuote, now,
-      user.id, messageClientId, chatId, total, position, storedAttachment.id, user.id, messageClientId, storedAttachment.id).run();
-    const part = await env.DB.prepare(`
-      SELECT attachment_id, published_here FROM media_group_parts WHERE sender_id=? AND client_id=? AND position=?
-    `).bind(user.id, messageClientId, position).first();
-    if (!part || Number(part.attachment_id) !== Number(storedAttachment.id)) return groupConflict();
-    const row = await env.DB.prepare(messageSql('m.sender_id=? AND m.client_id=?')).bind(user.id, messageClientId).first();
-    const messageCreated = Boolean(staged.meta.changes && part.published_here);
-    if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, row.id, 'вложение') === null) {
-      await notifyMembers(env.DB, chatId, row.id, user.id, now);
-    } else if (!messageCreated && row) {
-      await repairPendingMessageFanout(env.DB, row);
-    }
-    if (context && messageCreated) context.waitUntil(sendPushForMessage(env, chatId, row.id, user.id));
-    return json({ message: row ? messageJson(row, user.id) : null, staged: !row,
-      duplicate: !staged.meta.changes }, staged.meta.changes ? 201 : 200);
-  }
-  let messageCreated = !storedMessage;
-  if (messageCreated) {
-    const body = messageBody || (kind === 'voice' ? 'Голосовое сообщение' : (total > 1 ? `Медиа · ${total}` : file.name.slice(0, 240)));
-    const message = await env.DB.prepare('INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, attachment_id, transcript, reply_to_id, reply_quote, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(chatId, user.id, body, kind === 'voice' ? 'voice' : 'text', storedAttachment.id, transcript, replyToId, replyQuote, messageClientId, now).run();
-    storedMessage = message.meta.changes
-      ? { id: message.meta.last_row_id, chat_id: chatId }
-      : await env.DB.prepare('SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?').bind(user.id, messageClientId).first();
-    messageCreated = Boolean(message.meta.changes);
-  }
-  const link = await env.DB.prepare(`
-    INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position) SELECT ?, ?, ?
-    WHERE ?=1 OR NOT EXISTS (SELECT 1 FROM message_attachments WHERE message_id=? AND position=? AND attachment_id!=?)
-  `).bind(storedMessage.id, storedAttachment.id, position, total, storedMessage.id, position, storedAttachment.id).run();
-  if (total > 1 && !link.meta.changes) {
-    const existingLink = await env.DB.prepare('SELECT 1 FROM message_attachments WHERE message_id=? AND attachment_id=? AND position=?')
-      .bind(storedMessage.id, storedAttachment.id, position).first();
-    if (!existingLink) return groupConflict();
-  }
-  if (!messageCreated) await repairPendingMessageFanout(env.DB, storedMessage);
-  if (messageCreated && await respondAsTestCompanion(env.DB, chatId, user.id, storedMessage.id, 'вложение') === null) {
-    await notifyMembers(env.DB, chatId, storedMessage.id, user.id, now);
-  } else if (!messageCreated && attachment.meta.changes) {
-    await emitChatEvent(env.DB, chatId, 'chat', { message_id: storedMessage.id, attachments_updated: true });
-  }
-  const row = await env.DB.prepare(messageSql('m.id = ?')).bind(storedMessage.id).first();
-  if (context && messageCreated) context.waitUntil(sendPushForMessage(env, chatId, storedMessage.id, user.id));
-  return json({ message: messageJson(row, user.id), duplicate: !attachment.meta.changes }, attachment.meta.changes ? 201 : 200);
-}
+const { uploadAttachment } = createAttachmentWrites({
+  json, isMember, blockedResponse, messageSql, messageJson, replyQuoteMatches, sniffRasterAttachmentType,
+  notifyMembers, repairPendingMessageFanout, emitChatEvent, respondAsTestCompanion, sendPushForMessage,
+});
 
 const { getAttachment, updateAttachmentDimensions } = createAttachmentReads({ json });
 
@@ -2817,168 +2272,10 @@ async function updateInbox(request, db, itemId, user) {
   return json({ ok: true, id: itemId, status: payload.status, remind_at: remindAt });
 }
 
-async function updateMessage(request, db, messageId, user) {
-  const current = await db.prepare('SELECT chat_id, sender_id, body, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
-  if (!current || current.sender_id !== user.id || !await isMember(db, current.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
-  if (current.deleted_at) return json({ error: 'Удалённое сообщение нельзя изменить' }, 409);
-  if (providerMediaFromBody(current.body)) return json({ error: 'GIF и стикеры нельзя изменить как текст' }, 409);
-  const payload = await request.json().catch(() => ({}));
-  const body = String(payload.body || '').trim();
-  if (!body || [...body].length > 12000) return json({ error: 'Текст должен содержать от 1 до 12000 символов' }, 400);
-  const editedAt = new Date().toISOString();
-  await db.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND sender_id = ?').bind(body, editedAt, messageId, user.id).run();
-  await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-edited', message_id: messageId });
-  const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
-  return json({ message: messageJson(row, user.id) });
-}
-
-async function updatePinnedMessage(request, db, messageId, user) {
-  const message = await db.prepare('SELECT id, chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
-  if (!message || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
-  const blocked = await blockedResponse(db, message.chat_id, user.id);
-  if (blocked) return blocked;
-  if (message.deleted_at) return json({ error: 'Удалённое сообщение нельзя закрепить' }, 409);
-  let changed = 0;
-  const action = request.method === 'PUT' ? 'message-pinned' : 'message-unpinned';
-  if (request.method === 'PUT') {
-    const existing = await db.prepare('SELECT 1 AS ok FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?')
-      .bind(message.chat_id, messageId).first();
-    if (!existing) {
-      const total = await db.prepare('SELECT COUNT(*) AS total FROM chat_pinned_messages WHERE chat_id = ?').bind(message.chat_id).first();
-      if (Number(total?.total || 0) >= 50) return json({ error: 'В чате уже закреплено максимальное число сообщений' }, 409);
-    }
-    const result = await db.prepare(`INSERT OR IGNORE INTO chat_pinned_messages
-      (chat_id, message_id, pinned_by, pinned_at) VALUES (?, ?, ?, ?)`)
-      .bind(message.chat_id, messageId, user.id, new Date().toISOString()).run();
-    changed = result.meta.changes;
-  } else {
-    const result = await db.prepare('DELETE FROM chat_pinned_messages WHERE chat_id = ? AND message_id = ?')
-      .bind(message.chat_id, messageId).run();
-    changed = result.meta.changes;
-  }
-  if (changed) await emitChatEvent(db, message.chat_id, 'chat', { action, message_id: messageId });
-  return json({
-    ok: true,
-    pinned: request.method === 'PUT',
-    pinned_messages: await pinnedMessagesForChat(db, message.chat_id, user.id),
-  });
-}
-
-async function deleteMessage(db, messageId, user) {
-  const current = await db.prepare('SELECT chat_id, sender_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
-  if (!current || current.sender_id !== user.id || !await isMember(db, current.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
-  if (!current.deleted_at) {
-    const deletedAt = new Date().toISOString();
-    await db.batch([
-      db.prepare("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?").bind(deletedAt, messageId),
-      db.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(messageId),
-      db.prepare('DELETE FROM chat_pinned_messages WHERE message_id = ?').bind(messageId),
-      db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?").bind(messageId),
-    ]);
-    await emitChatEvent(db, current.chat_id, 'chat', { action: 'message-deleted', message_id: messageId });
-  }
-  return json({ ok: true, id: messageId });
-}
-
-async function reportMessage(request, db, messageId, user) {
-  const message = await db.prepare(`
-    SELECT messages.id, messages.chat_id, messages.sender_id, messages.body,
-           messages.kind, messages.deleted_at
-    FROM messages JOIN chat_members membership ON membership.chat_id = messages.chat_id
-    WHERE messages.id = ? AND membership.user_id = ?
-      AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
-  `).bind(messageId, user.id).first();
-  if (!message || message.deleted_at) return json({ error: 'Сообщение не найдено' }, 404);
-  if (Number(message.sender_id) === Number(user.id) || message.kind === 'system') {
-    return json({ error: 'На это сообщение нельзя пожаловаться' }, 409);
-  }
-  const payload = await request.json().catch(() => ({}));
-  const reason = String(payload.reason || '').trim().toLowerCase();
-  const details = String(payload.details || '').trim();
-  if (!['spam', 'scam', 'harassment', 'other'].includes(reason)) return json({ error: 'Выберите причину жалобы' }, 400);
-  if (details.length > 500) return json({ error: 'Комментарий должен быть не длиннее 500 символов' }, 400);
-  const existing = await db.prepare("SELECT id FROM abuse_reports WHERE reporter_id = ? AND message_id = ? AND status = 'open'")
-    .bind(user.id, messageId).first();
-  if (existing) return json({ ok: true, report_id: existing.id, status: 'open', duplicate: true });
-  const excerpt = String(message.body || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-  const result = await db.prepare(`
-    INSERT INTO abuse_reports
-      (reporter_id, chat_id, message_id, subject_user_id, message_excerpt,
-       reason, details, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
-  `).bind(user.id, message.chat_id, messageId, message.sender_id, excerpt, reason, details, new Date().toISOString()).run();
-  return json({ ok: true, report_id: result.meta.last_row_id, status: 'open', duplicate: false }, 201);
-}
-
-async function toggleReaction(request, db, messageId, user) {
-  const message = await db.prepare('SELECT chat_id, deleted_at FROM messages WHERE id = ?').bind(messageId).first();
-  if (!message || message.deleted_at || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
-  const blocked = await blockedResponse(db, message.chat_id, user.id);
-  if (blocked) return blocked;
-  const payload = await request.json().catch(() => ({}));
-  const emoji = String(payload.emoji || '');
-  if (!ALLOWED_REACTIONS.has(emoji)) return json({ error: 'Эта реакция недоступна' }, 400);
-  const existing = await db.prepare('SELECT 1 AS ok FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).first();
-  const desired = typeof payload.active === 'boolean' ? payload.active : !existing;
-  if (!desired && existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
-  if (desired && !existing) await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
-  await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId });
-  const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
-  return json({ message: messageJson(row, user.id) });
-}
-
-async function postponeMessage(request, db, messageId, user) {
-  const message = await db.prepare('SELECT chat_id FROM messages WHERE id = ? AND deleted_at IS NULL').bind(messageId).first();
-  if (!message || !await isMember(db, message.chat_id, user.id)) return json({ error: 'Сообщение не найдено' }, 404);
-  const payload = await request.json().catch(() => ({}));
-  const remindAt = normalizeReminder(payload.remind_at);
-  if (!remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
-  const note = String(payload.note || '').trim().slice(0, 500);
-  const existing = await db.prepare("SELECT id FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' LIMIT 1").bind(user.id, message.chat_id).first();
-  if (existing) {
-    await db.prepare("UPDATE inbox_items SET message_id = ?, status = 'later', remind_at = ?, note = ? WHERE id = ?").bind(messageId, remindAt, note, existing.id).run();
-    return json({ ok: true, id: existing.id, status: 'later', remind_at: remindAt });
-  }
-  const now = new Date().toISOString();
-  const result = await db.prepare("INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, remind_at, note, created_at) VALUES (?, ?, ?, 'reply', 'later', ?, ?, ?)")
-    .bind(user.id, message.chat_id, messageId, remindAt, note, now).run();
-  return json({ ok: true, id: result.meta.last_row_id, status: 'later', remind_at: remindAt }, 201);
-}
-
-async function saveDraft(request, db, chatId, user) {
-  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const payload = await request.json().catch(() => ({}));
-  const body = String(payload.body || '');
-  if ([...body].length > 12000) return json({ error: 'Черновик длиннее 12000 символов' }, 400);
-  const replyToId = Number.isInteger(payload.reply_to_id) ? payload.reply_to_id : null;
-  const replyQuote = String(payload.reply_quote || '');
-  if (replyToId) {
-    const reply = await db.prepare('SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL').bind(replyToId).first();
-    if (!reply || reply.chat_id !== chatId) return json({ error: 'Исходное сообщение не найдено' }, 400);
-    if ([...replyQuote].length > 12000 || (replyQuote && !replyQuoteMatches(reply.body, replyQuote))) return json({error: 'Цитата не совпадает с исходным сообщением'}, 400);
-  } else if (replyQuote) {
-    return json({error: 'Для цитаты нужно исходное сообщение'}, 400);
-  }
-  if (!body.trim() && !replyToId) {
-    await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
-    const eventCursor = await emitDraftEvent(db, chatId, user.id);
-    return json({ ok: true, deleted: true, event_cursor: eventCursor });
-  }
-  const updatedAt = new Date().toISOString();
-  await db.prepare(`
-    INSERT INTO drafts (user_id, chat_id, body, reply_to_id, reply_quote, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, chat_id) DO UPDATE SET body = excluded.body,
-      reply_to_id = excluded.reply_to_id, reply_quote = excluded.reply_quote, updated_at = excluded.updated_at
-  `).bind(user.id, chatId, body, replyToId, replyQuote, updatedAt).run();
-  const eventCursor = await emitDraftEvent(db, chatId, user.id, body, replyToId, replyQuote);
-  return json({ ok: true, chat_id: chatId, updated_at: updatedAt, event_cursor: eventCursor });
-}
-
-async function deleteDraft(db, chatId, user) {
-  await db.prepare('DELETE FROM drafts WHERE user_id = ? AND chat_id = ?').bind(user.id, chatId).run();
-  const eventCursor = await emitDraftEvent(db, chatId, user.id);
-  return json({ ok: true, event_cursor: eventCursor });
-}
+const { updateMessage, updatePinnedMessage, deleteMessage, reportMessage, toggleReaction, postponeMessage, saveDraft, deleteDraft } = createMessageActions({
+  json, isMember, blockedResponse, messageSql, messageJson, pinnedMessagesForChat, replyQuoteMatches,
+  providerMediaFromBody, ALLOWED_REACTIONS, normalizeReminder, emitChatEvent, emitDraftEvent,
+});
 
 async function chatMembers(db, chatId, user) {
   const role = await memberRole(db, chatId, user.id);
@@ -3344,26 +2641,6 @@ async function exportUserData(db, user) {
     JOIN chat_members membership ON membership.chat_id = pinned.chat_id
     WHERE membership.user_id = ? AND membership.removed_at IS NULL AND membership.trashed_at IS NULL ORDER BY pinned.chat_id, pinned.pinned_at`).bind(user.id).all();
   return json({ exported_at: new Date().toISOString(), user, chats: chats.results, messages: messages.results.map((row) => messageJson(row, user.id)), inbox: inbox.results, drafts: drafts.results, media_favorites: favorites.results, emoji_favorites: emojiFavorites.results, pinned_messages: pinnedMessages.results });
-}
-
-const summaryItem = (row) => ({ message_id: row.id, text: String(row.transcript || row.body || row.original_name || '').slice(0, 240), sender: row.display_name, created_at: row.created_at });
-
-async function chatSummary(db, chatId, user) {
-  if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
-  const rows = await db.prepare(`${messageSql('m.chat_id = ? AND m.deleted_at IS NULL')} ORDER BY m.id DESC LIMIT 120`).bind(chatId).all();
-  const ordered = [...rows.results].reverse();
-  const decisions = ordered.filter((row) => /решил|договор|перенос|утверд|выбра|итог|будет/i.test(`${row.body || ''} ${row.transcript || ''}`)).slice(-4).map(summaryItem);
-  const actions = ordered.filter((row) => /\?|нужно|пожалуйста|пришл|проверь|ответ|подтверд|сдела/i.test(`${row.body || ''} ${row.transcript || ''}`)).slice(-4).map(summaryItem);
-  const files = ordered.filter((row) => row.attachment_id).slice(-4).map(summaryItem);
-  return json({
-    generated_at: new Date().toISOString(),
-    source_count: ordered.length,
-    decisions,
-    actions,
-    files,
-    other_count: Math.max(0, ordered.length - new Set([...decisions, ...actions, ...files].map((item) => item.message_id)).size),
-    method: 'extractive',
-  });
 }
 
 async function createCall(request, db, chatId, user) {

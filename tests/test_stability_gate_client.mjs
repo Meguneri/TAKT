@@ -159,7 +159,8 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     '../scripts/build-macos.sh',
   ]) {
     const script = read(path);
-    assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
+    const gate = script.includes('Initialize-TaktReleaseGate') ? read('../scripts/native-release.ps1') : script;
+    assert.match(gate, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
     assert.match(script, /cargo(?:Path|Command|_bin|)\b[\s\S]*?test[\s\S]*?Cargo\.toml[\s\S]*?(?:--locked|-q)/, `${path} must run native tests`);
     assert.match(script, /--test-threads=1/, `${path} must serialize loopback native tests`);
     assert.match(script, /RUST_TEST_THREADS/, `${path} must enforce serialized native tests through the harness environment`);
@@ -214,7 +215,8 @@ test('the release receipt certifies serialized native regressions before protect
   assert.match(gate, /'--test-threads=1'/);
   assert.match(gate, /nativeTests: true/);
   for (const wrapper of [android, windows]) {
-    assert.match(wrapper, /receipt\.nativeTests -ne \$true/);
+    assert.match(wrapper, /Initialize-TaktReleaseGate/);
+    assert.match(read('../scripts/native-release.ps1'), /receipt\.nativeTests -ne \$true/);
     assert.match(wrapper, /validatedReleaseReceipt/);
   }
   assert.match(android, /if \(-not \$validatedReleaseReceipt\)[\s\S]*?\$cargo test/);
@@ -300,20 +302,15 @@ test('native privilege split accepts only a fresh receipt for the exact clean co
   assert.match(gate, /git[\s\S]*rev-parse[\s\S]*HEAD/);
   assert.match(gate, /cleanReleaseCommit\(\) : null;[\s\S]*check-stability\.mjs/);
   assert.match(gate, /await runReleaseAudits[\s\S]*cleanReleaseCommit\(\) !== receiptCommit[\s\S]*writeFileSync\(receiptPath/);
-  assert.match(android, /ReleaseGateReceipt/);
-  assert.match(android, /receipt\.commit/);
-  assert.match(android, /receipt\.version/);
-  assert.match(android, /TotalMinutes -gt 60/);
-  assert.match(android, /--porcelain/);
-  assert.match(android, /check-release\.mjs/);
-  assert.doesNotMatch(android, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
+  const shared = read('../scripts/native-release.ps1');
+  assert.match(shared, /receipt\.commit/);
+  assert.match(shared, /receipt\.version/);
+  assert.match(shared, /TotalMinutes -gt 60/);
+  assert.match(shared, /--porcelain/);
+  assert.match(shared, /check-release\.mjs/);
+  assert.doesNotMatch(shared, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
   for (const wrapper of [android, windows]) {
-    assert.match(wrapper, /ReleaseGateReceipt/);
-    assert.match(wrapper, /receipt\.commit/);
-    assert.match(wrapper, /receipt\.version/);
-    assert.match(wrapper, /TotalMinutes -gt 60/);
-    assert.match(wrapper, /--porcelain/);
-    assert.match(wrapper, /check-release\.mjs/);
+    assert.match(wrapper, /Initialize-TaktReleaseGate .* -ReleaseGateReceipt \$ReleaseGateReceipt/);
     assert.doesNotMatch(wrapper, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
   }
 });
@@ -347,7 +344,7 @@ test('swipe audit cancels queued end restoration before testing jump-to-bottom',
 });
 
 test('Android receipt timestamps survive both Windows PowerShell and PowerShell 7 JSON types', () => {
-  const build = read('../scripts/build-android-release.ps1');
+  const build = read('../scripts/native-release.ps1');
   assert.match(build, /\$passedAtValue -is \[DateTimeOffset\]/);
   assert.match(build, /\$passedAtValue -is \[DateTime\]/);
   assert.match(build, /DateTimeStyles\]::RoundtripKind/);

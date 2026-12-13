@@ -96,7 +96,13 @@ export function createConversationReads({
       await recordDeliveryLatencyBatch(db, newlyDelivered.results, readAt);
       if (ackOnly && throughId !== null && !afterId) return json({ok: true});
     }
-    const rawChat = await db.prepare('SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key FROM chats WHERE id = ?').bind(chatId).first();
+    // An indexed existence check here keeps empty pin lists from adding a
+    // separate trip to D1. The hint is internal, not part of the chat API.
+    const chat = await db.prepare(`SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key,
+      EXISTS(SELECT 1 FROM chat_pinned_messages pin WHERE pin.chat_id = chats.id) AS has_pins
+      FROM chats WHERE id = ?`).bind(chatId).first();
+    if (!chat) return json({ error: 'Диалог не найден' }, 404);
+    const { has_pins, ...rawChat } = chat;
     const bounds = 'm.chat_id = ? AND m.deleted_at IS NULL';
     let rows, nextBefore = null, nextAfter = null;
     if (focusId) {
@@ -133,11 +139,48 @@ export function createConversationReads({
     return json({
       chat: await chatForUser(db, rawChat, user.id),
       messages: rows.map((row) => messageJson(row, user.id)),
-      pinned_messages: await pinnedMessagesForChat(db, chatId, user.id),
+      pinned_messages: has_pins ? await pinnedMessagesForChat(db, chatId, user.id) : [],
       focus_message_id: focusId,
       next_before: nextBefore,
       next_after: nextAfter,
     });
   }
-  return { messages, sharedMessages };
+
+  async function chatSummary(db, chatId, user) {
+    if (!await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
+    // Summaries need only excerpt fields. Avoid presence, reactions, album,
+    // and reply lookups for each of the last 120 visible messages.
+    const { results } = await db.prepare(`
+      SELECT m.id, m.body, m.transcript, m.attachment_id, m.created_at, u.display_name, a.original_name
+      FROM messages m JOIN users u ON u.id = m.sender_id
+      LEFT JOIN attachments a ON a.id = m.attachment_id
+      WHERE m.chat_id = ? AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 120
+    `).bind(chatId).all();
+    const decisions = [], actions = [], files = [];
+    const selected = new Set();
+    for (const row of results) {
+      if (decisions.length === 4 && actions.length === 4 && files.length === 4) break;
+      const text = `${row.body || ''} ${row.transcript || ''}`;
+      const decision = decisions.length < 4 && /решил|договор|перенос|утверд|выбра|итог|будет/i.test(text);
+      const action = actions.length < 4 && /\?|нужно|пожалуйста|пришл|проверь|ответ|подтверд|сдела/i.test(text);
+      const file = files.length < 4 && row.attachment_id;
+      if (!decision && !action && !file) continue;
+      const item = { message_id: row.id, text: String(row.transcript || row.body || row.original_name || '').slice(0, 240),
+        sender: row.display_name, created_at: row.created_at };
+      if (decision) decisions.push(item);
+      if (action) actions.push(item);
+      if (file) files.push(item);
+      selected.add(row.id);
+    }
+    return json({
+      generated_at: new Date().toISOString(),
+      source_count: results.length,
+      decisions: decisions.reverse(),
+      actions: actions.reverse(),
+      files: files.reverse(),
+      other_count: results.length - selected.size,
+      method: 'extractive',
+    });
+  }
+  return { messages, sharedMessages, chatSummary };
 }

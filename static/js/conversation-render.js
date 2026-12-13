@@ -5,30 +5,45 @@ window.TaktConversationRender = ({
   messageArea, messagesById, conversationRenderStart, conversationWindows, conversationRenderLimit, conversationRenderChunkSize,
   getRenderedChatId, setRenderedChatId, getLastMessageId, setLastMessageId, followsEnd, isLoadingEarlier, syncHistoryActions,
   syncPinnedMessages, applyOutboxOperations, captureReadingAnchor, restoreReadingAnchor, measureConversationWindow,
-  combineConversationMessages, optimisticMessagesByChat, failedSendsByChat, normalizeConversationWindowStart,
+  hasOutboxOperations, combineConversationMessages, optimisticMessagesByChat, failedSendsByChat, normalizeConversationWindowStart,
   captureInlineMessageDraft, readInlineMessageDraft, restoreInlineMessageDraft, releaseObservedMedia,
   syncEarlierMessagesControl, syncLaterMessagesControl, syncConversationDateDividers, syncConversationWindowSpacers,
   messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia,
   settleRemoteTyping, latestConfirmedMessageId, restoreStoredConversationViewport, scrollConversationToEnd,
   observeConversationGeometry, syncConversationJumpBottom, animateMessages, recordUiMetric, mobileLayoutPreference, make, tr, iconMarkup,
 }) => {
+  // Confirmed histories are replaced, never sorted or patched in place.
+  // A scroll therefore needs no filtering or sorting. Pending sends are
+  // mutable and must be combined afresh, even during progress updates.
+  const projections = new WeakMap();
+  const projectMessages = (chatId, messages) => {
+    const pending = optimisticMessagesByChat.get(chatId);
+    const failed = failedSendsByChat.get(chatId) || [];
+    const operations = hasOutboxOperations(chatId);
+    const reusable = !operations && !pending?.size && !failed.length;
+    if (reusable && projections.has(messages)) return projections.get(messages);
+    const confirmed = operations
+      ? messages.map(message => applyOutboxOperations(message, chatId)).filter((message) => message && !message.deleted)
+      : messages.some(message => message.deleted) ? messages.filter(message => !message.deleted) : messages;
+    const combinedMessages = combineConversationMessages(confirmed, pending ? [...pending.values()] : [], failed);
+    const result = {confirmed, combinedMessages};
+    if (reusable) projections.set(messages, result);
+    return result;
+  };
+
   const renderMessages = (payload, preserveScroll = false, force = false, windowLimit = conversationRenderLimit) => {
     const renderStarted = Date.now();
     captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     messageArea.removeAttribute('aria-busy');
     syncPinnedMessages(payload.pinned_messages || []);
-    payload = { ...payload, messages: payload.messages
-      .map((message) => applyOutboxOperations(message, Number(payload.chat.id)))
-      .filter((message) => message && !message.deleted) };
+    const chatId = Number(payload.chat.id);
+    const {confirmed, combinedMessages} = projectMessages(chatId, payload.messages);
     const nearBottom = followsEnd();
     const oldTop = messageArea.scrollTop;
     const anchor = preserveScroll && !nearBottom && !isLoadingEarlier() ? captureReadingAnchor() : null;
     const sameConversation = !force && getRenderedChatId() === Number(payload.chat.id);
     const previousLastId = getLastMessageId();
-    const chatId = Number(payload.chat.id);
     if (sameConversation) measureConversationWindow(chatId);
-    const combinedMessages = combineConversationMessages(payload.messages,
-      [...(optimisticMessagesByChat.get(chatId)?.values() || [])], failedSendsByChat.get(chatId) || []);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation) {
@@ -41,7 +56,7 @@ window.TaktConversationRender = ({
         windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
       }
     }
-    const focusedIndex = payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));
+    const focusedIndex = !preserveScroll && payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));
     if (payload.focus_message_id && focusedIndex >= 0 && !preserveScroll) {
       windowStart = Math.max(0, focusedIndex - 5);
     }
@@ -178,8 +193,8 @@ window.TaktConversationRender = ({
     }
     setRenderedChatId(chatId);
     restoreInlineMessageDraft(chatId, { focus: Boolean(activeEditor) });
-    if (sameConversation) settleRemoteTyping(payload.chat.id, payload.messages, previousLastId);
-    setLastMessageId(latestConfirmedMessageId(payload.messages));
+    if (sameConversation) settleRemoteTyping(payload.chat.id, confirmed, previousLastId);
+    setLastMessageId(latestConfirmedMessageId(confirmed));
     const restoredStoredViewport = restoreStoredConversationViewport(chatId);
     if (restoredStoredViewport) { /* reload has already positioned the chat at its end */ }
     else if (isLoadingEarlier()) { /* revealEarlierMessages restores the exact visual anchor */ }
@@ -193,6 +208,6 @@ window.TaktConversationRender = ({
     recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
   };
 
-  return { renderMessages };
+  return { renderMessages, projectMessages };
 };
 })();

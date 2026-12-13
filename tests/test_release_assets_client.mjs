@@ -58,9 +58,12 @@ test('standalone packaging shares its own successful gate only on unchanged sour
   const read = name => readFileSync(new URL('../scripts/' + name, import.meta.url), 'utf8');
   for (const file of ['build-android-release.ps1', 'build-windows.ps1']) {
     const source = read(file);
-    assert.match(source, /if \(-not \$ReleaseGateReceipt\)[\s\S]*check-release\.mjs'\) --receipt-if-clean \$candidate/);
-    assert.match(source, /Test-Path -LiteralPath \$candidate[\s\S]*\$ReleaseGateReceipt = \$candidate[\s\S]*\$receipt\.nativeTests -ne \$true/);
+    assert.match(source, /native-release\.ps1'[\s\S]*\$validatedReleaseReceipt = Initialize-TaktReleaseGate[\s\S]*-ReleaseGateReceipt \$ReleaseGateReceipt/);
+    assert.match(source, /Get-TaktSha256/);
   }
+  const shared = read('native-release.ps1');
+  assert.match(shared, /if \(-not \$ReleaseGateReceipt\)[\s\S]*check-release\.mjs'\) --receipt-if-clean \$candidate/);
+  assert.match(shared, /Test-Path -LiteralPath \$candidate[\s\S]*\$ReleaseGateReceipt = \$candidate[\s\S]*\$receipt\.nativeTests -ne \$true/);
   assert.match(read('check-release.mjs'), /--receipt-if-clean[\s\S]*isReleaseTreeClean|isReleaseTreeClean[\s\S]*--receipt-if-clean/);
   assert.match(read('check-client-regressions.mjs'), /else if \(process\.env\.TAKT_VERIFIED_RELEASE_RECEIPT\)[\s\S]*throw/);
 });

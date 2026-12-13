@@ -867,7 +867,7 @@ test('macOS native video uses a complete authenticated blob while other clients 
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
   assert.match(section('  const renderMediaViewer =', '  const { downloadViewerMedia }', viewerSource), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
-  assert.match(readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8'),
+  assert.match(readFileSync(new URL('../src-tauri/src/native_api/transport.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
 });
 
@@ -2924,7 +2924,7 @@ test('the installable Android, Windows and macOS app keeps private API data out 
   const nativeSystemCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-native-system.json', import.meta.url), 'utf8'));
   const privateRelayCapability = JSON.parse(readFileSync(new URL('../src-tauri/capabilities/local-private-relay.json', import.meta.url), 'utf8'));
   const nativeLib = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
-  const nativeApiLib = readFileSync(new URL('../src-tauri/src/native_api.rs', import.meta.url), 'utf8');
+  const nativeApiLib = readFileSync(new URL('../src-tauri/src/native_api/protocol.rs', import.meta.url), 'utf8');
   const nativeBuild = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
   const tauriConfig = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const macInfoPlist = readFileSync(new URL('../src-tauri/Info.plist', import.meta.url), 'utf8');

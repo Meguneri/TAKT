@@ -259,7 +259,7 @@ test('per-user notification modes reach feed and ordinary chat summaries and set
   const f = fixture({ presenceNow: () => 1800000000, validQuietTime: value => /^\d\d:\d\d$/.test(value),
     validTimezone: value => value === 'UTC', validNotificationModes: new Set(['all', 'mentions', 'muted']) });
   try {
-    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')
+    vm.runInContext(section('async function chatSummaryBatch(', 'const { messageJson, pinnedMessagesForChat } =')
       + section('async function notificationSettings(', 'async function appearanceForUser(')
       + section('async function updateNotificationSettings(', 'async function savePushSubscription(')
       + 'globalThis.notifications = { chatForUser, chatSummaryBatch, notificationSettings, updateNotificationSettings };', f.ctx);

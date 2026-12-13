@@ -23,6 +23,9 @@ window.TaktConversationCache = ({
       media.pause(); media.removeAttribute('src'); media.load();
     });
     conversationViewCache.delete(Number(chatId));
+    // Dropping a detached DOM view also releases its obsolete render array,
+    // media references and measured heights. History remains in the data cache.
+    if (Number(chatId) !== Number(getRenderedChatId())) conversationWindows.delete(Number(chatId));
   };
 
   const clearConversationViewCache = () => {
@@ -69,21 +72,7 @@ window.TaktConversationCache = ({
       payload.peer_read_through = cached.peer_read_through;
       payload.peer_read_at = cached.peer_read_at;
     }
-    const priorMessages = new Map((cached?.messages || [])
-      .filter((message) => message.mine && (message.delivered_at || message.read_at))
-      .map((message) => [Number(message.id), message]));
-    // Normalize the caller's payload too: it is rendered immediately after this
-    // call. Updating only the cache lets a late response close the envelope again.
-    if (priorMessages.size || payload.peer_read_through) payload.messages = payload.messages.map((message) => {
-      if (!message.mine) return message;
-      const previous = priorMessages.get(Number(message.id));
-      const readAt = Number(message.id) > 0 && Number(message.id) <= Number(payload.peer_read_through)
-        ? payload.peer_read_at : null;
-      if (!previous && !readAt) return message;
-      return { ...message,
-        delivered_at: message.delivered_at || previous?.delivered_at || previous?.read_at || readAt || null,
-        read_at: message.read_at || previous?.read_at || readAt || null };
-    });
+    reconcileReceipts(payload, cached?.messages || []);
     conversationCache.delete(chatId);
     conversationCache.set(chatId, payload);
     conversationDirty.delete(chatId);
@@ -95,6 +84,53 @@ window.TaktConversationCache = ({
       discardConversationView(staleChatId);
     }
     if (persist && !payload.focus_message_id) void persistConversationSnapshot(payload).catch(() => {});
+  };
+
+  // Most pages already have increasing numeric IDs. Walk both snapshots in
+  // lockstep and copy only when a stale response would roll back a receipt.
+  // Local snapshots with a different order use the same semantics by ID.
+  const isOrdered = (messages) => {
+    let previous = 0;
+    for (const message of messages) {
+      if (!Number.isSafeInteger(message.id) || message.id <= previous) return false;
+      previous = message.id;
+    }
+    return true;
+  };
+
+  const reconcileReceipts = (payload, previous) => {
+    const messages = payload.messages;
+    const through = Number(payload.peer_read_through || 0);
+    if (!previous.length && !through) return;
+    let byId;
+    if (!isOrdered(previous) || !isOrdered(messages)) {
+      byId = new Map();
+      for (const prior of previous) {
+        if (prior.mine && (prior.delivered_at || prior.read_at)) byId.set(Number(prior.id), prior);
+      }
+    }
+    let cursor = 0;
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index];
+      if (!message.mine || (message.read_at && message.delivered_at)) continue;
+      const id = Number(message.id);
+      let prior;
+      if (byId) prior = byId.get(id);
+      else {
+        while (cursor < previous.length && previous[cursor].id < id) cursor++;
+        const candidate = previous[cursor];
+        if (candidate?.id === id && candidate.mine && (candidate.delivered_at || candidate.read_at)) prior = candidate;
+      }
+      const readAt = id > 0 && id <= through ? payload.peer_read_at : null;
+      if (!prior && !readAt) continue;
+      const delivered = message.delivered_at || prior?.delivered_at || prior?.read_at || readAt || null;
+      const read = message.read_at || prior?.read_at || readAt || null;
+      if (message.delivered_at === delivered && message.read_at === read) continue;
+      // The caller renders this payload immediately. Do not mutate a shared
+      // list or the snapshot that a concurrent request is reconciling.
+      if (payload.messages === messages) payload.messages = messages.slice();
+      payload.messages[index] = { ...message, delivered_at: delivered, read_at: read };
+    }
   };
 
   const warmConversation = (chatId) => {

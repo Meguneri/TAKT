@@ -4,6 +4,26 @@
 window.TaktConversationHistory = ({
   compareMessagesChronologically, getCurrentUser,
 }) => {
+  // Compact only fresh JSON, before it becomes a shared snapshot. Scope the
+  // string table to a single response so it cannot retain past accounts.
+  const empty = Object.freeze([]);
+  const historyRequest = request => async (...args) => {
+    const page = await request(...args);
+    if (!Array.isArray(page?.messages)) return page;
+    const strings = new Map();
+    const intern = text => {
+      if (!strings.has(text)) strings.set(text, text);
+      return strings.get(text);
+    };
+    for (const message of page.messages) {
+      if (message.attachments?.length === 0 && Array.isArray(message.attachments)) message.attachments = empty;
+      if (message.reactions?.length === 0 && Array.isArray(message.reactions)) message.reactions = empty;
+      if (message.sender) message.sender = intern(message.sender);
+      if (message.avatar) message.avatar = intern(message.avatar);
+    }
+    return page;
+  };
+
   const hasOrderedServerIds = (messages) => {
     let previous = 0;
     for (const message of messages) {
@@ -22,6 +42,10 @@ window.TaktConversationHistory = ({
       for (const message of incoming) byId.set(Number(message.id), message);
       return [...byId.values()].sort(compareMessagesChronologically);
     }
+    // Pagination normally prepends a disjoint page. Native concatenation
+    // retains the objects for edits, media navigation and read indicators.
+    if (!current.length || !incoming.length || current[current.length - 1].id < incoming[0].id) return current.concat(incoming);
+    if (incoming[incoming.length - 1].id < current[0].id) return incoming.concat(current);
     const messages = [];
     let left = 0, right = 0;
     while (left < current.length && right < incoming.length) {
@@ -46,10 +70,10 @@ window.TaktConversationHistory = ({
     // A bounded latest page can be entirely newer than an old offline cache.
     // Keeping both would silently skip the messages between them while making
     // the "load earlier" cursor point past that gap.
-    const newestConfirmed = current.messages.reduce((latest, message) => message.provisional
-      ? latest : Math.max(latest, Number(message.id) || 0), 0);
-    if (current.messages.length && incoming.messages.length && incoming.next_before
-      && newestConfirmed < Number(incoming.messages[0].id)) return incoming;
+    if (current.messages.length && incoming.messages.length && incoming.next_before) {
+      const firstId = Number(incoming.messages[0].id);
+      if (firstId > 0 && !current.messages.some(message => !message.provisional && Number(message.id) >= firstId)) return incoming;
+    }
     const keepsEarlierCursor = current.messages.length && incoming.messages.length
       && Number(current.messages[0].id) < Number(incoming.messages[0].id);
     return { ...incoming, messages: mergeMessageLists(current.messages, incoming.messages),
@@ -125,10 +149,18 @@ window.TaktConversationHistory = ({
     return { ...incoming, messages: mergeMessageLists(incoming.messages, previews) };
   };
 
-  const latestConfirmedMessageId = (messages = []) => messages.reduce(
-    (latest, message) => message.provisional ? latest : (Number(message.id) || latest), 0,
-  );
+  // The delta cursor overlaps recent edits. On a short page stop at the
+  // oldest confirmed message instead of requesting from the beginning.
+  const latestConfirmedMessageId = (messages = [], lookback = 0) => {
+    let cursor = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].provisional || !Number(messages[i].id)) continue;
+      cursor = Number(messages[i].id);
+      if (lookback-- === 0) break;
+    }
+    return cursor;
+  };
 
-  return { mergeHistoryPage, mergeFocusedHistoryPage, mergeHistoryDelta, mergeLatestChatSummary, mergePendingMessagePreviews, latestConfirmedMessageId };
+  return { historyRequest, mergeHistoryPage, mergeFocusedHistoryPage, mergeHistoryDelta, mergeLatestChatSummary, mergePendingMessagePreviews, latestConfirmedMessageId };
 };
 })();

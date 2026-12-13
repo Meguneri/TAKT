@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+
+const window = {matchMedia: () => ({matches:true})};
+for (const name of ['history','window','cache','render']) {
+  vm.runInNewContext(readFileSync(new URL('../static/js/conversation-' + name + '.js', import.meta.url), 'utf8'), {window});
+}
+const page = (messages, fields = {}) => ({chat:{id:7}, messages, ...fields});
+const row = id => ({id, mine:true, read_at:'seen', delivered_at:'received', body:'message ' + id});
+const {mergeHistoryPage} = window.TaktConversationHistory({compareMessagesChronologically:(a,b)=>a.id-b.id});
+function cache() {
+  const conversationCache = new Map(), conversationWindows = new Map();
+  return {conversationCache, conversationWindows, ...window.TaktConversationCache({
+    conversationCache, conversationWindows, conversationDirty:new Set(), conversationCacheLimit:12,
+    conversationRenderStart:new Map(), persistConversationSnapshot:async()=>{},
+  })};
+}
+
+test('server pages share only immutable empty lists and retain gallery, reactions and sender updates', async () => {
+  const {historyRequest} = window.TaktConversationHistory({});
+  const raw = page([1,2,3].map(id=>({...row(id), sender:'Alice', avatar:'img-a', attachments:[], reactions:[]})));
+  raw.messages[2].avatar='img-b';
+  raw.messages[2].attachments.push({id:789});
+  raw.messages[2].reactions.push({emoji:'+'});
+  const snapshot = JSON.stringify(raw);
+  const controller = new AbortController();
+  const response = await historyRequest(async (url, options) => {
+    assert.equal(url,'/messages');
+    assert.equal(options.signal,controller.signal);
+    return raw;
+  })('/messages',{signal:controller.signal});
+  assert.equal(JSON.stringify(response),snapshot);
+  assert.equal(response.messages[0].attachments,response.messages[1].attachments);
+  assert.equal(response.messages[0].reactions,response.messages[1].reactions);
+  assert.ok(Object.isFrozen(response.messages[0].reactions));
+});
+
+test('older pages retain loaded gallery, cursor and unchanged receipts without cloning every row', () => {
+  const {conversationCache,rememberConversation} = cache();
+  const media = {id:31, url:'/attachments/31'};
+  const messages = Array.from({length:10000}, (_,i)=>row(i+81));
+  messages[720].attachments=[media];
+  const current = page(messages,{next_before:81});
+  conversationCache.set(7,current);
+  const next = mergeHistoryPage(current, page(Array.from({length:80}, (_,i)=>row(i+1)), {next_before:null}));
+  rememberConversation(next, {persist:false});
+  assert.equal(next.messages.length,10080);
+  assert.equal(next.next_before,null);
+  assert.equal(next.messages[800].attachments[0],media);
+  assert.equal(messages.every((message,i)=>next.messages[i+80]===message), true);
+  assert.equal(conversationCache.get(7),next);
+});
+
+test('late out-of-order server responses preserve read state and leave incoming messages alone', () => {
+  const {conversationCache, rememberConversation} = cache();
+  conversationCache.set(7,page([row(7),row(2)],{peer_read_through:5,peer_read_at:'older'}));
+  const unknown={id:9,mine:true}, peer={id:4,mine:false};
+  const next=page([{id:2,mine:true,body:'edited'},unknown,peer,{id:7,mine:true},{id:3,mine:true}]);
+  rememberConversation(next);
+  assert.equal(next.messages[0].body,'edited');
+  assert.equal(next.messages[0].read_at,'seen');
+  assert.equal(next.messages[3].delivered_at,'received');
+  assert.equal(next.messages[4].read_at,'older');
+  assert.equal(next.messages[1],unknown);
+  assert.equal(next.messages[2],peer);
+});
+
+test('delta overlap reads only the last 21 confirmed messages and skips local previews', () => {
+  const {latestConfirmedMessageId} = window.TaktConversationHistory({});
+  const tail = Array.from({length:21}, (_,i)=>row(i+80));
+  tail.splice(10,0,{id:304,provisional:true});
+  tail.push({id:305,provisional:true});
+  const messages = [{get provisional(){throw Error('visited old page');}},...tail];
+  assert.equal(latestConfirmedMessageId(messages),100);
+  assert.equal(latestConfirmedMessageId(messages,20),80);
+  assert.equal(latestConfirmedMessageId(tail.slice(-3),20),99);
+  assert.equal(latestConfirmedMessageId(tail.slice(-1),20),0);
+});
+
+test('repaint reuses unchanged input but never conceals a queued operation, failed send or server edit', () => {
+  const pending = new Map(), failed = new Map(), edits = new Map();
+  let passes = 0;
+  const {projectMessages} = window.TaktConversationRender({
+    optimisticMessagesByChat:pending,failedSendsByChat:failed,
+    hasOutboxOperations:id=>edits.has(id),
+    applyOutboxOperations:(message,id)=>edits.get(id)===message.id ? null : message,
+    combineConversationMessages:(confirmed,local,failures)=>{
+      passes++;
+      return local.length||failures.length ? confirmed.concat(local,failures) : confirmed;
+    },
+  });
+  const rows=[row(1),{...row(2),deleted:true},row(3)];
+  const view=()=>projectMessages(7,rows).combinedMessages;
+  const original=view();
+  assert.equal(view(),original);
+  assert.equal(passes,1);
+  assert.deepEqual(original.map(m=>m.id),[1,3]);
+  edits.set(7,1);
+  assert.deepEqual(view().map(m=>m.id),[3]);
+  edits.clear();
+  pending.set(7,new Map([['pending',{id:4}]]));
+  failed.set(7,[{id:5}]);
+  assert.deepEqual(view().map(m=>m.id),[1,3,4,5]);
+  pending.clear(); failed.clear();
+  assert.equal(view(),original);
+  const updated=[{...row(1),body:'edited'}];
+  assert.equal(projectMessages(7,updated).combinedMessages,updated);
+});
+
+test('height calculations reuse off-screen ranges and respond to row resize, width and list changes', () => {
+  let reads=0, height=100;
+  const messages=Array.from({length:30000},(_,i)=>({id:i+1,get body(){reads++; return 'a';}}));
+  const state={messages, visibleIndexes:[15000],width:320,heights:new Map()};
+  const spacers=[];
+  const rows=[{dataset:{messageId:'15001'},getBoundingClientRect:()=>({top:0,bottom:height-4})}];
+  const area={clientWidth:320,querySelectorAll:()=>rows,insertBefore:node=>spacers.push(parseFloat(node.style.height))};
+  const api=window.TaktConversationWindow({messageArea:area,conversationWindows:new Map([[7,state]]),
+    make:()=>({style:{},setAttribute(){}})});
+  api.syncConversationWindowSpacers(state);
+  assert.deepEqual(spacers.splice(0),[15000*108,14999*108]);
+  reads=0;
+  api.measureConversationWindow(7);
+  height=200;
+  api.measureConversationWindow(7);
+  state.visibleIndexes=[15001];
+  api.syncConversationWindowSpacers(state);
+  assert.deepEqual(spacers.splice(0),[15000*108+200,14998*108]);
+  assert.ok(reads<600, 'scroll must not revisit all ' + reads + ' bodies');
+  area.clientWidth=600;
+  rows.length=0;
+  api.measureConversationWindow(7);
+  api.syncConversationWindowSpacers(state);
+  assert.equal(spacers.shift(),15001*108);
+  spacers.length=0;
+  state.messages=[{id:1,attachment:{id:11}},...messages.slice(1)];
+  api.syncConversationWindowSpacers(state);
+  assert.equal(spacers[0],320+15000*108);
+});
