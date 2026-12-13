@@ -1,0 +1,10 @@
+# The spelling compiler hashes its source and the Russian supplement byte for
+# byte. A Windows checkout must use the same inputs as the Linux server.
+/scripts/build-spelling.mjs text eol=lf
+/static/data/spelling/ru-supplement.json text eol=lf
+
+# The frontend generators write LF on every platform.
+/static/data/spelling/manifest.json text eol=lf
+/static/data/spelling/LICENSE-*.txt text eol=lf
+/static/js/rich-editor.js text eol=lf
+/static/js/spelling-worker.js text eol=lf
