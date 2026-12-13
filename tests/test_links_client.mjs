@@ -7,7 +7,6 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const source = read('../static/js/message-links.js');
 const worker = read('../worker/index.mjs');
 const fixtures = JSON.parse(read('./fixtures/message-links.json'));
-const parser = source.slice(source.indexOf('  const trimMessageUrl ='), source.indexOf('  const firstMessageUrl ='));
 const context = vm.createContext({ URL, window: {} });
 vm.runInContext(source + 'globalThis.links = window.TaktMessageLinks({}).extractMessageLinks;', context);
 
@@ -20,8 +19,17 @@ test('Python IDN snapshot matches the client and Worker zones', () => {
 });
 
 test('Worker and client use the same link parser', () => {
-  const workerParser = worker.slice(worker.indexOf('  const trimMessageUrl ='), worker.indexOf('const { messages, sharedMessages } = createConversationReads('));
-  assert.equal(workerParser.trim().replace(/\r/g, ''), parser.trim().replace(/\r/g, ''));
+  // Compare through the parser's own return statement. Its next neighbour
+  // in the Worker is an unrelated route registration that can change freely.
+  function parser(text) {
+    const normalized = text.replace(/\r/g, '');
+    const start = normalized.indexOf('  const trimMessageUrl =');
+    const tail = '\n    return links;\n  };';
+    const end = normalized.indexOf(tail, start);
+    assert.ok(start >= 0 && end > start, 'missing link parser boundaries');
+    return normalized.slice(start, end + tail.length);
+  }
+  assert.equal(parser(worker), parser(source));
 });
 
 test('finding a preview link skips parsing addresses after the first valid link', () => {
