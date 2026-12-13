@@ -40,8 +40,8 @@ const report = {scenarios:[], errors:[]};
 let browser, page;
 
 // Downsample a real frame to check that the scene rendered and changes over time.
-function sampleFrame() {
-  const scene = document.querySelector('canvas.aurora-wallpaper');
+function sampleFrame(selector = 'canvas.aurora-wallpaper') {
+  const scene = document.querySelector(selector);
   if (!scene?.width || !scene.height) return '';
   const sample = document.createElement('canvas');
   sample.width = 96;
@@ -90,6 +90,40 @@ async function auditDevice(name, width, height) {
   const card = page.locator('.view-card[data-chat-id="1"]');
   const settle = () => settleAuditLayout(code => page.evaluate(code));
   const screenshot = file => page.screenshot({path:resolve(output, file + '.png')});
+  const profile = page.locator('[data-peer-profile-dialog]');
+  const openProfile = async () => {
+    await page.locator('.chat-profile-trigger').click();
+    await profile.waitFor();
+    assert.ok(await profile.locator('[data-peer-profile-avatar]').isVisible());
+  };
+  const closeProfile = async () => {
+    await profile.locator('[data-action="close-peer-profile"]').click();
+    await profile.waitFor({state:'hidden'});
+  };
+  const cosmos = profile.locator('.peer-profile-cover > img');
+  const coverSelect = dialog.locator('[data-profile-cover-choice]');
+  const waves = dialog.locator('[data-call-waves]');
+  const coverCanvas = '.peer-profile-cover > canvas';
+  // Use only the call chooser. Never acquire media or place a real call.
+  const call = page.locator('[data-call-dialog]');
+  const avatar = call.locator('[data-call-avatar]');
+  const openChooser = async () => {
+    await page.locator('[data-action="call"]').click();
+    await call.waitFor();
+    assert.ok(await call.locator('[data-action="start-audio-call"]').isVisible());
+    assert.ok(await call.locator('[data-action="start-video-call"]').isVisible());
+    assert.ok(await avatar.isVisible());
+  };
+  const closeChooser = async () => {
+    const stage = call.locator('.call-stage');
+    await stage.evaluate(node => node.classList.add('has-video'));
+    assert.equal(await avatar.isVisible(),false);
+    assert.equal(await waveName(), 'none');
+    await stage.evaluate(node => node.classList.remove('has-video'));
+    await call.locator('[data-action="end-call"]').click();
+    await call.waitFor({state:'hidden'});
+  };
+  const waveName = () => avatar.evaluate(node => getComputedStyle(node, '::before').animationName);
   const checkAkali = async () => {
     await canvas.waitFor({state:'detached'});
     const image = mobile
@@ -139,7 +173,42 @@ async function auditDevice(name, width, height) {
   await page.locator('[data-message-menu]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('[data-message-menu]').waitFor({state:'hidden'});
+  await openProfile();
+  assert.ok(await cosmos.isVisible(), 'The current profile cover must remain the default');
+  assert.match(await cosmos.getAttribute('src'), /cosmos-real-sky-fast\.jpg/);
+  await closeProfile();
+  await openChooser();
+  assert.equal(await waveName(), 'none');
+  await closeChooser();
+  await open();
+  assert.equal(await coverSelect.inputValue(), 'cosmos');
+  assert.equal(await waves.isChecked(), false);
+  await coverSelect.selectOption('aurora');
+  assert.equal(await waves.isChecked(), false);
+  await close();
+  assert.equal(await page.locator(coverCanvas).count(), 0, 'No offscreen cover at startup');
+  await openProfile();
+  await page.locator(coverCanvas).waitFor();
+  assert.equal(await cosmos.isVisible(), false);
+  const portrait = await page.evaluate(sampleFrame, coverCanvas);
+  assert.ok(portrait);
+  await settle();
+  await screenshot(name + '-profile');
+  assert.equal(await page.evaluate(sampleFrame, coverCanvas), portrait, 'The cover must stay still');
+  await closeProfile();
+  await open();
+  await waves.check();
+  assert.equal(await coverSelect.inputValue(), 'aurora');
+  await settle();
+  await screenshot(name + '-appearance');
+  await close();
+  await openChooser();
+  assert.equal(await waveName(), 'call-light-wave');
+  await settle();
+  await screenshot(name + '-waves');
   await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await waveName(), 'none', 'Respect reduced motion during a call');
+  await closeChooser();
   await settle();
   const still = await page.evaluate(sampleFrame);
   await delay(250);
@@ -158,6 +227,15 @@ async function auditDevice(name, width, height) {
   await open();
   await theme('graphite');
   await canvas.waitFor({state:'detached'});
+  assert.equal(await coverSelect.inputValue(), 'aurora');
+  assert.ok(await waves.isChecked());
+  await coverSelect.selectOption('theme');
+  await close();
+  await openProfile();
+  assert.equal(await cosmos.isVisible(), false);
+  assert.equal(await page.locator(coverCanvas).isVisible(), false);
+  await closeProfile();
+  await open();
   await theme('kda-firestar');
   await close();
   await canvas.waitFor();
@@ -168,11 +246,15 @@ async function auditDevice(name, width, height) {
   assert.deepEqual(profiles, mobile ? ['aurora','akali'] : ['akali','aurora']);
   await open();
   assert.equal(await select.inputValue(), 'aurora');
+  assert.equal(await coverSelect.inputValue(), 'theme');
+  assert.ok(await waves.isChecked());
+  await waves.uncheck();
+  await coverSelect.selectOption('cosmos');
   await select.selectOption('akali');
   await close();
   await checkAkali();
   assert.equal(accountWrites, 0);
-  report.scenarios.push({name, profiles, liveFrame:true, reducedMotion:true, chatInput:true, messageMenu:true, themeRestored:true, akaliRestored:true, accountWrites});
+  report.scenarios.push({name, profiles, liveFrame:true, reducedMotion:true, chatInput:true, messageMenu:true, themeRestored:true, akaliRestored:true, profileCovers:true, callWaves:true, accountWrites});
   await context.close();
 }
 

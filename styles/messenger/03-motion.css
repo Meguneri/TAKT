@@ -254,8 +254,9 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 }
 
 @keyframes reply-focus {
-  0%, 65% { opacity: 1; }
-  100% { opacity: 0; }
+  0% { opacity: .55; background-position: 100% 0; }
+  18%, 70% { opacity: 1; }
+  100% { opacity: 0; background-position: 0 0; }
 }
 .message-row.is-reply-focus .message-bubble::after {
   content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
@@ -263,6 +264,24 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
   box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 5px var(--text);
   animation: reply-focus 1400ms ease-out both;
 }
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .message-row.is-reply-focus .message-bubble::after {
+      inset: -2px; padding: 2.5px; outline: none; box-shadow: none;
+      background: linear-gradient(110deg, var(--primary) 23%, #b697ff 37%, #f4feff 47%, #72eeec 53%, var(--primary) 74%);
+      background-size: 275% 100%;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+    }
+  }
+}
+.saved-message-flight {
+  position: fixed; display: grid; place-items: center; z-index: 10001; width: 22px; height: 22px;
+  pointer-events: none; color: var(--primary); filter: drop-shadow(0 1px 5px #7363cb8c);
+}
+.saved-message-flight .ui-icon { width: 100%; height: 100%; fill: currentColor; stroke: #fff; stroke-width: 1.4; }
+[data-toast][data-tone="saved"] .toast-icon .ui-icon { fill: currentColor; }
 @media (prefers-reduced-motion: reduce) {
   .message-row.is-reply-focus .message-bubble::after { animation: none !important; }
 }

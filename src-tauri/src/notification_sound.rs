@@ -99,22 +99,24 @@ fn incoming_wave(master_gain: f64) -> Vec<u8> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
+const TONE_IDS: [&str; 10] = [
+    "classic", "drop", "crystal", "velvet", "orbit", "pulse", "north", "dew", "dusk", "spark",
+];
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 fn selected_wave(tone: &str) -> &'static [u8] {
     // These bundled mono PCM assets stay immutable for Android channels.
-    // Attenuate desktop copies once, without changing the OS mixer or routing.
-    static QUIET: OnceLock<[Vec<u8>; 6]> = OnceLock::new();
-    let waves = QUIET.get_or_init(|| {
-        ["classic", "drop", "crystal", "velvet", "orbit", "pulse"].map(|id| {
-            let mut wave = original_wave(id).to_vec();
-            for sample in wave[44..].chunks_exact_mut(2) {
-                let value = (i16::from_le_bytes([sample[0], sample[1]]) as f64 * 0.32).round() as i16;
-                sample.copy_from_slice(&value.to_le_bytes());
-            }
-            wave
-        })
-    });
-    let index = match tone { "drop" => 1, "crystal" => 2, "velvet" => 3, "orbit" => 4, "pulse" => 5, _ => 0 };
-    &waves[index]
+    // Attenuate each desktop tone only on first use. Keep its PCM alive for WinMM.
+    static QUIET: [OnceLock<Vec<u8>>; TONE_IDS.len()] = [const { OnceLock::new() }; TONE_IDS.len()];
+    let index = TONE_IDS.iter().position(|&id| id == tone).unwrap_or(0);
+    QUIET[index].get_or_init(|| {
+        let mut wave = original_wave(TONE_IDS[index]).to_vec();
+        for sample in wave[44..].chunks_exact_mut(2) {
+            let value = (i16::from_le_bytes([sample[0], sample[1]]) as f64 * 0.32).round() as i16;
+            sample.copy_from_slice(&value.to_le_bytes());
+        }
+        wave
+    })
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
@@ -125,6 +127,10 @@ fn original_wave(tone: &str) -> &'static [u8] {
         "velvet" => include_bytes!("../../static/sounds/velvet-v1.wav"),
         "orbit" => include_bytes!("../../static/sounds/orbit-v1.wav"),
         "pulse" => include_bytes!("../../static/sounds/pulse-v1.wav"),
+        "north" => include_bytes!("../../static/sounds/north-v1.wav"),
+        "dew" => include_bytes!("../../static/sounds/dew-v1.wav"),
+        "dusk" => include_bytes!("../../static/sounds/dusk-v1.wav"),
+        "spark" => include_bytes!("../../static/sounds/spark-v1.wav"),
         _ => INCOMING.get_or_init(|| incoming_wave(4.0)),
     }
 }
@@ -172,7 +178,7 @@ pub fn play(tone: Option<&str>) -> Result<(), String> {
 mod tests {
     #[test]
     fn all_desktop_tones_are_quieter_without_modifying_mobile_assets() {
-        for id in ["classic", "drop", "crystal", "velvet", "orbit", "pulse"] {
+        for id in super::TONE_IDS {
             let original = super::original_wave(id);
             let quiet = super::selected_wave(id);
             assert_eq!(&original[..44], &quiet[..44]);
@@ -186,7 +192,7 @@ mod tests {
     #[test]
     fn notification_selection_is_bounded_and_all_tones_are_complete_short_pcm() {
         let mut unique = std::collections::HashSet::new();
-        for tone in ["classic", "drop", "crystal", "velvet", "orbit", "pulse"] {
+        for tone in super::TONE_IDS {
             let wave = super::selected_wave(tone);
             assert_eq!(&wave[..4], b"RIFF");
             assert_eq!(&wave[8..12], b"WAVE");

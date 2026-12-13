@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktViewerFullscreen = ({
-  mediaViewer, mediaViewerVideo, packagedAndroid, tr, showToast, playMotion, motionValue, showViewerVideoControls, syncViewerFullscreen,
+  mediaViewer, mediaViewerVideo, packagedAndroid, playMotion, motionValue, showViewerVideoControls, syncViewerFullscreen,
 }) => {
   let videoOrientationGeneration = 0, videoOrientationOwned = false;
   const setVideoFullscreenOrientation = async (video, expanded) => {
@@ -36,17 +36,18 @@ window.TaktViewerFullscreen = ({
     try {
       if (leaving) {
         delete mediaViewer.dataset.videoFullscreen;
+        delete mediaViewer.dataset.layoutFullscreen;
         void setVideoFullscreenOrientation(mediaViewerVideo, false);
         const exit = document.exitFullscreen || document.webkitExitFullscreen;
-        if (exit) await Promise.resolve(exit.call(document)).catch(() => {});
+        if (fullscreen === shell && exit) await Promise.resolve(exit.call(document)).catch(() => {});
       } else {
         mediaViewer.dataset.videoFullscreen = 'true';
         // Request the complete player: video-only fullscreen loses our quality menu.
         const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
-        if (request) await Promise.resolve(request.call(shell)).catch(() => {
-          if (mediaViewer.open && !transition.cancelled) showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
-        });
-        else showToast(tr('Видео уже развёрнуто в приложении', 'Video already fills the app'));
+        // An embedded player may fill its own viewport but never its host page.
+        if (request && window.self === window.top && !fullscreen) {
+          try { await request.call(shell); } catch { /* Fall back to the app viewport. */ }
+        }
         // A late platform request must not reopen a viewer already closed by Esc.
         if (!mediaViewer.open || mediaViewer.dataset.closing === 'true' || transition.cancelled) {
           if ((document.fullscreenElement || document.webkitFullscreenElement) === shell) {
@@ -55,7 +56,10 @@ window.TaktViewerFullscreen = ({
           }
           return;
         }
-        void setVideoFullscreenOrientation(mediaViewerVideo, true);
+        if ((document.fullscreenElement || document.webkitFullscreenElement) !== shell) {
+          mediaViewer.dataset.layoutFullscreen = 'true';
+        }
+        if (window.self === window.top) void setVideoFullscreenOrientation(mediaViewerVideo, true);
         if (mediaViewer.dataset.inlineVideoExpanded === 'true') playMotion(shell, [
           {opacity:.7}, {opacity:1},
         ], {duration:motionValue('--motion-fast',160),easing:'ease-out'});

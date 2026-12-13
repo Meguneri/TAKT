@@ -80,13 +80,15 @@ window.TaktMediaViewerGestures = ({
     const height = media.naturalHeight || media.videoHeight;
     const rect = media.getBoundingClientRect();
     if (!width || !height || !rect.width || !rect.height) return false;
-    const scale = Math.min(rect.width / width, rect.height / height);
+    const scale = media === mediaViewerVideo && mediaViewer.dataset?.videoFill === 'true'
+      ? Math.max(rect.width / width, rect.height / height)
+      : Math.min(rect.width / width, rect.height / height);
     const left = rect.left + (rect.width - width * scale) / 2;
     const top = rect.top + (rect.height - height * scale) / 2;
     return event.clientX >= left && event.clientX <= left + width * scale
       && event.clientY >= top && event.clientY <= top + height * scale;
   };
-  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
+  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .viewer-jump, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
   mediaViewer.addEventListener('cancel', (event) => {
     event.preventDefault();
     closeMediaViewer();
@@ -110,7 +112,8 @@ window.TaktMediaViewerGestures = ({
       else toggleViewerVideoPlayback();
       return;
     }
-    closeMediaViewer();
+    if (mediaViewer.dataset?.videoFullscreen === 'true' && !mediaViewerVideo.hidden) showViewerVideoControls();
+    else closeMediaViewer();
   });
   mediaViewerVideo.addEventListener('dblclick', (event) => {
     if (viewerPointerType === 'touch') { event.preventDefault(); return; }

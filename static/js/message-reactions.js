@@ -16,7 +16,7 @@ window.TaktMessageReactions = ({ app, messageArea, messagesById, make, tr, setAv
       const button = old || make('button', 'message-reaction');
       const retainedFaces = new Map([...button.querySelectorAll('.reaction-face')].map(face => [face.dataset.avatarExpectedUserId, face]));
       button.classList.toggle('is-mine', Boolean(reaction.mine));
-      button.textContent = `${reaction.emoji} ${reaction.count}`;
+      button.replaceChildren(make('span', 'reaction-emoji', reaction.emoji));
       button.title = '';
       button.dataset.reactionSignature = signature;
       button.setAttribute('aria-pressed', String(Boolean(reaction.mine)));
@@ -24,16 +24,15 @@ window.TaktMessageReactions = ({ app, messageArea, messagesById, make, tr, setAv
       button.type = 'button'; button.dataset.messageReaction = reaction.emoji; button.dataset.messageId = message.id;
       const users = reaction.users || [];
       if (users.length) {
-        button.textContent = reaction.emoji;
         const faces = make('span', 'reaction-faces');
         users.slice(0, 3).forEach(user => {
           const face = setAvatar(retainedFaces.get(String(user.id)) || make('span', 'reaction-face'), user.avatar || user.display_name, user.display_name, user.id);
           face.setAttribute('aria-hidden', 'true'); faces.append(face);
         });
         button.append(faces);
-        if (reaction.count > 3) button.append(make('span', 'reaction-count', String(reaction.count)));
         button.title = users.slice(0, 8).map(user => user.display_name).join(', ');
       }
+      if (!users.length || reaction.count > 3) button.append(make('span', 'reaction-count', String(reaction.count)));
       desired.push(button);
     });
     for (const button of removed) { animateReactionRemoval(button); button.remove(); }

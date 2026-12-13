@@ -7,8 +7,9 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
   };
 
-  const createViewerVideoControls = ({ viewer, stage, video, panel, progress, speed, centerButton }) => {
+  const createViewerVideoControls = ({ viewer, stage, video, panel, progress, speed, centerButton, jumpButtons = [], volume }) => {
     const time = panel.querySelector('[data-viewer-video-time]');
+    const total = panel.querySelector('[data-viewer-duration]');
     const centerIcon = centerButton.querySelector('[data-viewer-center-play-icon]');
     const playIcon = panel.querySelector('[data-viewer-play-icon]');
     const volumeIcon = panel.querySelector('[data-viewer-volume-icon]');
@@ -20,6 +21,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     const stopAutohide = () => window.clearTimeout(autohideTimer);
 
     const sync = () => {
+      if (video.hidden) return;
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
       const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       progress.value = duration > 0 ? String(Math.round((currentTime / duration) * 1000)) : '0';
@@ -32,9 +34,14 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       progress.style.setProperty('--video-buffered', `${duration > 0 ? Math.min(100, buffered / duration * 100) : 0}%`);
       const timeLabel = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
       progress.setAttribute('aria-valuetext', timeLabel);
-      time.textContent = timeLabel;
+      time.textContent = formatPlaybackTime(currentTime);
+      total.textContent = formatPlaybackTime(duration);
       const paused = video.paused;
       const muted = video.muted || video.volume === 0;
+      if (volume) {
+        volume.value = muted ? '0' : String(Math.round(video.volume * 100));
+        volume.style.setProperty('--video-progress', volume.value + '%');
+      }
       const playbackIcon = paused ? '#icon-play' : '#icon-pause';
       const playbackLabel = paused ? tr('Воспроизвести', 'Play') : tr('Пауза', 'Pause');
       playIcon.setAttribute('href', playbackIcon);
@@ -46,6 +53,9 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       const movePlayFocus = hideDesktopPlay && centerButton.matches(focusSelector);
       centerButton.hidden = stage.classList.contains('has-error') || hideDesktopPlay
         || (stage.classList.contains('is-loading') && !paused);
+      for (const button of jumpButtons) {
+        button.hidden = centerButton.hidden || !duration;
+      }
       playButton.setAttribute('aria-label', playbackLabel);
       muteButton.setAttribute('aria-label', muted ? tr('Включить звук', 'Unmute') : tr('Выключить звук', 'Mute'));
       centerButton.setAttribute('aria-label', playbackLabel);
@@ -55,12 +65,13 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     const show = (persistent = false) => {
       stopAutohide();
       viewer.classList.remove('video-controls-hidden');
-      if (persistent || video.paused || !viewer.open || stage.classList.contains('is-loading')
+      const fullscreen = viewer.dataset?.videoFullscreen === 'true';
+      if (persistent || video.paused || !viewer.open || (!fullscreen && stage.classList.contains('is-loading'))
         || panel.querySelector(focusSelector) || panel.dataset.selecting) return;
       autohideTimer = window.setTimeout(() => {
         if (viewer.open && !video.paused && !panel.querySelector(focusSelector)
           && !panel.dataset.selecting) viewer.classList.add('video-controls-hidden');
-      }, 2200);
+      }, fullscreen ? 1700 : 2200);
     };
 
     return { sync, show, stopAutohide };

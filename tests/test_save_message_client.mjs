@@ -10,7 +10,7 @@ for (const name of ['message-forwarding', 'conversation-commands']) {
 }
 
 const message = {id: 31, chat_id: 5, body: 'Встречаемся у вокзала'};
-function fixture(request) {
+function fixture(request, onSaved) {
   const state = {current_user: {id: 2}, chats: [
     {id: 3, title: 'Избранное'}, {id: 4, saved: true}, {id: 5, feed_key: 'news', read_only: true},
   ]};
@@ -21,7 +21,7 @@ function fixture(request) {
     close: () => calls.push('close')});
   const api = window.TaktMessageForwarding({
     app: {querySelector: element}, getState: () => state, getActiveChatId: () => navigation.activeChatId,
-    getSessionGeneration: () => session.startupViewGeneration, conversationDirty,
+    getSessionGeneration: () => session.startupViewGeneration, conversationDirty, onSaved,
     tr: ru => ru, make: element, makeAvatar: element, formatPresence: () => '',
     requestJson: async (url, options) => {
       calls.push([url, options.method, JSON.parse(options.body)]);
@@ -32,6 +32,25 @@ function fixture(request) {
   });
   return {...api, state, session, navigation, conversationDirty, calls};
 }
+
+test('only a confirmed save in the same chat can launch its star, once per request', async () => {
+  let complete;
+  const effects = [];
+  const h = fixture(() => new Promise(resolve => {complete = resolve;}), m => effects.push(m.id));
+  const send = h.saveMessage(message);
+  await h.saveMessage(message);
+  assert.deepEqual(effects, []);
+  complete(); await send;
+  assert.deepEqual(effects, [31]);
+  const late = h.saveMessage(message);
+  h.navigation.activeChatId = 3;
+  complete(); await late;
+  assert.deepEqual(effects, [31]);
+  assert.equal(h.conversationDirty.has(4), true);
+  const offline = fixture(() => {throw Error('offline');}, () => effects.push('offline'));
+  await offline.saveMessage(message);
+  assert.deepEqual(effects, [31]);
+});
 
 test('regular forwarding still opens the chosen destination, even when explicitly forwarding to Saved', async () => {
   for (const chat of [3, 4]) {

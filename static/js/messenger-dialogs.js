@@ -49,6 +49,34 @@ window.TaktMessengerDialogs = (runtime) => {
 
   const { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage } = window.TaktMessageForwarding({
     app, getState, make, makeAvatar, formatPresence, tr, openAppDialog, getActiveChatId, getSessionGeneration, conversationDirty,
+    onSaved: (message, source) => {
+      if (runtime.context.motionPreference.matches || document.hidden) return;
+      const origin = source ? source() : messageArea.querySelector(`.message-row[data-message-id="${message.id}"] .message-bubble`);
+      if (!origin?.isConnected || !origin.animate || origin.closest('[hidden], [inert]')) return;
+      const from = origin.getBoundingClientRect();
+      const viewer = origin.closest('dialog[open]');
+      if (!from.width || from.bottom < 0 || from.top > innerHeight || (!viewer && mediaViewer.open)) return;
+      const saved = !viewer && !mobileLayoutPreference.matches && app.querySelector('.view-card.is-saved .avatar');
+      let to = saved ? saved.getBoundingClientRect() : null;
+      if (!to?.width || to.top < 0 || to.bottom > innerHeight || !saved.closest('.list-panel')?.contains(document.elementFromPoint(to.left + to.width/2, to.top + to.height/2))) {
+        to = app.querySelector('[data-toast-icon]')?.getBoundingClientRect();
+      }
+      if (!to?.width) return;
+      const star = make('span', 'saved-message-flight');
+      star.setAttribute('aria-hidden', 'true');
+      star.innerHTML = iconMarkup('star');
+      const x = from.left + from.width/2, y = (Math.max(0, from.top) + Math.min(innerHeight, from.bottom))/2;
+      const dx = to.left + to.width/2 - x, dy = to.top + to.height/2 - y;
+      star.style.left = (x - 11) + 'px'; star.style.top = (y - 11) + 'px';
+      const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+      (fullscreen && viewer?.contains(fullscreen) ? fullscreen : viewer || document.body).append(star);
+      const flight = star.animate([
+        {transform: 'scale(.64)', opacity: .74},
+        {transform: `translate(${dx*.47}px, ${dy*.47 - Math.min(65, y*.4)}px) scale(1.14)`, opacity: 1, offset: .45},
+        {transform: `translate(${dx}px, ${dy}px) scale(.55)`, opacity: .12},
+      ], {duration: 510, easing: 'cubic-bezier(.24,.55,.3,1)'});
+      flight.onfinish = flight.oncancel = () => star.remove();
+    },
     requestJson, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent), navigateToChat, showToast,
   });
 
@@ -179,7 +207,7 @@ window.TaktMessengerDialogs = (runtime) => {
     closeAvatarCrop, applyAvatarCrop, removeProfileAvatar, openSessions, closeSessions, openSearch, openShared,
     openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview,
     getPeerWriteChatId, togglePeerBlock, closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu,
-    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, saveMessage, copyMessageToClipboard,
+    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, canSaveMessage, saveMessage, copyMessageToClipboard,
     updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, positionPopover,
     openSummary, openGroup, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
     configureCallDialog, toggleCallTrack, startOutgoingCall, acceptIncomingCall, pressMobileMessage,

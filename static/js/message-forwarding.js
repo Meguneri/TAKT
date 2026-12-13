@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktMessageForwarding = ({
-  app, getState, make, makeAvatar, formatPresence, tr, openAppDialog,
+  app, getState, make, makeAvatar, formatPresence, tr, openAppDialog, onSaved,
   requestJson, loadState, navigateToChat, showToast, getActiveChatId, getSessionGeneration, conversationDirty,
 }) => {
   const forwardDialog = app.querySelector('[data-forward-dialog]');
@@ -23,7 +23,7 @@ window.TaktMessageForwarding = ({
     return saved && !saved.read_only && !saved.feed_key && Number(saved.id) !== Number(message.chat_id) ? saved.id : null;
   };
   const canSaveMessage = message => Boolean(savedDestination(message));
-  const saveMessage = async (message) => {
+  const saveMessage = async (message, source = null) => {
     const chatId = savedDestination(message);
     if (!chatId) return;
     const generation = getSessionGeneration();
@@ -35,14 +35,17 @@ window.TaktMessageForwarding = ({
       if (generation !== getSessionGeneration()) return;
       // Refresh only Saved on its next open. Keep the current draft, list and reading position intact.
       conversationDirty.add(Number(chatId));
-      showToast(tr('Сохранено в «Избранное»', 'Added to Saved Messages'));
+      showToast(tr('Сохранено в «Избранное»', 'Added to Saved Messages'), {tone: 'saved', placement: source ? 'bottom' : 'top'});
     } catch (error) {
       if (generation !== getSessionGeneration() || error.name === 'AbortError') return;
       showToast(error.code === 'SESSION_PENDING'
         ? tr('Дождитесь подключения и сохраните ещё раз', 'Wait for the connection and save again') : error.message);
+      return;
     } finally {
       saving.delete(key);
     }
+    if (Number(message.chat_id) === Number(getActiveChatId())) onSaved?.(message, source);
+    return true;
   };
 
   const openForwardDialog = (message) => {

@@ -103,7 +103,7 @@
 .header-menu > button:hover, .message-menu > button:hover { background: var(--soft); }
 .danger-action { color: #b83a4d !important; }
 .reaction-picker { display: flex; justify-content: space-between; gap: 2px; padding: 4px 3px 7px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.reaction-picker button { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 17px; }
+.reaction-picker button { width: 34px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 24px; line-height: 1; }
 .reaction-picker button:hover { background: var(--soft); }
 
 .compact-dialog { width: min(460px, calc(100vw - 28px)); }

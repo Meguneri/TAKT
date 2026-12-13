@@ -74,11 +74,34 @@ test('absence of Web Animations leaves functional content available', () => {
   const h = harness();
   assert.equal(h.playMotion({}, []), null);
   assert.equal(h.playMotion(null, []), null);
+  assert.equal(h.animateMessage({}), null);
+});
+
+test('local send is visible immediately and settles at the sending edge on both layouts', () => {
+  for (const mobile of [false, true]) {
+    const h = harness({ mobile });
+    const row = h.node();
+    row.getBoundingClientRect = () => assert.fail('A send must not measure the new row.');
+    h.animateMessage(row);
+    assert.equal(h.played.length, 1);
+    const { target, keyframes: [from, to], options } = h.played[0];
+    assert.equal(target, row);
+    assert.equal(from.opacity, .65);
+    assert.equal(from.transform, 'translateY(7px) scale(.97)');
+    assert.equal(from.transformOrigin, mobile ? 'right center' : 'left center');
+    assert.equal(to.transformOrigin, from.transformOrigin);
+    assert.equal(to.opacity, 1);
+    assert.equal(to.transform, 'translateY(0) scale(1)');
+    assert.equal(options.duration, 210);
+    assert.equal(options.easing, 'ease-out');
+    assert.equal(options.delay ?? 0, 0);
+  }
 });
 
 test('history arrival animates visible new messages after all geometry reads, retaining every row', () => {
   const h = harness();
   const rows = Array.from({ length: 72 }, (_, i) => h.node((i - 2) * 30, 30));
+  rows[3].classList.contains = name => name === 'incoming';
   h.messageArea.getBoundingClientRect = () => ({ top: 0, bottom: 120 });
   let reads = 0;
   for (const row of rows) {
@@ -90,4 +113,7 @@ test('history arrival animates visible new messages after all geometry reads, re
   assert.deepEqual(h.played.map(item => item.target), rows.slice(2, 6));
   assert.equal(rows.length, 72);
   assert.ok(h.played.every(item => item.options.duration === 240));
+  assert.ok(h.played.every(item => item.keyframes[0].opacity === 0));
+  assert.match(h.played[0].keyframes[0].transform, /translateX\(3px\)/);
+  assert.match(h.played[1].keyframes[0].transform, /translateX\(-3px\)/);
 });

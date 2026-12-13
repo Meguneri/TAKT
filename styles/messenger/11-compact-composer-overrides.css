@@ -22,4 +22,6 @@
   html[data-composer-keyboard] .hots-composer-preview { max-height: 44px; margin-block: 2px; padding-block: 3px; }
 }
 
-.media-viewer.is-video-viewer.pointer-off-video .media-viewer-video-controls:not([data-selecting]):not(:active):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+@media (pointer: fine) {
+  .media-viewer.is-video-viewer.pointer-off-video .media-viewer-video-controls:not([data-selecting]):not(:active):not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+}

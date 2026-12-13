@@ -44,9 +44,9 @@ window.TaktMediaGallery = ({
         if (!kind || concealedSpoiler(attachment)) continue;
         const url = kind === 'video' ? attachmentPlaybackUrl(attachment) : attachmentViewUrl(attachment);
         const shown = byUrl?.get(url);
-        if (shown) { items.push(shown); continue; }
+        if (shown) { items.push({ ...shown, message }); continue; }
         const previewUrl = attachmentPreviewUrl(attachment);
-        items.push({ url, originalUrl: attachment.url, previewUrl, posterUrl: kind === 'video' ? previewUrl : '',
+        items.push({ message, url, originalUrl: attachment.url, previewUrl, posterUrl: kind === 'video' ? previewUrl : '',
           kind, title: attachment.name || tr('Медиа', 'Media'), width: attachment.width, height: attachment.height,
           mime: imageAttachmentType(attachment), download: attachment.name || '' });
       }

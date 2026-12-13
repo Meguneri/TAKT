@@ -5,7 +5,7 @@ window.TaktMediaViewer = ({
   mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
   tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
   loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
-  mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation, stopInlinePlayback,
+  mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation, stopInlinePlayback, canSaveMessage, saveMessage,
 }) => {
   const mediaViewerStage = mediaViewer.querySelector('[data-media-viewer-stage]');
   const mediaViewerImage = mediaViewer.querySelector('[data-media-viewer-image]');
@@ -17,6 +17,13 @@ window.TaktMediaViewer = ({
   const mediaViewerVideoNotice = mediaViewer.querySelector('[data-viewer-video-notice]');
   const mediaViewerVideoRetry = mediaViewer.querySelector('[data-viewer-video-retry]');
   const mediaViewerVideoPlay = mediaViewer.querySelector('[data-viewer-video-play]');
+  const jumpButtons = mediaViewer.querySelectorAll('[data-viewer-jump]');
+  const volume = mediaViewer.querySelector('[data-viewer-volume]');
+  const fill = mediaViewer.querySelector('[data-viewer-fill]');
+  const savePhoto = mediaViewer.querySelector('[data-viewer-save]');
+  const scrub = window.TaktViewerScrub?.({
+    video: mediaViewerVideo, progress: mediaViewerVideoProgress, strip: mediaViewer.querySelector('[data-viewer-filmstrip]'),
+  });
   const mediaViewerVideoDownload = mediaViewer.querySelector('[data-viewer-video-download]');
   const mediaViewerTitle = mediaViewer.querySelector('[data-media-viewer-title]');
   const mediaViewerMeta = mediaViewer.querySelector('[data-media-viewer-meta]');
@@ -32,6 +39,23 @@ window.TaktMediaViewer = ({
   let viewerItems = [];
   let viewerIndex = -1;
   let viewerRenderToken = 0;
+  let cursorTimer = 0;
+  const resetCursor = () => {
+    window.clearTimeout(cursorTimer);
+    mediaViewerStage.classList.remove('pointer-on-image');
+  };
+  savePhoto.addEventListener('click', async () => {
+    const item = viewerItems[viewerIndex];
+    if (savePhoto.hidden || savePhoto.disabled || !item?.message) return;
+    savePhoto.disabled = true;
+    item.saving = true;
+    item.saved = await saveMessage(item.message, () =>
+      viewerItems[viewerIndex] === item && !mediaViewer.dataset.closing ? mediaViewerImage : null);
+    item.saving = false;
+    if (viewerItems[viewerIndex] !== item) return;
+    savePhoto.disabled = Boolean(item.saving || item.saved);
+    savePhoto.classList.toggle('is-saved', Boolean(item.saved));
+  });
 
   const animateViewerMediaFrom = (source, target) => {
     if (!source || motionPreference.matches) return;
@@ -54,7 +78,7 @@ window.TaktMediaViewer = ({
   const { sync: syncViewerVideoControls, show: showViewerVideoControls, stopAutohide: stopViewerVideoAutohide } =
     createViewerVideoControls({
       viewer: mediaViewer, stage: mediaViewerStage, video: mediaViewerVideo, panel: mediaViewerVideoControls,
-      progress: mediaViewerVideoProgress, speed: mediaViewerVideoSpeed, centerButton: mediaViewerVideoPlay,
+      progress: mediaViewerVideoProgress, speed: mediaViewerVideoSpeed, centerButton: mediaViewerVideoPlay, jumpButtons, volume,
     });
   let viewerVideoPlayback = null;
 
@@ -73,7 +97,7 @@ window.TaktMediaViewer = ({
   };
 
   const { setVideoFullscreenOrientation, openViewerVideoFullscreen, cancelViewerFullscreenTransition } = window.TaktViewerFullscreen({
-    mediaViewer, mediaViewerVideo, packagedAndroid, tr, showToast, playMotion, motionValue, showViewerVideoControls,
+    mediaViewer, mediaViewerVideo, packagedAndroid, playMotion, motionValue, showViewerVideoControls,
     syncViewerFullscreen: () => syncViewerFullscreen(),
   });
 
@@ -81,6 +105,17 @@ window.TaktMediaViewer = ({
     const item = viewerItems[viewerIndex];
     if (!item) return;
     const token = ++viewerRenderToken;
+    resetCursor();
+    scrub?.reset();
+    for (const button of jumpButtons) button.hidden = true;
+    delete mediaViewer.dataset.videoFill;
+    fill.setAttribute('aria-pressed', 'false');
+    // The existing Saved action forwards one message. Never copy a whole
+    // mixed album from a button that shows only a single photograph.
+    savePhoto.hidden = item.kind !== 'image' || !item.message || item.message.attachments?.length > 1
+      || !canSaveMessage?.(item.message);
+    savePhoto.disabled = Boolean(item.saving || item.saved);
+    savePhoto.classList.toggle('is-saved', Boolean(item.saved));
     viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
     mediaViewer.classList.remove('pointer-off-video');
     delete mediaViewerVideoControls.dataset.selecting;
@@ -122,6 +157,7 @@ window.TaktMediaViewer = ({
     mediaViewerVideo.hidden = !isVideo;
     mediaViewerVideoControls.hidden = true;
     mediaViewerVideoPlay.hidden = true;
+    syncFullscreenButtons();
     mediaViewerVideoDownload.hidden = !isVideo;
     mediaViewerError.hidden = true;
     mediaViewerImage.alt = item.title;
@@ -186,6 +222,7 @@ window.TaktMediaViewer = ({
       mediaViewerError.hidden = false;
       mediaViewerVideoRetry.hidden = !isVideo;
       mediaViewerVideoPlay.hidden = true;
+      for (const button of jumpButtons) button.hidden = true;
       showViewerVideoControls(true);
     };
     if (isVideo) {
@@ -212,13 +249,13 @@ window.TaktMediaViewer = ({
           syncViewerVideoControls(); showViewerVideoControls(true);
         },
         onWaiting: (waiting) => {
-          // Playback emits timeupdate repeatedly. Only a buffering transition
-          // should reveal controls or restart their idle timer.
+          // A decoder stall or a loop boundary is not user activity. In
+          // fullscreen the loading indicator leaves the idle timer alone.
           if (mediaViewerStage.classList.contains('is-loading') === waiting) return;
           mediaViewerStage.classList.toggle('is-loading', waiting);
           mediaViewerStage.setAttribute('aria-busy', String(waiting));
           syncViewerVideoControls();
-          showViewerVideoControls(waiting);
+          if (!mediaViewer.dataset.videoFullscreen) showViewerVideoControls(waiting);
         },
         onOptions: syncQualityOptions,
         onPreparing: () => {
@@ -226,6 +263,7 @@ window.TaktMediaViewer = ({
           mediaViewerVideoNotice.hidden = false;
         },
         onQuality: (qualities, selected, fallback) => {
+          scrub?.reset();
           syncQualityOptions(qualities, selected);
           delete mediaViewerVideoNotice.dataset.autoplayBlocked;
           fallbackNotice = fallback
@@ -321,6 +359,8 @@ window.TaktMediaViewer = ({
   const closeMediaViewer = () => {
     if (!mediaViewer.open || mediaViewer.dataset.closing === 'true') return;
     mediaViewer.dataset.closing = 'true';
+    resetCursor();
+    scrub?.reset();
     cancelViewerFullscreenTransition();
     const resumeInline = viewerItems[viewerIndex]?.resumeInline;
     const playbackState = resumeInline && viewerItems[viewerIndex]?.kind === 'video' ? {
@@ -329,6 +369,8 @@ window.TaktMediaViewer = ({
     } : null;
     delete mediaViewer.dataset.inlineVideoExpanded;
     delete mediaViewer.dataset.videoFullscreen;
+    delete mediaViewer.dataset.layoutFullscreen;
+    delete mediaViewer.dataset.videoFill;
     void setVideoFullscreenOrientation(mediaViewerVideo, false);
     if ((document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell')) {
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -383,7 +425,7 @@ window.TaktMediaViewer = ({
     if (mediaViewerVideoNotice.dataset.autoplayBlocked) {
       mediaViewerVideoNotice.hidden = true; delete mediaViewerVideoNotice.dataset.autoplayBlocked;
     }
-    showViewerVideoControls();
+    if (!mediaViewer.dataset.videoFullscreen) showViewerVideoControls();
   });
   mediaViewerVideoControls.addEventListener('focusin', () => showViewerVideoControls(true));
   mediaViewerVideoControls.addEventListener('focusout', () => window.setTimeout(() => showViewerVideoControls(), 0));
@@ -391,18 +433,21 @@ window.TaktMediaViewer = ({
     if (event.target.closest('select')) mediaViewerVideoControls.dataset.selecting = 'true';
     showViewerVideoControls(true);
   });
-  mediaViewerVideoControls.addEventListener('pointerup', () => showViewerVideoControls());
+  for (const event of ['pointerup', 'pointercancel']) {
+    mediaViewerVideoControls.addEventListener(event, () => showViewerVideoControls());
+  }
   mediaViewerVideoControls.addEventListener('change', () => { delete mediaViewerVideoControls.dataset.selecting; showViewerVideoControls(); });
   mediaViewerVideoControls.addEventListener('focusout', () => { delete mediaViewerVideoControls.dataset.selecting; });
   const syncViewerFullscreen = () => {
     const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
     const hadDomFullscreen = mediaViewer.dataset.domVideoFullscreen === 'true';
     if (expanded) {
+      delete mediaViewer.dataset.layoutFullscreen;
       mediaViewer.dataset.domVideoFullscreen = 'true';
       mediaViewer.dataset.videoFullscreen = 'true';
     }
     else delete mediaViewer.dataset.domVideoFullscreen;
-    if (!expanded && (!packagedAndroid || hadDomFullscreen)) {
+    if (!expanded && !mediaViewer.dataset.layoutFullscreen && (!packagedAndroid || hadDomFullscreen)) {
       delete mediaViewer.dataset.videoFullscreen;
       void setVideoFullscreenOrientation(mediaViewerVideo, false);
     }
@@ -410,41 +455,82 @@ window.TaktMediaViewer = ({
     // An inline expansion is one viewing surface, so leave both layers together.
     if (!expanded && hadDomFullscreen && !packagedAndroid && mediaViewer.open
       && mediaViewer.dataset.inlineVideoExpanded === 'true' && mediaViewer.dataset.closing !== 'true') closeMediaViewer();
-    const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
-    const label = expanded || mediaViewer.dataset.videoFullscreen === 'true' ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
-    button.setAttribute('aria-label', label); button.title = label;
-    button.querySelector('use').setAttribute('href', expanded || mediaViewer.dataset.videoFullscreen === 'true' ? '#icon-close' : '#icon-expand');
+    syncFullscreenButtons();
     if (mediaViewer.open) showViewerVideoControls();
+  };
+  const syncFullscreenButtons = () => {
+    const expanded = mediaViewer.dataset.videoFullscreen === 'true';
+    const button = mediaViewer.querySelector('[data-action="viewer-video-fullscreen"]');
+    const fillButton = mediaViewer.querySelector('[data-viewer-fill]');
+    fillButton.hidden = !expanded || mediaViewerVideo.hidden;
+    if (fillButton.hidden) {
+      delete mediaViewer.dataset.videoFill;
+      fillButton.setAttribute('aria-pressed', 'false');
+    }
+    const label = expanded ? tr('Выйти из полного экрана', 'Exit fullscreen') : tr('Полный экран', 'Fullscreen');
+    button.setAttribute('aria-label', label); button.title = label;
+    button.querySelector('use').setAttribute('href', expanded ? '#icon-shrink' : '#icon-expand');
   };
   document.addEventListener('fullscreenchange', syncViewerFullscreen);
   document.addEventListener('webkitfullscreenchange', syncViewerFullscreen);
   mediaViewerVideo.addEventListener('loadedmetadata', () => {
-    if (mediaViewer.open && mediaViewer.dataset.videoFullscreen === 'true') void setVideoFullscreenOrientation(mediaViewerVideo, true);
+    if (mediaViewer.open && mediaViewer.dataset.videoFullscreen === 'true' && window.self === window.top) void setVideoFullscreenOrientation(mediaViewerVideo, true);
   });
   mediaViewer.addEventListener('pointermove', (event) => {
     // A touch tap can emit a tiny pointermove before click. Treating that as
     // mouse activity reveals the controls first, so the following click hides
     // them immediately. Touch visibility is controlled by the click itself.
     if (event.pointerType === 'touch') return;
-    if (!mediaViewer.classList.contains('is-video-viewer')) return;
+    if (!mediaViewer.classList.contains('is-video-viewer')) {
+      const overPhoto = event.target === mediaViewerImage && viewerPointHitsMedia(event, mediaViewerImage);
+      mediaViewerStage.classList.toggle('pointer-on-image', overPhoto);
+      window.clearTimeout(cursorTimer);
+      if (overPhoto) cursorTimer = window.setTimeout(resetCursor, 1450);
+      return;
+    }
     // Hidden controls cannot be the pointer target. Their bounds still need
     // to wake the panel, including when the controls sit below a wide video.
     const controls = mediaViewerVideoControls.getBoundingClientRect();
     const overControls = event.clientX >= controls.left && event.clientX <= controls.right
       && event.clientY >= controls.top && event.clientY <= controls.bottom;
     const overFrame = !overControls && viewerPointHitsMedia(event, mediaViewerVideo);
-    mediaViewer.classList.toggle('pointer-off-video', !overControls && !overFrame);
-    if (overFrame || overControls) showViewerVideoControls(overControls);
+    const expanded = mediaViewer.dataset.videoFullscreen === 'true';
+    mediaViewer.classList.toggle('pointer-off-video', !overControls && !overFrame && (!expanded || mediaViewerVideo.paused));
+    if (expanded || overFrame || overControls) showViewerVideoControls(overControls && (!expanded || Boolean(event.buttons)));
   }, { passive: true });
   mediaViewer.addEventListener('pointerleave', event => {
+    resetCursor();
     if (event.pointerType === 'mouse') mediaViewer.classList.add('pointer-off-video');
   });
   mediaViewer.addEventListener('pointerdown', event => {
+    resetCursor();
     if (event.pointerType !== 'mouse') mediaViewer.classList.remove('pointer-off-video');
   }, true);
   mediaViewer.addEventListener('keydown', () => {
+    resetCursor();
     mediaViewer.classList.remove('pointer-off-video');
     if (mediaViewer.classList.contains('is-video-viewer')) showViewerVideoControls();
+  });
+  fill.addEventListener('click', () => {
+    if (mediaViewer.dataset.videoFullscreen !== 'true') return;
+    resetViewerTransform();
+    const enabled = mediaViewer.dataset.videoFill !== 'true';
+    if (enabled) mediaViewer.dataset.videoFill = 'true';
+    else delete mediaViewer.dataset.videoFill;
+    fill.setAttribute('aria-pressed', String(enabled));
+    showViewerVideoControls();
+  });
+  for (const button of jumpButtons) button.addEventListener('click', () => {
+    const duration = mediaViewerVideo.duration;
+    if (!Number.isFinite(duration) || !duration) return;
+    mediaViewerVideo.currentTime = Math.min(duration, Math.max(0, mediaViewerVideo.currentTime + Number(button.dataset.viewerJump)));
+    syncViewerVideoControls();
+    showViewerVideoControls();
+  });
+  volume.addEventListener('input', () => {
+    mediaViewerVideo.volume = Number(volume.value) / 100;
+    mediaViewerVideo.muted = mediaViewerVideo.volume === 0;
+    syncViewerVideoControls();
   });
   mediaViewerVideoQuality.addEventListener('change', () => {
     void viewerVideoPlayback?.select(mediaViewerVideoQuality.value);
@@ -468,7 +554,10 @@ window.TaktMediaViewer = ({
   const getViewerItem = () => viewerItems[viewerIndex];
   const getViewerSource = () => getViewerItem()?.trigger;
   const toggleViewerMute = () => {
-    mediaViewerVideo.muted = !mediaViewerVideo.muted;
+    if (mediaViewerVideo.volume === 0) {
+      mediaViewerVideo.volume = 1;
+      mediaViewerVideo.muted = false;
+    } else mediaViewerVideo.muted = !mediaViewerVideo.muted;
     syncViewerVideoControls();
   };
   const retryViewerVideo = () => { void viewerVideoPlayback?.retry(); };

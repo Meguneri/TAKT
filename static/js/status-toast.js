@@ -51,7 +51,7 @@ window.TaktStatusToast = ({
     stopTrackingClearance();
     const label = String(text);
     copy.textContent = label;
-    icon.innerHTML = iconMarkup(tone === 'success' ? 'check' : 'bell');
+    icon.innerHTML = iconMarkup(tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
     dismiss.setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
     toast.dataset.tone = tone;
     toast.dataset.placement = placement;

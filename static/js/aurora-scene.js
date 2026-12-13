@@ -377,6 +377,28 @@
     };
   }
 
+  function makeScene(w, h, gpu) {
+    const v = view(w, h);
+    return {w, h, base:sky(v), curtain:aurora(v, gpu), trees:forest(v), sparkle:stars(v)};
+  }
+  function paint(ctx, {h, base, curtain, trees, sparkle}, time, dx, dy) {
+    ctx.drawImage(base, 0, 0);
+    ctx.globalCompositeOperation = 'screen';
+    curtain.paint(ctx);
+    ctx.globalCompositeOperation = 'source-over';
+    sparkle(ctx, time, dx, dy);
+    ctx.drawImage(trees, 0, h-trees.height);
+  }
+  // A profile needs a single frame, without a WebGL context or input listeners.
+  function paintStill(canvas) {
+    const ctx = canvas.getContext('2d', {alpha:false});
+    if (!ctx) return false;
+    const scene = makeScene(canvas.width, canvas.height, null);
+    scene.curtain.update(0);
+    paint(ctx, scene, 0, 0, 0);
+    return true;
+  }
+
   function mount(canvas, {input = canvas, wallpaper = false} = {}) {
     const ctx = canvas.getContext('2d', {alpha:false});
     if (!ctx) return () => {};
@@ -386,7 +408,6 @@
     let frame = 0, previous = 0, time = 0, lastLight = -1, visible = true;
     let dx = 0, dy = 0, tx = 0, ty = 0, scene;
     function draw() {
-      const {h,base,trees,sparkle} = scene;
       if (time - lastLight >= (wallpaper ? .07 : .043)) {
         try {
           scene.curtain.update(time);
@@ -397,12 +418,7 @@
         if (gpu?.lost()) useSoftware();
         lastLight = time;
       }
-      ctx.drawImage(base, 0, 0);
-      ctx.globalCompositeOperation = 'screen';
-      scene.curtain.paint(ctx);
-      ctx.globalCompositeOperation = 'source-over';
-      sparkle(ctx, time, dx, dy);
-      ctx.drawImage(trees, 0, h-trees.height);
+      paint(ctx, scene, time, dx, dy);
     }
     function useSoftware() {
       gpu.dispose();
@@ -443,8 +459,7 @@
       if (scene?.w === w && scene.h === h) return;
       canvas.width = w;
       canvas.height = h;
-      const v = view(w,h);
-      scene = {w,h,base:sky(v),curtain:aurora(v,gpu),trees:forest(v),sparkle:stars(v)};
+      scene = makeScene(w, h, gpu);
       lastLight = -1;
       sync();
     }
@@ -486,5 +501,5 @@
       scene = null;
     };
   }
-  globalThis.TaktAurora = {mount};
+  globalThis.TaktAurora = {mount, paintStill};
 })();
