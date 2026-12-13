@@ -327,6 +327,17 @@ for (const limit of [36, 48, 72]) test('long jumps fill the ' + limit + '-row bu
   activeChat = 8;
   while (frames.length) frames.shift()();
   assert.equal(renders.length, 5, 'a deferred expansion must not redraw a different conversation');
+
+  activeChat = 7;
+  area.scrollTop = 25130;
+  scheduleConversationWindow();
+  frames.shift()();
+  const [start, end] = renders.at(-1);
+  assert.equal(end - start, limit / 2, 'a jump into a middle spacer should paint the viewport first');
+  assert.ok(start <= 251 && end >= 258, 'the first frame covers the complete visible range');
+  while (frames.length) frames.shift()();
+  assert.equal(area.scrollTop, 25130);
+  assert.deepEqual(renders.at(-1), [251 - 18, 251 - 18 + limit]);
 });
 
 test('the floating date follows the current conversation without a full DOM search on each frame', () => {

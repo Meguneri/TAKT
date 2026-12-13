@@ -131,12 +131,11 @@ window.TaktConversationWindow = ({
         && !(last && last.getBoundingClientRect().bottom < area.bottom + 600)) return;
     const anchor = captureReadingAnchor();
     const top = messageArea.scrollTop;
-    // At either end of a long fling into a spacer, paint the visible half
-    // first instead of forcing layout for the entire buffer at once.
+    // A fling can land in any spacer. Paint the viewport first instead of
+    // constructing and laying out the entire buffer in the same frame.
     const jumped = !anchor && state.messages.length > conversationRenderLimit;
     const atStart = jumped && top <= 140;
     const atEnd = jumped && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
-    const limit = atStart || atEnd ? Math.ceil(conversationRenderLimit / 2) : conversationRenderLimit;
     let index = anchor ? (mountedIndexes(state).get(anchor.id) ?? -1) : -1;
     if (index < 0 && !atStart && !atEnd) {
       let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;
@@ -150,8 +149,13 @@ window.TaktConversationWindow = ({
       while (index < state.messages.length && (position += conversationMessageHeight(state, state.messages[index])) <= top) index++;
       index = Math.min(index, state.messages.length - 1);
     }
-    const start = atStart ? 0 : atEnd ? state.messages.length - limit
-      : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - limit));
+    const fullStart = atStart ? 0 : atEnd ? state.messages.length - conversationRenderLimit
+      : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - conversationRenderLimit));
+    const limit = jumped ? Math.ceil(conversationRenderLimit / 2) : conversationRenderLimit;
+    // Put the estimated first visible row near the top of the smaller window.
+    // It must be inside both ranges so the second frame can restore the anchor.
+    const lastStart = fullStart + conversationRenderLimit - limit;
+    const start = atEnd ? lastStart : Math.max(fullStart, Math.min(index - Math.floor(limit / 4), lastStart));
     if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
@@ -167,7 +171,7 @@ window.TaktConversationWindow = ({
             || conversationWindows.get(chatId) !== state || state.messages !== mounted
             || state.start !== start || !conversationCache.has(chatId)) return;
         const currentAnchor = captureReadingAnchor(), currentTop = messageArea.scrollTop;
-        conversationRenderStart.set(chatId, atEnd ? mounted.length - conversationRenderLimit : 0);
+        conversationRenderStart.set(chatId, fullStart);
         renderMessages(conversationCache.get(chatId), true);
         restoreReadingAnchor(currentAnchor, currentTop);
       } finally { setLoadingEarlier(false); }
