@@ -42,7 +42,7 @@ window.TaktClientStorage = ({ tr }) => {
   });
   let startupDatabasePromise = null;
   const openStartupDatabase = () => {
-    startupDatabasePromise ||= openClientDatabase('takt-startup', (db) => db.createObjectStore('accounts'))
+    if (!startupDatabasePromise) startupDatabasePromise = openClientDatabase('takt-startup', (db) => db.createObjectStore('accounts'))
       .catch((error) => { startupDatabasePromise = null; throw error; });
     return startupDatabasePromise;
   };

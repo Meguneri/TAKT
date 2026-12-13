@@ -28,6 +28,19 @@ test('replacing a dismissing status cannot let its old completion hide the new m
  const h=harness();h.showToast('Old');h.listeners['dismiss:click']();const old=[...h.timers.values()][0];h.showToast('<b>New</b>');old();
  assert.equal(h.copy.textContent,'<b>New</b>');assert.equal(h.closed(),0);assert.ok(h.toast.classList.contains('is-visible'));
 });
+test('status dismissal and modal placement work without the Popover API', () => {
+  const h = harness();
+  delete h.toast.hidePopover;
+  delete h.toast.showPopover;
+  h.toast.matches = () => { throw new SyntaxError('Unsupported :popover-open'); };
+  h.showToast('First');
+  h.listeners['dismiss:click']();
+  [...h.timers.values()][0]();
+  assert.equal(h.toast.classList.contains('is-visible'), false);
+  h.setDialog({append(el) { el.parentElement = this; }});
+  h.showToast('Modal');
+  assert.equal(h.toast.classList.contains('is-dialog-toast'), true);
+});
 test('reading pauses status dismissal and leaving a closing card keeps its exit timer',()=>{
  const h=harness();h.showToast('x'.repeat(500));assert.equal(h.toast.dataset.duration,'8000');
  h.listeners.focusin();assert.equal(h.timers.size,0);h.listeners.focusout();assert.equal(h.timers.size,1);

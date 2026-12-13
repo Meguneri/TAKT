@@ -1,0 +1,140 @@
+"""Wallpaper catalog for the experimental Aestryon theme."""
+from base64 import b64encode
+from functools import lru_cache
+from io import BytesIO
+import json
+from random import Random
+import re
+import time
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener
+
+from flask import jsonify, request
+from PIL import Image, ImageOps
+
+from takt_spotify import NoRedirects
+
+FEED = "https://aestryon.com/api/discovery-feed?nsfw=false&limit=48"
+SOURCES = {
+    "konachan": ("s", "konachan.net", r"https://konachan\.net/post/show/[0-9]+"),
+    "yandere": ("s", "files.yande.re", r"https://yande\.re/post/show/[0-9]+"),
+    "safebooru": ("general", "safebooru.org", r"https://safebooru\.org/index\.php\?page=post&s=view&id=[0-9]+"),
+    "wallhaven": ("g", "w.wallhaven.cc", r"https://wallhaven\.cc/w/[a-z0-9]+"),
+}
+IMAGE_LIMIT = 4 * 1024 * 1024
+ORIGINAL_LIMIT = 24 * 1024 * 1024
+MAX_PIXELS = 24_000_000
+MIN_SIZE = {"desktop": (2560, 1440), "mobile": (1080, 1440)}
+MAX_EDGE = {"desktop": 3840, "mobile": 2560}
+
+
+def allowed_image(value, host):
+    if not isinstance(value, str) or len(value) > 2048 or any(ord(c) <= 32 or c == "\\" for c in value):
+        return False
+    try:
+        url = urlsplit(value)
+        return (url.scheme == "https" and url.netloc == host and not url.query
+                and not url.fragment and url.path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")))
+    except ValueError:
+        return False
+
+
+def enough_pixels(width, height, layout):
+    min_width, min_height = MIN_SIZE[layout]
+    return width >= min_width and height >= min_height
+
+
+def candidates(payload, layout):
+    if not isinstance(payload, dict) or payload.get("nsfw") is not False or not isinstance(payload.get("items"), list):
+        return
+    for item in payload["items"][:48]:
+        if not isinstance(item, dict) or not isinstance(item.get("source"), str):
+            continue
+        rating, host, post_pattern = SOURCES.get(item["source"], (None, None, None))
+        width, height = item.get("width"), item.get("height")
+        if (not host or item.get("rating") != rating or item.get("nsfw", False) is not False
+                or type(width) is not int or type(height) is not int
+                or not enough_pixels(width, height, layout)
+                or width > 8192 or height > 8192 or width * height > MAX_PIXELS
+                or (width * 9 < height * 16 if layout == "desktop" else width * 4 > height * 3)
+                or not allowed_image(item.get("image"), host)):
+            continue
+        original = item.get("original")
+        if allowed_image(original, host):
+            page = item.get("source_post_url")
+            if not isinstance(page, str) or len(page) > 2048 or not re.fullmatch(post_pattern, page):
+                page = original
+            yield item["image"], original, page
+
+
+def download(url, limit):
+    with build_opener(NoRedirects()).open(Request(url, headers={"User-Agent": "Takt-Wallpaper/1.0"}), timeout=4) as response:
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("Aestryon response exceeds limit")
+        return data, response.headers.get_content_type()
+
+
+def raster_matches(data, mime):
+    return ((mime == "image/jpeg" and data.startswith(b"\xff\xd8\xff"))
+            or (mime == "image/png" and data.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (mime == "image/webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
+
+
+def prepare_image(data, layout):
+    with Image.open(BytesIO(data)) as original:
+        if (max(original.size) > 8192 or original.width * original.height > MAX_PIXELS
+                or getattr(original, "is_animated", False)):
+            raise ValueError("Unsupported wallpaper dimensions")
+        image = ImageOps.exif_transpose(original)
+        w, h = image.size
+        if (w * 9 + 16 < h * 16 if layout == "desktop" else w * 4 > h * 3 + 4):
+            raise ValueError("Unexpected wallpaper aspect ratio")
+        edge = MAX_EDGE[layout]
+        image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+        if not enough_pixels(*image.size, layout):
+            raise ValueError("Wallpaper resolution is too low")
+        for quality in (92, 88):
+            output = BytesIO()
+            image.save(output, format="WEBP", quality=quality, method=2, icc_profile=image.info.get("icc_profile"))
+            if output.tell() <= IMAGE_LIMIT:
+                return output.getvalue()
+        raise ValueError("Wallpaper exceeds delivery limit")
+
+
+@lru_cache(maxsize=4)
+def wallpaper(layout, period):
+    try:
+        data, mime = download(FEED, 256 * 1024)
+        if mime != "application/json":
+            return None
+        artworks = list(candidates(json.loads(data), layout))
+        Random(period).shuffle(artworks)
+        # Try originals from different posts before requesting any samples.
+        # A sample is usable only if the decoded raster still meets MIN_SIZE.
+        originals = [(original, original, page) for _, original, page in artworks[:3]]
+        samples = [(sample, original, page) for sample, original, page in artworks[:3] if sample != original]
+        for url, original, page in (originals + samples)[:4]:
+            try:
+                data, mime = download(url, ORIGINAL_LIMIT if url == original else IMAGE_LIMIT)
+                if raster_matches(data, mime):
+                    image = prepare_image(data, layout)
+                    return {"image": b64encode(image).decode("ascii"), "type": "image/webp",
+                            "original": original, "source_page": page}
+            except (OSError, ValueError, Image.DecompressionBombError):
+                continue
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def install(app):
+    @app.get("/api/appearance/aestryon")
+    def aestryon_wallpaper():
+        layout = request.args.get("layout")
+        if layout not in {"desktop", "mobile"}:
+            return jsonify({"error": "Unknown wallpaper layout"}), 400
+        art = wallpaper(layout, int(time.time() // 300))
+        if art is None:
+            return jsonify({"error": "Aestryon temporarily unavailable"}), 503, {"Cache-Control": "no-store"}
+        return jsonify(art), 200, {"Cache-Control": "public, max-age=120"}

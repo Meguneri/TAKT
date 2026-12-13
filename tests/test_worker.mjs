@@ -9,7 +9,7 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
+import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, pushMessageText, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
 const conversationReadsSource = readFileSync(new URL('../worker/conversation-reads.mjs', import.meta.url), 'utf8');
@@ -1167,7 +1167,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
-  assert.match(css, /\.brand-mark \.takt-brand \{ position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate\(-50%,-50%\) scale\(\.5\); transform-origin: center; filter: blur\(\.3px\)/);
+  assert.match(css, /\.brand-mark \.takt-brand \{ display: block; width: 100%; height: 100%; \}/);
   assert.match(css, /\.brand-name \{ font-size: 10\.5px; font-weight: 800/);
   assert.match(css, /\.brand-name \{ font-size: 13\.5px; \}/);
   assert.match(css, /\.view-card \.avatar \{ width: 35px; height: 35px; border-radius: 50%; \}/);
@@ -1301,18 +1301,34 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(themeSource, /offsetWidth/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /TaktCallController/);
+  const bundleTags = [...page.matchAll(/<script defer src="(\/assets\/js\/bundle-[^"]+\.js\?v=[a-f0-9]{64})"><\/script>/g)];
+  assert.ok(bundleTags.length > 0 && bundleTags.length <= 9);
+  const scripts = [];
+  for (const tag of bundleTags) {
+    assert.ok(tag.index < page.indexOf('<script defer src="/assets/messenger.js?v='));
+    const response = await worker.fetch(new Request('https://takt.test' + tag[1]), {});
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /immutable/);
+    const body = await response.text();
+    assert.equal(body, readFileSync(new URL('../dist' + tag[1].split('?')[0], import.meta.url), 'utf8'));
+    new vm.Script(body);
+    scripts.push(body);
+    const stale = await worker.fetch(new Request('https://takt.test' + tag[1] + '0'), {});
+    assert.equal(stale.status, 404);
+    assert.equal(stale.headers.get('cache-control'), 'no-store');
+  }
+  const deferred = scripts.join('\n;\n');
   for (const name of [...assemblyModules, 'call-controller', 'video-playback', 'date-formatting', 'shared-materials', 'appearance-sync', 'message-search', 'native-notifications', 'push-registration', 'chat-sounds',
     'chat-trash', 'people-picker', 'group-moderation', 'chat-summary', 'account-sessions', 'peer-profile', 'message-forwarding', 'avatar-crop', 'inbox-list', 'conversation-cards', 'conversation-list',
     'conversation-viewport', 'conversation-storage', 'conversation-history', 'conversation-pagination', 'conversation-history-controls', 'conversation-cache',
     'message-order', 'conversation-dates', 'conversation-window', 'conversation-render',
     'message-navigation', 'inline-message-edit', 'conversation-menus', 'pinned-messages', 'outbox-storage', 'outbox-transport', 'image-sources', 'media-previews', 'avatars', 'composer-storage', 'composer-drafts', 'composer-send', 'realtime-messages', 'realtime-refresh', 'realtime-transport', 'media-gallery', 'media-preview-runtime', 'media-download', 'native-video-source', 'viewer-fullscreen', 'message-links', 'link-previews', 'inline-video', 'attachment-upload', 'composer-attachments', 'composer-sizing', 'composer-controls', 'mobile-layout', 'conversation-presence', 'voice-recording', 'attachment-intake', 'appearance-controls', 'localization', 'message-media', 'media-catalog', 'media-favorite-gestures', 'media-picker', 'media-viewer-gestures', 'media-viewer', 'dispute-privacy', 'dispute-ui', 'message-rows', 'message-reactions', 'local-presence', 'read-activity', 'profile-settings', 'outbox-messages', 'app-update-ui', 'messenger-motion', 'client-connection', 'select-dialog', 'outbox-queue', 'realtime-message-effects', 'realtime-event-router', 'conversation-lifecycle', 'client-storage', 'client-requests', 'client-metrics', 'client-state', 'client-session', 'client-refresh', 'account-actions', 'chat-notifications', 'notification-preferences', 'composer-input', 'messenger-keyboard', 'composer-reply', 'message-actions', 'inbox-actions', 'message-shortcuts', 'view-navigation', 'message-link-interactions', 'group-members', 'cache-settings', 'app-dialogs', 'popovers', 'status-toast', 'client-lifecycle', 'pinterest-space', 'message-previews', 'media-dimensions', 'account-security-workflow', 'settings-commands', 'conversation-commands', 'messenger-interactions', 'boot-ui', 'client-platform', 'notification-indicators', 'app-chrome', 'message-delivery', 'conversation-timeline', 'realtime-sync', 'messenger-media']) {
     const assetPath = `/assets/js/${name}.js`;
-    const modulePosition = page.indexOf(`<script defer src="${assetPath}?v=`);
-    assert.ok(modulePosition >= 0 && modulePosition < page.indexOf('<script defer src="/assets/messenger.js?v='), name);
     const response = await worker.fetch(new Request(`https://takt.test${assetPath}`), {});
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /javascript/);
     const moduleSource = await response.text();
+    assert.ok(deferred.includes(moduleSource), name);
     assert.equal(moduleSource, readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8'));
     if (name === 'inbox-list' || name === 'conversation-list' || name === 'conversation-cards') assert.match(moduleSource, /list\.removeAttribute\('aria-busy'\)/);
   }
@@ -1588,6 +1604,18 @@ test('built Sites worker reports unexpected failures without private request or 
 });
 
 
+test('Worker stores complete Unicode initials for a display name beginning with emoji', async () => {
+  const database = new MemoryD1();
+  const response = await worker.fetch(new Request('https://takt.test/api/media/favorites', { headers: {
+    'oai-authenticated-user-id':'avatar-unicode',
+    'oai-authenticated-user-email':'avatar@example.test',
+    'oai-authenticated-user-full-name':encodeURIComponent('🌴Следопыт за облаками🌴'),
+    'oai-authenticated-user-full-name-encoding':'percent',
+  }}), {DB:database});
+  assert.equal(response.status, 200);
+  assert.equal(database.users[0].avatar, '🌴З');
+});
+
 test('built Sites worker persists media favorites with D1 user scoping and idempotency', async () => {
   const database = new MemoryD1();
   const request = (path, { method = 'GET', body, userId = 'platform-alexey', fullName = 'Алексей Соколов' } = {}) => {
@@ -1695,16 +1723,29 @@ test('Worker emoji favorites are canonical, idempotent, private and opt-in for o
     method,headers:{'oai-authenticated-user-id':user,'oai-authenticated-user-email':`${user}@example.test`,
       'oai-authenticated-user-full-name':user,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
   }),{DB:database});
-  for(const emoji of ['❤️',':hots_fenix_happy:']) for(let i=0;i<2;i++) {
+  const packs=JSON.parse(readFileSync(new URL('../static/packs/takt/catalog.json',import.meta.url),'utf8'));
+  const accepted=['❤️',':hots_fenix_happy:'];
+  for(const pack of packs) {
+    const path='packs/takt/'+pack.id+'-v1.svg';
+    const response=await worker.fetch(new Request('https://takt.test/static/'+path),{});
+    assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/svg+xml');
+    assert.match(response.headers.get('cache-control'),/immutable/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync(new URL('../static/'+path,import.meta.url)));
+    const token=`:takt_${pack.id}_${pack.items[0][0]}:`;
+    assert.equal(pushMessageText(`Привет ${token} ||${token}||`),`Привет ${pack.items[0][4]} Скрытый текст`);
+    accepted.push(token);
+  }
+  assert.equal(pushMessageText(':takt_fake_wave: :hots_fenix_happy:'),':takt_fake_wave: :hots_fenix_happy:');
+  for(const emoji of accepted) for(let i=0;i<2;i++) {
     const response=await request('/api/emoji/favorites','PUT',{emoji,title:'untrusted',url:'https://evil.example'});
     assert.equal(response.status,200);const item=(await response.json()).favorite;
     assert.equal(item.provider_id,emoji);assert.equal(item.provider,'emoji');assert.equal(item.kind,'emoji');assert.notEqual(item.title,'untrusted');
   }
   assert.deepEqual((await(await request('/api/media/favorites?include=takt')).json()).favorites,[]);
-  assert.equal((await(await request('/api/media/favorites?include=takt&emoji=1')).json()).favorites.length,2);
+  assert.deepEqual(new Set((await(await request('/api/media/favorites?include=takt&emoji=1')).json()).favorites.map(item=>item.provider_id)),new Set(accepted));
   assert.deepEqual((await(await request('/api/media/favorites?emoji=1','GET',undefined,'other-emoji-owner')).json()).favorites,[]);
-  assert.equal((await(await request('/api/export')).json()).emoji_favorites.length,2);
-  for(const emoji of ['text',':hots_unknown_happy:',':hots_fenix_unknown:',null,{},[]]) assert.equal((await request('/api/emoji/favorites','PUT',{emoji})).status,400);
+  assert.equal((await(await request('/api/export')).json()).emoji_favorites.length,accepted.length);
+  for(const emoji of ['text',':hots_unknown_happy:',':hots_fenix_unknown:',':takt_fake_wave:',':takt_panda_unknown:',null,{},[]]) assert.equal((await request('/api/emoji/favorites','PUT',{emoji})).status,400);
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'},'other-emoji-owner')).json(),{ok:true,deleted:false});
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:true});
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:false});

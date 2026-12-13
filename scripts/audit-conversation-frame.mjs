@@ -32,6 +32,9 @@ try {
     await context.request.post(base+'/api/auth/demo');page=await context.newPage();page.on('pageerror',error=>report.errors.push(`${name}: ${error.message}`));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator(`.message-row[data-message-id="${oldReply.id}"]`).waitFor();
+    // The preview alone contains oldReply. Wait for the second quote from
+    // the real history page before measuring the frame and testing its source.
+    await page.locator(`.message-row[data-message-id="${recentReply.id}"] [data-reply-id]`).waitFor();
     await page.evaluate(native=>{const root=document.documentElement;if(native){root.dataset.appShell='native';root.dataset.nativePlatform='windows';}root.dataset.theme='dark';root.dataset.themeVariant='cosmos';document.querySelector('.message-area').scrollTop=999999;window.scrollTo(0,0);},native);
     await page.waitForTimeout(150);
     const measure=()=>page.evaluate(()=>{const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{top:r.top,bottom:r.bottom,height:r.height};};return{app:rect('.app-shell'),composer:rect('.composer'),rail:rect('.nav-rail'),root:document.documentElement.scrollTop,body:document.body.scrollTop,gap:innerHeight-document.querySelector('.app-shell').getBoundingClientRect().bottom};});

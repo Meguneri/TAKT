@@ -76,7 +76,7 @@ window.TaktChatNotifications = ({
       if (!chatIds.has(Number(saved.event.chat_id))) continue;
       deferredChatNotifications.delete(key);
       events.push(saved.event);
-      deferred ||= saved.deferNotification;
+      deferred = deferred || saved.deferNotification;
     }
     if (!events.length) return;
     const notification = await handleRealtimeEvents(events, { notificationOnly: true, deferNotification: deferred,

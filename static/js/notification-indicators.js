@@ -57,7 +57,7 @@ window.TaktNotificationIndicators = ({ app, tr, nativeFcmBridge, mobileLayoutPre
     } else if (count === 0 && typeof navigator.clearAppBadge === 'function') {
       queuedBadge = { sink: navigator.clearAppBadge, count, write: () => navigator.clearAppBadge() };
     } else return Promise.resolve();
-    badgeTask ||= Promise.resolve().then(flushBadges);
+    if (!badgeTask) badgeTask = Promise.resolve().then(flushBadges);
     return badgeTask;
   };
 

@@ -9,33 +9,45 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 if (process.env.TAKT_RELEASE_SKIP_BROWSER_GATE) {
   throw new Error('TAKT_RELEASE_SKIP_BROWSER_GATE is not supported: the P0 browser gate cannot be skipped for a stable package.');
 }
+// A developer may have just run a focused probe in the same shell.
+// The shared gate must always exercise the complete browser scenario.
+delete process.env.TAKT_AUDIT_AVATARS_ONLY;
+delete process.env.TAKT_AUDIT_CONTROLS_ONLY;
 
-let queueBrowser = false;
-const browserJobs = [];
-const run = (label, script, { attempts = 1 } = {}) => {
-  if (queueBrowser) { browserJobs.push([label, script, {attempts}]); return; }
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    console.log(`\n== ${label}${attempt > 1 ? ` (retry ${attempt}/${attempts})` : ''} ==`);
-    const result = spawnSync(process.execPath, [resolve(root, 'scripts', script)], {
-      cwd: root,
-      env: process.env,
-      stdio: 'inherit',
-      // A stuck browser transport must fail the gate, not retain CI forever.
-      // Individual UI assertions retain their stricter existing deadlines.
-      timeout: 15 * 60 * 1000,
-      killSignal: 'SIGKILL',
-    });
-    if (!result.error && result.status === 0) return;
-    const detail = result.error ? `: ${result.error.message}` : '';
-    if (attempt === attempts) {
-      throw new Error(`Release gate stopped at "${label}" after ${attempts} attempt${attempts === 1 ? '' : 's'}${detail}.`);
-    }
-    console.warn(`Release audit "${label}" failed once; retrying from a fresh fixture.`);
+// Do not spend a full gate on a receipt we already know we cannot issue.
+// The ordinary local check without a receipt still works on edited sources.
+function cleanReleaseCommit() {
+  const git = (args) => spawnSync('git', args, {cwd: root, encoding: 'utf8'});
+  const status = git(['status', '--porcelain', '--untracked-files=no']);
+  if (status.error || status.status !== 0 || status.stdout.trim()) {
+    throw new Error('Release receipt requires a clean tracked working tree.');
   }
-};
+  const revision = git(['rev-parse', 'HEAD']);
+  if (revision.error || revision.status !== 0 || !revision.stdout.trim()) {
+    throw new Error('Could not bind release receipt to the current Git commit.');
+  }
+  return revision.stdout.trim();
+}
 
-run('Shared stability checks', 'check-stability.mjs');
-run('Native frontend preparation', 'build-native-client.mjs');
+const receiptPath = process.env.TAKT_RELEASE_RECEIPT && resolve(process.env.TAKT_RELEASE_RECEIPT);
+if (receiptPath) {
+  const within = relative(resolve(root, '.build-temp'), receiptPath);
+  if (!within || within.startsWith('..') || isAbsolute(within)) {
+    throw new Error('Release receipt must be a file inside .build-temp.');
+  }
+}
+const receiptCommit = receiptPath ? cleanReleaseCommit() : null;
+const started = performance.now();
+console.log('\n== Shared stability checks ==');
+const common = spawnSync(process.execPath, [resolve(root, 'scripts', 'check-stability.mjs'), '--native'], {
+  cwd: root, env: process.env, stdio: 'inherit', windowsHide: true,
+  timeout: 15 * 60 * 1000, killSignal: 'SIGKILL',
+});
+if (common.error || common.status !== 0) {
+  throw common.error || new Error('Release gate stopped at shared stability checks.');
+}
+
+const nativeStart = performance.now();
 console.log('\n== Native Rust regressions ==');
 const nativeArgs = [
   'test', '--manifest-path', resolve(root, 'src-tauri', 'Cargo.toml'), '--locked', '-q', '--', '--test-threads=1',
@@ -60,8 +72,13 @@ if (native.error || native.status !== 0) {
   const detail = native.error ? `: ${native.error.message}` : '';
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
-queueBrowser = true;
+console.log('Native tests passed in ' + Math.round((performance.now() - nativeStart) / 1000) + 's.');
+const browserJobs = [];
+const run = (label, script, {attempts = 1} = {}) => browserJobs.push([label, script, {attempts}]);
 run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
+// Start the long, multi-viewport sticker flow with the short navigation checks.
+// Leaving it until the last batch keeps the other browsers idle at the end.
+run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 run('Chat card reuse and safe unpin on mobile and desktop', 'audit-mobile-responsiveness.mjs');
 run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
@@ -96,36 +113,23 @@ run('Formatting, excerpt replies, explicit drop quality and continuous outgoing 
 run('Rich clipboard preserves exact blank lines, marks, links and undo', 'audit-paste-spacing.mjs');
 run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
 run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
-run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 run('Spotify track cards, safe metadata and recovery after network failure', 'audit-spotify.mjs');
 
+const browserStart = performance.now();
 await runReleaseAudits(root, browserJobs);
+console.log('Browser audits passed in ' + Math.round((performance.now() - browserStart) / 1000) + 's.');
 
-if (process.env.TAKT_RELEASE_RECEIPT) {
-  const receiptRoot = resolve(root, '.build-temp');
-  const receiptPath = resolve(process.env.TAKT_RELEASE_RECEIPT);
-  const receiptRelative = relative(receiptRoot, receiptPath);
-  if (!receiptRelative || receiptRelative.startsWith('..') || isAbsolute(receiptRelative)) {
-    throw new Error('Release receipt must be a file inside .build-temp.');
-  }
-  const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
-  const status = git(['status', '--porcelain', '--untracked-files=no']);
-  if (status.error || status.status !== 0 || status.stdout.trim()) {
-    throw new Error('Release receipt requires a clean tracked working tree.');
-  }
-  const revision = git(['rev-parse', 'HEAD']);
-  if (revision.error || revision.status !== 0 || !revision.stdout.trim()) {
-    throw new Error('Could not bind release receipt to the current Git commit.');
-  }
+if (receiptPath) {
+  if (cleanReleaseCommit() !== receiptCommit) throw new Error('Release commit changed during checks.');
   const version = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
   mkdirSync(dirname(receiptPath), { recursive: true });
   writeFileSync(receiptPath, `${JSON.stringify({
     schema: 1,
-    commit: revision.stdout.trim(),
+    commit: receiptCommit,
     version,
     nativeTests: true,
     passedAt: new Date().toISOString(),
   })}\n`, { encoding: 'utf8', mode: 0o600 });
   console.log(`Release receipt: ${receiptPath}`);
 }
-console.log('\nRelease gate passed.');
+console.log('\nRelease gate passed in ' + Math.round((performance.now() - started) / 1000) + 's.');

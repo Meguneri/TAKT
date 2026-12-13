@@ -5,8 +5,45 @@ import vm from 'node:vm';
 import test from 'node:test';
 import {sniffRasterAttachmentType} from '../dist/server/index.js';
 import {automaticFeed} from '../worker/feed-sources.mjs';
+import {createConversationReads} from '../worker/conversation-reads.mjs';
 const source=readFileSync(new URL('../worker/index.mjs',import.meta.url),'utf8');
 const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
+
+test('a read-only acknowledgement commits delivery without fetching a history page or pins', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(readFileSync(new URL('../app.py',import.meta.url),'utf8').split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users(id,username,display_name,avatar,created_at) VALUES
+      (1,'one','One','','now'),(2,'two','Two','','now');
+      INSERT INTO chats(id,kind,title,avatar,created_at) VALUES(1,'direct','Chat','','now');
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at) VALUES(1,1,2,'Visible','now'),(2,1,2,'Newer','now')`);
+    const db = {
+      prepare(sql) {
+        const stmt = sqlite.prepare(sql);
+        return {bind: (...args) => ({
+          first: () => stmt.get(...args),
+          all: () => ({results: stmt.all(...args)}),
+          run: () => stmt.run(...args),
+        })};
+      },
+      batch: statements => statements.forEach(stmt => stmt.run()),
+    };
+    const events = [];
+    const {messages} = createConversationReads({
+      json: data => data, isMember: () => true,
+      chatEventStatements: (_db, _chatId, _kind, payload) => [{run: () => events.push(payload)}],
+      recordDeliveryLatencyBatch: () => {},
+      messageSql: () => assert.fail('history requested'),
+      chatForUser: () => assert.fail('chat profile requested'),
+      pinnedMessagesForChat: () => assert.fail('pins requested'),
+    });
+    const ack = await messages(db, 1, {id: 1}, true, 0, 0, 1, 1, 0, false, true);
+    assert.deepEqual(ack, {ok: true});
+    assert.deepEqual(events.map(event => event.last_read_message_id), [1]);
+    assert.ok(sqlite.prepare('SELECT read_at FROM messages WHERE id=1').get().read_at);
+    assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id=2').get().read_at, null);
+  } finally { sqlite.close(); }
+});
 
 test('D1 metric migration keeps existing counters and admits UI samples',()=>{
   const db=new DatabaseSync(':memory:');

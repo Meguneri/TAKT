@@ -97,7 +97,7 @@ test('the picker invalidates pending favorite requests on account switch', async
 test('an already open message menu refreshes when favorites finish loading after messages', async () => {
   let finish;
   let renders = 0;
-  const label = {textContent: 'В избранное'};
+  const label = {textContent: ''};
   const {context} = harness({favoritesLoaded: false, favoriteLoadPromise: null,
     favoritesUserId: 1, favoriteRequestToken: 0, app: {querySelectorAll: () => []},
     menuMessage: {media: hero}, messageMenu: {querySelector: () => label}, tr: value => value,
@@ -105,17 +105,21 @@ test('an already open message menu refreshes when favorites finish loading after
     requestJson: () => new Promise(resolve => { finish = resolve; })});
   vm.runInContext('const getMenuMessage = () => menuMessage;\n' + section('  const syncFavoriteMessageMenu =', '  const syncFavoriteButtons =')
     + section('  const loadFavoriteMedia =', '  const renderFavoriteResults =')
-    + ';globalThis.loadFavorites = loadFavoriteMedia;', context);
+    + ';globalThis.loadFavorites = loadFavoriteMedia; globalThis.refreshLabel = syncFavoriteMessageMenu;', context);
+  context.refreshLabel();
   const loading = context.loadFavorites();
-  assert.equal(label.textContent, 'В избранное');
+  assert.equal(label.textContent, 'В коллекцию стикеров');
   finish({favorites: [hero]});
   await loading;
-  assert.equal(label.textContent, 'Убрать из избранного');
+  assert.equal(label.textContent, 'Убрать из коллекции');
   assert.equal(renders, 1, 'An already open picker also receives the loaded favorites');
   const refreshing = context.loadFavorites(true);
   finish({favorites: []});
   await refreshing;
-  assert.equal(label.textContent, 'В избранное');
+  assert.equal(label.textContent, 'В коллекцию стикеров');
+  context.menuMessage = {media: {kind: 'gif', provider: 'giphy', provider_id: 'gif-1'}};
+  context.refreshLabel();
+  assert.equal(label.textContent, 'В коллекцию GIF');
 });
 
 test('late favorite success or failure cannot modify a different account', async () => {

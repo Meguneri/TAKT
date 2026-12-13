@@ -15,6 +15,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     const playButton = panel.querySelector('[data-action="viewer-toggle-play"]');
     const muteButton = panel.querySelector('[data-action="viewer-toggle-mute"]');
     const desktopPointer = window.matchMedia('(pointer: fine)');
+    const focusSelector = window.CSS?.supports?.('selector(:focus-visible)') ? ':focus-visible' : ':focus';
     let autohideTimer = 0;
     const stopAutohide = () => window.clearTimeout(autohideTimer);
 
@@ -42,7 +43,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       volumeIcon.setAttribute('href', muted ? '#icon-volume-off' : '#icon-volume');
       speed.value = String(video.playbackRate);
       const hideDesktopPlay = !paused && desktopPointer.matches;
-      const movePlayFocus = hideDesktopPlay && centerButton.matches(':focus-visible');
+      const movePlayFocus = hideDesktopPlay && centerButton.matches(focusSelector);
       centerButton.hidden = stage.classList.contains('has-error') || hideDesktopPlay
         || (stage.classList.contains('is-loading') && !paused);
       playButton.setAttribute('aria-label', playbackLabel);
@@ -55,9 +56,9 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       stopAutohide();
       viewer.classList.remove('video-controls-hidden');
       if (persistent || video.paused || !viewer.open || stage.classList.contains('is-loading')
-        || panel.querySelector(':focus-visible') || panel.dataset.selecting) return;
+        || panel.querySelector(focusSelector) || panel.dataset.selecting) return;
       autohideTimer = window.setTimeout(() => {
-        if (viewer.open && !video.paused && !panel.querySelector(':focus-visible')
+        if (viewer.open && !video.paused && !panel.querySelector(focusSelector)
           && !panel.dataset.selecting) viewer.classList.add('video-controls-hidden');
       }, 2200);
     };

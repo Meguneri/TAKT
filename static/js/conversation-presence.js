@@ -31,19 +31,27 @@ window.TaktConversationPresence = ({
     const today = new Date(); today.setHours(0, 0, 0, 0);
     if (seen < today) {
       const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-      const day = seen >= yesterday ? tr('вчера', 'yesterday') : new Intl.DateTimeFormat(getLocale(), {
-        day: 'numeric', month: 'short', ...(seen.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-      }).format(seen);
+      const day = seen >= yesterday ? tr('вчера', 'yesterday') : formatPresenceDay(seen, seen.getFullYear() !== today.getFullYear());
       return `${tr('был(а) в сети', 'last seen')} ${day} ${tr('в', 'at')} ${formatTime(chat.last_seen)}`;
     }
     return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
+  };
+
+  const presenceDates = new Map();
+  const formatPresenceDay = (date, withYear) => {
+    const locale = getLocale();
+    const key = `${locale}:${withYear}`;
+    if (!presenceDates.has(key)) presenceDates.set(key, new Intl.DateTimeFormat(locale, {
+      day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}),
+    }));
+    return presenceDates.get(key).format(date);
   };
 
   const syncHeaderPresence = (chat) => {
     const dot = headerAvatar.querySelector('.online-dot');
     if (!dot) return;
     const isOnline = chat?.kind === 'direct' && Boolean(chat.online);
-    dot.hidden = !isOnline;
+    if (dot.hidden !== !isOnline) dot.hidden = !isOnline;
     headerAvatar.classList.toggle('is-online', isOnline);
   };
 

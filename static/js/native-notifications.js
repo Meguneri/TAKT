@@ -9,7 +9,7 @@ window.TaktNativeNotifications = ({
 }) => {
   const nativeNotificationAvatar = async (avatarUrl) => {
     if (!avatarUrl) return '';
-    const cache = nativeNotificationAvatar.requests ||= new Map();
+    const cache = nativeNotificationAvatar.requests || (nativeNotificationAvatar.requests = new Map());
     const key = `${packagedMac ? 'mac' : 'native'}:${avatarUrl}`;
     const existing = cache.get(key);
     if (existing && existing.expires > Date.now()) return existing.promise;

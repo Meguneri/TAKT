@@ -1,9 +1,24 @@
 import {spawn} from 'node:child_process';
 import {mkdirSync,openSync,closeSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {availableParallelism, freemem} from 'node:os';
 
-// Each audit owns its database, server and browser profile. Bound concurrency
-// to two so a release does not launch dozens of browsers competing for RAM.
+// Each functional audit owns its server, database and browser profile.
+// Leave headroom for the OS, Chromium renderers and other running applications.
+export function releaseConcurrency(cpus = availableParallelism(), free = freemem()) {
+  const gib = free / 2 ** 30;
+  // Four simultaneous profiles can stall SQLite writes on a 12-thread host.
+  if (cpus >= 16 && gib >= 16) return 4;
+  if (cpus >= 10 && gib >= 8) return 3;
+  if (cpus >= 6 && gib >= 4) return 2;
+  return 1;
+}
+
+const timingAudits = new Set([
+  'audit-performance.mjs', 'audit-cosmos-resolution.mjs', 'audit-mobile-responsiveness.mjs', 'audit-sync.mjs',
+]);
+export const isTimingAudit = job => timingAudits.has(job[1]);
+
 export async function runAuditQueue(jobs, execute, concurrency=2, exclusive=()=>false) {
   // Timing budgets must measure the app, not a second CPU-throttled browser.
   // Keep all assertions unchanged and retain parallelism for functional audits.
@@ -24,6 +39,8 @@ export async function runAuditQueue(jobs, execute, concurrency=2, exclusive=()=>
 
 export async function runReleaseAudits(root,jobs) {
  const output=resolve(root,'.build-temp',`release-audits-${Date.now()}`);mkdirSync(output,{recursive:true});
+ const concurrency = releaseConcurrency();
+ console.log('Browser audits: ' + jobs.length + ' total, ' + jobs.filter(isTimingAudit).length + ' isolated, up to ' + concurrency + ' functional audits in parallel.');
  await runAuditQueue(jobs,async([label,script,{attempts=1}={}])=>{
   for(let attempt=1;attempt<=attempts;attempt++) {
    const path=resolve(output,`${script}-${attempt}.log`),fd=openSync(path,'w');
@@ -38,6 +55,6 @@ export async function runReleaseAudits(root,jobs) {
    if(attempt===attempts) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
    console.warn(`Retrying ${label} from a fresh fixture.`);
   }
- },2,job=>['audit-performance.mjs','audit-cosmos-resolution.mjs'].includes(job[1]));
+ },concurrency,isTimingAudit);
  console.log(`Browser audit logs: ${output}`);
 }

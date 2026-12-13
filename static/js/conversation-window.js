@@ -84,28 +84,56 @@ window.TaktConversationWindow = ({
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
     if (!state || isLoadingEarlier() || Number(getRenderedChatId()) !== chatId || isClosing()) return;
-    const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained):not(.is-window-protected)')];
-    if (!rows.length) return;
-    const area = messageArea.getBoundingClientRect(), first = rows[0].getBoundingClientRect(), last = rows.at(-1).getBoundingClientRect();
-    if (!(state.start > 0 && first.top > area.top - 450) && !(state.end < state.messages.length && last.bottom < area.bottom + 600)) return;
+    // Rows are direct children. Check only the edges that can reveal more
+    // history, skipping controls, retained players and protected selections.
+    const selector = '.message-row:not(.is-window-retained):not(.is-window-protected)';
+    let first = state.start > 0 ? messageArea.firstElementChild : null;
+    let last = state.end < state.messages.length ? messageArea.lastElementChild : null;
+    while (first && !first.matches(selector)) first = first.nextElementSibling;
+    while (last && !last.matches(selector)) last = last.previousElementSibling;
+    if (!first && !last) return;
+    const area = messageArea.getBoundingClientRect();
+    if (!(first && first.getBoundingClientRect().top > area.top - 450)
+        && !(last && last.getBoundingClientRect().bottom < area.bottom + 600)) return;
     const anchor = captureReadingAnchor();
+    const top = messageArea.scrollTop;
+    // At either end of a long fling into a spacer, paint the visible half
+    // first instead of forcing layout for the entire buffer at once.
+    const jumped = !anchor && state.messages.length > conversationRenderLimit;
+    const atStart = jumped && top <= 140;
+    const atEnd = jumped && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
+    const limit = atStart || atEnd ? Math.ceil(conversationRenderLimit / 2) : conversationRenderLimit;
     let index = anchor ? (messageIndexes(state).get(anchor.id) ?? -1) : -1;
-    if (index < 0) {
+    if (index < 0 && !atStart && !atEnd) {
       let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;
       index = state.messages.findIndex((message) => {
         position += conversationMessageHeight(state, message);
-        return position > messageArea.scrollTop;
+        return position > top;
       });
       if (index < 0) index = state.messages.length - 1;
     }
-    const start = Math.max(0, Math.min(index - 18, state.messages.length - conversationRenderLimit));
-    if (start === state.start) return;
-    const top = messageArea.scrollTop;
+    const start = atStart ? 0 : atEnd ? state.messages.length - limit
+      : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - limit));
+    if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
-    renderMessages(conversationCache.get(chatId), true);
-    restoreReadingAnchor(anchor, top);
-    window.requestAnimationFrame(() => { setLoadingEarlier(false); });
+    renderMessages(conversationCache.get(chatId), true, false, limit);
+    restoreReadingAnchor(anchor, atEnd ? messageArea.scrollHeight - messageArea.clientHeight : top);
+    const mounted = state.messages;
+    window.requestAnimationFrame(() => {
+      try {
+        // Fill the other half one frame later without losing the visible row.
+        // A newer render or chat switch supersedes this work.
+        if (limit === conversationRenderLimit || Number(getActiveChatId()) !== chatId
+            || Number(getRenderedChatId()) !== chatId || isClosing()
+            || conversationWindows.get(chatId) !== state || state.messages !== mounted
+            || state.start !== start || !conversationCache.has(chatId)) return;
+        const currentAnchor = captureReadingAnchor(), currentTop = messageArea.scrollTop;
+        conversationRenderStart.set(chatId, atEnd ? mounted.length - conversationRenderLimit : 0);
+        renderMessages(conversationCache.get(chatId), true);
+        restoreReadingAnchor(currentAnchor, currentTop);
+      } finally { setLoadingEarlier(false); }
+    });
   };
 
   const scheduleConversationWindow = () => {

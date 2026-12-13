@@ -114,6 +114,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Экспортировать данные', 'Export data'], ['Сменить аккаунт', 'Switch account'], ['Остаться в текущем аккаунте', 'Stay in current account'], ['Выйти', 'Sign out'], ['Такт · рабочая beta', 'Takt · working beta'],
     ['Что я пропустил?', 'What did I miss?'], ['Видеозвонок', 'Video call'], ['Реакции', 'Reactions'], ['Напомнить позже', 'Remind me later'],
     ['Сводка разговора', 'Conversation excerpts'], ['Фото', 'Photos'],
+    ['Добавить в избранное', 'Add to Saved Messages'],
     ['Копировать', 'Copy'], ['Переслать', 'Forward'], ['Пожаловаться', 'Report'], ['Изменить', 'Edit'], ['Удалить', 'Delete'], ['Создать аккаунт', 'Create account'],
     ['Закрепить', 'Pin'], ['Открепить', 'Unpin'], ['Закреплённое сообщение', 'Pinned message'], ['Открепить сообщение', 'Unpin message'],
     ['Кэш сейчас', 'Cache now'], ['Считаем…', 'Calculating…'], ['Недоступно', 'Unavailable'],

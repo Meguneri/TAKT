@@ -23,7 +23,7 @@ test('emoji picker shows every category as a scrollable section, not only the se
     localStorage: { getItem: () => JSON.stringify(['❤️']) },
     make: node, tr: (ru) => ru,
     document: {createDocumentFragment: () => node('#document-fragment')},
-    hotsEmojis: new Map(), favoriteMedia: new Map(), iconMarkup: () => '',
+    customEmojis: new Map(), favoriteMedia: new Map(), iconMarkup: () => '',
   });
   const start = source.indexOf('  const emojiGroups =');
   const end = source.indexOf('  const insertEmoji =', start);

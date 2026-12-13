@@ -1,22 +1,39 @@
 let staticCacheWrites = Promise.resolve();
+// Keep sizes only. The actual keys remain authoritative if settings cleared
+// the cache or the browser evicted responses while this worker was running.
+let staticSizes = new Map();
 const storeStaticAsset = (cache, key, response) => {
   const write = staticCacheWrites.catch(() => {}).then(async () => {
     const body = await response.blob();
     if (body.size > 8 * 1024 * 1024) return;
     const headers = new Headers(response.headers);
     headers.set('x-takt-cache-bytes', String(body.size));
-    for (const old of await cache.keys()) {
-      if (new URL(old.url).pathname === new URL(key.url).pathname) await cache.delete(old);
-    }
+    // The blob is already decoded, including for gzip responses.
+    headers.delete('content-encoding');
+    headers.set('content-length', String(body.size));
     await cache.put(key, new Response(body, {status:response.status, headers}));
-    const entries = await cache.keys();
-    let bytes = 0;
-    for (const entry of entries.slice().reverse()) {
-      const stored = await cache.match(entry);
-      const size = Number(stored.headers.get('x-takt-cache-bytes')) || (await stored.blob()).size;
+    const path = new URL(key.url).pathname;
+    const retained = new Map([[key.url, body.size]]);
+    let bytes = body.size;
+    for (const entry of (await cache.keys()).reverse()) {
+      if (entry.url === key.url) continue;
+      if (new URL(entry.url).pathname === path || retained.size >= 48 || bytes > 32 * 1024 * 1024) {
+        await cache.delete(entry);
+        continue;
+      }
+      let size = staticSizes.get(entry.url);
+      if (size === undefined) {
+        const stored = await cache.match(entry);
+        if (!stored) continue;
+        const recorded = stored.headers.get('x-takt-cache-bytes');
+        size = recorded !== null && Number.isFinite(+recorded) && +recorded >= 0
+          ? Number(recorded) : (await stored.blob()).size;
+      }
       bytes += size;
-      if (bytes > 32 * 1024 * 1024 || entries.indexOf(entry) < entries.length - 48) await cache.delete(entry);
+      if (bytes > 32 * 1024 * 1024) await cache.delete(entry);
+      else retained.set(entry.url, size);
     }
+    staticSizes = retained;
   });
   staticCacheWrites = write;
   return write;
@@ -30,6 +47,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+const staticDeadline = (operation, ms) => {
+  let timer;
+  return Promise.race([
+    operation,
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); }),
+  ]).catch(() => null).finally(() => clearTimeout(timer));
+};
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || request.headers.has('range')) return;
@@ -37,39 +62,44 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/'))) return;
   // Keep the release query: old JS must never accompany a new HTML document.
   const cacheKey = new Request(url.href, { method: 'GET', credentials: 'same-origin' });
-  const cachePromise = caches.open('takt-static-v1');
-  const controller = new AbortController();
-  const networkPromise = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(new Error('Static asset request timed out'));
-      controller.abort();
-    }, 12000);
-    fetch(request, { signal: controller.signal }).then(resolve, reject).finally(() => clearTimeout(timeout));
-  });
-  event.waitUntil(Promise.all([cachePromise, networkPromise]).then(([cache, response]) => {
-    if (response.ok && response.type === 'basic') return storeStaticAsset(cache, cacheKey, response.clone());
-    return null;
-  }).catch(() => {}));
-  event.respondWith((async () => {
-    // A release-specific script/style cannot become fresher under the same URL.
-    // Avoid holding startup behind another network round trip on every reload.
-    if (url.searchParams.has('v') && /\.(js|css)$/.test(url.pathname)) {
-      const cached = await Promise.race([
-        cachePromise.then(cache => cache.match(cacheKey)).catch(() => null),
-        new Promise(resolve => setTimeout(() => resolve(null), 500)),
-      ]);
-      if (cached) return cached;
+  const cachePromise = staticDeadline(Promise.resolve().then(() => caches.open('takt-static-v1')), 1200);
+  let lookup;
+  const cachedResponse = () => {
+    if (!lookup) lookup = cachePromise.then(cache => cache?.match(cacheKey));
+    return staticDeadline(lookup, 500);
+  };
+  const versioned = Boolean(url.searchParams.get('v')) && /\.(js|css)$/.test(url.pathname);
+  const task = (async () => {
+    if (versioned) {
+      const cached = await cachedResponse();
+      if (cached) return { response: cached };
     }
-    return networkPromise.catch(async (error) => {
-    if (url.searchParams.has('v') && /\.(js|css)$/.test(url.pathname)) throw error;
-    const cached = await Promise.race([
-      cachePromise.then(cache => cache.match(cacheKey)).catch(() => null),
-      new Promise(resolve => setTimeout(() => resolve(null), 500)),
-    ]);
-    if (cached) return cached;
-    throw error;
-    });
-  })());
+    const controller = new AbortController();
+    let timer;
+    try {
+      const response = await Promise.race([
+        fetch(request, { signal: controller.signal }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error('Static asset request timed out'));
+            controller.abort();
+          }, 12000);
+        }),
+      ]);
+      if (!response.ok || response.type !== 'basic' || Number(response.headers.get('content-length')) > 8 * 1024 * 1024) {
+        return { response };
+      }
+      const copy = response.clone();
+      return { response, write: cachePromise.then(cache => cache && storeStaticAsset(cache, cacheKey, copy)) };
+    } catch (error) {
+      // Reuse a slow exact lookup if network failed after the first deadline.
+      const cached = await cachedResponse();
+      if (cached) return { response: cached };
+      throw error;
+    } finally { clearTimeout(timer); }
+  })();
+  event.waitUntil(task.then(result => result.write).catch(() => {}));
+  event.respondWith(task.then(result => result.response));
 });
 
 const pushDeliveryHistory = new Map();

@@ -82,7 +82,8 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     const call = callState.currentCall, peer = callState.rtcPeer, stream = callState.callStream;
     const oldTrack = stream?.getTracks().find((track) => track.kind === kind);
     if (!call?.mediaReady || !peer || !oldTrack || !selectedId || call.deviceBusy?.has(kind)) return;
-    call.deviceBusy ||= new Set(); call.deviceBusy.add(kind); syncCallControls(); showCallDeviceError();
+    if (!call.deviceBusy) call.deviceBusy = new Set();
+    call.deviceBusy.add(kind); syncCallControls(); showCallDeviceError();
     let replacement;
     try {
       replacement = await acquireCallMedia(call, { audio: kind === 'audio' ? { deviceId: { exact: selectedId } } : false,

@@ -218,6 +218,45 @@ test('date filters include the entire selected local day and reject reversed ran
   assert.throws(() => context.api.searchParameters(''), /дата/);
 });
 
+test('older WebViews can search by text and by filter without URLSearchParams.size or replaceAll', async () => {
+  const { context, fields, requests, results } = searchHarness();
+  context.URLSearchParams = class extends URLSearchParams { get size() { return undefined; } };
+  vm.runInContext('delete String.prototype.replaceAll; delete Intl.Segmenter;', context);
+  await context.api.renderSearch('  ');
+  assert.equal(requests.length, 0);
+  const search = context.api.renderSearch('елка');
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ results: [{ id: 8, chat_id: 7, created_at: '2026-09-05', body: 'Ёлка и ёлка' }] });
+  await search;
+  assert.equal(results.childElementCount, 1);
+  const excerpt = context.api.searchExcerptParts({ body: 'Ёлка и ёлка' }, 'елка');
+  assert.deepEqual(Array.from(excerpt.parts.filter(part => part.match), part => part.text), ['Ёлка', 'ёлка']);
+  fields.find(field => field.dataset.searchFilter === 'kind').value = 'files';
+  const filtered = context.api.renderSearch('');
+  assert.equal(requests[1].url, '/api/search?kind=files');
+  requests[1].resolve({ results: [] });
+  await filtered;
+  assert.equal(results.childElementCount, 0);
+});
+
+test('long plain excerpts keep local highlights and skip per-character segmentation', () => {
+  const { context } = searchHarness();
+  let segmenters = 0;
+  context.Intl = { Segmenter: class extends Intl.Segmenter {
+    constructor(...args) { super(...args); segmenters++; }
+  }};
+  const body = 'a'.repeat(3000) + 'Ёлка и ёлка ' + 'z'.repeat(3000);
+  const { parts } = context.api.searchExcerptParts({ body }, 'елка');
+  assert.equal(parts.map(part => part.text).join(''), '…' + body.slice(2945, 3165) + '…');
+  assert.deepEqual(Array.from(parts.filter(part => part.match), part => part.text), ['Ёлка', 'ёлка']);
+  assert.equal(segmenters, 0);
+  for (const text of ['Café', 'ﬁle']) {
+    const unicode = context.api.searchExcerptParts({ body: text }, 'café file');
+    assert.equal(unicode.parts.find(part => part.match).text, text);
+  }
+  assert.equal(segmenters, 1);
+});
+
 test('changing search filters aborts and ignores the previous response', async () => {
   const { context, fields, results, requests } = searchHarness();
   const old = context.api.renderSearch('смета');

@@ -195,7 +195,7 @@ window.TaktInlineMessageEdit = ({
     if (!row || !bodyElement) return false;
     if (focus) closeFloatingMenus();
     if (!recovery) cancelInlineMessageEdit({ discard: false });
-    draft ||= readInlineMessageDraft(Number(message.chat_id || getActiveChatId()), messageId);
+    if (!draft) draft = readInlineMessageDraft(Number(message.chat_id || getActiveChatId()), messageId);
     const form = make('form', 'inline-message-editor');
     form.dataset.inlineMessageEditor = '';
     form.dataset.messageId = String(messageId);

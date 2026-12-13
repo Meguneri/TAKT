@@ -9,31 +9,170 @@ import {resolveAuditBrowser, resolveAuditPython} from './audit-python.mjs';
 
 const root = process.cwd(), output = resolve(root, 'output/ui-audit', `hots-packs-${Date.now()}`);
 mkdirSync(output, {recursive: true});
-const socket = createServer();
-await new Promise(done => socket.listen(0, '127.0.0.1', done));
-const port = socket.address().port;
-await new Promise(done => socket.close(done));
-const base = `http://127.0.0.1:${port}`;
-const log = openSync(resolve(output, 'server.log'), 'w');
-const server = spawn(resolveAuditPython(root), ['scripts/run-audit-server.py'], {cwd: root, windowsHide: true, stdio: ['pipe', log, log], env: {
-  ...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(output, 'audit.sqlite3'),
-  TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
-  TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0', TAKT_FEEDS_ENABLED: '0',
-  TAKT_FCM_SERVICE_ACCOUNT_JSON: '', TAKT_FCM_SERVICE_ACCOUNT_FILE: '', TAKT_HOST: '127.0.0.1', PORT: String(port),
-}});
-closeSync(log);
-let browser, page;
+// Each viewport exercises a full conversation. Keep its saved messages, favorites
+// and request budget independent of how fast the previous scenario ran.
+async function startFixture(name) {
+  const dir = resolve(output, name);
+  mkdirSync(dir);
+  const socket = createServer();
+  await new Promise(done => socket.listen(0, '127.0.0.1', done));
+  const port = socket.address().port;
+  await new Promise(done => socket.close(done));
+  const log = openSync(resolve(dir, 'server.log'), 'w');
+  try {
+    const server = spawn(resolveAuditPython(root), ['scripts/run-audit-server.py'], {cwd: root, windowsHide: true, stdio: ['pipe', log, log], env: {
+      ...process.env, TAKT_AUDIT_FIXTURE: dir, TAKT_DATABASE: resolve(dir, 'audit.sqlite3'),
+      TAKT_UPLOAD_FOLDER: resolve(dir, 'uploads'), TAKT_BACKUP_FOLDER: resolve(dir, 'backups'),
+      TAKT_DEMO_MODE: '1', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0', TAKT_FEEDS_ENABLED: '0',
+      TAKT_FCM_SERVICE_ACCOUNT_JSON: '', TAKT_FCM_SERVICE_ACCOUNT_FILE: '', TAKT_HOST: '127.0.0.1', PORT: String(port),
+    }});
+    return {server, base: `http://127.0.0.1:${port}`};
+  } finally { closeSync(log); }
+}
+let browser, page, fixture;
 const report = {scenarios: [], errors: []};
-try {
-  let ready = false;
-  for (let index = 0; index < 100; index++) {
-    assert.equal(server.exitCode, null, 'Fixture server exited');
-    try {if ((await fetch(`${base}/api/version`)).ok) {ready = true; break;}} catch {}
-    await new Promise(done => setTimeout(done, 100));
+const taktPacks = [
+  {group: 'nox', query: 'здороваюсь', token: ':takt_nox_wave:'},
+  {group: 'spark', query: 'комета', token: ':takt_spark_comet:'},
+  {group: 'pixel', query: 'конверт', token: ':takt_pixel_mail:'},
+  {group: 'panda', query: 'привет', token: ':takt_panda_wave:'},
+  {group: 'ghost', query: 'hug', token: ':takt_ghost_hug:'},
+  {group: 'gems', query: 'алое', token: ':takt_gems_heart:'},
+];
+
+async function checkTaktPacks({page, name, composer, favoriteFromPicker}) {
+  const picker = page.locator('[data-media-picker]');
+  const results = picker.locator('[data-media-results]');
+  const search = picker.locator('[data-media-search]');
+  const tokens = taktPacks.map(pack => pack.token);
+  const openEmoji = async () => {
+    await picker.waitFor({state: 'hidden'});
+    await page.locator('[data-action="emoji"]').click();
+    await picker.locator('[data-media-tab="emoji"]').click();
+  };
+  const checkImages = async (container, expected, minSize) => {
+    const images = container.locator('img.takt-emoji');
+    await images.first().waitFor();
+    const actual = await images.evaluateAll(async nodes => Promise.all(nodes.map(async image => {
+      await image.decode();
+      // Measure layout pixels independently of the chat entry scale animation.
+      return {token: image.alt, width: image.offsetWidth, height: image.offsetHeight};
+    })));
+    assert.deepEqual(actual.map(image => image.token), expected);
+    for (const {width, height, token} of actual) {
+      assert.ok(Math.min(width, height) >= minSize && Math.abs(width - height) < 1,
+        `${name} ${token} at ${width} × ${height} must be square and at least ${minSize}px`);
+    }
+    assert.ok(!(await container.innerText()).includes(':takt_'), 'Shortcodes should render as pictures');
+  };
+  const send = async expected => {
+    assert.equal(await composer.evaluate(node => node.value), expected);
+    const [response] = await Promise.all([
+      page.waitForResponse(item => item.url().endsWith('/api/chats/1/messages') && item.request().method() === 'POST'),
+      page.locator('[data-action="send"]').click(),
+    ]);
+    assert.ok(response.ok(), `Message send failed with ${response.status()}`);
+    const {message} = await response.json();
+    assert.equal(message.body, expected, 'The same portable text must survive a round trip through the server');
+    const row = page.locator(`.message-row[data-message-id="${message.id}"]`);
+    await row.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-message-input]').value);
+    return row;
+  };
+
+  const prefix = 'Привет!';
+  await composer.fill(prefix);
+  await composer.press('End');
+  await openEmoji();
+  let draft = prefix;
+  const sizes = {};
+  for (const {group, query, token} of taktPacks) {
+    await picker.locator(`[data-emoji-group="${group}"]`).click();
+    assert.equal(await search.inputValue(), '');
+    const section = results.locator(`[data-emoji-section="${group}"]`);
+    const button = section.locator(`[data-emoji-value="${token}"]`);
+    await page.waitForFunction(group => {
+      const panel = document.querySelector('[data-media-results]').getBoundingClientRect();
+      const heading = document.querySelector(`[data-emoji-section="${group}"] h3`)?.getBoundingClientRect();
+      return heading && heading.top >= panel.top - 1 && heading.bottom <= panel.bottom + 1;
+    }, group);
+    const art = section.locator('[data-emoji-value] img.takt-emoji');
+    sizes[group] = await art.count();
+    assert.equal(sizes[group], 12, `Missing ${group} artwork`);
+    await art.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+    assert.ok(await results.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    assert.ok(await section.locator('[data-emoji-value]').evaluateAll(buttons => buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.width >= 38 && rect.height >= 38 && button.getAttribute('aria-label')?.trim();
+    })), `${name} ${group} buttons need a usable touch target and a label`);
+    await picker.screenshot({path: resolve(output, `${name}-takt-${group}.png`)});
+    const before = await results.locator('[data-emoji-value]').count();
+    await search.fill(query);
+    await page.waitForFunction(({before, token}) => {
+      const list = document.querySelector('[data-media-results]');
+      return list.querySelectorAll('[data-emoji-value]').length < before && list.querySelector(`[data-emoji-value="${token}"]`) !== null;
+    }, {before, token});
+    await favoriteFromPicker(button, '/api/emoji/favorites');
+    assert.equal(await composer.evaluate(node => node.value), draft, 'Favoriting must not insert the emoji');
+    const cover = await picker.locator('[data-emoji-group="recent"]').count()
+      ? await picker.locator(`[data-emoji-group="${group}"]`).elementHandle() : null;
+    await button.click();
+    if (cover) assert.ok(await cover.evaluate(node => node.isConnected), 'Inserting must keep the category strip intact');
+    draft += token;
+    assert.equal(await composer.evaluate(node => node.value), draft);
   }
-  assert.equal(ready, true);
+  // Clear a filtered list and jump before the deferred search would finish.
+  await search.evaluate(input => {
+    input.value = '';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    document.querySelector('[data-emoji-group="ghost"]').click();
+  });
+  await page.waitForTimeout(120);
+  assert.ok(await results.evaluate(node => {
+    const top = node.getBoundingClientRect().top;
+    const section = node.querySelector('[data-emoji-section="ghost"]');
+    return section && Math.abs(section.getBoundingClientRect().top - top) <= 1;
+  }), 'Clearing search must not undo the category jump');
+  await checkImages(composer, tokens, 24);
+  await page.screenshot({path: resolve(output, `${name}-takt-draft.png`)});
+  const mixed = await send(draft);
+  await checkImages(mixed.locator('.message-body'), tokens, 24);
+  assert.ok((await mixed.locator('.message-body').innerText()).includes(prefix));
+  const singles = [];
+  for (const token of tokens) {
+    await openEmoji();
+    await results.locator(`[data-emoji-section="recent"] [data-emoji-value="${token}"]`).waitFor();
+    await picker.locator('[data-media-tab="favorite"]').click();
+    await results.locator(`[data-emoji-value="${token}"]`).click();
+    await checkImages(composer, [token], 24);
+    const row = await send(token);
+    await checkImages(row.locator('.message-body'), [token], 56);
+    singles.push(row);
+  }
+  await page.reload();
+  if (name !== 'desktop') await page.locator('.view-card[data-chat-id="1"]').click();
+  await checkImages(mixed.locator('.message-body'), tokens, 24);
+  for (const [index, row] of singles.entries()) await checkImages(row.locator('.message-body'), [tokens[index]], 56);
+  await page.screenshot({path: resolve(output, `${name}-takt-messages.png`)});
+  await openEmoji();
+  await picker.locator('[data-media-tab="favorite"]').click();
+  for (const token of tokens) await results.locator(`[data-emoji-value="${token}"] img.takt-emoji`).waitFor();
+  await picker.screenshot({path: resolve(output, `${name}-takt-favorites.png`)});
+  return sizes;
+}
+
+try {
   browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
   for (const [name, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844], ['mobile-small', 320, 740]]) {
+    fixture = await startFixture(name);
+    const {base, server} = fixture;
+    let ready = false;
+    for (let index = 0; index < 100; index++) {
+      assert.equal(server.exitCode, null, 'Fixture server exited');
+      try {if ((await fetch(`${base}/api/version`)).ok) {ready = true; break;}} catch {}
+      await new Promise(done => setTimeout(done, 100));
+    }
+    assert.equal(ready, true);
     const context = await browser.newContext({viewport: {width, height}, isMobile: name !== 'desktop', hasTouch: name !== 'desktop', serviceWorkers: 'block'});
     // Exercise file download, independently of the OS share sheet.
     await context.addInitScript(() => {
@@ -42,7 +181,7 @@ try {
     });
     const auth = await (await context.request.post(`${base}/api/auth/demo`)).json();
     const favoriteHeaders = {'X-CSRF-Token': auth.csrf_token};
-    for(const emoji of ['❤️',':hots_fenix_happy:']) assert.equal((await context.request.delete(`${base}/api/emoji/favorites`,{headers:favoriteHeaders,data:{emoji}})).status(),200);
+    for(const emoji of ['❤️',':hots_fenix_happy:', ...taktPacks.map(pack => pack.token)]) assert.equal((await context.request.delete(`${base}/api/emoji/favorites`,{headers:favoriteHeaders,data:{emoji}})).status(),200);
     assert.equal((await context.request.delete(`${base}/api/media/favorites/takt/hots-arthas`, {headers: favoriteHeaders})).status(), 200);
     assert.equal((await context.request.delete(`${base}/api/media/favorites/takt/hots-fenix`, {headers: favoriteHeaders})).status(), 200);
     assert.equal((await context.request.put(`${base}/api/media/favorites/giphy/hots-arthas`, {headers: favoriteHeaders,
@@ -144,13 +283,14 @@ try {
     await menuSticker.click({button: 'right'});
     const menuFavorite = page.locator('[data-action="menu-favorite"]');
     assert.equal(await menuFavorite.isVisible(), true, 'HoTS favorites remain available in the message menu');
+    assert.equal(await page.locator('[data-action="menu-save"]').innerText(), 'Добавить в избранное');
     releaseFavorites();
-    await page.waitForFunction(() => document.querySelector('[data-menu-favorite-label]')?.textContent.includes('Убрать из избранного'));
+    await page.waitForFunction(() => document.querySelector('[data-menu-favorite-label]')?.textContent.includes('Убрать из коллекции'));
     await page.unroute('**/api/media/favorites?*', slowFavorites);
-    assert.match(await menuFavorite.innerText(), /Убрать из избранного/);
+    assert.match(await menuFavorite.innerText(), /Убрать из коллекции/);
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'DELETE'), menuFavorite.click()]);
     await menuSticker.click({button: 'right'});
-    assert.match(await menuFavorite.innerText(), /В избранное/);
+    assert.match(await menuFavorite.innerText(), /В коллекцию стикеров/);
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/media/favorites/takt/hots-arthas') && response.request().method() === 'PUT'), menuFavorite.click()]);
     await page.locator('[data-action="emoji"]').click();
     await page.locator('[data-media-tab="favorite"]').click();
@@ -219,9 +359,12 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('[data-media-viewer]').waitFor({state:'hidden'});
     await page.screenshot({path:resolve(output,`${name}-fenix-sticker.png`)});
-    report.scenarios.push({name, emoji: 900, stickers: 90, richInlineEmoji: true, sendsPersisted: true, draftPreserved: true, viewerEscape: true,
+    const taktEmoji = await checkTaktPacks({page, name, composer, favoriteFromPicker});
+    report.scenarios.push({name, emoji: 900, stickers: 90, taktEmoji, richInlineEmoji: true, sendsPersisted: true, draftPreserved: true, viewerEscape: true,
       favoritesPersisted: true, emojiFavoritesPersisted: true, fenixSentAsSticker: true, favoriteResentAsSticker: true, giphyFavoritePreserved: true, overflow});
     await context.close();
+    server.stdin.end();
+    fixture = null;
   }
   assert.deepEqual(report.errors, []);
   console.log(JSON.stringify({passed: true, output, scenarios: report.scenarios.length}));
@@ -230,5 +373,6 @@ try {
   if (page) await page.screenshot({path: resolve(output, 'failure.png')}).catch(() => {});
 } finally {
   writeFileSync(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
-  await browser?.close(); server.kill();
+  fixture?.server.stdin.end();
+  await browser?.close();
 }

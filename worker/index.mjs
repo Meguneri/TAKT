@@ -13,9 +13,11 @@ const replyQuoteMatches = (source, quote) => source.includes(quote) || Boolean(v
 const pageHeaders = __HEADERS_JSON__;
 const stylesheet = __STYLESHEET_JSON__;
 const clientScript = __CLIENT_SCRIPT_JSON__;
+const clientAssets = __CLIENT_ASSETS_JSON__;
 const spellingAssets = __SPELLING_ASSETS_JSON__;
 const hotsAssets = __HOTS_ASSETS_JSON__;
 const hotsCatalog = __HOTS_CATALOG_JSON__;
+const taktEmojiPacks = __TAKT_EMOJI_CATALOG_JSON__;
 const unicodeEmojis = new Set(__UNICODE_EMOJIS_JSON__);
 const bootScript = __BOOT_SCRIPT_JSON__;
 const serviceWorker = __SERVICE_WORKER_JSON__;
@@ -109,7 +111,7 @@ const youtubeEmbedDocument = (url, videoId) => {
   } });
 };
 
-const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'Т';
+const avatarFor = (name) => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]?.toUpperCase()).join('') || 'Т';
 const normalizeUsername = (value) => String(value || '').trim().toLowerCase().replace(/^@/, '');
 const validUsername = (value) => /^[\p{L}\p{N}_]{3,32}$/u.test(value);
 const NEXT_SESSION_REMINDER_PREFIX = 'next-session:';
@@ -123,7 +125,7 @@ const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
 const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
-const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'light']);
+const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']);
 const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
@@ -1245,7 +1247,7 @@ async function chatForUser(db, row, userId, summaries = null) {
   return result;
 }
 
-const messageSql = (where) => `
+const messageSql = (where, chatPage = false) => `
   SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
          EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
          a.original_name, a.content_type,
@@ -1261,6 +1263,13 @@ const messageSql = (where) => `
          quoted_attachment.width AS reply_attachment_width,
          quoted_attachment.height AS reply_attachment_height, quoted_attachment.spoiler AS reply_attachment_spoiler,
          forwarded_sender.display_name AS forwarded_sender,
+         CASE WHEN m.forwarded_from_id IS NOT NULL AND m.deleted_at IS NULL AND forwarded.deleted_at IS NULL
+              AND EXISTS (
+                SELECT 1 FROM chats saved
+                JOIN chat_members origin ON origin.user_id = saved.saved_owner_id AND origin.chat_id = forwarded.chat_id
+                WHERE saved.id = m.chat_id AND saved.saved_owner_id = m.sender_id
+                  AND origin.trashed_at IS NULL AND origin.removed_at IS NULL
+              ) THEN forwarded.chat_id END AS saved_source_chat_id,
          COALESCE((
            SELECT json_group_array(json_object(
              'id', grouped.id, 'name', grouped.original_name,
@@ -1291,7 +1300,7 @@ const messageSql = (where) => `
          ), '[]') AS reply_attachments_json,
          COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id, 'display_name', reactor.display_name, 'avatar', reactor.avatar))
                    FROM message_reactions r JOIN users reactor ON reactor.id = r.user_id WHERE r.message_id = m.id), '[]') AS reactions_json
-  FROM messages m JOIN users u ON u.id = m.sender_id
+  FROM messages m ${chatPage ? 'INDEXED BY idx_messages_chat_id' : ''} JOIN users u ON u.id = m.sender_id
   LEFT JOIN attachments a ON a.id = m.attachment_id
   LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
   LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
@@ -1383,7 +1392,10 @@ const messageJson = (row, userId) => {
   online: row.sender_platform_user_id === TEST_COMPANION_PLATFORM_ID || Boolean(row.sender_online),
   avatar: row.avatar,
   client_id: row.client_id || null,
-  forward: row.forwarded_from_id ? { id: row.forwarded_from_id, sender: row.forwarded_sender } : null,
+  forward: row.forwarded_from_id ? {
+    id: row.forwarded_from_id, sender: row.forwarded_sender,
+    ...(row.sender_id === userId && row.saved_source_chat_id != null ? { chat_id: row.saved_source_chat_id } : {}),
+  } : null,
   reply: row.reply_to_id && !row.reply_deleted_at ? {
     id: row.reply_to_id,
     ...(row.reply_quote ? {quote: row.reply_quote} : {}),
@@ -1821,7 +1833,7 @@ const state = createStateRoute({
   };
 
 const { messages, sharedMessages } = createConversationReads({
-  json, isMember, messageSql, messageJson, extractMessageLinks, heroStickerSql, chatEventStatements,
+  json, isMember, messageSql: where => messageSql(where, true), messageJson, extractMessageLinks, heroStickerSql, chatEventStatements,
   recordDeliveryLatencyBatch, chatForUser, pinnedMessagesForChat,
 });
 
@@ -1955,9 +1967,17 @@ async function sendProviderMedia(request, db, chatId, user, runtime = null) {
   return json({ message: messageJson(row, user.id), reply: replyRow ? messageJson(replyRow, user.id) : null, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 
-const hotsEmojiNames = new Map(hotsCatalog.heroes.flatMap(hero => hotsCatalog.emotions.map(([id, ru]) => [`:hots_${hero.id}_${id}:`, `${hero.ru} · ${ru}`])));
-const emojiFavorite = value => typeof value === 'string' && (unicodeEmojis.has(value) || hotsEmojiNames.has(value))
-  ? {provider: 'emoji', provider_id: value, kind: 'emoji', title: hotsEmojiNames.get(value) || value} : null;
+const bundledEmojiNames = new Map(hotsCatalog.heroes.flatMap(hero => hotsCatalog.emotions.map(([id, ru]) => [`:hots_${hero.id}_${id}:`, `${hero.ru} · ${ru}`])));
+const taktEmojiFallbacks = new Map();
+for (const pack of taktEmojiPacks) {
+  for (const [id, ru, , , fallback] of pack.items) {
+    const token = `:takt_${pack.id}_${id}:`;
+    bundledEmojiNames.set(token, `${pack.ru} · ${ru}`);
+    taktEmojiFallbacks.set(token, fallback);
+  }
+}
+const emojiFavorite = value => typeof value === 'string' && (unicodeEmojis.has(value) || bundledEmojiNames.has(value))
+  ? {provider: 'emoji', provider_id: value, kind: 'emoji', title: bundledEmojiNames.get(value) || value} : null;
 async function updateEmojiFavorite(request, db, user) {
   const payload = await request.json().catch(() => null);
   const item = emojiFavorite(payload?.emoji);
@@ -2344,6 +2364,13 @@ async function testPushSubscription(request, env, user) {
   }
 }
 
+export const pushMessageText = value => {
+  const body = concealMessageSpoilers(value);
+  if (!body.includes(':takt_')) return body;
+  return body.replace(/```[\s\S]*?```|`[^`]*`|(?:https?:\/\/|mailto:)[^\s<>]+|:takt_[a-z]+_[a-z]+:/g,
+    token => taktEmojiFallbacks.get(token) ?? token);
+};
+
 async function sendPushForMessage(env, chatId, messageId, senderId) {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
   const [message, chat, sender, subscriptions] = await Promise.all([
@@ -2371,7 +2398,7 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
   ]);
   const media = providerMediaFromBody(message?.body || '');
   const senderName = sender?.display_name || 'Такт';
-  const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : concealMessageSpoilers(message?.body || 'Новое сообщение').slice(0, 240));
+  const body = systemEventLabel(message?.body || '') || (media ? (media.kind === 'sticker' ? 'Стикер' : 'GIF') : pushMessageText(message?.body || 'Новое сообщение').slice(0, 240));
   const title = chat?.kind === 'group' ? senderName + ' · ' + chat.title : senderName;
   const unreadCounts = new Map();
   let nextSubscription = 0;
@@ -3473,6 +3500,20 @@ async function handleRequest(request, env, context) {
     const assetCache = url.searchParams.has('v')
       ? 'public, max-age=31536000, immutable'
       : 'public, max-age=3600';
+    if (url.pathname.startsWith('/assets/js/') || url.pathname.startsWith('/static/js/')) {
+      const file = url.pathname.substring(8);
+      const part = clientAssets.modules[file];
+      const bundle = clientAssets.bundles[part?.path || file];
+      if (bundle) {
+        if (!part && url.searchParams.has('v') && url.searchParams.get('v') !== bundle.digest) {
+          return new Response(null, {status:404, headers:{'cache-control':'no-store'}});
+        }
+        // Individual module URLs keep working without storing a second copy.
+        return new Response(part ? bundle.source.slice(part.start, part.end) : bundle.source, {headers:{
+          'content-type':'text/javascript; charset=utf-8', 'cache-control':assetCache, 'x-content-type-options':'nosniff',
+        }});
+      }
+    }
     const hotsAsset = hotsAssets[url.pathname.replace(/^\/(?:assets|static|api)\//, '')];
     if (/^\/(?:assets|static|api)\//.test(url.pathname) && typeof hotsAsset?.data === 'string') return new Response(Uint8Array.from(atob(hotsAsset.data), c => c.charCodeAt(0)), {headers: {
       'content-type': hotsAsset.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
@@ -3658,7 +3699,7 @@ async function handleRequest(request, env, context) {
       const chatMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
       if (chatMatch && request.method === 'GET') return messages(env.DB, Number(chatMatch[1]), user, url.searchParams.get('read') === '1', Number(url.searchParams.get('focus') || 0), Number(url.searchParams.get('before') || 0),
         url.searchParams.has('through') ? Number(url.searchParams.get('through')) : null, Number(url.searchParams.get('limit') || 500),
-        Number(url.searchParams.get('after') || 0), url.searchParams.get('complete') === '1');
+        Number(url.searchParams.get('after') || 0), url.searchParams.get('complete') === '1', url.searchParams.get('ack') === '1');
       if (chatMatch && request.method === 'POST') return sendMessage(request, env.DB, Number(chatMatch[1]), user, { env, context });
       const sharedMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/shared$/);
       if (sharedMatch && request.method === 'GET') return sharedMessages(env.DB, Number(sharedMatch[1]), user, url.searchParams);

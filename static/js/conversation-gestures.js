@@ -190,7 +190,7 @@ window.TaktConversationGestures = ({
   return { bindConversationGestures, isSwipeGeneratedPreviewClick, allowsMobileMessageTap };
 };
 
-window.TaktChatCardGestures = ({ app, list, mobileLayoutPreference, openChatCardMenu, navigateToChat }) => {
+window.TaktChatCardGestures = ({ app, list, mobileLayoutPreference, openChatCardMenu, navigateToChat, openInboxSource }) => {
   let swipeCloseInteractionDeadline = 0;
   const noteConversationClose = (swipeOffset) => {
     swipeCloseInteractionDeadline = Number(swipeOffset) > 0 ? Date.now() + 1000 : 0;
@@ -251,7 +251,8 @@ window.TaktChatCardGestures = ({ app, list, mobileLayoutPreference, openChatCard
     fastActivatedChatCard = { x: event.clientX, y: event.clientY, until: Date.now() + 500 };
     swipeCloseInteractionDeadline = 0;
     clearPressedChatCard();
-    void navigateToChat(chatId);
+    if (card.dataset.inboxMessageId) void openInboxSource(card);
+    else void navigateToChat(chatId);
   });
   app.addEventListener('click', (event) => {
     if (!fastActivatedChatCard) return;

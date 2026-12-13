@@ -12,7 +12,7 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
   assert.deepEqual(capability.windows, ['main']);
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
-function harness({platform = 'Android', binary = false, hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false} = {}) {
+function harness({platform = 'Android', binary = false, hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false, requestClass = Request} = {}) {
   const calls = [], pending = new Map(), webviewReads = [];
   class XHR extends EventTarget {
     constructor() { super(); this.upload = new EventTarget(); }
@@ -49,10 +49,26 @@ function harness({platform = 'Android', binary = false, hold = false, brokenRead
   };
   const window = {fetch:fallback, __TAURI__:{core:{invoke, Channel:class {}}}};
   vm.runInNewContext(source, {window, navigator:{userAgent:platform}, location:{href:'https://tauri.localhost/',origin:'https://tauri.localhost'}, XMLHttpRequest:XHR,
-    URL, Request, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array,
+    URL, Request:requestClass, Response, Headers, AbortController, DOMException, Event, ProgressEvent:Progress, crypto, atob, btoa, Uint8Array,
     setTimeout:(callback, delay)=>setTimeout(callback, stalledReads && delay===3500 ? 10 : delay), clearTimeout});
   return {window, calls, pending, XHR, fallback, webviewReads};
 }
+test('WebViews without throwIfAborted send once and respect pre-cancelled mutations', async () => {
+  class OlderRequest extends Request {
+    constructor(...args) {
+      super(...args);
+      Object.defineProperty(this.signal, 'throwIfAborted', {value: undefined});
+    }
+  }
+  const h = harness({requestClass: OlderRequest});
+  const url = '/api/chats/7/messages', init = {method: 'POST', body: 'hello'};
+  assert.equal((await h.window.fetch(url, init)).ok, true);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(h.window.fetch(url, {...init, signal: controller.signal}), {name: 'AbortError'});
+  assert.equal(h.calls.filter(call => call.command === 'native_request_start').length, 1);
+  assert.equal(h.webviewReads.length, 0);
+});
 for (const binary of [false,true]) test(`${binary?'binary':'legacy'} early HTTP rejection wins over a late native upload chunk error`, async () => {
   const h = harness({earlyResponse:true,binary}), xhr = new h.XHR();
   let networkErrors = 0;

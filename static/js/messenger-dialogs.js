@@ -3,7 +3,7 @@
 
 window.TaktMessengerDialogs = (runtime) => {
   const {
-    app, chatPanel, peerProfileDialog, getState, getActiveChatId, tr, openAppDialog, conversationCache, packagedMac,
+    app, chatPanel, peerProfileDialog, getState, getActiveChatId, tr, openAppDialog, conversationCache, conversationDirty, packagedMac,
     pinterestEntry, profilePopover, messageInput, getSessionGeneration, make, mobileLayoutPreference, getCurrentUser,
     session, getLocale, iconMarkup, manuallyUnreadChats, ui, formatSize, mediaViewer, peopleInput, newChatForm,
     newChatDialog, messageArea, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
@@ -17,7 +17,7 @@ window.TaktMessengerDialogs = (runtime) => {
     isAvatarImage, attachmentPreviewImage, attachmentPreviewLabel, previewableAttachmentKind, attachmentPlaybackUrl,
     attachmentViewUrl, imageAttachmentType, mediaFavoriteKey, applyMediaSpoiler, extractMessageLinks,
     getViewerSource, closeMediaViewer, waitForClientOperation, compactMediaPreview, animateCollection, showPopover,
-    hidePopover, hasSelectedTextWithin, getFavoriteMedia, clearMobileMessageSelection, playMotion,
+    hidePopover, hasSelectedTextWithin, syncFavoriteMessageMenu, clearMobileMessageSelection, playMotion,
     releaseConversationEnd,
   } = runtime.shell;
   const {
@@ -47,8 +47,8 @@ window.TaktMessengerDialogs = (runtime) => {
     syncNavigationSemantics, navigateToChat, make, makeAvatar, openAppDialog, messageTextLength, scheduleDraftSave, tr, showToast,
   });
 
-  const { openForwardDialog, closeForwardDialog, forwardToChat } = window.TaktMessageForwarding({
-    app, getState, make, makeAvatar, formatPresence, tr, openAppDialog,
+  const { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage } = window.TaktMessageForwarding({
+    app, getState, make, makeAvatar, formatPresence, tr, openAppDialog, getActiveChatId, getSessionGeneration, conversationDirty,
     requestJson, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent), navigateToChat, showToast,
   });
 
@@ -109,10 +109,10 @@ window.TaktMessengerDialogs = (runtime) => {
   const { positionPopover, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
     openMessageMenu, closeMessageMenu, closeFloatingMenus, takeMenuReplySelection } = window.TaktConversationMenus({
     app, messageArea, messageInput, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
-    getState, getActiveChatId,
+    getState, getActiveChatId, canSaveMessage,
     onChatMenu: chatId => { ui.menuChatId = chatId; }, onMessageMenu: message => { ui.menuMessage = message; },
     showPopover, hidePopover, showReplyTarget, scheduleDraftSave, hasSelectedTextWithin,
-    isEditableOwnMessage: message => isEditableOwnMessage(message), isFavoriteMedia: media => Boolean(getFavoriteMedia(mediaFavoriteKey(media))),
+    isEditableOwnMessage: message => isEditableOwnMessage(message), syncFavoriteMessageMenu,
     mobileLayoutPreference, clearMobileMessageSelection, dismissMobileKeyboard, tr,
   });
   const disputeAnalysis = window.TaktDisputeUI?.createChatController({
@@ -179,7 +179,7 @@ window.TaktMessengerDialogs = (runtime) => {
     closeAvatarCrop, applyAvatarCrop, removeProfileAvatar, openSessions, closeSessions, openSearch, openShared,
     openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview,
     getPeerWriteChatId, togglePeerBlock, closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu,
-    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, copyMessageToClipboard,
+    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, saveMessage, copyMessageToClipboard,
     updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, positionPopover,
     openSummary, openGroup, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
     configureCallDialog, toggleCallTrack, startOutgoingCall, acceptIncomingCall, pressMobileMessage,

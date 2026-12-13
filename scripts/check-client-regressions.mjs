@@ -1,5 +1,6 @@
 import {readdirSync, readFileSync, writeSync} from 'node:fs';
-import {spawnSync} from 'node:child_process';
+import {execFile, spawnSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {resolve, relative, isAbsolute} from 'node:path';
 
@@ -25,20 +26,18 @@ const useVerifiedReleaseReceipt = () => {
 if (useVerifiedReleaseReceipt()) {
   console.log('Client regressions already passed for this unchanged release commit.');
 } else {
-const tests = readdirSync(new URL('../tests/', import.meta.url))
-  .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => `tests/${name}`);
-// The complete suite can exceed three minutes on a busy Windows host.
-// Keep the individual test deadline while giving the full run its own budget.
-const result = spawnSync(process.execPath, ['--test', '--test-concurrency=4', '--test-timeout=180000', ...tests], {
-  cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300000, killSignal: 'SIGKILL',
-});
-if (result.error || result.status !== 0) {
-  // CI pipes are asynchronous: process.exit would truncate the failing test
-  // near the end of a large TAP report. Flush diagnostics before stopping.
-  writeSync(2, result.stdout || '');
-  writeSync(2, result.stderr || '');
-  writeSync(2, `\nClient regression checks failed (status=${result.status}, signal=${result.signal}): ${result.error || 'see test report above'}\n`);
-  process.exit(1);
-}
-console.log(`Client regression checks passed (${tests.length} test files).`);
+  const tests = readdirSync(new URL('../tests/', import.meta.url))
+    .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => 'tests/' + name);
+  if (!tests.length) throw new Error('No client regression tests found.');
+  try {
+    await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=4', '--test-timeout=180000', ...tests], {
+      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300000, killSignal: 'SIGKILL', windowsHide: true,
+    });
+  } catch (error) {
+    // Let the parent await its other checks. Keep the failing test in the CI log.
+    writeSync(2, error.stdout || '');
+    writeSync(2, error.stderr || '');
+    throw new Error('Client regression checks failed: ' + (error.signal || error.code || error.message));
+  }
+  console.log('Client regression checks passed (' + tests.length + ' test files).');
 }

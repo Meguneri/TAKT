@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Complete album rows on narrow/wide screens; isolated messages only.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -89,12 +90,10 @@ try {
         report.errors.push(`${name}: ${message.text()}`);
       }
     });
-    await page.route('**/static/js/composer-drafts.js?*', async route => {
-      const response = await route.fetch();
-      const original = await response.text();
+    await auditClientScript(page, 'composer-drafts', original => {
       const source = original.replace('      await writeComposerRecord(snapshot);', '      if (window.__holdDraft) await window.__holdDraft; await writeComposerRecord(snapshot);');
       assert.notEqual(source, original, 'The audit must intercept the draft write.');
-      await route.fulfill({ response, body: source });
+      return source;
     });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();

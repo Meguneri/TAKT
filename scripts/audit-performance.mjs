@@ -717,9 +717,23 @@ try {
     assert.equal(await concealedOpen.isDisabled(),true,'Concealed spoiler media remains interactive');
     assert.equal(await concealedOpen.evaluate(element=>{element.focus();return document.activeElement===element;}),false,'Concealed spoiler media remains focusable');
     await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler.png`)});
+    // A delivery event can replace the row between the click and the next
+    // Playwright command. Check the transition at click time and the visible
+    // result on the current copy of this exact message.
+    const spoilerId=await cover.evaluate(button=>{
+      const figure=button.parentElement;
+      button.addEventListener('click',()=>{
+        window.auditSpoilerReveal=figure.classList.contains('is-spoiler-revealing')
+          && !figure.classList.contains('is-spoiler') && !figure.querySelector('.message-media-open').disabled;
+      },{once:true});
+      return button.closest('[data-message-id]').dataset.messageId;
+    });
     await cover.click();
-    const revealed=recoveryPage.locator('.message-media.is-spoiler-revealing').last();
-    assert.ok(Math.abs((await revealed.boundingBox()).height-concealed.height)<1);
+    assert.equal(await recoveryPage.evaluate(()=>window.auditSpoilerReveal),true);
+    const revealed=recoveryPage.locator(`.message-row[data-message-id="${spoilerId}"] .message-media:not(.is-spoiler)`);
+    await revealed.waitFor({state:'visible',timeout:5000});
+    assert.ok(Math.abs(await revealed.evaluate(element=>element.getBoundingClientRect().height)-concealed.height)<1);
+    assert.equal(await revealed.locator('.media-spoiler-cover').count(),0);
     await revealed.locator('.message-media-open').click();
     await recoveryPage.waitForFunction(()=>document.querySelector('[data-media-viewer-image]').naturalHeight>960,null,{timeout:30000});
     await recoveryPage.keyboard.press('Escape');

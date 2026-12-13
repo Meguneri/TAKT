@@ -24,25 +24,27 @@ window.TaktMediaPicker = ({
   // Stable shortcodes are ordinary message text, so drafts, editing, search,
   // forwarding and the existing outbox keep their original behavior.
   const hotsCatalog = window.TaktHotsCatalog;
-  const hotsEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
+  const customEmojis = new Map((hotsCatalog?.heroes || []).flatMap((hero) => hotsCatalog.emotions.map(([emotion, ru, en], index) => {
     const token = `:hots_${hero.id}_${emotion}:`;
     return [token, {token, ru: `${hero.ru} · ${ru}`, en: `${hero.en} · ${en}`,
       url: `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`}];
   })));
-  const hotsEmojiImage = (emoji) => {
-    const image = make('img', 'hots-emoji');
+  for (const [token, item] of window.TaktEmojiPacks?.byToken || []) customEmojis.set(token, item);
+  const customEmojiImage = (emoji) => {
+    const square = emoji.token.startsWith(':takt_');
+    const image = make('img', square ? 'hots-emoji takt-emoji' : 'hots-emoji');
     image.src = emoji.url; image.alt = emoji.token; image.title = getLocale() === 'en' ? emoji.en : emoji.ru;
     image.setAttribute('aria-label', image.title);
-    image.width = 48; image.height = 32; image.decoding = 'async'; image.draggable = false;
+    image.width = square ? 32 : 48; image.height = 32; image.decoding = 'async'; image.draggable = false;
     return image;
   };
   const appendHotsText = (node, text) => {
     let cursor = 0;
-    for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
-      const emoji = hotsEmojis.get(match[0]);
+    for (const match of text.matchAll(/:(?:hots|takt)_[a-z]+_[a-z]+:/g)) {
+      const emoji = customEmojis.get(match[0]);
       if (!emoji) continue;
       if (match.index > cursor) node.append(document.createTextNode(text.slice(cursor, match.index)));
-      node.append(hotsEmojiImage(emoji)); cursor = match.index + match[0].length;
+      node.append(customEmojiImage(emoji)); cursor = match.index + match[0].length;
     }
     if (cursor < text.length) node.append(document.createTextNode(text.slice(cursor)));
   };
@@ -65,7 +67,7 @@ window.TaktMediaPicker = ({
     const sections = document.createDocumentFragment();
     sections.append(make('p', 'hots-pack-note', tr('Оригинальные эмодзи из Heroes of the Storm', 'Original Heroes of the Storm emoji')));
     for (const hero of hotsCatalog?.heroes || []) {
-      const items = hotsCatalog.emotions.map(([emotion]) => hotsEmojis.get(`:hots_${hero.id}_${emotion}:`))
+      const items = hotsCatalog.emotions.map(([emotion]) => customEmojis.get(`:hots_${hero.id}_${emotion}:`))
         .filter((emoji) => !query || `${emoji.ru} ${emoji.en} ${emoji.token}`.toLocaleLowerCase(getLocale()).includes(query));
       if (!items.length) continue;
       const section = make('section', 'emoji-section');
@@ -107,6 +109,7 @@ window.TaktMediaPicker = ({
 
   const emojiGroups = [
     { id: 'recent', icon: '◷', ru: 'Недавние', en: 'Recent', items: [] },
+    ...(globalThis.TaktEmojiPacks?.groups || []),
     { id: 'faces', icon: '😀', ru: 'Эмоции', en: 'Faces', items: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 🤗 🤔 🫡 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😮 😲 🥱 😴 🤤 😪 😵 🤐 🤢 🤮 🤧 😷 🤒 🤕'.split(' ') },
     { id: 'gestures', icon: '👋', ru: 'Жесты', en: 'Gestures', items: '👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪'.split(' ') },
     { id: 'hearts', icon: '❤️', ru: 'Сердца', en: 'Hearts', items: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❤️‍🔥 ❤️‍🩹 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💌 💋 🫂'.split(' ') },
@@ -142,14 +145,20 @@ window.TaktMediaPicker = ({
 
   const renderEmojiCategories = () => {
     const hasRecent = recentEmoji().length > 0;
-    if (emojiGroup === 'recent' && !hasRecent) emojiGroup = 'faces';
+    if (emojiGroup === 'recent' && !hasRecent) emojiGroup = emojiGroups[1].id;
     emojiCategories.replaceChildren();
     emojiGroups.forEach((group) => {
       if (group.id === 'recent' && !hasRecent) return;
-      const button = make('button', group.id === emojiGroup ? 'is-active' : '', group.icon);
+      const button = make('button', group.id === emojiGroup ? 'is-active' : '', group.icon || '');
       button.type = 'button'; button.dataset.emojiGroup = group.id;
       button.title = getLocale() === 'en' ? group.en : group.ru;
       button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-pressed', String(group.id === emojiGroup));
+      if (group.cover) {
+        const cover = customEmojiImage(group.cover);
+        cover.alt = ''; cover.title = button.title; cover.setAttribute('aria-hidden', 'true');
+        button.append(cover);
+      }
       emojiCategories.append(button);
     });
   };
@@ -158,8 +167,11 @@ window.TaktMediaPicker = ({
     const query = mediaSearch.value.trim().toLocaleLowerCase(getLocale());
     const groups = emojiGroups.map((group) => {
       const items = group.id === 'recent' ? (query ? [] : recentEmoji()) : group.items;
-      return { group, items: items.filter((emoji) => !query ||
-        `${emoji} ${group.ru} ${group.en} ${emojiKeywords.get(emoji) || ''}`.toLocaleLowerCase(getLocale()).includes(query)) };
+      return { group, items: !query ? items : items.filter((emoji) => {
+        const item = customEmojis.get(emoji);
+        const terms = item ? `${item.ru} ${item.en} ${item.keywords} ${item.fallback}` : emojiKeywords.get(emoji) || '';
+        return `${emoji} ${group.ru} ${group.en} ${terms}`.toLocaleLowerCase(getLocale()).includes(query);
+      }) };
     }).filter(({ items }) => items.length);
     mediaResults.replaceChildren();
     mediaResults.className = 'media-results emoji-sections';
@@ -180,7 +192,7 @@ window.TaktMediaPicker = ({
       sections.append(section);
     });
     mediaResults.append(sections);
-    if (!query) mediaResults.scrollTop = 0;
+    mediaResults.scrollTop = 0;
   };
 
   const insertEmoji = (emoji) => {
@@ -188,7 +200,7 @@ window.TaktMediaPicker = ({
     const end = messageInput.selectionEnd ?? start;
     messageInput.setRangeText(emoji, start, end, 'end');
     rememberEmoji(emoji);
-    renderEmojiCategories();
+    if (mediaTab === 'emoji' && !emojiCategories.querySelector('[data-emoji-group="recent"]')) renderEmojiCategories();
     if (!mobileLayoutPreference.matches) messageInput.focus();
     if (!messageInput.isRich) messageInput.dispatchEvent(new Event('input'));
   };
@@ -219,7 +231,7 @@ window.TaktMediaPicker = ({
   };
 
   const emojiFavoriteItem = (value) => {
-    const emoji = hotsEmojis.get(value);
+    const emoji = customEmojis.get(value);
     if (!emoji && !knownEmoji.has(value)) return null;
     return {provider: 'emoji', id: value, kind: 'emoji', title: emoji ? (getLocale() === 'en' ? emoji.en : emoji.ru) : value};
   };
@@ -229,9 +241,9 @@ window.TaktMediaPicker = ({
     const button = make('button', 'emoji-option', value);
     button.type = 'button'; button.dataset.emojiValue = value;
     button.setAttribute('aria-label', item?.title || value);
-    const emoji = hotsEmojis.get(value);
+    const emoji = customEmojis.get(value);
     if (emoji) {
-      const image = hotsEmojiImage(emoji);
+      const image = customEmojiImage(emoji);
       image.loading = 'lazy';
       image.setAttribute('aria-hidden', 'true');
       button.replaceChildren(image);
@@ -272,8 +284,13 @@ window.TaktMediaPicker = ({
     const menuMessage = getMenuMessage();
     if (!menuMessage?.media?.provider_id) return;
     const label = messageMenu.querySelector('[data-menu-favorite-label]');
-    if (label) label.textContent = favoriteMedia.has(mediaFavoriteKey(menuMessage.media))
-      ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
+    if (!label) return;
+    if (favoriteMedia.has(mediaFavoriteKey(menuMessage.media))) {
+      label.textContent = tr('Убрать из коллекции', 'Remove from collection');
+    } else {
+      label.textContent = menuMessage.media.kind === 'sticker'
+        ? tr('В коллекцию стикеров', 'Add to sticker collection') : tr('В коллекцию GIF', 'Add to GIF collection');
+    }
   };
 
   const syncFavoriteButtons = (providerId) => {
@@ -425,6 +442,8 @@ window.TaktMediaPicker = ({
   };
 
   const renderMediaPicker = () => {
+    window.clearTimeout(mediaSearchTimer);
+    mediaSearchTimer = 0;
     mediaTabs.forEach((tab) => {
       const active = tab.dataset.mediaTab === mediaTab;
       tab.classList.toggle('is-active', active);
@@ -518,7 +537,7 @@ window.TaktMediaPicker = ({
     return sendGiphyMedia(item);
   };
 
-  const hasHotsEmoji = (value) => hotsEmojis.has(value);
+  const hasHotsEmoji = (value) => customEmojis.has(value);
   const getFavoriteMedia = (key) => favoriteMedia.get(key);
   const setMediaFavoritesAccount = (userId) => {
     if (favoritesUserId === userId && userId !== null) return;
@@ -544,9 +563,14 @@ window.TaktMediaPicker = ({
     const emojiCategory = event.target.closest('[data-emoji-group]');
     if (emojiCategory) {
       emojiGroup = emojiCategory.dataset.emojiGroup;
-      mediaSearch.value = '';
-      renderEmojiCategories();
-      renderEmojiResults();
+      // Jump within the current list without rebuilding hundreds of tiles.
+      if (mediaSearch.value || mediaSearchTimer || emojiGroup === 'recent') {
+        window.clearTimeout(mediaSearchTimer);
+        mediaSearchTimer = 0;
+        mediaSearch.value = '';
+        renderEmojiResults();
+      }
+      syncCategorySelection();
       const section = [...mediaResults.querySelectorAll('[data-emoji-section]')]
         .find((item) => item.dataset.emojiSection === emojiGroup);
       if (section) mediaResults.scrollTop = section.getBoundingClientRect().top
@@ -572,11 +596,19 @@ window.TaktMediaPicker = ({
     return false;
   };
 
+  const syncCategorySelection = () => {
+    emojiCategories.querySelectorAll('[data-emoji-group]').forEach((button) => {
+      const active = button.dataset.emojiGroup === emojiGroup;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  };
   const bindMediaPicker = () => {
     mediaSearch.addEventListener('input', () => {
       mediaCatalog.cancelSearch();
       window.clearTimeout(mediaSearchTimer);
       mediaSearchTimer = window.setTimeout(() => {
+        mediaSearchTimer = 0;
         if (mediaTab === 'hots') renderHotsResults();
         else if (mediaTab === 'sticker' && stickerSource === 'heroes') renderHeroStickers();
         else if (mediaTab === 'emoji') renderEmojiResults();
@@ -595,15 +627,13 @@ window.TaktMediaPicker = ({
       const visible = sections.filter((section) => section.getBoundingClientRect().top <= top).at(-1) || sections[0];
       if (!visible || emojiGroup === visible.dataset.emojiSection) return;
       emojiGroup = visible.dataset.emojiSection;
-      emojiCategories.querySelectorAll('[data-emoji-group]').forEach((button) => {
-        button.classList.toggle('is-active', button.dataset.emojiGroup === emojiGroup);
-      });
+      syncCategorySelection();
     }, { passive: true });
   };
 
   return {
     appendHotsText, hasHotsEmoji, heroStickerBlob, mediaFavoriteKey, favoriteItem, favoriteItemFromControl,
-    syncFavoriteButtons, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
+    syncFavoriteButtons, syncFavoriteMessageMenu, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
     renderMediaPicker, openMediaPicker, handleMediaPickerClick, handleMediaPickerKey, bindMediaPicker
   };
 };

@@ -45,7 +45,7 @@ window.TaktAccountSecurityWorkflow = ({
   };
 
   let accountSecurityUI = null;
-  const initializeAccountSecurity = () => accountSecurityUI ||= window.TaktAccountUI?.({
+  const initializeAccountSecurity = () => accountSecurityUI || (accountSecurityUI = window.TaktAccountUI?.({
     root: app, user: () => session.serverState?.current_user, tr,
     request: (url, options) => url === '/api/account/password' ? requestPasswordChange(options) : requestJson(url, options),
     setCsrf: (token) => { session.csrfToken = token; window.TaktNativeAppState?.persistSession?.(); },
@@ -69,13 +69,13 @@ window.TaktAccountSecurityWorkflow = ({
       try { await eraseDeletedAccountRecords(userId); }
       finally { if (generation === session.startupViewGeneration) window.location.reload(); }
     },
-  });
+  }));
 
   const scriptUrl = document.querySelector('[data-account-security-script]')?.dataset.accountSecurityScript;
   let accountSecurityLoading = null;
   const loadAccountSecurity = () => {
     if (window.TaktAccountUI) return Promise.resolve();
-    accountSecurityLoading ||= new Promise((resolve, reject) => {
+    if (!accountSecurityLoading) accountSecurityLoading = new Promise((resolve, reject) => {
       const error = () => new Error(tr('Не удалось загрузить настройки. Повторите попытку.', 'Could not load settings. Please retry.'));
       if (!scriptUrl) { reject(error()); return; }
       const script = document.createElement('script');

@@ -45,10 +45,32 @@ try {
     assert.equal((await context.request.post(base+'/api/auth/demo')).status(), 200);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
+    // Let the first shared load and both fast retries fail. Neither page
+    // focus nor an online event will change when the portrait returns.
+    let unavailable = true, attempts = 0;
+    const portrait = /\/api\/users\/2\/avatar(?:\?|$)/;
+    await page.route(portrait, route => {
+      attempts++;
+      return unavailable ? route.fulfill({ status:503, body:'Temporary error' }) : route.continue();
+    });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').waitFor();
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor();
+    const portraits = page.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="2"]');
+    const author = portraits.last();
+    await author.scrollIntoViewIfNeeded();
+    const original = await author.elementHandle();
+    await page.waitForFunction(node => node.dataset.avatarState === 'error', original, {timeout:8000});
+    unavailable = false;
+    await author.locator('img').waitFor({state:'attached',timeout:6500});
+    assert.ok(await original.evaluate(node => node.isConnected && node.querySelector('img')?.naturalWidth > 0),
+      'Avatar must recover in the original message row');
+    await page.locator('.chat-header [data-avatar-state="visible"] img').waitFor({timeout:5000});
+    await portraits.first().scrollIntoViewIfNeeded();
+    await portraits.first().locator('img').waitFor({state:'visible', timeout:5000});
+    await page.unroute(portrait);
+    await page.screenshot({path:resolve(output,name+'-recovered.png')});
     const composer = page.locator('[data-message-input]');
     const input = await composer.count() ? composer : page.locator('.composer [data-message-input]');
     const draft = `Saved local draft ${name}`;
@@ -98,7 +120,7 @@ try {
     await page.reload({ waitUntil:'domcontentloaded' });
     await page.locator('[data-auth-dialog][open]').waitFor({ timeout:5000 });
     assert.equal(await page.evaluate(() => localStorage.getItem('takt.startup.account.v1')), null);
-    report.scenarios.push({ name, cachedMs, cachedHistory:true, sharedContactAvatar:true, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
+    report.scenarios.push({ name, cachedMs, cachedHistory:true, sharedContactAvatar:true, portraitRecoveryRequests:attempts, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
     await context.close();
   }
   assert.deepEqual(report.errors, []);

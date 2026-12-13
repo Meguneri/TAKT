@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
 import { verifyMessengerStyles } from './build-messenger-css.mjs';
+import { prepareClientScripts } from './client-bundles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
@@ -26,140 +27,6 @@ const gaiaStarsPath = resolve(root, 'static', 'data', 'gaia-nearby-stars.csv');
 const onestCyrillicExtPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic-ext.woff2');
 const onestCyrillicPath = resolve(root, 'static', 'fonts', 'onest', 'onest-cyrillic.woff2');
 const onestLatinPath = resolve(root, 'static', 'fonts', 'onest', 'onest-latin.woff2');
-const clientModules = [
-  'js/call-controller.js',
-  'js/video-playback.js',
-  'js/date-formatting.js',
-  'js/shared-materials.js',
-  'js/appearance-sync.js',
-  'js/message-search.js',
-  'js/native-notifications.js',
-  'js/chat-notifications.js',
-  'js/notification-preferences.js',
-  'js/push-registration.js',
-  'js/chat-sounds.js',
-  'js/chat-trash.js',
-  'js/people-picker.js',
-  'js/group-moderation.js',
-  'js/chat-summary.js',
-  'js/account-sessions.js',
-  'js/peer-profile.js',
-  'js/message-forwarding.js',
-  'js/avatar-crop.js',
-  'js/inbox-list.js',
-  'js/conversation-cards.js',
-  'js/conversation-list.js',
-  'js/conversation-viewport.js',
-  'js/conversation-storage.js',
-  'js/conversation-history.js',
-  'js/conversation-pagination.js',
-  'js/conversation-history-controls.js',
-  'js/conversation-cache.js',
-  'js/message-order.js',
-  'js/conversation-dates.js',
-  'js/conversation-window.js',
-  'js/conversation-render.js',
-  'js/message-navigation.js',
-  'js/conversation-lifecycle.js',
-  'js/inline-message-edit.js',
-  'js/conversation-menus.js',
-  'js/pinned-messages.js',
-  'js/outbox-storage.js',
-  'js/outbox-transport.js',
-  'js/outbox-messages.js',
-  'js/outbox-queue.js',
-  'js/image-sources.js',
-  'js/media-preview-runtime.js',
-  'js/media-previews.js',
-  'js/message-media.js',
-  'js/media-catalog.js',
-  'js/media-favorite-gestures.js',
-  'js/media-picker.js',
-  'js/media-viewer-gestures.js',
-  'js/media-viewer.js',
-  'js/avatars.js',
-  'js/composer-storage.js',
-  'js/composer-drafts.js',
-  'js/composer-send.js',
-  'js/realtime-messages.js',
-  'js/realtime-message-effects.js',
-  'js/realtime-event-router.js',
-  'js/realtime-refresh.js',
-  'js/realtime-transport.js',
-  'js/media-gallery.js',
-  'js/media-download.js',
-  'js/native-video-source.js',
-  'js/viewer-fullscreen.js',
-  'js/message-links.js',
-  'js/link-previews.js',
-  'js/inline-video.js',
-  'js/attachment-upload.js',
-  'js/composer-attachments.js',
-  'js/composer-sizing.js',
-  'js/composer-controls.js',
-  'js/composer-reply.js',
-  'js/inbox-actions.js',
-  'js/message-actions.js',
-  'js/message-shortcuts.js',
-  'js/view-navigation.js',
-  'js/message-link-interactions.js',
-  'js/group-members.js',
-  'js/cache-settings.js',
-  'js/app-dialogs.js',
-  'js/popovers.js',
-  'js/status-toast.js',
-  'js/client-lifecycle.js',
-  'js/pinterest-space.js',
-  'js/message-previews.js',
-  'js/media-dimensions.js',
-  'js/account-security-workflow.js',
-  'js/settings-commands.js',
-  'js/conversation-commands.js',
-  'js/messenger-interactions.js',
-  'js/boot-ui.js',
-  'js/client-platform.js',
-  'js/notification-indicators.js',
-  'js/app-chrome.js',
-  'js/list-panel-resize.js',
-  'js/message-delivery.js',
-  'js/conversation-timeline.js',
-  'js/realtime-sync.js',
-  'js/messenger-media.js',
-  'js/messenger-context.js',
-  'js/messenger-shell.js',
-  'js/messenger-data.js',
-  'js/messenger-conversations.js',
-  'js/messenger-dialogs.js',
-  'js/messenger-account.js',
-  'js/messenger-bindings.js',
-  'js/composer-input.js',
-  'js/messenger-keyboard.js',
-  'js/mobile-layout.js',
-  'js/conversation-gestures.js',
-  'js/message-reactions.js',
-  'js/message-rows.js',
-  'js/read-activity.js',
-  'js/local-presence.js',
-  'js/profile-settings.js',
-  'js/app-update-ui.js',
-  'js/messenger-motion.js',
-  'js/client-connection.js',
-  'js/client-storage.js',
-  'js/client-requests.js',
-  'js/client-metrics.js',
-  'js/client-state.js',
-  'js/client-session.js',
-  'js/account-actions.js',
-  'js/client-refresh.js',
-  'js/select-dialog.js',
-  'js/conversation-presence.js',
-  'js/voice-recording.js',
-  'js/attachment-intake.js',
-  'js/appearance-controls.js',
-  'js/localization.js',
-  'js/dispute-privacy.js',
-  'js/dispute-ui.js',
-];
 const releaseVersion = new Date().toISOString();
 
 await mkdir(resolve(root, '.build-temp'), { recursive: true });
@@ -178,10 +45,10 @@ await mkdir(resolve(dist, 'assets', 'images'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'data'), { recursive: true });
 await mkdir(resolve(dist, 'assets', 'fonts', 'onest'), { recursive: true });
 
-let html = await readFile(templatePath, 'utf8');
-for (const path of clientModules) {
+let {html, bundles, modules} = prepareClientScripts(await readFile(templatePath, 'utf8'));
+for (const [path, {source}] of Object.entries(bundles)) {
   html = html.replaceAll(`{{ url_for('static', filename='${path}') }}`, `/assets/${path}`);
-  await cp(resolve(root, 'static', path), resolve(dist, 'assets', path));
+  await writeFile(resolve(dist, 'assets', path), source);
 }
 html = html
   .replaceAll('__RELEASE_VERSION__', releaseVersion)
@@ -192,7 +59,6 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/custom-appearance.js') }}", '/assets/js/custom-appearance.js')
   .replaceAll("{{ url_for('static', filename='js/hots-catalog.js') }}", '/assets/js/hots-catalog.js')
   .replaceAll("{{ url_for('static', filename='js/account-security.js') }}", '/assets/js/account-security.js')
-  .replaceAll("{{ url_for('static', filename='js/cosmos-background.js') }}", '/assets/js/cosmos-background.js')
   .replaceAll("{{ url_for('static', filename='js/startup-cache.js') }}", '/assets/js/startup-cache.js')
   .replaceAll("{{ url_for('static', filename='js/text-formatting.js') }}", '/assets/js/text-formatting.js')
   .replaceAll("{{ url_for('static', filename='js/rich-editor.js') }}", '/assets/js/rich-editor.js')
@@ -235,7 +101,6 @@ await writeFile(resolve(dist, 'assets', 'messenger.css'), stylesheet, 'utf8');
 await cp(clientScriptPath, resolve(dist, 'assets', 'messenger.js'));
 await cp(resolve(root, 'static/js/hots-catalog.js'), resolve(dist, 'assets/js/hots-catalog.js'), {force: true});
 await cp(resolve(root, 'static/js/account-security.js'), resolve(dist, 'assets/js/account-security.js'));
-await cp(resolve(root, 'static/js/cosmos-background.js'), resolve(dist, 'assets/js/cosmos-background.js'));
 await cp(resolve(root, 'static/js/startup-cache.js'), resolve(dist, 'assets/js/startup-cache.js'));
 await cp(resolve(root, 'static/js/text-formatting.js'), resolve(dist, 'assets/js/text-formatting.js'));
 await cp(resolve(root, 'static/js/rich-editor.js'), resolve(dist, 'assets/js/rich-editor.js'));
@@ -280,6 +145,7 @@ const headers = {
 };
 
 const formattingSource = await readFile(resolve(root, 'static/js/text-formatting.js'), 'utf8');
+const taktEmojiPacks = JSON.parse(await readFile(resolve(root, 'static/packs/takt/catalog.json'), 'utf8'));
 const formattingParser = formattingSource.slice(formattingSource.indexOf('  const marks ='), formattingSource.indexOf('  const render ='));
 const worker = (await readFile(workerPath, 'utf8'))
   .replace('__FORMATTED_MESSAGE_PLAIN__', () => `(() => {${formattingParser}\nreturn value => plain(parse(value));})()`)
@@ -288,6 +154,7 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__STYLESHEET_JSON__', JSON.stringify(stylesheet))
   .replace('__CLIENT_SCRIPT_JSON__', JSON.stringify(clientScript))
   .replace('__HOTS_CATALOG_JSON__', await readFile(resolve(root, 'static/packs/hots/catalog.json'), 'utf8'))
+  .replace('__TAKT_EMOJI_CATALOG_JSON__', () => JSON.stringify(taktEmojiPacks))
   .replace('__UNICODE_EMOJIS_JSON__', await readFile(resolve(root, 'static/packs/emoji.json'), 'utf8'))
   .replace('__HOTS_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
     ['js/hots-catalog.js', 'text/javascript; charset=utf-8'],
@@ -298,11 +165,10 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
-    ['js/cosmos-background.js', 'text/javascript; charset=utf-8'],
-    ...clientModules.map((path) => [path, 'text/javascript; charset=utf-8']),
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
     ['css/account-security.css', 'text/css; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
+    ...taktEmojiPacks.map(pack => [`packs/takt/${pack.id}-v1.svg`, 'image/svg+xml']),
     ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
   ].map(async ([path, type]) => [path, {type, data: (await readFile(resolve(root, 'static', path))).toString('base64')}])))))
   .replace('__SPELLING_ASSETS_JSON__', JSON.stringify(Object.fromEntries(await Promise.all([
@@ -329,7 +195,8 @@ const worker = (await readFile(workerPath, 'utf8'))
   .replace('__ONEST_CYRILLIC_EXT_FONT_JSON__', JSON.stringify(onestCyrillicExt.toString('base64')))
   .replace('__ONEST_CYRILLIC_FONT_JSON__', JSON.stringify(onestCyrillic.toString('base64')))
   .replace('__ONEST_LATIN_FONT_JSON__', JSON.stringify(onestLatin.toString('base64')))
-  .replaceAll('__RELEASE_VERSION__', releaseVersion);
+  .replaceAll('__RELEASE_VERSION__', releaseVersion)
+  .replace('__CLIENT_ASSETS_JSON__', () => JSON.stringify({bundles, modules}));
 
 await Promise.all([
   writeFile(resolve(dist, 'server', 'index.js'), worker, 'utf8'),

@@ -96,6 +96,14 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
   };
 
   const brandMark = app.querySelector('.brand-mark .takt-brand');
+  const still = brandMark?.nextElementSibling;
+  if (still?.matches('.brand-still')) {
+    const showStill = () => {
+      if (still.naturalWidth) brandMark.classList.add('has-still');
+    };
+    if (still.complete) showStill();
+    else still.addEventListener('load', showStill, {once: true});
+  }
   let brandMessageTimer = 0;
   const animateBrandMessage = () => {
     if (document.hidden || motionPreference.matches || brandMessageTimer) return;

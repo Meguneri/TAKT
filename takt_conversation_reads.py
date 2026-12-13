@@ -7,6 +7,15 @@ from takt_hero_packs import STICKER_SQL
 MAX_MESSAGE_ID = 2**53 - 1
 
 
+def conversation_response(payload: dict) -> Response:
+    """Keep chat text in UTF-8, escaping only isolated surrogates from legacy JSON."""
+    data = current_app.json.dumps(payload, ensure_ascii=False, sort_keys=False, separators=(",", ":"))
+    return current_app.response_class(
+        data.encode("utf-8", errors="backslashreplace"), mimetype="application/json",
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 def register_conversation_reads(
     app: Flask, *, login_required, current_user_id, get_db, require_membership,
     request_device_id, utc_now, record_delivery_latency_batch, emit_chat_event,
@@ -61,7 +70,7 @@ def register_conversation_reads(
         where = f"{bounds} AND {category}"
         if kind == "links":
             candidates = connection.execute(
-                f"""SELECT m.id, m.body FROM messages m JOIN users u ON u.id = m.sender_id
+                f"""SELECT m.id, m.body FROM messages m INDEXED BY idx_messages_chat_id JOIN users u ON u.id = m.sender_id
                     WHERE {where} ORDER BY m.id DESC LIMIT 501""", params,
             ).fetchall()
             ids = []
@@ -80,7 +89,7 @@ def register_conversation_reads(
                     message_select(f"{bounds} AND m.id IN ({placeholders})") + " ORDER BY m.id DESC",
                     (*params, *ids),
                 ).fetchall()
-            return jsonify({
+            return conversation_response({
                 "messages": [serialize_message(row, user_id) for row in page],
                 "next_before": int(candidates[examined - 1]["id"]) if examined < len(candidates) else None,
             })
@@ -88,8 +97,10 @@ def register_conversation_reads(
             message_select(where) + " ORDER BY m.id DESC LIMIT ?", (*params, limit + 1),
         ).fetchall()
         page = rows[:limit]
-        return jsonify({"messages": [serialize_message(row, user_id) for row in page],
-                        "next_before": int(page[-1]["id"]) if len(rows) > limit else None})
+        return conversation_response({
+            "messages": [serialize_message(row, user_id) for row in page],
+            "next_before": int(page[-1]["id"]) if len(rows) > limit else None,
+        })
 
     @app.get("/api/chats/<int:chat_id>/pinned")
     @login_required
@@ -97,7 +108,7 @@ def register_conversation_reads(
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
-        return jsonify({"pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id)})
+        return conversation_response({"pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id)})
 
     @app.get("/api/chats/<int:chat_id>/messages")
     @login_required
@@ -140,11 +151,11 @@ def register_conversation_reads(
             latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
             read_through = min(read_through, int(latest["id"])) if read_through is not None else int(latest["id"])
             newly_delivered = connection.execute(
-                "SELECT created_at FROM messages WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL",
+                "SELECT created_at FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL",
                 (chat_id, read_through, user_id),
             ).fetchall()
             connection.execute(
-                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
+                "UPDATE messages INDEXED BY idx_messages_chat_id SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
                 (read_at, read_at, chat_id, read_through, user_id),
             )
             record_delivery_latency_batch(connection, [message["created_at"] for message in newly_delivered], read_at)
@@ -169,6 +180,8 @@ def register_conversation_reads(
             connection.commit()
             if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
+            if request.args.get("ack") == "1" and through_value is not None and not after_id:
+                return conversation_response({"ok": True})
         chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key FROM chats WHERE id = ?", (chat_id,)).fetchone()
         bounds = "m.chat_id = ? AND m.deleted_at IS NULL"
         next_before = next_after = None
@@ -189,7 +202,7 @@ def register_conversation_reads(
             # Probe with IDs first so an old mobile cache can fall back to the
             # latest page without building or transferring an unusable delta.
             available = connection.execute(
-                "SELECT id FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?",
+                "SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?",
                 (chat_id, after_id, page_limit + 1),
             ).fetchall() if complete_only else []
             if len(available) > page_limit:
@@ -205,7 +218,7 @@ def register_conversation_reads(
                 if more:
                     next_after = int(ahead[page_limit - 1]["id"])
             if rows and connection.execute(
-                "SELECT 1 FROM messages WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1",
+                "SELECT 1 FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1",
                 (chat_id, rows[0]["id"]),
             ).fetchone():
                 next_before = int(rows[0]["id"])
@@ -220,7 +233,7 @@ def register_conversation_reads(
             rows = latest[:page_limit][::-1]
             if len(latest) > page_limit:
                 next_before = int(rows[0]["id"])
-        return jsonify({
+        return conversation_response({
             "chat": chat_for_user(connection, chat, user_id),
             "messages": [serialize_message(row, user_id) for row in rows],
             "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),

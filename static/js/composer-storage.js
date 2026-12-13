@@ -23,7 +23,7 @@ window.TaktComposerStorage = ({
   let durableBlobCopyChain = Promise.resolve();
   let durableBlobDatabasePromise = null;
   const durableBlobChunk = async (bytes) => {
-    durableBlobDatabasePromise ||= openClientDatabase('takt-blob-staging', (database) => {
+    if (!durableBlobDatabasePromise) durableBlobDatabasePromise = openClientDatabase('takt-blob-staging', (database) => {
       database.createObjectStore('chunks', { keyPath: 'key' });
     }).then(async (database) => {
       if (!database) return database;

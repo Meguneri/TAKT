@@ -4,6 +4,49 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
+test('older WebViews finish viewer close, reaction removal and reconnection without Animation.finished', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  try {
+    const template = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+    const dialog = template.match(/<dialog class="media-viewer"[\s\S]*?<\/dialog>/)[0];
+    const scripts = ['video-playback', 'native-video-source', 'viewer-fullscreen', 'media-download',
+      'media-viewer-gestures', 'media-viewer', 'message-reactions', 'client-connection']
+      .map(name => readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8')).join('\n;\n');
+    for (const width of [320, 1280]) {
+      const page = await browser.newPage({viewport: {width, height: 680}});
+      const errors = [];
+      page.on('pageerror', error => errors.push(String(error)));
+      await page.setContent('<button data-message-reaction>OK</button><div class="brand-icon"></div>' + dialog);
+      await page.evaluate(() => {
+        delete Animation.prototype.finished;
+        delete Element.prototype.getAnimations;
+      });
+      await page.addScriptTag({content: scripts});
+      await page.evaluate(cancel => {
+        const app = document.body, motionPreference = {matches: false}, mediaViewer = document.querySelector('dialog');
+        let closing;
+        const viewer = TaktMediaViewer({
+          mediaViewer, motionPreference, mobileLayoutPreference: matchMedia('(max-width: 820px)'),
+          tr: text => text, motionValue: () => 60, easingValue: () => 'linear', syncCosmosAnimation() {},
+          playMotion: (el, frames, options) => (closing = el.animate(frames, options)),
+        });
+        mediaViewer.showModal();
+        viewer.closeMediaViewer();
+        if (cancel) closing.cancel();
+        const reactions = TaktMessageReactions({app, messageArea: app, motionPreference});
+        reactions.animateReactionRemoval(document.querySelector('[data-message-reaction]'));
+        const connection = TaktClientConnection({app, motionPreference});
+        connection.syncConnectionBrandAnimation(true);
+        connection.syncConnectionBrandAnimation(false);
+      }, width === 320);
+      await page.waitForFunction(() => !document.querySelector('dialog').open && document.querySelectorAll('button:not(dialog button)').length === 1,
+        null, {timeout: 3000});
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
 test('video quality and speed keyboard focus stays inside their own settings', async () => {
   const executablePath = resolveAuditBrowser();
   assert.ok(executablePath, 'A Chromium browser is required for the layout regression');

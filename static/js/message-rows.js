@@ -32,7 +32,7 @@ window.TaktMessageRows = ({
     for (const match of extractMessageLinks(value)) {
       if (match.index > cursor) {
         const text = value.slice(cursor, match.index);
-        if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+        if (text.includes(':hots_') || text.includes(':takt_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
       }
       const link = make('a', 'message-link', match.text);
       link.href = match.href;
@@ -44,7 +44,7 @@ window.TaktMessageRows = ({
     }
     if (cursor < value.length) {
       const text = value.slice(cursor);
-      if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+      if (text.includes(':hots_') || text.includes(':takt_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
     }
     return paragraph;
   };
@@ -284,9 +284,20 @@ window.TaktMessageRows = ({
     const bubbleStack = make('div', 'message-bubble-stack');
     const bubble = make('div', 'message-bubble');
     if (message.forward) {
-      const forwarded = make('div', 'message-forwarded-label');
-      forwarded.innerHTML = iconMarkup('forward');
-      forwarded.append(make('span', '', `${tr('Переслано от', 'Forwarded from')} ${message.forward.sender || tr('пользователя', 'a user')}`));
+      const hasSource = Boolean(message.forward.chat_id && !message.deleted);
+      const forwarded = make(hasSource ? 'button' : 'div', 'message-forwarded-label');
+      const byline = `${tr('Переслано от', 'Forwarded from')} ${message.forward.sender || tr('пользователя', 'a user')}`;
+      if (hasSource) {
+        forwarded.type = 'button';
+        forwarded.dataset.action = 'open-saved-source';
+        forwarded.title = tr('Перейти к оригиналу', 'Go to original');
+        forwarded.setAttribute('aria-label', `${byline}. ${forwarded.title}`);
+        forwarded.innerHTML = iconMarkup('chevron-right');
+        forwarded.prepend(make('span', '', byline));
+      } else {
+        forwarded.innerHTML = iconMarkup('forward');
+        forwarded.append(make('span', '', byline));
+      }
       bubble.append(forwarded);
     }
     if (message.reply) {

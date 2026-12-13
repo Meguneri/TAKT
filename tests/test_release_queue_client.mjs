@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runAuditQueue} from '../scripts/release-audit-queue.mjs';
+import {runAuditQueue, releaseConcurrency, isTimingAudit} from '../scripts/release-audit-queue.mjs';
+test('release parallelism is bounded by both CPUs and free memory', () => {
+  const GiB = 2 ** 30;
+  assert.equal(releaseConcurrency(2, 16 * GiB), 1);
+  assert.equal(releaseConcurrency(12, 2 * GiB), 1);
+  assert.equal(releaseConcurrency(8, 7 * GiB), 2);
+  assert.equal(releaseConcurrency(12, 9 * GiB), 3);
+  assert.equal(releaseConcurrency(12, 16 * GiB), 3);
+  assert.equal(releaseConcurrency(16, 12 * GiB), 3);
+  assert.equal(releaseConcurrency(16, 16 * GiB), 4);
+  assert.equal(releaseConcurrency(32, 64 * GiB), 4);
+});
+test('CPU and latency budgets are isolated from the functional browser pool', () => {
+  for (const name of ['performance', 'cosmos-resolution', 'mobile-responsiveness', 'sync']) {
+    assert.ok(isTimingAudit(['test', 'audit-' + name + '.mjs']));
+  }
+  assert.equal(isTimingAudit(['test', 'audit-media-albums.mjs']), false);
+});
 test('timing audit owns the browser budget and failure blocks remaining audits',async()=>{
  const active=new Set(),done=[];
  await runAuditQueue(['a','timing','b','c'],async job=>{

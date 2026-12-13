@@ -20,14 +20,14 @@ window.TaktPushRegistration = ({
   };
 
   const pushKeyBytes = (value) => {
-    const source = String(value || '').replaceAll('-', '+').replaceAll('_', '/');
+    const source = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
     const padded = source + '='.repeat((4 - source.length % 4) % 4);
     return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
   };
 
   const ensureServiceWorker = async () => {
     if (!('serviceWorker' in navigator)) return null;
-    serviceWorkerRegistration ||= await navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`, { scope: '/' });
+    if (!serviceWorkerRegistration) serviceWorkerRegistration = await navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`, { scope: '/' });
     return serviceWorkerRegistration;
   };
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -136,7 +136,7 @@ window.TaktPushRegistration = ({
 
   const currentPushSubscription = async () => {
     if (!pushSupported()) return null;
-    serviceWorkerRegistration ||= await waitForNotification(navigator.serviceWorker.getRegistration('/')) || await waitForNotification(ensureServiceWorker());
+    if (!serviceWorkerRegistration) serviceWorkerRegistration = await waitForNotification(navigator.serviceWorker.getRegistration('/')) || await waitForNotification(ensureServiceWorker());
     return waitForNotification(serviceWorkerRegistration?.pushManager.getSubscription() || null);
   };
 
@@ -179,7 +179,7 @@ window.TaktPushRegistration = ({
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
       return false;
     }
-    serviceWorkerRegistration ||= await waitForNotification(ensureServiceWorker());
+    if (!serviceWorkerRegistration) serviceWorkerRegistration = await waitForNotification(ensureServiceWorker());
     await waitForNotification(navigator.serviceWorker.ready);
     let subscription = await waitForNotification(serviceWorkerRegistration.pushManager.getSubscription());
     if (subscription && !pushKeyMatches(subscription, config.public_key)) {

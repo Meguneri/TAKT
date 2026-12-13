@@ -20,7 +20,7 @@ window.TaktConversationList = ({
   };
 
   const renderChatCardStatus = (status, state) => {
-    const cache = renderChatCardStatus.cache ||= new WeakMap();
+    const cache = renderChatCardStatus.cache || (renderChatCardStatus.cache = new WeakMap());
     const previous = cache.get(status);
     if (previous?.text === state.text && previous.typing === state.typing) return;
     cache.set(status, { text: state.text, typing: state.typing });
@@ -40,7 +40,8 @@ window.TaktConversationList = ({
     const status = card.querySelector('[data-chat-status]');
     if (status) renderChatCardStatus(status, state);
     const dot = card.querySelector('.avatar .online-dot');
-    if (dot) dot.hidden = chat.kind !== 'direct' || !chat.online;
+    const hidden = chat.kind !== 'direct' || !chat.online;
+    if (dot && dot.hidden !== hidden) dot.hidden = hidden;
   };
 
   const syncChatCardStatus = (chatId) => {

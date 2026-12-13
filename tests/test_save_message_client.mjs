@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const window = {};
+for (const name of ['message-forwarding', 'conversation-commands']) {
+  vm.runInNewContext(readFileSync(new URL('../static/js/' + name + '.js', import.meta.url), 'utf8'),
+    {window, crypto: {randomUUID: () => 'unique-id'}});
+}
+
+const message = {id: 31, chat_id: 5, body: 'Встречаемся у вокзала'};
+function fixture(request) {
+  const state = {current_user: {id: 2}, chats: [
+    {id: 3, title: 'Избранное'}, {id: 4, saved: true}, {id: 5, feed_key: 'news', read_only: true},
+  ]};
+  const navigation = {activeChatId: 5};
+  const session = {serverState: state, startupViewGeneration: 1};
+  const calls = [], conversationDirty = new Set();
+  const element = () => ({dataset: {}, append() {}, replaceChildren() {}, querySelectorAll: () => [],
+    close: () => calls.push('close')});
+  const api = window.TaktMessageForwarding({
+    app: {querySelector: element}, getState: () => state, getActiveChatId: () => navigation.activeChatId,
+    getSessionGeneration: () => session.startupViewGeneration, conversationDirty,
+    tr: ru => ru, make: element, makeAvatar: element, formatPresence: () => '',
+    requestJson: async (url, options) => {
+      calls.push([url, options.method, JSON.parse(options.body)]);
+      return request?.() ?? {message: {chat_id: 4, id: 65}};
+    },
+    openAppDialog: () => calls.push('open'), loadState: async render => calls.push(['load', render]),
+    navigateToChat: async id => calls.push(['navigate', id]), showToast: text => calls.push(text),
+  });
+  return {...api, state, session, navigation, conversationDirty, calls};
+}
+
+test('regular forwarding still opens the chosen destination, even when explicitly forwarding to Saved', async () => {
+  for (const chat of [3, 4]) {
+    const h = fixture();
+    h.openForwardDialog(message);
+    await h.forwardToChat(chat);
+    assert.deepEqual(h.calls, ['open', ['/api/messages/31/forward', 'POST', {chat_id: chat, client_id: 'unique-id'}],
+      'close', ['load', true], ['navigate', chat], 'Сообщение переслано']);
+  }
+});
+
+test('save a post to the owner chat in place, ignoring double activation and lookalike chat names', async () => {
+  const h = fixture();
+  await Promise.all([h.saveMessage(message), h.saveMessage(message)]);
+  assert.deepEqual(h.calls, [['/api/messages/31/forward', 'POST', {chat_id: 4, client_id: 'unique-id'}],
+    'Сохранено в «Избранное»']);
+  assert.deepEqual([...h.conversationDirty], [4]);
+  assert.equal(h.navigation.activeChatId, 5);
+  h.navigation.activeChatId = 3;
+  assert.equal(h.canSaveMessage({...message, chat_id: 3, attachment: {id: 8}}), true);
+});
+
+test('the message menu names the destination and keeps the separate media collection command', () => {
+  const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+  assert.match(html, /data-action="menu-save"[^>]*>Добавить в избранное<\/button>/);
+  assert.match(html, /data-action="menu-favorite"[^>]*data-media-message/);
+});
+
+test('the same action saves text, attachments, voice, GIFs and stickers as messages even when favorited in the picker', async () => {
+  for (const content of [
+    {kind: 'text'}, {attachment: {id: 17}}, {kind: 'voice', attachment: {kind: 'voice', id: 14}},
+    {media: {kind: 'gif', provider: 'giphy', provider_id: 'gif-1'}},
+    {media: {kind: 'sticker', provider: 'takt', provider_id: 'hots-arthas'}},
+  ]) {
+    const h = fixture();
+    const source = {...message, ...content};
+    assert.equal(h.canSaveMessage(source), true);
+    await h.saveMessage(source);
+    assert.deepEqual(h.calls[0], ['/api/messages/31/forward', 'POST', {chat_id: 4, client_id: 'unique-id'}]);
+    assert.equal(h.navigation.activeChatId, 5);
+  }
+});
+
+test('save is unavailable inside Saved and on stale or local messages', async () => {
+  const h = fixture();
+  for (const change of [{deleted: true}, {pending: true}, {failed: true}, {kind: 'system'}, {id: -2},
+    {provisional: true}, {chat_id: 3}]) {
+    assert.equal(h.canSaveMessage({...message, ...change}), false);
+    await h.saveMessage({...message, ...change});
+  }
+  h.navigation.activeChatId = 4;
+  await h.saveMessage({...message, chat_id: 4});
+  h.navigation.activeChatId = 5;
+  h.state.chats.splice(1, 1);
+  await h.saveMessage(message);
+  assert.deepEqual(h.calls, []);
+});
+
+test('save failures allow retry and an old response cannot affect a new account', async () => {
+  let reject = true;
+  const h = fixture(() => { if (reject) throw new Error('Нет связи'); });
+  await h.saveMessage(message);
+  assert.equal(h.calls.at(-1), 'Нет связи');
+  assert.equal(h.conversationDirty.size, 0);
+  reject = false;
+  const retry = h.saveMessage(message);
+  h.session.startupViewGeneration++;
+  await retry;
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.conversationDirty.size, 0);
+});
+
+test('only copies in Saved can open the exact source and missing membership leaves the copy open', () => {
+  const h = fixture();
+  const saved = {id: 65, chat_id: 4, forward: {id: 31, chat_id: 5}};
+  const commands = window.TaktConversationCommands({
+    ...h, messagesById: new Map([['65', saved]]), tr: ru => ru, closeFloatingMenus() {},
+    navigateToSource: (kind, chat, id) => h.calls.push([kind, chat, id]), showToast: text => h.calls.push(text),
+  });
+  const target = {closest: () => ({dataset: {messageId: '65'}})};
+  commands['open-saved-source'](target);
+  assert.deepEqual(h.calls, []);
+  h.navigation.activeChatId = 4;
+  commands['open-saved-source'](target);
+  assert.deepEqual(h.calls, [['saved', 5, 31]]);
+  h.state.chats.pop();
+  commands['open-saved-source'](target);
+  assert.equal(h.calls.at(-1), 'Оригинал недоступен');
+});
+
+test('if an original disappears after rendering Saved, recover the copy unless another action superseded the jump', async () => {
+  for (const superseded of [false, true]) {
+    const h = fixture();
+    const copy = {id: 65, chat_id: 4, forward: {id: 31, chat_id: 5}};
+    h.navigation.activeChatId = 4;
+    h.navigation.historyNavigationEpoch = 0;
+    const commands = window.TaktConversationCommands({
+      ...h, messagesById: new Map([['65', copy]]), tr: ru => ru, closeFloatingMenus() {},
+      navigateToSource: async (kind, chat, id) => {
+        h.navigation.activeChatId = chat;
+        h.navigation.historyNavigationEpoch++;
+        h.calls.push([chat, id]);
+        return chat === 5 ? null : {chat: {id: chat}};
+      },
+      showToast: text => h.calls.push(text),
+    });
+    const result = commands['open-saved-source']({closest: () => ({dataset: {messageId: '65'}})});
+    if (superseded) h.navigation.historyNavigationEpoch++;
+    await result;
+    assert.deepEqual(h.calls, superseded ? [[5, 31]] : [[5, 31], [4, 65], 'Оригинал недоступен']);
+  }
+});

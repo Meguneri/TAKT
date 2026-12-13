@@ -39,6 +39,46 @@ test('Worker exports exclude removed and trashed membership while preserving act
  const result=await (await ctx.exportData(db,{id:1})).json();assert.equal(result.messages.length,0);assert.equal(result.chats.length,0);sqlite.exec(`UPDATE chat_members SET ${column}=NULL`);}
  }finally{sqlite.close();}
 });
+test('Worker restricts saved forward origins to the owner with current source access', async () => {
+  const { sqlite, db } = fixture();
+  try {
+    sqlite.exec(`INSERT INTO chats(id,kind,title,avatar,saved_owner_id,created_at) VALUES(2,'direct','Saved','',1,'now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(2,1);`);
+    const ctx = vm.createContext({ json, TEST_COMPANION_PLATFORM_ID: 'test', providerMediaFromBody: () => null,
+      blockedResponse: async () => null, notifyMembers: async () => {} });
+    vm.runInContext(section('const messageSql =', 'async function pinnedMessagesForChat(')
+      + section('async function isMember(', 'async function blockState(')
+      + section('async function forwardMessage(', 'async function sendProviderMedia(')
+      + 'globalThis.api = { messageSql, messageJson, forwardMessage };', ctx);
+    const { messageSql, messageJson, forwardMessage } = ctx.api;
+    const forward = async (id, chat_id) => {
+      const response = await forwardMessage({ json: async () => ({ chat_id }) }, db, id, { id: 1 });
+      assert.equal(response.status, 201);
+      return (await response.json()).message;
+    };
+    const attribution = { id: 1, sender: 'Two' };
+    assert.deepEqual((await forward(1, 1)).forward, attribution);
+    const copy = await forward(1, 2);
+    assert.deepEqual((await forward(copy.id, 1)).forward, { id: copy.id, sender: 'One' });
+    const query = sqlite.prepare(messageSql('m.chat_id = 2 AND m.id = ?', true));
+    const saved = (viewer = 1) => ({ ...messageJson(query.get(copy.id), viewer).forward });
+    assert.deepEqual(saved(2), attribution);
+    assert.deepEqual(copy.forward, { ...attribution, chat_id: 1 });
+    assert.deepEqual(saved(), copy.forward);
+    sqlite.exec("UPDATE chats SET feed_key='news',kind='group' WHERE id=1");
+    assert.deepEqual(saved(), copy.forward);
+    for (const column of ['trashed_at', 'removed_at']) {
+      sqlite.exec(`UPDATE chat_members SET ${column}='now' WHERE chat_id=1 AND user_id=1`);
+      assert.deepEqual(saved(), attribution);
+      sqlite.exec(`UPDATE chat_members SET ${column}=NULL WHERE chat_id=1 AND user_id=1`);
+    }
+    sqlite.exec("UPDATE messages SET deleted_at='now', body='changed' WHERE id=1");
+    assert.deepEqual(saved(), attribution);
+    assert.equal(messageJson(query.get(copy.id), 1).body, 'private');
+    sqlite.exec('UPDATE messages SET deleted_at=NULL WHERE id=1; DELETE FROM chat_members WHERE chat_id=1 AND user_id=1');
+    assert.deepEqual(saved(), attribution);
+  } finally { sqlite.close(); }
+});
 test('Worker stored voice label never overrides the safe inline MIME allowlist',async()=>{
  const {getAttachment}=createAttachmentReads({json});
  for(const [type,expected] of [['text/html','attachment'],['image/svg+xml','attachment'],['audio/webm','inline']]) {

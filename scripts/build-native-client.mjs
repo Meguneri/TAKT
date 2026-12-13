@@ -3,6 +3,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {nativeStaticAssetFilter} from './native-asset-profile.mjs';
 import {verifyMessengerStyles} from './build-messenger-css.mjs';
+import {nativeClientScripts} from './client-bundles.mjs';
 import './build-spelling.mjs';
 import './build-rich-editor.mjs';
 
@@ -15,7 +16,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(root, 'native-client-dist');
 const config = JSON.parse(readFileSync(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8'));
 const androidAssets = process.env.TAKT_NATIVE_ASSET_PROFILE === 'android';
-let html = readFileSync(resolve(root, 'templates/messenger.html'), 'utf8');
+let {html, bundles, groupedFiles} = await nativeClientScripts(readFileSync(resolve(root, 'templates/messenger.html'), 'utf8'));
 
 html = html
   .replaceAll('__RELEASE_VERSION__', config.version)
@@ -46,7 +47,13 @@ if (existsSync(output)) {
   renameSync(output, resolve(retained, `native-client-dist-${Date.now()}-${process.pid}`));
 }
 mkdirSync(output, {recursive: true});
-cpSync(resolve(root, 'static'), resolve(output, 'static'), {recursive: true, filter: nativeStaticAssetFilter(process.env.TAKT_NATIVE_ASSET_PROFILE, resolve(root, 'static'))});
+const staticRoot = resolve(root, 'static');
+const includeAsset = nativeStaticAssetFilter(process.env.TAKT_NATIVE_ASSET_PROFILE, staticRoot);
+const grouped = new Set(groupedFiles.map(file => resolve(staticRoot, file)));
+cpSync(staticRoot, resolve(output, 'static'), {recursive: true, filter: path => !grouped.has(path) && includeAsset(path)});
+for (const [file, {source}] of Object.entries(bundles)) {
+  writeFileSync(resolve(output, 'static', file), source);
+}
 cpSync(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));
 cpSync(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
 cpSync(resolve(root, 'native-shell/private-messaging.js'), resolve(output, 'private-messaging.js'));

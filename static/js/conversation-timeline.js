@@ -20,7 +20,11 @@ window.TaktConversationTimeline = ({
   const historyLoadErrors = new Set();
   const laterHistoryLoadErrors = new Set();
   const conversationRenderChunkSize = 18;
-  const conversationRenderLimit = mobileLayoutPreference.matches ? 48 : 72;
+  // A phone can keep the previous and current chunk mounted without laying
+  // out an extra dozen rows on every jump. Taller layouts need more overscan.
+  const phoneLimit = Math.max(window.innerWidth, window.innerHeight) <= 900
+    ? 2 * conversationRenderChunkSize : 48;
+  const conversationRenderLimit = mobileLayoutPreference.matches ? phoneLimit : 72;
   let loadingEarlierMessages = false;
   const isLoadingEarlier = () => loadingEarlierMessages;
   const setLoadingEarlier = (value) => { loadingEarlierMessages = value; };

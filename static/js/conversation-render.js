@@ -12,7 +12,7 @@ window.TaktConversationRender = ({
   settleRemoteTyping, latestConfirmedMessageId, restoreStoredConversationViewport, scrollConversationToEnd,
   observeConversationGeometry, syncConversationJumpBottom, animateMessages, recordUiMetric, mobileLayoutPreference, make, tr, iconMarkup,
 }) => {
-  const renderMessages = (payload, preserveScroll = false, force = false) => {
+  const renderMessages = (payload, preserveScroll = false, force = false, windowLimit = conversationRenderLimit) => {
     const renderStarted = Date.now();
     captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     messageArea.removeAttribute('aria-busy');
@@ -22,7 +22,7 @@ window.TaktConversationRender = ({
       .filter((message) => message && !message.deleted) };
     const nearBottom = followsEnd();
     const oldTop = messageArea.scrollTop;
-    const anchor = preserveScroll && !nearBottom ? captureReadingAnchor() : null;
+    const anchor = preserveScroll && !nearBottom && !isLoadingEarlier() ? captureReadingAnchor() : null;
     const sameConversation = !force && getRenderedChatId() === Number(payload.chat.id);
     const previousLastId = getLastMessageId();
     const chatId = Number(payload.chat.id);
@@ -46,7 +46,7 @@ window.TaktConversationRender = ({
       windowStart = Math.max(0, focusedIndex - 5);
     }
     syncHistoryActions(chatId, payload.focus_message_id);
-    const windowEnd = Math.min(combinedMessages.length, windowStart + conversationRenderLimit);
+    const windowEnd = Math.min(combinedMessages.length, windowStart + windowLimit);
     const visibleIndexes = new Set(Array.from({ length: windowEnd - windowStart }, (_, index) => windowStart + index));
     const editDraft = readInlineMessageDraft(chatId);
     const draftIndex = editDraft ? combinedMessages.findIndex((message) => Number(message.id) === editDraft.messageId) : -1;

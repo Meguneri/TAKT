@@ -58,7 +58,7 @@ window.TaktMessengerMedia = ({
 
   const { setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages } = window.TaktAvatars({
     app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId: window.TaktImageSources.avatarUserId,
-    loadYoutubePreview,
+    loadYoutubePreview, getUserId,
   });
 
   const { mediaDimensionKey, knownMediaDimensions, learnMediaDimensions, resetDimensionReports } = window.TaktMediaDimensions({
@@ -67,7 +67,7 @@ window.TaktMessengerMedia = ({
 
   const {
     appendHotsText, hasHotsEmoji, heroStickerBlob, mediaFavoriteKey, favoriteItem, favoriteItemFromControl,
-    syncFavoriteButtons, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
+    syncFavoriteButtons, syncFavoriteMessageMenu, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
     renderMediaPicker, openMediaPicker, handleMediaPickerClick, handleMediaPickerKey, bindMediaPicker,
   } = window.TaktMediaPicker({
     app, mediaPicker, mediaSearch, mediaResults, mediaTabs, emojiCategories, stickerSources, giphyAttribution,
@@ -131,7 +131,7 @@ window.TaktMessengerMedia = ({
     setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages,
     attachmentPreviewLabel, compactMessagePreviewText, quoteNeedsExpansion, messageSummaryText, isGeneratedAlbumBody, chatCardMediaPreview,
     appendHotsText, hasHotsEmoji, mediaFavoriteKey, favoriteItem, favoriteItemFromControl, getFavoriteMedia, viewerFavoriteItem,
-    loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount, renderMediaPicker, openMediaPicker, handleMediaPickerClick,
+    syncFavoriteMessageMenu, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount, renderMediaPicker, openMediaPicker, handleMediaPickerClick,
     handleMediaPickerKey, bindMediaPicker,
     attachmentUploadState, applyMediaSpoiler, messageAttachment, messageAttachmentAlbum, providerMedia, retainMessageMedia,
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerSource,

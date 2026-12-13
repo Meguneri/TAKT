@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Real Chromium regressions for the shared video viewer, using isolated data.
 // Native transport/decoder behavior still needs a physical Android device.
 import assert from 'node:assert/strict';
@@ -191,13 +192,11 @@ try {
     await context.request.post(`${base}/api/auth/demo`);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
-    await page.route('**/static/js/messenger-shell.js?*', async route => {
-      const response = await route.fetch();
-      const source = await response.text();
+    await auditClientScript(page, 'messenger-shell', source => {
       const end = source.lastIndexOf('  return {');
       assert.ok(end > 0);
-      await route.fulfill({ response, body: source.slice(0, end)
-        + 'window.auditMedia = { messageAttachment, messageAttachmentAlbum };\n' + source.slice(end) });
+      return source.slice(0, end)
+        + 'window.auditMedia = { messageAttachment, messageAttachmentAlbum };\n' + source.slice(end);
     });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();

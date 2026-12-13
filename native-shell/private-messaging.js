@@ -11,13 +11,13 @@
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
       binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
     }
-    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/u, '');
   };
 
   const decode = (value) => {
     const input = String(value || '');
     if (!/^[A-Za-z0-9_-]*$/u.test(input)) throw new Error('Invalid private message encoding');
-    const binary = atob(input.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - input.length % 4) % 4));
+    const binary = atob(input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - input.length % 4) % 4));
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
   };
 

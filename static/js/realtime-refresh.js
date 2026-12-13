@@ -9,8 +9,8 @@ window.TaktRealtimeRefresh = ({
   let realtimeRefreshConversationTask = null;
   let realtimeRefreshStateTask = null;
   const scheduleRealtimeRefresh = (refreshConversation, refreshState) => {
-    realtimeRefreshConversationPending ||= Boolean(refreshConversation);
-    realtimeRefreshStatePending ||= Boolean(refreshState);
+    if (refreshConversation) realtimeRefreshConversationPending = true;
+    if (refreshState) realtimeRefreshStatePending = true;
     // Each resource stays ordered and coalesces bursts independently. A slow
     // conversation must never hold up unread counts or other chat updates.
     if (realtimeRefreshConversationPending && !realtimeRefreshConversationTask && !isNavigating()) {

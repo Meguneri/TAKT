@@ -1,0 +1,92 @@
+import base64
+import json
+from io import BytesIO
+from PIL import Image
+import pytest
+
+import takt_aestryon as theme
+
+
+def art(width, height, *, source="safebooru", host="safebooru.org", rating="general"):
+    return {
+        "source": source, "rating": rating, "width": width, "height": height,
+        "image": f"https://{host}/sample.jpg", "original": f"https://{host}/original.png",
+    }
+
+
+def test_only_explicitly_safe_approved_raster_art_matches_the_layout():
+    wide = {**art(3840, 2160), "source_post_url": "https://safebooru.org/index.php?page=post&s=view&id=123"}
+    portrait = {**art(1440, 1920, source="wallhaven", host="w.wallhaven.cc", rating="g"),
+                "source_post_url": "https://wallhaven.cc.evil.test/w/123456"}
+    catalog = {"nsfw": False, "items": [
+        art(3840, 2160, rating="questionable"),
+        {**portrait, "nsfw": True},
+        art(3840, 2160, host="other.example"),
+        {**wide, "image": "https://safebooru.org/sample.svg"},
+        {**wide, "original": ""},
+        art(1920, 1080), art(750, 1000), wide, portrait,
+    ]}
+    assert list(theme.candidates(catalog, "desktop")) == [(wide["image"], wide["original"], wide["source_post_url"])]
+    assert list(theme.candidates(catalog, "mobile")) == [(portrait["image"], portrait["original"], portrait["original"])]
+    assert not list(theme.candidates({**catalog, "nsfw": True}, "desktop"))
+    assert not list(theme.candidates({"items": [wide]}, "desktop"))
+
+
+def test_wallpaper_skips_bad_bytes_and_returns_the_image_with_its_original(monkeypatch):
+    width, height = 4800, 2700
+    rejected = {**art(width, height), "image": "https://safebooru.org/unavailable.jpg",
+                "original": "https://safebooru.org/unavailable.png"}
+    valid = {**art(width, height), "source_post_url": "https://safebooru.org/index.php?page=post&s=view&id=456"}
+    feed = json.dumps({"nsfw": False, "items": [rejected, valid]}).encode()
+    original_image = BytesIO()
+    Image.new("RGB", (width, height), "#457ea2").save(original_image, "PNG")
+    downloads = []
+
+    def download(url, limit):
+        downloads.append(url)
+        if url == theme.FEED:
+            return feed, "application/json"
+        return (original_image.getvalue() if url == valid["original"] else b"<svg/>"), "image/png"
+
+    theme.wallpaper.cache_clear()
+    monkeypatch.setattr(theme, "download", download)
+    try:
+        result = theme.wallpaper("desktop", 0)
+        assert result["type"] == "image/webp"
+        assert Image.open(BytesIO(base64.b64decode(result["image"]))).size == (3840, 2160)
+        assert result["original"] == valid["original"]
+        assert result["source_page"] == valid["source_post_url"]
+        assert theme.wallpaper("desktop", 0) == result
+        assert downloads == [theme.FEED, rejected["original"], valid["original"]]
+    finally:
+        theme.wallpaper.cache_clear()
+
+
+@pytest.mark.parametrize("size,layout", [((1500, 844), "desktop"), ((960, 1280), "mobile")])
+def test_low_resolution_samples_are_not_enlarged(size, layout):
+    sample = BytesIO()
+    Image.new("RGB", size).save(sample, "JPEG")
+    with pytest.raises(ValueError, match="resolution is too low"):
+        theme.prepare_image(sample.getvalue(), layout)
+
+
+def test_mobile_keeps_a_sharp_sample_when_the_original_is_unavailable(monkeypatch):
+    portrait = art(1800, 3000)
+    feed = json.dumps({"nsfw": False, "items": [portrait]}).encode()
+    sample = BytesIO()
+    Image.new("RGB", (1800, 3000), "#457ea2").save(sample, "JPEG")
+
+    def download(url, limit):
+        if url == theme.FEED:
+            return feed, "application/json"
+        if url == portrait["original"]:
+            raise OSError("artwork temporarily unavailable")
+        return sample.getvalue(), "image/jpeg"
+
+    monkeypatch.setattr(theme, "download", download)
+    try:
+        result = theme.wallpaper("mobile", 0)
+        assert Image.open(BytesIO(base64.b64decode(result["image"]))).size == (1536, 2560)
+        assert result["source_page"] == portrait["original"]
+    finally:
+        theme.wallpaper.cache_clear()

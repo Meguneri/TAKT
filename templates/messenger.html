@@ -98,7 +98,10 @@
       </div>
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">
-          <span class="brand-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg></span>
+          <span class="brand-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg>
+            <img class="brand-still" src="{{ url_for('static', filename='icons/app-icon-192.png') }}?v=__RELEASE_VERSION__" alt="">
+          </span>
           <span class="brand-name">Такт</span>
         </a>
         <nav class="rail-nav" aria-label="Основная навигация">
@@ -895,11 +898,12 @@
       </div>
       <button type="button" data-action="menu-reply">Ответить</button>
       <button type="button" data-action="menu-forward">Переслать</button>
+      <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
       <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
       <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
-      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
+      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
       <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
       <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
@@ -919,6 +923,7 @@
   <script defer src="{{ url_for('static', filename='js/text-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/rich-editor.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/notification-sounds.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- takt-bundle:contacts -->
   <script defer src="{{ url_for('static', filename='js/call-controller.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/video-playback.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/date-formatting.js') }}?v=__RELEASE_VERSION__"></script>
@@ -942,6 +947,8 @@
   <script defer src="{{ url_for('static', filename='js/inbox-list.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-cards.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-list.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:history -->
   <script defer src="{{ url_for('static', filename='js/conversation-viewport.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-history.js') }}?v=__RELEASE_VERSION__"></script>
@@ -954,6 +961,8 @@
   <script defer src="{{ url_for('static', filename='js/conversation-render.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-navigation.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-lifecycle.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:outbox -->
   <script defer src="{{ url_for('static', filename='js/inline-message-edit.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-menus.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/pinned-messages.js') }}?v=__RELEASE_VERSION__"></script>
@@ -964,6 +973,8 @@
   <script defer src="{{ url_for('static', filename='js/image-sources.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-preview-runtime.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-previews.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:media -->
   <script defer src="{{ url_for('static', filename='js/message-media.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-catalog.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-favorite-gestures.js') }}?v=__RELEASE_VERSION__"></script>
@@ -971,6 +982,8 @@
   <script defer src="{{ url_for('static', filename='js/media-viewer-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-viewer.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/avatars.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:transfers -->
   <script defer src="{{ url_for('static', filename='js/composer-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-drafts.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-send.js') }}?v=__RELEASE_VERSION__"></script>
@@ -986,6 +999,8 @@
   <script defer src="{{ url_for('static', filename='js/message-links.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/link-previews.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/inline-video.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:commands -->
   <script defer src="{{ url_for('static', filename='js/attachment-upload.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-attachments.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-sizing.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1008,6 +1023,8 @@
   <script defer src="{{ url_for('static', filename='js/account-security-workflow.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/settings-commands.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-commands.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:interface -->
   <script defer src="{{ url_for('static', filename='js/messenger-interactions.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/boot-ui.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/client-platform.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1024,6 +1041,8 @@
   <script defer src="{{ url_for('static', filename='js/conversation-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-reactions.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-rows.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:session -->
   <script defer src="{{ url_for('static', filename='js/read-activity.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/local-presence.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/profile-settings.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1042,6 +1061,8 @@
   <script defer src="{{ url_for('static', filename='js/voice-recording.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/attachment-intake.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/appearance-controls.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:runtime -->
   <script defer src="{{ url_for('static', filename='js/localization.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-privacy.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-ui.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1052,6 +1073,7 @@
   <script defer src="{{ url_for('static', filename='js/messenger-dialogs.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger-account.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger-bindings.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -180,7 +180,7 @@ window.TaktRealtimeEventRouter = ({
       hasEligibleNotification = true;
       if (incomingConversationVisible(candidate.chat_id)) continue;
       incomingNotification = candidate;
-      shouldPlayIncomingSound ||= Boolean(candidate._playSound);
+      if (candidate._playSound) shouldPlayIncomingSound = true;
     }
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
     const windowsNativeNotification = packagedDesktop && !packagedMac;

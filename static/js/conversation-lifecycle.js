@@ -136,7 +136,7 @@ window.TaktConversationLifecycle = ({
     chatPanel.finishClose?.();
     chatId = Number(chatId);
     if (Number(navigation.activeChatId) !== chatId) closeDisputeAnalysis();
-    focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
+    if (focusMessageId == null) focusMessageId = userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
       && (userInitiated || !manuallyUnreadChats.has(chatId));
     const previousChatId = navigation.activeChatId;
@@ -254,7 +254,7 @@ window.TaktConversationLifecycle = ({
       navigation.activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
       if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
-        stateChat ||= getState()?.chats.find((chat) => Number(chat.id) === chatId);
+        if (!stateChat) stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
         if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
           payload = mergeHistoryPage(current, payload);

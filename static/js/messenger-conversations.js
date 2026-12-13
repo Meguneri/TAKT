@@ -51,7 +51,7 @@ window.TaktMessengerConversations = (runtime) => {
 
   const { renderInbox } = window.TaktInboxList({
     app, list, attention, filterRow, caughtUp, getState,
-    getInboxFilter, getActiveChatId,
+    getInboxFilter, getActiveChatId, getSourceResultsContext: () => getSourceResultsContext(),
     make, tr, formatTime, formatReminder, messageSummaryText, iconMarkup,
     captureListAvatars, reuseListAvatar, syncAttentionIndicator,
   });

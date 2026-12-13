@@ -71,8 +71,9 @@ window.TaktMessageSearch = ({
     return params;
   };
 
+  let excerptSegmenter;
   const searchExcerptParts = (result, query) => {
-    const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replaceAll('ё', 'е');
+    const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/ё/g, 'е');
     const normalizedQuery = normalize(query).trim();
     const tokens = [...new Set(normalizedQuery.match(/[\p{L}\p{N}_]+/gu) || (normalizedQuery ? [normalizedQuery] : []))];
     const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
@@ -81,35 +82,51 @@ window.TaktMessageSearch = ({
       { text: result.transcript || '', label: tr('Расшифровка', 'Transcript') },
       ...attachments.map(item => ({ text: item.name || '', label: tr('Имя файла', 'File name') })),
     ].filter(item => item.text);
-    const score = item => tokens.filter(token => normalize(item.text).includes(token)).length;
-    candidates.sort((a, b) => score(b) - score(a));
-    const selected = candidates[0] || { text: attachmentPreviewLabel(attachments[0], attachments.length), label: '' };
+    let selected = candidates[0] || { text: attachmentPreviewLabel(attachments[0], attachments.length), label: '' };
+    if (candidates.length > 1 && tokens.length) {
+      let best = 0;
+      for (const candidate of candidates) {
+        const content = normalize(candidate.text);
+        const score = tokens.filter(token => content.includes(token)).length;
+        if (score > best) { selected = candidate; best = score; }
+        if (best === tokens.length) break;
+      }
+    }
     const text = selected.text;
-    let fallbackIndex = 0;
-    const segments = typeof Intl.Segmenter === 'function'
-      ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)]
-      : [...text].map(segment => { const item = { segment, index: fallbackIndex }; fallbackIndex += segment.length; return item; });
-    let folded = '';
-    const offsets = [];
-    for (const { segment, index } of segments) {
-      const normalized = normalize(segment);
-      for (let i = 0; i < normalized.length; i += 1) offsets.push({ start: index, end: index + segment.length });
-      folded += normalized;
+    // Plain Russian and ASCII keep one UTF-16 unit per grapheme after folding.
+    // Only complex text needs a mapping back to the original grapheme boundaries.
+    let segments, offsets, folded;
+    if (/^[\t\n -~А-Яа-яЁё]*$/.test(text)) {
+      folded = normalize(text);
+    } else {
+      if (!excerptSegmenter && typeof Intl.Segmenter === 'function') {
+        excerptSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      }
+      let fallbackIndex = 0;
+      segments = excerptSegmenter ? [...excerptSegmenter.segment(text)]
+        : [...text].map(segment => { const item = { segment, index: fallbackIndex }; fallbackIndex += segment.length; return item; });
+      folded = '';
+      offsets = [];
+      for (const { segment, index } of segments) {
+        const normalized = normalize(segment);
+        for (let i = 0; i < normalized.length; i += 1) offsets.push({ start: index, end: index + segment.length });
+        folded += normalized;
+      }
     }
     const ranges = [];
     for (const token of tokens) {
       let index = folded.indexOf(token);
       while (index >= 0) {
-        ranges.push([offsets[index].start, offsets[index + token.length - 1].end]);
+        ranges.push(offsets ? [offsets[index].start, offsets[index + token.length - 1].end] : [index, index + token.length]);
         index = folded.indexOf(token, index + token.length);
       }
     }
     ranges.sort((a, b) => a[0] - b[0]);
     const first = ranges[0]?.[0] || 0;
     const desiredStart = Math.max(0, first - 55);
-    const start = segments.find(item => item.index >= desiredStart)?.index || 0;
+    const start = segments ? segments.find(item => item.index >= desiredStart)?.index || 0 : desiredStart;
     const desiredEnd = Math.max(start + 220, ranges[0]?.[1] || 0);
-    const end = segments.find(item => item.index >= desiredEnd)?.index ?? text.length;
+    const end = segments ? segments.find(item => item.index >= desiredEnd)?.index ?? text.length : Math.min(desiredEnd, text.length);
     const parts = [];
     if (start) parts.push({ text: '…', match: false });
     let cursor = start;
@@ -132,10 +149,13 @@ window.TaktMessageSearch = ({
     if (!append) { searchResults.replaceChildren(); searchCursor = null; }
     try {
       const params = searchParameters(query);
-      if (params.toString() !== searchSpecKey) append = false;
-      searchSpecKey = params.toString();
-      if (!append) { searchResults.replaceChildren(); searchCursor = null; }
-      if (!params.size) {
+      const spec = params.toString();
+      if (append && spec !== searchSpecKey) {
+        append = false;
+        searchResults.replaceChildren(); searchCursor = null;
+      }
+      searchSpecKey = spec;
+      if (!spec) {
         searchStatus.textContent = tr('Введите текст или выберите тип сообщения.', 'Enter text or choose a message type.'); return;
       }
       searchResults.classList.add('is-loading');
@@ -151,7 +171,6 @@ window.TaktMessageSearch = ({
           card.type = 'button'; card.dataset.searchMessageId = result.id; card.dataset.searchChatId = result.chat_id;
           const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
           const copy = make('div', 'search-source-copy');
-          const attachments = result.attachments || (result.attachment ? [result.attachment] : []);
           const preview = compactMediaPreview(result, 'search-media-preview');
           const excerpt = searchExcerptParts(result, query);
           const excerptNode = make('span', 'search-source-excerpt');

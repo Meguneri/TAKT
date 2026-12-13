@@ -38,7 +38,6 @@ body { font-size: var(--font-ui); }
   .nav-rail { padding: 14px 8px 12px; }
   .brand-mark { max-width: 72px; min-height: 70px; gap: 4px; margin-bottom: 10px; padding: 7px; border-radius: 20px; }
   .brand-icon, .brand-mark img { width: 40px; height: 40px; }
-  .brand-mark .takt-brand { width: 80px; height: 80px; }
   .brand-name { font-size: 13.5px; }
   .rail-nav { max-width: 76px; gap: 3px; padding: 4px; border-radius: 22px; }
   .rail-button { grid-template-rows: 29px auto; gap: 3px; min-height: 62px; padding: 7px 3px; border-radius: 17px; }

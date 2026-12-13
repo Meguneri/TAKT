@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktInboxList = ({
-  app, list, attention, filterRow, caughtUp, getState, getInboxFilter, getActiveChatId,
+  app, list, attention, filterRow, caughtUp, getState, getInboxFilter, getActiveChatId, getSourceResultsContext,
   make, tr, formatTime, formatReminder, messageSummaryText, iconMarkup,
   captureListAvatars, reuseListAvatar, syncAttentionIndicator,
 }) => {
@@ -24,11 +24,16 @@ window.TaktInboxList = ({
     }
     const retainedAvatars = captureListAvatars('.inbox-card');
     const nextCards = [];
-    const selectedChatId = selectedConversationId || items[0]?.chat_id;
+    const selectedChatId = Number(selectedConversationId || items[0]?.chat_id);
+    const source = filter === 'later' && selectedConversationId ? getSourceResultsContext() : null;
+    const inSelectedChat = (item) => Number(item.chat_id) === selectedChatId;
+    const focused = source?.kind === 'inbox' && source.chatId === selectedChatId
+      ? items.find(item => inSelectedChat(item) && Number(item.message_id) === source.messageId) : null;
+    const selected = focused || items.find(inSelectedChat);
     items.forEach((item) => {
-      const card = make('article', `inbox-card${item.chat_id === selectedChatId ? ' is-active' : ''}`);
+      const card = make('article', `inbox-card${item === selected ? ' is-active' : ''}`);
       card.tabIndex = 0;
-      if (Number(item.chat_id) === Number(selectedConversationId)) card.setAttribute('aria-current', 'true');
+      if (item === selected && selectedConversationId) card.setAttribute('aria-current', 'true');
       card.dataset.chatId = item.chat_id;
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
@@ -42,6 +47,8 @@ window.TaktInboxList = ({
       const done = make('button', '', tr('Готово', 'Done'));
       done.type = 'button'; done.dataset.action = 'done';
       if (item.status === 'later') {
+        const messageId = Number(item.message_id);
+        if (Number.isSafeInteger(messageId) && messageId > 0) card.dataset.inboxMessageId = String(messageId);
         const reminder = make('div', 'context-line');
         reminder.append(make('span', '', `${tr('Напомним', 'Reminder')}: ${formatReminder(item.remind_at)}`));
         if (item.note) reminder.append(make('span', '', tr('Есть личная заметка', 'Has a private note')));

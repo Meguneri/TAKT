@@ -366,7 +366,12 @@ window.TaktMediaViewer = ({
       { opacity: 1, transform: 'scale(1)' },
       { opacity: 0, transform: 'scale(.985)' },
     ], { duration: motionValue('--motion-fast', 120), easing: easingValue('--ease-exit', 'cubic-bezier(.3, 0, .8, .15)') });
-    if (animation) animation.finished.then(finish).catch(finish); else finish();
+    if (!animation) finish();
+    else if (animation.finished) animation.finished.then(finish).catch(finish);
+    else animation.onfinish = animation.oncancel = () => {
+      animation.onfinish = animation.oncancel = null;
+      finish();
+    };
   };
 
   ['loadedmetadata', 'timeupdate', 'progress', 'ratechange', 'play', 'pause', 'ended', 'volumechange'].forEach((eventName) => {

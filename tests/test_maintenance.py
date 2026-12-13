@@ -187,8 +187,35 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0041_media_group_parts"
+        ).fetchone()[0] == "0042_aestryon_theme"
     connection.close()
+
+
+def test_vps_appearance_and_album_migrations_survive_upgrade_and_restart(tmp_path):
+    make_app(tmp_path)
+    path = tmp_path / "takt.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(1,'migration','Migration','M','now')")
+        db.execute("DROP TABLE user_appearance_settings")
+        db.execute("""CREATE TABLE user_appearance_settings (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','light')),
+            message_color TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        db.execute("INSERT INTO user_appearance_settings VALUES (1,'kda-firestar','rose','before')")
+        db.execute("DELETE FROM schema_migrations WHERE version >= 42")
+        db.execute("INSERT OR REPLACE INTO schema_migrations VALUES(41,'0041_media_group_parts','before')")
+        db.execute("PRAGMA user_version=41")
+    make_app(tmp_path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 42
+        assert db.execute("SELECT * FROM user_appearance_settings").fetchone() == (1, "kda-firestar", "rose", "before")
+        db.execute("UPDATE user_appearance_settings SET theme='aestryon'")
+    application = make_app(tmp_path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM user_appearance_settings").fetchone() == (1, "aestryon", "rose", "before")
+        assert db.execute("SELECT name FROM schema_migrations WHERE version=41").fetchone()[0] == "0041_media_group_parts"
+        assert db.execute("SELECT count(*) FROM media_group_parts").fetchone()[0] == 0
+    assert application.test_client().get("/api/appearance/aestryon?layout=invalid").status_code == 400
 
 
 def test_reliability_migration_preserves_v34_messages_and_favorites(tmp_path):

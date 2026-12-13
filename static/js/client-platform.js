@@ -13,10 +13,10 @@ window.TaktClientPlatform = () => {
     try {
       const saved = localStorage.getItem('takt.device.id');
       if (saved) return saved;
-      const created = crypto.randomUUID().replaceAll('-', '');
+      const created = crypto.randomUUID().replace(/-/g, '');
       localStorage.setItem('takt.device.id', created);
       return created;
-    } catch { return crypto.randomUUID().replaceAll('-', ''); }
+    } catch { return crypto.randomUUID().replace(/-/g, ''); }
   })();
 
   const deviceLabel = (() => {

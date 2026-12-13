@@ -40,11 +40,11 @@ test('all HoTS shortcodes are unique, unknown codes stay text, links keep their 
       ? [{index: 0, end: value.length, text: value, href: value}] : [], tr: ru => ru});
   const bodyStart = source.indexOf('  const messageBodyElement =');
   const singleStart = source.indexOf('  const isSingleEmoji =');
-  vm.runInContext(packBlock + 'const hasHotsEmoji = value => hotsEmojis.has(value);\n' + source.slice(bodyStart, source.indexOf('  const messageSignature =', bodyStart))
+  vm.runInContext(packBlock + 'const hasHotsEmoji = value => customEmojis.has(value);\n' + source.slice(bodyStart, source.indexOf('  const messageSignature =', bodyStart))
     + source.slice(singleStart, source.indexOf('  const isCompactMessage =', singleStart))
-    + ';globalThis.api = {hotsEmojis, messageBodyElement, isSingleEmoji, hotsSticker};', context);
-  assert.equal(context.api.hotsEmojis.size, 900);
-  assert.ok(context.api.hotsEmojis.has(':hots_fenix_happy:'));
+    + ';globalThis.api = {customEmojis, messageBodyElement, isSingleEmoji, hotsSticker};', context);
+  assert.equal(context.api.customEmojis.size, 900);
+  assert.ok(context.api.customEmojis.has(':hots_fenix_happy:'));
   const token = ':hots_murky_happy:';
   const mixed = context.api.messageBodyElement('Привет ' + token + ' ❤️ :hots_unknown_happy: <script>');
   assert.equal(mixed.children[0], 'Привет ');

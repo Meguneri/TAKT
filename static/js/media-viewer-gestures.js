@@ -51,7 +51,7 @@ window.TaktMediaViewerGestures = ({
     } else flushTransform();
   };
   const resetViewerTransform = () => {
-    mediaViewerImage.getAnimations().forEach((animation) => animation.cancel());
+    mediaViewerImage.getAnimations?.().forEach((animation) => animation.cancel());
     mediaViewerVideo.getAnimations?.().forEach((animation) => animation.cancel());
     paintedZoomed = null;
     viewerPointers.clear();
@@ -181,7 +181,7 @@ window.TaktMediaViewerGestures = ({
         pointer.startScale,
         pointer.startTranslateX + pointer.x - pointer.startX,
         pointer.startTranslateY + pointer.y - pointer.startY,
-        pointer.bounds ||= getStageRect(), true,
+        pointer.bounds || (pointer.bounds = getStageRect()), true,
       );
       if (pointer.moved) {
         viewerSuppressClick = true;

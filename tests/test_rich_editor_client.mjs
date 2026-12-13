@@ -22,6 +22,22 @@ async function fixture({mobile=false,native=false,value=''}={}) {
 }
 const state=page=>page.evaluate(()=>({wire:editor.value,plain:editor.plainValue,html:editor.innerHTML,start:editor.selectionStart,end:editor.selectionEnd,direction:editor.selectionDirection,selected:editor.richEditor.selectedText()}));
 
+test('Takt and HoTS emoji keep their artwork and formatting on draft restore, without converting code or unknown names',async()=>{
+  const wire='**Привет :takt_panda_wave:** :hots_murky_happy::takt_ghost_hug::takt_gems_heart: :takt_nox_work::takt_spark_comet::takt_pixel_mail: `:takt_ghost_hug:` :takt_unknown_test:';
+  const {context,page}=await fixture({mobile:true,native:true,value:wire});
+  try {
+    const restored=await page.evaluate(()=>{
+      const saved=editor.value;editor.value='';editor.value=saved;
+      return {wire:editor.value,images:[...editor.querySelectorAll('img[data-takt-emoji]')].map(img=>img.alt),
+        code:editor.querySelector('code').textContent,unknown:editor.textContent.endsWith(':takt_unknown_test:')};
+    });
+    assert.deepEqual(restored,{wire,images:[
+      ':takt_panda_wave:',':hots_murky_happy:',':takt_ghost_hug:',':takt_gems_heart:',
+      ':takt_nox_work:',':takt_spark_comet:',':takt_pixel_mail:',
+    ],code:':takt_ghost_hug:',unknown:true});
+  }finally{await context.close();}
+});
+
 test('rich composition preserves text dragging while custom emoji cannot become a file drop',async()=>{
   const {context,page}=await fixture({value:'обычный текст :hots_murky_happy:'});
   try {

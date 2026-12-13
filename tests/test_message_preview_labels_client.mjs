@@ -16,6 +16,13 @@ test('chat summaries identify custom emoji without exposing transport codes, inc
   assert.equal(label({last_message: '❤️'}), '❤️');
   assert.equal(label({last_message: 'http://host:8080/test :unknown:'}), 'http://host:8080/test :unknown:');
 });
+test('new emoji have compact equivalents without changing links, quotes or unrecognized codes', () => {
+  const token = ':takt_panda_wave:';
+  context.TaktEmojiPacks = {byToken: new Map([[token,{fallback:'👋'}]])};
+  assert.equal(label({last_message: `Привет ${token} :takt_fake_wave:`}), 'Привет 👋 :takt_fake_wave:');
+  assert.equal(label({last_message: `https://example.test/${token}`}), `https://example.test/${token}`);
+  assert.equal(context.quote({body:token}),token);
+});
 test('media previews preserve captions and identify generated filenames even when a stored caption was truncated', () => {
   const longName = 'x'.repeat(245)+'.jpg';
   for (const [type, text] of [['image/jpeg','Фото'], ['video/mp4','Видео']]) {

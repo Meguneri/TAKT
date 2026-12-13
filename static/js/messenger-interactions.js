@@ -43,7 +43,28 @@ window.TaktMessengerInteractions = ({
   closeSearch, navigateToChat, handleAction, setAuthMode, saveReminder, attachmentPopover, startRecording, dismissMobileKeyboard,
   fileInput, handleMediaPickerClick, addPerson, selectedReplyFragment, openMessageMenu, claimChatCardContextMenu,
   openChatCardMenu, themeChoices, mobileThemeChoices, messageColorChoices, launcherIconChoices, handleMediaPickerKey,
+  getSessionGeneration, getSourceResultsContext, getActiveChatId, showToast, tr,
 }) => {
+  const openInboxSource = async (card) => {
+    const chatId = Number(card.dataset.chatId);
+    const messageId = Number(card.dataset.inboxMessageId);
+    const generation = getSessionGeneration();
+    const pending = navigateToSource('inbox', chatId, messageId, () => {
+      if (isPinterestActive()) closePinterestSpace();
+    });
+    const source = getSourceResultsContext();
+    // A failed history request returns null. A superseded one returns undefined.
+    if (await pending !== null || generation !== getSessionGeneration()
+      || source !== getSourceResultsContext() || Number(getActiveChatId()) !== chatId) return;
+    const fallback = await navigateToChat(chatId);
+    if (fallback && generation === getSessionGeneration() && Number(getActiveChatId()) === chatId) {
+      showToast(tr('Сообщение недоступно. Открыт чат.', 'Message unavailable. Opened the chat.'));
+    }
+  };
+
+  const openCard = (card) => card.dataset.inboxMessageId
+    ? openInboxSource(card) : navigateToChat(Number(card.dataset.chatId));
+
   const bindMessengerInteractions = () => {
     app.addEventListener('click', (event) => {
       if (handleComposerAttachmentClick(event)) return;
@@ -101,7 +122,7 @@ window.TaktMessengerInteractions = ({
       const chatCard = event.target.closest('.inbox-card[data-chat-id], .view-card[data-chat-id], button[data-chat-id]');
       if (chatCard && !actionTarget) {
         closeSearch();
-        void navigateToChat(Number(chatCard.dataset.chatId));
+        void openCard(chatCard);
       }
       handleAction(actionTarget?.dataset.action, actionTarget, event);
       const authTab = event.target.closest('[data-auth-mode]');
@@ -184,10 +205,10 @@ window.TaktMessengerInteractions = ({
       if (event.defaultPrevented || event.isComposing || !card || event.target !== card
         || event.target.closest('[data-action]') || !['Enter', ' '].includes(event.key)) return;
       event.preventDefault();
-      void navigateToChat(Number(card.dataset.chatId));
+      void openCard(card);
     });
   };
 
-  return { bindMessengerInteractions };
+  return { bindMessengerInteractions, openInboxSource };
 };
 })();

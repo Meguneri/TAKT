@@ -56,7 +56,8 @@ window.TaktReadActivity = ({
       void syncAppBadge();
       syncTabNotification();
     }
-    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}&limit=1`, { cache: 'no-store' })
+    // Older servers ignore ack and still return at most one history row.
+    const pending = requestJson(`/api/chats/${targetChatId}/messages?read=1&through=${latestId}&limit=1&ack=1`, { cache: 'no-store' })
       .then(() => acknowledgeConversationRead(targetChatId, latestId, userId))
       .catch(() => false)
       .finally(() => { if (typingReadPending.get(key) === pending) typingReadPending.delete(key); });

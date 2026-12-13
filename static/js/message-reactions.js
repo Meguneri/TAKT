@@ -53,7 +53,8 @@ window.TaktMessageReactions = ({ app, messageArea, messagesById, make, tr, setAv
     Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: '0', pointerEvents: 'none', zIndex: '20', animation: 'none' });
     app.append(ghost);
     const animation = ghost.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.88)' }], { duration: 140, easing: 'ease-out' });
-    animation.finished.catch(() => {}).finally(() => ghost.remove());
+    if (animation.finished) animation.finished.catch(() => {}).finally(() => ghost.remove());
+    else animation.onfinish = animation.oncancel = () => ghost.remove();
   };
   let reactionPress = null;
   let suppressReactionClickUntil = 0;

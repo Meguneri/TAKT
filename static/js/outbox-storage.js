@@ -8,7 +8,7 @@ window.TaktOutboxStorage = ({
 
   const openOutboxDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);
-    outboxDatabasePromise ||= openClientDatabase('takt-outbox', (database) => {
+    if (!outboxDatabasePromise) outboxDatabasePromise = openClientDatabase('takt-outbox', (database) => {
       const store = database.createObjectStore('items', { keyPath: 'clientId' });
       store.createIndex('userId', 'userId');
       store.createIndex('userChat', ['userId', 'chatId']);
@@ -58,7 +58,7 @@ window.TaktOutboxStorage = ({
     let merged;
     for (const item of outboxMemory.values()) {
       if (item.userId !== userId || !item.volatile) continue;
-      merged ||= new Map(persisted.map((entry) => [entry.clientId, entry]));
+      if (!merged) merged = new Map(persisted.map((entry) => [entry.clientId, entry]));
       merged.set(item.clientId, item);
     }
     return merged ? [...merged.values()] : persisted;

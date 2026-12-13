@@ -11,7 +11,7 @@ window.TaktChatSounds = ({ packagedDesktop, packagedMac, getSoundsEnabled }) => 
     audioUnlocked = true;
     if (!getSoundsEnabled()) return;
     try {
-      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
       if (audioContext.state === 'suspended') void audioContext.resume();
     } catch { audioContext = null; }
   };

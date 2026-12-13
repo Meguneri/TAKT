@@ -52,7 +52,7 @@ window.TaktMessengerBindings = (runtime) => {
     closeSessions, disputeAnalysis, openSearch, openShared, openNewChat, closeNewChat, openTrash, closeTrash,
     openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview, getPeerWriteChatId, togglePeerBlock,
     closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu, moveChatToTrash, restoreTrashedChat,
-    deleteTrashedChat, openForwardDialog, copyMessageToClipboard, updatePinnedMessage, openReportMessage,
+    deleteTrashedChat, openForwardDialog, saveMessage, copyMessageToClipboard, updatePinnedMessage, openReportMessage,
     startInlineMessageEdit, cancelInlineMessageEdit, deleteSelectedMessage, positionPopover, openSummary, openGroup,
     closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction, configureCallDialog,
     toggleCallTrack, startOutgoingCall, acceptIncomingCall, endCurrentCall, pressMobileMessage,
@@ -95,7 +95,7 @@ window.TaktMessengerBindings = (runtime) => {
     hidePopover, togglePopover, openMediaPicker, retryOutboxItem, cancelOutboxItem, discardOutboxItem, enqueueOutboxItem,
     failedSendsByChat, openMessageMenu, chatCardMenu, closeChatCardMenu, openChatCardMenu, requestJson, manuallyUnreadChats,
     forgetAcknowledgedRead, syncAppBadge, syncTabNotification, renderChats, showToast, moveChatToTrash, restoreTrashedChat,
-    deleteTrashedChat, replyFromMenu, openForwardDialog, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
+    deleteTrashedChat, replyFromMenu, openForwardDialog, saveMessage, navigateToSource, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
     pinnedMessageIds, pinnedListDialog, renderPinnedList, openAppDialog, jumpToReplySource, pinnedMessageBar, openReportMessage,
     getFavoriteMedia, mediaFavoriteKey, favoriteItem, toggleMediaFavorite, startInlineMessageEdit, cancelInlineMessageEdit,
     deleteSelectedMessage, headerMenu, positionPopover, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
@@ -123,10 +123,12 @@ window.TaktMessengerBindings = (runtime) => {
 
   const { noteConversationClose, claimChatCardContextMenu } = window.TaktChatCardGestures({
     app, list, mobileLayoutPreference, openChatCardMenu, navigateToChat,
+    openInboxSource: (card) => openInboxSource(card),
   });
 
-  const { bindMessengerInteractions } = window.TaktMessengerInteractions({
+  const { bindMessengerInteractions, openInboxSource } = window.TaktMessengerInteractions({
     app, getMenuMessage: () => ui.menuMessage, messagesById, mobileLayoutPreference,
+    getSessionGeneration, getSourceResultsContext, getActiveChatId, showToast, tr,
     handleComposerAttachmentClick, forwardToChat, favoriteItemFromControl, toggleMediaFavorite,
     isSwipeGeneratedPreviewClick, safeInlineVideoUrl, playYoutubeCard, openMediaViewer, navigateToSource, closeSummary,
     toggleReaction, closeFloatingMenus, handleMessageTap, handleReportAction, handleInviteAction, updateMember, endSession,

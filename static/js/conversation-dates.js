@@ -82,8 +82,11 @@ window.TaktConversationDates = ({
   };
 
   const syncConversationDateIndicator = () => {
-    const dividers = messageArea.querySelectorAll('.date-divider');
-    if (!dividers.length) { dateScrollIndicator.hidden = true; return; }
+    const dividers = messageArea.getElementsByClassName('date-divider');
+    if (!dividers.length) {
+      if (!dateScrollIndicator.hidden) dateScrollIndicator.hidden = true;
+      return;
+    }
     const scrollAnchor = messageArea.getBoundingClientRect().top + 12;
     let low = 0, high = dividers.length - 1;
     while (low < high) {
@@ -96,7 +99,7 @@ window.TaktConversationDates = ({
     if (dateScrollIndicator.dateTime !== activeDivider.dateTime) dateScrollIndicator.dateTime = activeDivider.dateTime;
     const label = activeDivider.getAttribute('aria-label') || activeDivider.textContent;
     if (dateScrollIndicator.getAttribute('aria-label') !== label) dateScrollIndicator.setAttribute('aria-label', label);
-    dateScrollIndicator.hidden = false;
+    if (dateScrollIndicator.hidden) dateScrollIndicator.hidden = false;
   };
 
   return { syncConversationDateDividers, syncConversationDateIndicator };

@@ -54,7 +54,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from takt_maintenance import create_sqlite_snapshot
-from takt_release import compute_release
+from takt_release import client_assets, compute_release
 from takt_downloads import register_download_routes
 from takt_conversation_reads import register_conversation_reads
 from takt_attachment_routes import register_attachment_routes
@@ -68,6 +68,7 @@ import takt_push_queue
 import takt_feeds
 import takt_hero_packs
 import takt_spotify
+import takt_aestryon
 import takt_dispute
 
 
@@ -89,7 +90,7 @@ def visible_message_text(value: str, depth: int = 0) -> str:
     if depth >= 6:
         return text
     while index < len(text):
-        token = re.search(r"[\\\[*_~|`>\n]|https?://|mailto:|:hots_", text[index:], re.I)
+        token = re.search(r"[\\\[*_~|`>\n]|https?://|mailto:|:(?:hots|takt)_", text[index:], re.I)
         if token is None:
             result.append(text[index:]); break
         if token.start():
@@ -97,7 +98,7 @@ def visible_message_text(value: str, depth: int = 0) -> str:
         rest = text[index:]
         if rest[0] == "\\" and len(rest) > 1 and rest[1] in "[]\\*_~|`>":
             result.append(rest[1]); index += 2; continue
-        atom = re.match(r":hots_[a-z]+_[a-z]+:|(?:https?://|mailto:)[^\s<>]+", rest, re.I)
+        atom = re.match(r":(?:hots|takt)_[a-z]+_[a-z]+:|(?:https?://|mailto:)[^\s<>]+", rest, re.I)
         if atom:
             result.append(atom[0]); index += len(atom[0]); continue
         if rest.startswith("***"):
@@ -220,7 +221,7 @@ MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 41
+DATABASE_SCHEMA_VERSION = 42
 CALL_EVENT_PREFIX = "__TAKT_CALL__:"
 BLOCK_EVENT_PREFIX = "__TAKT_BLOCK__:"
 SAVED_CHAT_TITLE = "Избранное"
@@ -247,7 +248,7 @@ NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
 NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 LINK_PREVIEW_METADATA_MAX_BYTES = 64 * 1024
-APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "kda-firestar", "light"}
+APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "kda-firestar", "aestryon", "light"}
 MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite", "rose", "amber", "cyan", "indigo", "mint", "raspberry", "plum"}
 
 
@@ -434,7 +435,7 @@ CREATE TABLE IF NOT EXISTS chat_notification_settings (
 );
 CREATE TABLE IF NOT EXISTS user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'kda-firestar', 'light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 );
@@ -921,9 +922,11 @@ def record_delivery_latency_batch(connection: sqlite3.Connection, created_values
     for created_at in created_values:
         try:
             created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+            latency_ms = round((delivered - created).total_seconds() * 1000)
         except (TypeError, ValueError):
+            # A legacy timestamp without a time zone cannot be compared to UTC.
             continue
-        samples.append(max(0, min(24 * 60 * 60 * 1000, round((delivered - created).total_seconds() * 1000))))
+        samples.append(max(0, min(24 * 60 * 60 * 1000, latency_ms)))
     if not samples:
         return 0
     now = int(time.time())
@@ -1379,12 +1382,12 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     if "reply_quote" not in table_columns(connection, "drafts"):
         connection.execute("ALTER TABLE drafts ADD COLUMN reply_quote TEXT NOT NULL DEFAULT ''")
     appearance_sql = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='user_appearance_settings'").fetchone()[0]
-    if "'rose'" not in appearance_sql or "'kda-firestar'" not in appearance_sql:
+    if any(choice not in appearance_sql for choice in ("'rose'", "'kda-firestar'", "'aestryon'")):
         # Preserve every saved preference while widening SQLite's CHECK.
         connection.execute("ALTER TABLE user_appearance_settings RENAME TO user_appearance_settings_v37")
         connection.execute("""CREATE TABLE user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','aestryon','light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 )""")
@@ -1525,7 +1528,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0041_media_group_parts", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0042_aestryon_theme", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2045,7 +2048,11 @@ def serialize_message(row: sqlite3.Row, user_id: int) -> dict[str, Any]:
         "username": row["username"], "bio": row["bio"], "last_seen": row["last_seen"],
         "online": row["sender_platform_user_id"] == TEST_COMPANION_PLATFORM_ID or bool(row["sender_online"]),
         "avatar": row["avatar"], "attachment": attachment, "attachments": attachments, "media": media, "reactions": list(reaction_map.values()),
-        "forward": {"id": row["forwarded_from_id"], "sender": row["forwarded_sender"]} if row["forwarded_from_id"] else None,
+        "forward": {
+            "id": row["forwarded_from_id"], "sender": row["forwarded_sender"],
+            **({"chat_id": row["saved_source_chat_id"]}
+               if row["sender_id"] == user_id and row["saved_source_chat_id"] is not None else {}),
+        } if row["forwarded_from_id"] else None,
         "reply": {
             "id": row["reply_to_id"],
             **({"quote": row["reply_quote"]} if row["reply_quote"] else {}),
@@ -2239,7 +2246,9 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     return result
 
 
-def message_select(where: str) -> str:
+def message_select(where: str, *, chat_page: bool = False) -> str:
+    # With stale statistics SQLite may scan every chat in the requested ID range.
+    index = "INDEXED BY idx_messages_chat_id" if chat_page else ""
     return f"""
         SELECT m.*, u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
                EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
@@ -2256,6 +2265,13 @@ def message_select(where: str) -> str:
                quoted_attachment.width AS reply_attachment_width,
                quoted_attachment.height AS reply_attachment_height, quoted_attachment.spoiler AS reply_attachment_spoiler,
                forwarded_sender.display_name AS forwarded_sender,
+               CASE WHEN m.forwarded_from_id IS NOT NULL AND m.deleted_at IS NULL AND forwarded.deleted_at IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM chats saved
+                        JOIN chat_members origin ON origin.user_id = saved.saved_owner_id AND origin.chat_id = forwarded.chat_id
+                        WHERE saved.id = m.chat_id AND saved.saved_owner_id = m.sender_id
+                          AND origin.trashed_at IS NULL AND origin.removed_at IS NULL
+                    ) THEN forwarded.chat_id END AS saved_source_chat_id,
                COALESCE((
                    SELECT json_group_array(json_object(
                        'id', grouped.id, 'name', grouped.original_name,
@@ -2286,7 +2302,7 @@ def message_select(where: str) -> str:
                ), '[]') AS reply_attachments_json,
                COALESCE((SELECT json_group_array(json_object('emoji', r.emoji, 'user_id', r.user_id, 'display_name', reactor.display_name, 'avatar', reactor.avatar))
                          FROM message_reactions r JOIN users reactor ON reactor.id = r.user_id WHERE r.message_id = m.id), '[]') AS reactions_json
-        FROM messages m JOIN users u ON u.id = m.sender_id
+        FROM messages m {index} JOIN users u ON u.id = m.sender_id
         LEFT JOIN attachments a ON a.id = m.attachment_id
         LEFT JOIN messages quoted ON quoted.id = m.reply_to_id
         LEFT JOIN users quoted_sender ON quoted_sender.id = quoted.sender_id
@@ -2763,6 +2779,9 @@ def plain_message_summary(raw_body, attachment=None, attachment_count=1):
                     "Видео" if content_type.startswith("video/") else
                     "Голосовое сообщение" if attachment["kind"] == "voice" else
                     "Аудио" if content_type.startswith("audio/") else "Файл")
+    if ':takt_' in body:
+        body = re.sub(r"```[\s\S]*?```|`[^`]*`|(?:https?://|mailto:)[^\s<>]+|:takt_[a-z]+_[a-z]+:",
+                      lambda match: takt_hero_packs.TAKT_FALLBACKS.get(match[0], match[0]), body)
     tokens = re.compile(r":hots_[a-z0-9_-]+:")
     if tokens.search(body):
         body = tokens.sub("Эмодзи", body) if tokens.sub("", body).strip() else "Эмодзи"
@@ -3054,14 +3073,27 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     app.extensions['event_wakeups'] = EventWakeups()
     app.extensions['feed_poller_start_lock'] = threading.Lock()
     original_static = app.view_functions['static']
+    client_source, script_bundles = client_assets(Path(app.root_path))
+
+    @lru_cache(maxsize=1)
+    def messenger_template():
+        return app.jinja_env.from_string(client_source)
 
     def compressed_static(filename: str) -> Response:
-        response = original_static(filename=filename)
-        hero_pack = filename in {f'packs/hots/{name}' for name in takt_hero_packs.PACK_FILES}
-        if hero_pack:
+        if filename in script_bundles:
+            content, digest = script_bundles[filename]
+            if request.args.get('v', digest) != digest:
+                # Never store a new chunk under an older page's immutable URL.
+                return Response(status=404, headers={'Cache-Control': 'no-store'})
+            response = send_file(BytesIO(content), mimetype='text/javascript', etag=digest, conditional=True)
+        else:
+            response = original_static(filename=filename)
+        bundled_svg = filename in takt_hero_packs.BUNDLED_SVG_PATHS
+        if bundled_svg:
+            response.mimetype = 'image/svg+xml'
             response.cache_control.max_age = 31536000
             response.cache_control.immutable = True
-        if Path(filename).suffix not in {'.js', '.css'} and not hero_pack:
+        if Path(filename).suffix not in {'.js', '.css'} and not bundled_svg:
             return response
         response.vary.add('Accept-Encoding')
         if (request.method == 'GET' and response.status_code == 200 and 'Range' not in request.headers
@@ -3184,10 +3216,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 response.set_data(app.json.dumps(payload) + "\n")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        if request.path.startswith("/static/"):
+        if request.path.startswith("/static/") and response.status_code in {200, 206, 304}:
             response.headers["Cache-Control"] = (
                 "public, max-age=31536000, immutable"
-                if request.args.get("v")
+                if request.args.get("v") or response.cache_control.immutable
                 else "public, max-age=86400"
             )
         if app.config["PRODUCTION_MODE"]:
@@ -3225,7 +3257,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.get("/messenger")
     def messenger() -> Response:
         shell_attribute = ' data-app-shell="native"' if request.args.get("source") == "native" else ""
-        page = render_template("messenger.html").replace("__RELEASE_VERSION__", APP_RELEASE)
+        page = render_template(messenger_template()).replace("__RELEASE_VERSION__", APP_RELEASE)
         response = make_response(page.replace("__APP_SHELL_ATTRIBUTE__", shell_attribute))
         response.headers["Cache-Control"] = "no-store"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
@@ -3371,6 +3403,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return response
 
     takt_spotify.install(app, login_required)
+    takt_aestryon.install(app)
 
     @app.post("/api/cache/clear")
     @login_required
@@ -4545,7 +4578,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         app, login_required=login_required, current_user_id=current_user_id, get_db=get_db,
         require_membership=require_membership, request_device_id=request_device_id, utc_now=utc_now,
         record_delivery_latency_batch=record_delivery_latency_batch, emit_chat_event=emit_chat_event,
-        schedule_notification_read_sync=schedule_notification_read_sync, message_select=message_select,
+        schedule_notification_read_sync=schedule_notification_read_sync,
+        message_select=lambda where: message_select(where, chat_page=True),
         message_links=message_links, serialize_message=serialize_message, chat_for_user=chat_for_user,
         pinned_messages_for_chat=pinned_messages_for_chat,
     )
