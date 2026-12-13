@@ -255,8 +255,9 @@ window.TaktConversationLifecycle = ({
       if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
         if (!stateChat) stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
-        if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
-          payload = mergeHistoryPage(current, payload);
+        if (current && (current !== cachedBeforeRequest
+            || Number(current.messages[0]?.id) < Number(payload.messages[0]?.id))) {
+          payload = mergeHistoryPage(current, payload, {refreshFrom: cachedBeforeRequest || null});
         }
         payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
       }

@@ -139,6 +139,7 @@ window.TaktConversationCache = ({
     if (conversationWarmRequests.has(targetChatId)) return conversationWarmRequests.get(targetChatId);
     const userId = Number(getState()?.current_user?.id);
     const controller = new AbortController();
+    const refreshFrom = conversationCache.get(targetChatId) || null;
     conversationWarmControllers.set(targetChatId, controller);
     const request = requestJson(`/api/chats/${targetChatId}/messages?peek=1&limit=80`, { signal: controller.signal })
       .then((payload) => {
@@ -146,7 +147,8 @@ window.TaktConversationCache = ({
         if (conversationCache.get(targetChatId)?.focus_message_id) return conversationCache.get(targetChatId);
         const current = conversationCache.get(targetChatId);
         const stateChat = getState()?.chats.find((chat) => Number(chat.id) === targetChatId);
-        const merged = mergePendingMessagePreviews(current, mergeHistoryPage(current, payload), stateChat?.last_message_id);
+        const refreshed = mergeHistoryPage(current, payload, {refreshFrom});
+        const merged = mergePendingMessagePreviews(current, refreshed, stateChat?.last_message_id);
         rememberConversation(merged);
         return merged;
       })

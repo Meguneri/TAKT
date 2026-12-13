@@ -46,6 +46,8 @@ window.TaktMessengerData = (runtime) => {
     syncMessageRowState: (...args) => runtime.conversations.syncMessageRowState(...args), messageRow: (...args) => runtime.conversations.messageRow(...args),
     retainMessageMedia: (...args) => retainMessageMedia(...args), compareMessagesChronologically: (...args) => runtime.conversations.compareMessagesChronologically(...args),
     rememberConversation: (...args) => runtime.conversations.rememberConversation(...args), renderMessages: (...args) => runtime.conversations.renderMessages(...args),
+    removeConversationMessage: (...args) => removeConversationMessage(...args),
+    discardConversationView: (...args) => runtime.conversations.discardConversationView(...args),
     loadState: (render) => runtime.account.loadState(render), openChat: (...args) => runtime.conversations.openChat(...args), getCommittedCursor: () => runtime.account.getCommittedEventCursor(),
     hasHotsEmoji: (value) => hasHotsEmoji(value), messageBodyElement: (body) => runtime.conversations.messageBodyElement(body),
     showReplyTarget: (...args) => showReplyTarget(...args), clearReply: () => clearReply(), stopTyping,

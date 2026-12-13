@@ -10,7 +10,8 @@ window.TaktMessageDelivery = ({
   getUploadCredentials, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   releaseObservedMedia, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
   messageSignature, isMessageGroupStartAfterRow, syncMessageRowState, messageRow, retainMessageMedia, compareMessagesChronologically,
-  rememberConversation, renderMessages, loadState, openChat, getCommittedCursor, hasHotsEmoji, messageBodyElement,
+  rememberConversation, renderMessages, removeConversationMessage, discardConversationView,
+  loadState, openChat, getCommittedCursor, hasHotsEmoji, messageBodyElement,
   showReplyTarget, clearReply, stopTyping, closeFloatingMenus, openStandaloneMedia,
 }) => {
   const composerSpelling = window.TaktSpelling?.attach(messageInput);
@@ -69,7 +70,7 @@ window.TaktMessageDelivery = ({
     retainMessageMedia, releaseObservedMedia, animateMessage,
     scrollConversationToEnd,
     compareMessagesChronologically,
-    rememberConversation, renderMessages,
+    rememberConversation, renderMessages, removeConversationMessage, discardConversationView,
   });
 
   const { preparedComposerUploadBlobs, requestOutboxJson, sendOutboxItem } = window.TaktOutboxTransport({

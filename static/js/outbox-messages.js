@@ -5,7 +5,7 @@ window.TaktOutboxMessages = ({
   getState, getChatId, getRenderedChatId, outboxOperationsByChat, optimisticMessagesByChat, failedSendsByChat,
   conversationDirty, conversationCache, messageArea, tr, outboxPreviewUrl, messageSignature, isMessageGroupStartAfterRow,
   syncMessageRowState, messageRow, retainMessageMedia, releaseObservedMedia, animateMessage, scrollConversationToEnd,
-  compareMessagesChronologically, rememberConversation, renderMessages,
+  compareMessagesChronologically, rememberConversation, renderMessages, removeConversationMessage, discardConversationView,
 }) => {
   const registerOutboxOperation = (item) => {
     if (item.type !== 'operation' || item.operation === 'draft') return;
@@ -35,11 +35,12 @@ window.TaktOutboxMessages = ({
     return { ...message, reactions: reactions.filter(item => item.count > 0) };
   };
 
+  const operationMessageId = item => Number(item.url?.match(/\/api\/messages\/(\d+)/)?.[1] || 0);
+
   const applyOutboxOperations = (message, chatId) => {
     let result = message;
     for (const item of outboxOperationsByChat.get(chatId) || []) {
-      const messageId = Number(item.url.match(/\/api\/messages\/(\d+)/)?.[1] || 0);
-      if (messageId !== Number(message.id)) continue;
+      if (operationMessageId(item) !== Number(message.id)) continue;
       if (item.operation === 'edit') result = { ...result, body: item.payload.body, edited_at: item.createdAt };
       if (item.operation === 'delete') return null;
       if (item.operation === 'reaction') {
@@ -151,11 +152,53 @@ window.TaktOutboxMessages = ({
     }
   };
 
+  // Refreshing the latest page cannot confirm an action deep in history.
+  // Patch only the affected fields so concurrent reads, edits and reactions
+  // survive. Never append an absent row to a focused page or a different chat.
+  const confirmOperation = (item, response, chatId) => {
+    const id = operationMessageId(item);
+    const current = conversationCache.get(chatId);
+    if (!id || Number(current?.chat?.id) !== chatId) return false;
+    if (item.operation === 'delete') {
+      return response?.ok === true && Number(response.id) === id && removeConversationMessage(chatId, id);
+    }
+    const message = response?.message;
+    if (Number(message?.id) !== id || Number(message.chat_id) !== chatId) return false;
+    if (message.deleted) return removeConversationMessage(chatId, id);
+    const index = current.messages.findIndex(row => Number(row.id) === id);
+    if (index < 0 || current.messages[index].deleted) return false;
+    const edit = item.operation === 'edit';
+    if (edit) {
+      if (typeof message.body !== 'string' || Date.parse(current.messages[index].edited_at) > Date.parse(message.edited_at)) return false;
+    } else if (item.operation !== 'reaction' || !Array.isArray(message.reactions)) return false;
+    const changes = edit ? { body: message.body, edited_at: message.edited_at } : { reactions: message.reactions };
+    const patch = row => {
+      if (Number(row.id) === id) return { ...row, ...changes };
+      if (edit && Number(row.reply?.id) === id) return { ...row, reply: { ...row.reply, body: message.body } };
+      return row;
+    };
+    const messages = edit ? current.messages.map(patch) : current.messages.slice();
+    if (!edit) messages[index] = patch(messages[index]);
+    const next = { ...current, messages };
+    if (current.pinned_messages?.length) next.pinned_messages = current.pinned_messages.map(patch);
+    rememberConversation(next);
+    if (Number(getChatId()) === chatId && Number(getRenderedChatId()) === chatId) renderMessages(next, true);
+    else discardConversationView(chatId);
+    return true;
+  };
+
   const applyConfirmedOutboxResponse = (item, response) => {
+    const chatId = Number(item.chatId);
+    if (item.type === 'operation') {
+      // A single acknowledgement cannot clear an unrelated realtime invalidation.
+      const dirty = conversationDirty.has(chatId);
+      const applied = confirmOperation(item, response, chatId);
+      if (dirty) conversationDirty.add(chatId);
+      return applied;
+    }
     const confirmed = [response?.message, response?.reply]
       .filter((message) => message?.id && Number(message.chat_id || item.chatId) === Number(item.chatId));
     if (!confirmed.length) return false;
-    const chatId = Number(item.chatId);
     const current = conversationCache.get(chatId) || {
       chat: getState()?.chats?.find((chat) => Number(chat.id) === chatId) || { id: chatId, kind: 'direct' },
       messages: [], next_before: null, focus_message_id: 0,

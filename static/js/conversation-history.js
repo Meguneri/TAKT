@@ -64,9 +64,54 @@ window.TaktConversationHistory = ({
     return messages;
   };
 
-  const mergeHistoryPage = (current, incoming) => {
+  // A deletion can arrive while a refresh is in flight. Track only IDs
+  // mentioned by the response, including pins and quoted sources. Never
+  // interpret a paged-out prefix or a provisional preview as a deletion.
+  const suppressRemoved = (before, current, incoming) => {
+    if (!before || before.focus_message_id || before.messages === current.messages) return incoming;
+    const candidates = new Set();
+    for (const rows of [incoming.messages, incoming.pinned_messages || []]) {
+      for (const row of rows) {
+        candidates.add(Number(row.id));
+        if (row.reply) candidates.add(Number(row.reply.id));
+      }
+    }
+    for (const row of current.messages) candidates.delete(Number(row.id));
+    if (!candidates.size) return incoming;
+    const removed = new Set();
+    const lowerBound = current.next_before !== before.next_before ? Number(current.next_before || 0) : 0;
+    for (const row of before.messages) {
+      if (!row.provisional && row.id >= lowerBound && candidates.has(Number(row.id))) removed.add(Number(row.id));
+    }
+    if (!removed.size) return incoming;
+    const clean = rows => rows.filter(row => !removed.has(Number(row.id))).map(row =>
+      removed.has(Number(row.reply?.id)) ? {...row, reply:null, reply_to_id:null} : row);
+    return {...incoming, messages:clean(incoming.messages), pinned_messages:clean(incoming.pinned_messages || [])};
+  };
+
+  // A fresh latest page is authoritative within its range. Unioning it with
+  // the cache would resurrect deletions after a missed realtime event. Keep
+  // older pages only across an overlap, and keep sends acknowledged in flight.
+  const refreshLatest = (current, incoming, before) => {
+    const first = Number(incoming.messages[0]?.id);
+    const keepOlder = incoming.next_before && Number(current.messages[0]?.id) < first
+      && latestConfirmedMessageId(current.messages) >= first;
+    const inFlight = current !== before;
+    if (!keepOlder && !inFlight) return incoming;
+    const through = Math.max(latestConfirmedMessageId(before?.messages), Number(incoming.messages.at(-1)?.id) || 0);
+    const retained = current.messages.filter(message => !message.provisional
+      && ((keepOlder && Number(message.id) < first) || (inFlight && Number(message.id) > through)));
+    if (!retained.length) return incoming;
+    return { ...incoming, messages: mergeMessageLists(retained, incoming.messages),
+      next_before: keepOlder ? current.next_before : incoming.next_before };
+  };
+
+  const mergeHistoryPage = (current, incoming, {refreshFrom} = {}) => {
     if (!current || Number(current.chat.id) !== Number(incoming.chat.id)
         || (current.focus_message_id || 0) !== (incoming.focus_message_id || 0)) return incoming;
+    if (refreshFrom !== undefined && !incoming.focus_message_id && !incoming.next_after) {
+      return refreshLatest(current, suppressRemoved(refreshFrom, current, incoming), refreshFrom);
+    }
     // A bounded latest page can be entirely newer than an old offline cache.
     // Keeping both would silently skip the messages between them while making
     // the "load earlier" cursor point past that gap.

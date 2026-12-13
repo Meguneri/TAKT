@@ -67,6 +67,46 @@ test('late out-of-order server responses preserve read state and leave incoming 
   assert.equal(next.messages[2],peer);
 });
 
+test('latest refresh replaces only the covered range, including deletions and in-flight confirmations', () => {
+  const sent = page([1, 2, 3, 4, 5, 6].map(row), {next_before:1});
+  const incoming = page([row(3), {...row(5), body:'updated'}], {next_before:3});
+  const ids = value => Array.from(value.messages, m=>m.id);
+  const refresh = (current, latest) => mergeHistoryPage(current, latest, {refreshFrom:sent});
+  const merged = refresh(sent, incoming);
+  assert.deepEqual(ids(merged),[1,2,3,5]);
+  assert.equal(merged.next_before,1);
+  assert.equal(merged.messages[3].body,'updated');
+  const concurrent = page([...sent.messages,row(7),{...row(8),provisional:true}], {next_before:1});
+  assert.deepEqual(ids(refresh(concurrent,incoming)),[1,2,3,5,7]);
+  assert.deepEqual(ids(refresh(concurrent,page([]))),[7]);
+  assert.deepEqual(ids(refresh(sent,page([row(3),row(5)]))),[3,5]);
+  assert.deepEqual(ids(refresh(sent,page([row(20)], {next_before:20}))),[20]);
+  assert.deepEqual(ids(mergeHistoryPage(sent,page([row(3),row(5)]))),[1,2,3,4,5,6]);
+});
+
+test('rejoining a bounded delta to a long chat never brings a deleted message back', () => {
+  const {mergeHistoryDelta} = window.TaktConversationHistory({compareMessagesChronologically:(a,b)=>a.id-b.id});
+  const current = page(Array.from({length:600},(_,i)=>row(i+1)), {next_before:1});
+  const delta = mergeHistoryDelta(current, page([row(599),row(601)]), 598);
+  assert.equal(delta.messages.length,500);
+  const merged = mergeHistoryPage(current,delta,{refreshFrom:current});
+  assert.equal(merged.messages.length,600);
+  assert.equal(merged.messages[0].id,1);
+  assert.equal(merged.messages.at(-2).id,599);
+  assert.equal(merged.messages.at(-1).id,601);
+});
+
+test('a late refresh cannot restore a confirmed deletion, its pin or a stale reply preview', () => {
+  const before = page([row(1), row(2), row(3)]);
+  const current = page([row(1), row(3)]);
+  const stale = page([row(2), {...row(3),reply:{id:2},reply_to_id:2}, row(4)], {next_before:2,pinned_messages:[row(2)]});
+  const updated = mergeHistoryPage(current,stale,{refreshFrom:before});
+  assert.deepEqual(Array.from(updated.messages, m=>m.id),[1,3,4]);
+  assert.equal(updated.messages[1].reply,null);
+  assert.equal(updated.pinned_messages.length,0);
+  assert.equal(mergeHistoryPage(page([]),page([row(1)]),{refreshFrom:page([row(1)])}).messages.length,0);
+});
+
 test('delta overlap reads only the last 21 confirmed messages and skips local previews', () => {
   const {latestConfirmedMessageId} = window.TaktConversationHistory({});
   const tail = Array.from({length:21}, (_,i)=>row(i+80));
