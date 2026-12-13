@@ -6,7 +6,7 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
 import {resolveAuditPython} from './audit-python.mjs';
-import {settleAuditLayout} from './audit-layout-settled.mjs';
+import {observeSpoilerClick,settleAuditLayout} from './audit-layout-settled.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
@@ -712,24 +712,19 @@ try {
     await recoveryPage.locator('[data-action="send"]').click();
     const cover=recoveryPage.locator('.message-row:not([data-message-id^="pending"]) .media-spoiler-cover').last();
     await cover.waitFor({timeout:30000});
-    const concealed=await cover.locator('..').boundingBox();
-    const concealedOpen=cover.locator('..').locator('.message-media-open');
+    const spoilerId=await cover.evaluate(button=>button.closest('[data-message-id]').dataset.messageId);
+    const currentCover=recoveryPage.locator(`.message-row[data-message-id="${spoilerId}"] .media-spoiler-cover`);
+    const concealedOpen=currentCover.locator('..').locator('.message-media-open');
     assert.equal(await concealedOpen.isDisabled(),true,'Concealed spoiler media remains interactive');
     assert.equal(await concealedOpen.evaluate(element=>{element.focus();return document.activeElement===element;}),false,'Concealed spoiler media remains focusable');
     await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler.png`)});
-    // A delivery event can replace the row between the click and the next
-    // Playwright command. Check the transition at click time and the visible
-    // result on the current copy of this exact message.
-    const spoilerId=await cover.evaluate(button=>{
-      const figure=button.parentElement;
-      button.addEventListener('click',()=>{
-        window.auditSpoilerReveal=figure.classList.contains('is-spoiler-revealing')
-          && !figure.classList.contains('is-spoiler') && !figure.querySelector('.message-media-open').disabled;
-      },{once:true});
-      return button.closest('[data-message-id]').dataset.messageId;
-    });
-    await cover.click();
-    assert.equal(await recoveryPage.evaluate(()=>window.auditSpoilerReveal),true);
+    // A delivery event can replace the row before Playwright clicks. Capture
+    // the height on the actual target before the app removes the cover.
+    await recoveryPage.evaluate(observeSpoilerClick,spoilerId);
+    await currentCover.click();
+    const concealed=await recoveryPage.evaluate(()=>window.auditSpoilerReveal);
+    assert.ok(concealed?.height>0,'Spoiler must reserve media height before the click');
+    assert.equal(concealed.revealed,true);
     const revealed=recoveryPage.locator(`.message-row[data-message-id="${spoilerId}"] .message-media:not(.is-spoiler)`);
     await revealed.waitFor({state:'visible',timeout:5000});
     assert.ok(Math.abs(await revealed.evaluate(element=>element.getBoundingClientRect().height)-concealed.height)<1);

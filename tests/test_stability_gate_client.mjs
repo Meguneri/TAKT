@@ -4,6 +4,36 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
+test('spoiler height and reveal are measured on the clicked message even if delivery replaced the row', async () => {
+  const source = read('../scripts/audit-performance.mjs');
+  const {observeSpoilerClick} = await import('../scripts/audit-layout-settled.mjs');
+  assert.match(source, /recoveryPage\.evaluate\(observeSpoilerClick,spoilerId\)/);
+  let capture, onClick;
+  const window = {addEventListener(type, listener, options) {
+    assert.equal(type, 'click');
+    assert.ok(options.capture && options.once);
+    capture = listener;
+  }};
+  observeSpoilerClick('678', window);
+  // The element did not exist when the probe was installed.
+  let hidden = true;
+  const button = {
+    closest: () => ({dataset:{messageId:'678'}}),
+    parentElement: {
+      getBoundingClientRect: () => ({height:hidden ? 128 : 132}),
+      classList: {contains: name => hidden ? name === 'is-spoiler' : name === 'is-spoiler-revealing'},
+      querySelector: () => ({disabled:hidden}),
+    },
+    addEventListener: (type, handler) => { assert.equal(type, 'click'); onClick = handler; },
+  };
+  capture({target:{closest: () => button}});
+  hidden = false;
+  onClick();
+  assert.equal(window.auditSpoilerReveal.height, 128);
+  assert.equal(window.auditSpoilerReveal.revealed, true);
+  assert.match(source, /Math\.abs\(.*-concealed\.height\)<1/);
+});
+
 test('the shared stability gate covers server, browser, worker and relay regressions', () => {
   const gate = read('../scripts/check-stability.mjs');
   const packageJson = JSON.parse(read('../package.json'));
