@@ -151,7 +151,10 @@ window.TaktConversationWindow = ({
     }
     const fullStart = atStart ? 0 : atEnd ? state.messages.length - conversationRenderLimit
       : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - conversationRenderLimit));
-    const limit = jumped ? Math.ceil(conversationRenderLimit / 2) : conversationRenderLimit;
+    // On a recently slow device, spread the same overscan over three paints.
+    // Never split normal anchored scrolling or change the final buffer size.
+    const paints = state.slowRenderUntil > Date.now() ? 3 : 2;
+    const limit = jumped ? Math.ceil(conversationRenderLimit / paints) : conversationRenderLimit;
     // Put the estimated first visible row near the top of the smaller window.
     // It must be inside both ranges so the second frame can restore the anchor.
     const lastStart = fullStart + conversationRenderLimit - limit;
@@ -162,20 +165,27 @@ window.TaktConversationWindow = ({
     renderMessages(conversationCache.get(chatId), true, false, limit);
     restoreReadingAnchor(anchor, atEnd ? messageArea.scrollHeight - messageArea.clientHeight : top);
     const mounted = state.messages;
-    window.requestAnimationFrame(() => {
+    let previousStart = start, count = limit;
+    const expand = () => {
+      let more = false;
       try {
-        // Fill the other half one frame later without losing the visible row.
-        // A newer render or chat switch supersedes this work.
-        if (limit === conversationRenderLimit || Number(getActiveChatId()) !== chatId
+        // A new render, navigation or chat switch supersedes unfinished work.
+        if (count === conversationRenderLimit || Number(getActiveChatId()) !== chatId
             || Number(getRenderedChatId()) !== chatId || isClosing()
             || conversationWindows.get(chatId) !== state || state.messages !== mounted
-            || state.start !== start || !conversationCache.has(chatId)) return;
+            || state.start !== previousStart || state.end !== previousStart + count || !conversationCache.has(chatId)) return;
         const currentAnchor = captureReadingAnchor(), currentTop = messageArea.scrollTop;
-        conversationRenderStart.set(chatId, fullStart);
-        renderMessages(conversationCache.get(chatId), true);
+        const extra = Math.min(limit, conversationRenderLimit - count);
+        count += extra;
+        previousStart = Math.max(fullStart, previousStart - extra);
+        conversationRenderStart.set(chatId, previousStart);
+        renderMessages(conversationCache.get(chatId), true, false, count);
         restoreReadingAnchor(currentAnchor, currentTop);
-      } finally { setLoadingEarlier(false); }
-    });
+        more = count < conversationRenderLimit;
+        if (more) window.requestAnimationFrame(expand);
+      } finally { if (!more) setLoadingEarlier(false); }
+    };
+    window.requestAnimationFrame(expand);
   };
 
   const scheduleConversationWindow = () => {

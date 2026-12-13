@@ -2218,7 +2218,8 @@ test('closing a conversation captures its draft and clears the saved selection',
     animateConversationClose: () => null,
     mobileLayoutPreference: {matches:true}, motionPreference: {matches:false}, motionValue:()=>240,
     window: {setTimeout:fn=>{completeTransition=fn;return 1;},clearTimeout(){}},
-    cacheConversationView: id=>calls.push(['cache',id]),
+    messageArea: {scrollTop: 175},
+    cacheConversationView: (id,top)=>calls.push(['cache',id,top]),
     noteConversationClose: () => {},
     stopTyping: (id) => calls.push(['typing', id]),
     persistDraft: async (id) => calls.push(['draft', id]),
@@ -2233,8 +2234,9 @@ test('closing a conversation captures its draft and clears the saved selection',
   assert.equal(context.pendingConversationViewport, null);
   assert.deepEqual(calls, [['typing', 7], ['draft', 7], ['clear', 'selection'], ['selected', null], ['panel', false]]);
   assert.equal(context.chatRequestToken,2);
+  context.messageArea.scrollTop = 0; // Hidden panel geometry is no longer authoritative.
   completeTransition();
-  assert.deepEqual(calls.slice(-2),[['cache',7],['empty']]);
+  assert.deepEqual(calls.slice(-2),[['cache',7,175],['empty']]);
   completeTransition();
   assert.equal(calls.filter(([name])=>name==='cache').length,1);
   assert.match(conversationLifecycleSection('  const renderNoActiveChat =', '  const closeActiveConversation ='), /\+\+navigation\.chatRequestToken/);

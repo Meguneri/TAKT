@@ -338,6 +338,26 @@ for (const limit of [36, 48, 72]) test('long jumps fill the ' + limit + '-row bu
   while (frames.length) frames.shift()();
   assert.equal(area.scrollTop, 25130);
   assert.deepEqual(renders.at(-1), [251 - 18, 251 - 18 + limit]);
+
+  // Slow frames should reduce the work per slice, never the final range.
+  state.slowRenderUntil = Date.now() + 5000;
+  for (const top of [60, 49400]) {
+    area.scrollTop = top;
+    const previous = renders.length;
+    scheduleConversationWindow();
+    while (frames.length) frames.shift()();
+    assert.deepEqual(renders.slice(previous).map(([a,b])=>b-a),[limit/3,limit*2/3,limit]);
+    assert.equal(area.scrollTop,top);
+    assert.equal(top === 60 ? state.start : state.end, top === 60 ? 0 : messages.length);
+  }
+  area.scrollTop = 60;
+  scheduleConversationWindow();
+  frames.shift()();
+  frames.shift()();
+  const duringExpansion = renders.length;
+  activeChat = 8;
+  while (frames.length) frames.shift()();
+  assert.equal(renders.length,duringExpansion);
 });
 
 test('the floating date follows the current conversation without a full DOM search on each frame', () => {

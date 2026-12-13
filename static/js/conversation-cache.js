@@ -32,14 +32,14 @@ window.TaktConversationCache = ({
     [...conversationViewCache.keys()].forEach(discardConversationView);
   };
 
-  const cacheConversationView = (chatId = getRenderedChatId()) => {
+  const cacheConversationView = (chatId = getRenderedChatId(), capturedTop) => {
     const normalizedChatId = Number(chatId);
     if (!normalizedChatId || Number(getRenderedChatId()) !== normalizedChatId || !messageArea.querySelector('.message-row')) return;
+    const scrollTop = capturedTop ?? messageArea.scrollTop;
     captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     captureConversationViewport();
     discardConversationView(normalizedChatId);
     releaseObservedMedia(messageArea);
-    const scrollTop = messageArea.scrollTop;
     const fragment = document.createDocumentFragment();
     fragment.append(...messageArea.childNodes);
     conversationViewCache.set(normalizedChatId, { fragment, scrollTop, atEnd: followsEnd() });

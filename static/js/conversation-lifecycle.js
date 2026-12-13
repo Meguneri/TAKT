@@ -92,6 +92,9 @@ window.TaktConversationLifecycle = ({
   };
 
   const closeActiveConversation = (swipeOffset = 0) => {
+    // Capture before changing panel classes. Finishing an interrupted exit
+    // must not remeasure the hidden chat or store its clamped offset.
+    const closingScrollTop = navigation.activeChatId ? messageArea.scrollTop : 0;
     globalThis.TaktMessageSelection?.reset();
     if (!navigation.activeChatId) return;
     closeDisputeAnalysis();
@@ -118,7 +121,7 @@ window.TaktConversationLifecycle = ({
       window.clearTimeout(timer);
       closingAnimation?.cancel();
       chatPanel.classList.remove('is-collapsing');
-      cacheConversationView(closingChatId);
+      cacheConversationView(closingChatId, closingScrollTop);
       renderNoActiveChat({ preserveViews: true });
     };
     chatPanel.finishClose = finish;

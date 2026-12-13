@@ -205,7 +205,11 @@ window.TaktConversationRender = ({
     observeConversationGeometry();
     syncConversationJumpBottom();
     if (!isLoadingEarlier() && nearBottom) animateMessages(newRows);
-    recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', Date.now() - renderStarted);
+    const elapsed = Date.now() - renderStarted;
+    // Use observed rendering cost, not a device model or OS version. Expire
+    // the hint so one expensive attachment cannot penalize a whole session.
+    if (elapsed >= 50) windowState.slowRenderUntil = renderStarted + 5000;
+    recordUiMetric('ui_render_ms', mobileLayoutPreference.matches ? 'mobile' : 'desktop', elapsed);
   };
 
   return { renderMessages, projectMessages };
