@@ -26,6 +26,8 @@ const useVerifiedReleaseReceipt = () => {
 };
 if (useVerifiedReleaseReceipt()) {
   console.log('Client regressions already passed for this unchanged release commit.');
+} else if (process.env.TAKT_VERIFIED_RELEASE_RECEIPT) {
+  throw new Error('Release inputs or receipt changed. Run the full release gate again.');
 } else {
   const tests = readdirSync(new URL('../tests/', import.meta.url))
     .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => 'tests/' + name);

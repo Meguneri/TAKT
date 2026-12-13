@@ -1,6 +1,7 @@
 param(
     [string]$SigningDirectory = (Join-Path $env:LOCALAPPDATA 'Takt\signing'),
-    [string]$ReleaseGateReceipt = ''
+    [string]$ReleaseGateReceipt = '',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BenchmarkRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot 'src-tauri'
 $androidRoot = Join-Path $tauriRoot 'gen\android'
 $appsDirectory = Join-Path $repoRoot 'artifacts\apps'
+if ($BenchmarkRun) { $appsDirectory = Join-Path $repoRoot ".build-temp\bench-$BenchmarkRun\android" }
 $buildCacheRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Takt\build-cache'))
 $androidCargoCache = [IO.Path]::GetFullPath((Join-Path $buildCacheRoot 'android-cargo-target'))
 $previousCargoTargetDirectory = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
@@ -120,6 +122,12 @@ function Initialize-AndroidCargoCache {
 }
 
 try {
+    if (-not $ReleaseGateReceipt) {
+        $candidate = Join-Path $repoRoot ('.build-temp\gate-' + [Guid]::NewGuid().ToString('N') + '.json')
+        & node (Join-Path $repoRoot 'scripts\check-release.mjs') --receipt-if-clean $candidate
+        if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $ReleaseGateReceipt = $candidate }
+    }
     if ($ReleaseGateReceipt) {
         $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
         $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
@@ -155,12 +163,8 @@ try {
         $env:TAKT_VERIFIED_RELEASE_RECEIPT = $receiptPath
         Write-Host "Verified release gate receipt for $currentCommit."
     }
-    else {
-        & node (Join-Path $repoRoot 'scripts\check-release.mjs')
-        if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Android packaging stopped.' }
-    }
     $env:TAKT_NATIVE_ASSET_PROFILE = 'android'
-    & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
+    & node (Join-Path $repoRoot 'scripts\build-native-client.mjs') --android
     if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
     if (-not $validatedReleaseReceipt) {
         $env:RUST_TEST_THREADS = '1'
@@ -183,8 +187,15 @@ try {
             $ErrorActionPreference = $savedErrorActionPreference
         }
         $nativeOutput | ForEach-Object { Write-Host $_ }
-        $nativeText = $nativeOutput | Out-String
-        if ($nativeExit -ne 0 -and $nativeText -notmatch 'Creation symbolic link is not allowed') {
+        $nativeText = (($nativeOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine) -replace '\x1b\[[\d;]*m', ''
+        # Windows without Developer Mode can fail after Cargo has succeeded.
+        # A different failure must never be masked by an old cached library.
+        $rustTarget = [regex]::Escape($target.Rust)
+        $abi = [regex]::Escape($target.Abi)
+        $linkFailure = $nativeText -match 'Finished .release. profile' -and
+            $nativeText -match "Failed to create a symbolic link from .*$rustTarget[\\/]+release[\\/]+libtakt_lib\.so.*[\\/]+$abi[\\/]+libtakt_lib\.so" -and
+            $nativeText -match 'Creation symbolic link is not allowed'
+        if ($nativeExit -ne 0 -and -not $linkFailure) {
             throw "Tauri compilation for $($target.Tauri) failed with exit code $nativeExit."
         }
 
@@ -226,6 +237,14 @@ try {
     $signedApk = Join-Path $appsDirectory "Takt-$version-android-universal-release.apk"
     $signedAab = Join-Path $appsDirectory "Takt-$version-android-universal-release.aab"
 
+    $badging = & (Join-Path $buildTools.FullName 'aapt.exe') dump badging $gradleApk
+    $identity = [regex]::Match(($badging | Out-String), "package: name='chat\.meguneri\.takt' versionCode='(\d+)' versionName='([^']+)'")
+    $expectedCode = 0
+    foreach ($part in $version.Split('.')) { $expectedCode = $expectedCode * 1000 + [int]$part }
+    if ($LASTEXITCODE -ne 0 -or -not $identity.Success -or $identity.Groups[2].Value -ne $version -or
+        [int]$identity.Groups[1].Value -ne $expectedCode -or $badging -notcontains "sdkVersion:'24'") {
+        throw 'APK identity, version or Android compatibility mismatch.'
+    }
     Copy-Item -LiteralPath $gradleApk -Destination $signedApk -Force
     Copy-Item -LiteralPath $gradleAab -Destination $signedAab -Force
     & (Join-Path $buildTools.FullName 'zipalign.exe') -c -p 4 $signedApk
@@ -244,14 +263,24 @@ try {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $apkArchive = [IO.Compression.ZipFile]::OpenRead($signedApk)
+    $aabArchive = [IO.Compression.ZipFile]::OpenRead($signedAab)
     try {
-        $entryNames = [Collections.Generic.HashSet[string]]::new([string[]]$apkArchive.Entries.FullName)
+        $stripped = Join-Path $androidRoot 'app\build\intermediates\stripped_native_libs\universalRelease\stripUniversalReleaseDebugSymbols\out'
         foreach ($target in $targets) {
             $entry = "lib/$($target.Abi)/libtakt_lib.so"
-            if (-not $entryNames.Contains($entry)) { throw "Signed APK is missing $entry." }
+            $expected = Get-Sha256 (Join-Path $stripped $entry)
+            foreach ($library in @($apkArchive.GetEntry($entry), $aabArchive.GetEntry("base/$entry"))) {
+                if (-not $library) { throw "Signed Android package is missing $entry." }
+                $stream = $library.Open()
+                $digest = [Security.Cryptography.SHA256]::Create()
+                try { $hash = [BitConverter]::ToString($digest.ComputeHash($stream)).Replace('-', '') }
+                finally { $digest.Dispose(); $stream.Dispose() }
+                if ($hash -ne $expected) { throw "Stale native library in $($library.FullName)." }
+            }
         }
     }
     finally {
+        $aabArchive.Dispose()
         $apkArchive.Dispose()
     }
 

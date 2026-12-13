@@ -24,6 +24,7 @@ private-download-metadata.json
 *.log
 dist/
 native-client-dist/
+native-client-dist-android/
 private-relay/dist/
 artifacts/
 output/ui-audit/

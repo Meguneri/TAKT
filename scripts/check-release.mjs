@@ -17,10 +17,11 @@ delete process.env.TAKT_AUDIT_CONTROLS_ONLY;
 
 // Do not spend a full gate on a receipt we already know we cannot issue.
 // The ordinary local check without a receipt still works on edited sources.
-function cleanReleaseCommit() {
+function cleanReleaseCommit(optional = false) {
   const git = (args) => spawnSync('git', args, {cwd: root, encoding: 'utf8'});
   const status = git(['status', '--porcelain', '--untracked-files=all']);
   if (status.error || status.status !== 0 || !isReleaseTreeClean(status.stdout)) {
+    if (optional) return null;
     throw new Error('Release receipt requires a clean tracked working tree and no untracked release inputs.');
   }
   const revision = git(['rev-parse', 'HEAD']);
@@ -30,7 +31,12 @@ function cleanReleaseCommit() {
   return revision.stdout.trim();
 }
 
-const receiptPath = process.env.TAKT_RELEASE_RECEIPT && resolve(process.env.TAKT_RELEASE_RECEIPT);
+// A standalone builder can reuse this run. A dirty local build still runs
+// every check, without receiving proof that would cover other invocations.
+const optionalReceipt = process.argv[2] === '--receipt-if-clean' && process.argv[3];
+const receiptPath = optionalReceipt
+  ? (cleanReleaseCommit(true) && resolve(optionalReceipt))
+  : process.env.TAKT_RELEASE_RECEIPT && resolve(process.env.TAKT_RELEASE_RECEIPT);
 if (receiptPath) {
   const within = relative(resolve(root, '.build-temp'), receiptPath);
   if (!within || within.startsWith('..') || isAbsolute(within)) {

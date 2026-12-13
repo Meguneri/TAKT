@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version.' }
 if ($Target -notmatch '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$') { throw 'Invalid deployment target.' }
 if (-not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) { throw 'Takt deployment key is missing.' }
 
@@ -74,8 +75,50 @@ $records = foreach ($path in $files) {
     [PSCustomObject]@{ Path = $item.FullName; Name = $item.Name; Hash = $hash; Remote = "/tmp/takt-$deploymentId-$($item.Name)" }
 }
 
+function Send-CompressedApk($record) {
+    $python = Join-Path $repoRoot '.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { return $false }
+    $transport = Join-Path $repoRoot ".build-temp\takt-$deploymentId.apk.xz"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $transport) | Out-Null
+    $created = $false
+    try {
+        & $python (Join-Path $repoRoot 'scripts\apk_transfer.py') $record.Path $transport $record.Hash | Out-Host
+        if ($LASTEXITCODE -ne 0) { return $false }
+        $created = $true
+        $bytes = (Get-Item -LiteralPath $record.Path).Length
+        $packed = (Get-Item -LiteralPath $transport).Length
+        if ($packed -ge 0.85 * $bytes) { return $false }
+        Write-Host "APK transport: $packed of $bytes bytes. Verifying the restored signed file on the VPS."
+        & $scp -O -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes -q $transport "$Target`:$($record.Remote).xz" | Out-Host
+        if ($LASTEXITCODE -ne 0) { return $false }
+        # Limit disk and memory, never unpack ZIP entries or change the signed package.
+        $unpack = @'
+set -eCu
+umask 077
+ulimit -f __BLOCKS__
+xz --decompress --stdout --memlimit-decompress=64MiB -- '__FILE__.xz' > '__FILE__'
+test "$(sha256sum '__FILE__' | cut -d ' ' -f 1)" = '__HASH__'
+'@.Replace('__FILE__', $record.Remote).Replace('__HASH__', $record.Hash).Replace('__BLOCKS__', [string][Math]::Ceiling($bytes / 1024))
+        $command = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($unpack.Replace("`r`n", "`n")))
+        & $ssh -T -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes $Target "printf '%s' '$command' | base64 -d | bash" | Out-Host
+        return $LASTEXITCODE -eq 0
+    }
+    catch {
+        Write-Warning "Compressed APK transport unavailable: $($_.Exception.Message)"
+        return $false
+    }
+    finally {
+        if ($created) { Remove-Item -LiteralPath $transport -Force }
+    }
+}
+
+$published = $false
 try {
     foreach ($record in $records) {
+        if ($record.Name.EndsWith('.apk')) {
+            if (Send-CompressedApk $record) { continue }
+            Write-Warning 'Sending the original signed APK using SSH compression.'
+        }
         & $scp -C -O -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes -q $record.Path "$Target`:$($record.Remote)"
         if ($LASTEXITCODE -ne 0) { throw "Could not upload $($record.Name)." }
     }
@@ -85,7 +128,15 @@ try {
 set -euo pipefail
 container=takt-messenger
 manifest="$(printf '%s' '__MANIFEST__' | base64 -d)"
-cleanup() { printf '%s\n' "$manifest" | while read -r hash name temporary; do rm -f -- "$temporary"; done; }
+cleanup() {
+  result=$?
+  printf '%s\n' "$manifest" | while read -r hash name temporary; do
+    rm -f -- "$temporary" "$temporary.xz"
+    if [ "$result" -ne 0 ]; then
+      docker exec -u 0 "$container" rm -f -- "/data/downloads/.${name}.__DEPLOYMENT_ID__.uploading" || true
+    fi
+  done
+}
 trap cleanup EXIT
 expected_commit='__EXPECTED_SERVER_COMMIT__'
 if [ -n "$expected_commit" ]; then
@@ -99,6 +150,10 @@ printf '%s\n' "$manifest" | while read -r expected name temporary; do
   test "$(sha256sum "$temporary" | awk '{print $1}')" = "$expected"
   staged="/data/downloads/.${name}.__DEPLOYMENT_ID__.uploading"
   docker cp "$temporary" "$container:$staged"
+  test "$(docker exec -u 0 "$container" sha256sum "$staged" | awk '{print $1}')" = "$expected"
+done
+printf '%s\n' "$manifest" | while read -r expected name temporary; do
+  staged="/data/downloads/.${name}.__DEPLOYMENT_ID__.uploading"
   # docker cp creates the staged file as root inside the bind-mounted directory,
   # while the application container itself runs as the unprivileged takt user.
   # Run only the atomic chmod/move step as root; the application remains
@@ -113,10 +168,13 @@ done
     $remotePayload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remote))
     & $ssh -T -o BatchMode=yes -o ConnectTimeout=15 -i $KeyPath -o IdentitiesOnly=yes $Target "printf '%s' '$remotePayload' | base64 -d | bash"
     if ($LASTEXITCODE -ne 0) { throw 'Atomic package publication failed.' }
+    $published = $true
 }
 finally {
-    foreach ($record in $records) {
-        & $ssh -T -o BatchMode=yes -o ConnectTimeout=10 -i $KeyPath -o IdentitiesOnly=yes $Target "rm -f -- '$($record.Remote)'" 2>$null | Out-Null
+    # On success the remote EXIT trap has already removed these exact files.
+    if (-not $published) {
+        $paths = ($records | ForEach-Object { "'$($_.Remote)' '$($_.Remote).xz'" }) -join ' '
+        & $ssh -T -o BatchMode=yes -o ConnectTimeout=10 -i $KeyPath -o IdentitiesOnly=yes $Target "rm -f -- $paths" 2>$null | Out-Null
     }
 }
 

@@ -45,12 +45,12 @@ fi
 mkdir -p "$CARGO_TARGET_DIR"
 export CARGO_TARGET_DIR TAKT_ANDROID_KEYSTORE_PATH TAKT_ANDROID_KEY_ALIAS TAKT_ANDROID_KEY_PASSWORD
 export TAKT_ANDROID_CERT_SHA256 TAKT_FIREBASE_CONFIG_PATH
-export TAKT_NATIVE_ASSET_PROFILE=android
 export RUST_TEST_THREADS=1
 
 cd "$repo_root"
 node scripts/check-release.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --locked -q -- --test-threads=1
+export TAKT_NATIVE_ASSET_PROFILE=android
 "$repo_root/node_modules/.bin/tauri" android build --apk --aab --target aarch64 armv7 i686 x86_64 --ci
 
 version=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version")

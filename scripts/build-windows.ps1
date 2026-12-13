@@ -1,5 +1,6 @@
 param(
-    [string]$ReleaseGateReceipt = ''
+    [string]$ReleaseGateReceipt = '',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BenchmarkRun
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,6 +9,12 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
 $validatedReleaseReceipt = $false
+if (-not $ReleaseGateReceipt) {
+    $candidate = Join-Path $repoRoot ('.build-temp\gate-' + [Guid]::NewGuid().ToString('N') + '.json')
+    & node (Join-Path $repoRoot 'scripts\check-release.mjs') --receipt-if-clean $candidate
+    if ($LASTEXITCODE -ne 0) { throw 'Release checks failed; Windows packaging stopped.' }
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $ReleaseGateReceipt = $candidate }
+}
 if ($ReleaseGateReceipt) {
     $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
     $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
@@ -36,12 +43,6 @@ if ($ReleaseGateReceipt) {
     $validatedReleaseReceipt = $true
     $env:TAKT_VERIFIED_RELEASE_RECEIPT = $receiptPath
     Write-Host "Verified release gate receipt for $currentCommit."
-}
-else {
-    & node (Join-Path $repoRoot 'scripts\check-release.mjs')
-    if ($LASTEXITCODE -ne 0) {
-        throw "Release checks failed; Windows packaging stopped."
-    }
 }
 & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
@@ -182,6 +183,7 @@ if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."
 }
 $appsDirectory = Join-Path $repoRoot $(if ($unsignedRelease) { "artifacts\unsigned" } else { "artifacts\apps" })
+if ($BenchmarkRun) { $appsDirectory = Join-Path $repoRoot ".build-temp\bench-$BenchmarkRun\windows" }
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"
 Copy-Item -LiteralPath $installer.FullName -Destination $output -Force

@@ -13,6 +13,7 @@ node_modules
 src-tauri
 native-shell
 native-client-dist
+native-client-dist-android
 crypto
 private-relay
 artifacts
