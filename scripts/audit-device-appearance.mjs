@@ -58,8 +58,8 @@ try {
   assert.equal(await late.page.evaluate(()=>typeof globalThis.TaktWallpaperPreferences),'undefined');
   const fallback=await late.page.evaluate(()=>({ink:getComputedStyle(document.documentElement).getPropertyValue('--wallpaper-ink').trim(),background:getComputedStyle(document.body).backgroundImage}));
   assert.ok(fallback.ink);assert.match(fallback.background,/kda-desktop-akali\.jpg/);
-  await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),12);
-  await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),12,'recovery never duplicates controls or rotation');
+  await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),13);
+  await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),13,'recovery never duplicates controls or rotation');
   await settings(late);
   for(const identity of ['evelynn','evelynn-allout','kaisa','ahri','ahri-baddest','akali','akali-metro','kda-allout','kda-rooftop']){
     await late.page.locator('[data-wallpaper-settings] select').selectOption(identity);
@@ -75,7 +75,7 @@ try {
   await late.page.addScriptTag({url:base+'/static/js/wallpaper-preferences.js'});
   assert.match(await late.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/kda-desktop-kda-rooftop\.webp/);
   await late.page.setViewportSize({width:390,height:844});await settings(late);
-  assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),7);
+  assert.equal(await late.page.locator('[data-wallpaper-settings] select option').count(),8);
   assert.match(await late.page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/wallpaper-akali\.png/);
   await late.page.setViewportSize({width:1440,height:900});
   assert.equal(await late.page.locator('[data-wallpaper-settings] select').inputValue(),'kda-rooftop');
@@ -84,13 +84,14 @@ try {
   const android=await setup('android-wide',1200,'android');
   const androidDesktopRequests=[];android.page.on('request',request=>{if(request.url().includes('/kda-desktop-'))androidDesktopRequests.push(request.url());});
   await selectTheme(android,'kda-firestar');
-  assert.equal(await android.page.locator('[data-wallpaper-settings] select option').count(),7);
+  const androidMobileChoices=await android.page.locator('[data-wallpaper-settings] select option').count();
+  assert.equal(androidMobileChoices,8);
   assert.match(await android.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-akali\.png/);
   await android.page.locator('[data-wallpaper-settings] select').selectOption('ahri');await close(android);
   assert.match(await android.page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),/wallpaper-ahri\.png/);
   assert.deepEqual(androidDesktopRequests,[],'Android never downloads desktop KDA images');
   await android.page.screenshot({path:resolve(output,'android-wide-mobile-wallpapers.png')});
-  report.scenarios.push({androidDesktopWallpapersExcluded:true,androidMobileChoices:7});
+  report.scenarios.push({androidDesktopWallpapersExcluded:true,androidMobileChoices});
   for(const device of [desktop,phone,late])assert.equal(await device.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   report.scenarios.push({deviceOnlyPersists:true,accountWritesSuppressed:true,remoteChangesIgnoredLocally:true,explicitAccountSync:true,phonePortraitPreserved:true,nativeFallbackPalette:true,lateInitialization:true,allDesktopWallpapers:true});
   assert.deepEqual(report.errors,[]);for(const context of contexts)await context.close();

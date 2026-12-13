@@ -1,11 +1,11 @@
 // Wallpaper preferences belong to this device, independently of account theme.
 (() => {
   if (globalThis.TaktWallpaperPreferences) return;
-  const names = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'];
-  const labels = ['Эвелинн', 'Кай’Са', 'Ари', 'Акали', 'Фиолетовая дымка', 'Млечный Путь', 'Звёзды'];
+  const names = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars', 'aurora'];
+  const labels = ['Эвелинн', 'Кай’Са', 'Ари', 'Акали', 'Фиолетовая дымка', 'Млечный Путь', 'Звёзды', 'Северное сияние'];
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const save = (key,value) => { try { localStorage.setItem(key,value); } catch {} };
-  const desktopNames = ['evelynn', 'evelynn-allout', 'akali', 'akali-metro', 'ahri-baddest', 'ahri', 'kda-allout', 'kda-rooftop', 'kaisa', 'nebula', 'milky-way', 'stars'];
+  const desktopNames = ['evelynn', 'evelynn-allout', 'akali', 'akali-metro', 'ahri-baddest', 'ahri', 'kda-allout', 'kda-rooftop', 'kaisa', ...names.slice(4)];
   const desktopLabels = ['Эвелинн · POP/STARS', 'Эвелинн · ALL OUT', 'Акали · На закате', 'Акали · Метро', 'Ари · THE BADDEST', 'Ари · Неоновый портрет', 'K/DA · Вместе с Серафиной', 'K/DA · На крыше', 'Кай’Са · Портрет', ...labels.slice(4)];
   const createState = (choices, titles, prefix, rotationCount) => {
     const load = key => read(prefix + key) ?? read('takt.wallpaper.' + key);

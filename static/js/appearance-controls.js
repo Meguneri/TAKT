@@ -6,14 +6,15 @@ window.TaktAppearancePreferences = () => {
   const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', light: '#f4f6fb' };
   const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
+  const mobileWallpapers = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars', 'aurora'];
   const applyThemeAttributes = (theme) => {
     if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();
-    if (theme === 'kda-firestar' && !['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(document.documentElement.dataset.mobileWallpaper)) {
+    if (theme === 'kda-firestar' && !mobileWallpapers.includes(document.documentElement.dataset.mobileWallpaper)) {
       // Native startup/recovery must not depend on the early boot script
       // having painted device preferences before the account theme arrives.
       let selected = 'evelynn';
       try { selected = localStorage.getItem('takt.wallpaper.selected') || selected; } catch {}
-      document.documentElement.dataset.mobileWallpaper = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars'].includes(selected) ? selected : 'evelynn';
+      document.documentElement.dataset.mobileWallpaper = mobileWallpapers.includes(selected) ? selected : 'evelynn';
     }
     document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar'].includes(theme) ? 'dark' : theme;
     if (['cosmos', 'graphite', 'kda-firestar'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
