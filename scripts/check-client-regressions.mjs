@@ -3,6 +3,7 @@ import {execFile, spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {resolve, relative, isAbsolute} from 'node:path';
+import {isReleaseTreeClean} from './release-version.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const useVerifiedReleaseReceipt = () => {
@@ -18,8 +19,8 @@ const useVerifiedReleaseReceipt = () => {
     if (receipt.schema !== 1 || receipt.nativeTests !== true || receipt.version !== version
         || !Number.isFinite(age) || age < -300000 || age > 3600000) return false;
     const revision = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'});
-    const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=normal'], {cwd: root, encoding: 'utf8'});
-    return revision.status === 0 && status.status === 0 && !status.stdout.trim()
+    const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {cwd: root, encoding: 'utf8'});
+    return revision.status === 0 && status.status === 0 && isReleaseTreeClean(status.stdout)
       && /^[a-f0-9]{40}$/.test(receipt.commit) && receipt.commit === revision.stdout.trim();
   } catch { return false; }
 };

@@ -8,6 +8,13 @@ const files = ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json',
 const cargoBlock = /(^name\s*=\s*"takt"\r?\nversion\s*=\s*")([^"]+)"/m;
 const valid = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/;
 
+// Enumerate individual paths, never a whole untracked directory. Only untracked
+// draft notes and exported design previews outside all build inputs are inert.
+export function isReleaseTreeClean(status) {
+  return status.split(/\r?\n/).every(line => !line ||
+    /^\?\? (?:docs\/[\w.-]+\.md|output\/(?:concepts|emoji-packs)\/[\w./-]+\.(?:html|png|txt|zip))$/.test(line));
+}
+
 export function assertReleaseMetadata(load = read) {
   const packageJson = JSON.parse(load('package.json'));
   const npmLock = JSON.parse(load('package-lock.json'));

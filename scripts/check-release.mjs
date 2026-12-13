@@ -1,4 +1,5 @@
 import {runReleaseAudits} from './release-audit-queue.mjs';
+import {isReleaseTreeClean} from './release-version.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -18,9 +19,9 @@ delete process.env.TAKT_AUDIT_CONTROLS_ONLY;
 // The ordinary local check without a receipt still works on edited sources.
 function cleanReleaseCommit() {
   const git = (args) => spawnSync('git', args, {cwd: root, encoding: 'utf8'});
-  const status = git(['status', '--porcelain', '--untracked-files=no']);
-  if (status.error || status.status !== 0 || status.stdout.trim()) {
-    throw new Error('Release receipt requires a clean tracked working tree.');
+  const status = git(['status', '--porcelain', '--untracked-files=all']);
+  if (status.error || status.status !== 0 || !isReleaseTreeClean(status.stdout)) {
+    throw new Error('Release receipt requires a clean tracked working tree and no untracked release inputs.');
   }
   const revision = git(['rev-parse', 'HEAD']);
   if (revision.error || revision.status !== 0 || !revision.stdout.trim()) {

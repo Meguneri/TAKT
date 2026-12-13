@@ -2850,7 +2850,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "messageArea.removeAttribute('aria-busy')" in client_script("conversation-lifecycle")
     assert ".messenger-app.is-booting .app-boot-screen" in css
     assert "matchMedia('(max-width: 820px)')" in client_script("conversation-lifecycle")
-    assert "item.chat_id === selectedChatId" in inbox_script
+    assert "Number(item.chat_id) === selectedChatId" in inbox_script
+    assert "inSelectedChat(item) && Number(item.message_id) === source.messageId" in inbox_script
+    assert "focused || items.find(inSelectedChat)" in inbox_script
+    assert "item === selected ? ' is-active'" in inbox_script
     assert "last_message_id" in client_script("client-state")
     assert "next-session:" in client_script("inbox-actions")
     assert "message.queued ? 'queued'" in client_script("message-rows")
