@@ -8,6 +8,7 @@ import time
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -1398,7 +1399,12 @@ def test_test_companion_is_removed_when_demo_database_becomes_production(tmp_pat
     assert production_client.get("/api/users?q=takt_test_companion").get_json()["users"] == []
 
 
-def test_login_and_authenticated_mutations_are_rate_limited(tmp_path):
+def test_login_and_authenticated_mutations_are_rate_limited(tmp_path, monkeypatch):
+    # Keep the requests in a single rate-limit window even if the wall
+    # clock crosses a minute boundary while the test hashes passwords.
+    limiter = app_module.consume_rate_limit
+    now = int(time.time())
+    monkeypatch.setattr(app_module, "consume_rate_limit", partial(limiter, now_seconds=now))
     app = make_test_app(tmp_path, RATE_LIMIT_MUTATIONS=2, RATE_LIMIT_MUTATION_WINDOW=60)
     account = app.test_client()
     registered = account.post("/api/auth/register", json={
@@ -1426,6 +1432,8 @@ def test_login_and_authenticated_mutations_are_rate_limited(tmp_path):
     assert blocked_mutation.status_code == 429
     assert blocked_mutation.headers["RateLimit-Limit"] == "2"
     assert blocked_mutation.get_json()["retry_after"] >= 1
+    monkeypatch.setattr(app_module, "consume_rate_limit", partial(limiter, now_seconds=now + 60))
+    assert client.post("/api/presence", headers=auth_headers(token), json={}).status_code == 200
 
 
 def test_upload_rate_limit_allows_mobile_album_retry_budget(tmp_path):
