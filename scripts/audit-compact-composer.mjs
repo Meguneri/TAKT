@@ -5,6 +5,7 @@ import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
 
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`compact-composer-${Date.now()}`);mkdirSync(output,{recursive:true});
@@ -28,12 +29,7 @@ try {
       await route.fulfill({response,json:state});
     });
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
-    await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(n=>n.click());
-    const card=page.locator('.view-card[data-chat-id="1"]');await card.focus();
-    assert.equal(await card.locator('time').evaluate(n=>getComputedStyle(n).opacity),'1');
-    assert.equal(await card.locator('.view-card-heading .view-card-count').textContent(),'12');
-    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-list.png`)});
-    await page.locator('.view-card[data-chat-id="1"]').click();
+    // The native shell supplies safe areas before opening a chat or focusing the editor.
     if(native) await page.evaluate(()=>{
       document.documentElement.dataset.appShell='native';
       document.documentElement.dataset.nativePlatform='android';
@@ -42,6 +38,12 @@ try {
       document.documentElement.style.setProperty('--takt-native-safe-left','0px');
       document.documentElement.style.setProperty('--takt-native-safe-right','0px');
     });
+    await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(n=>n.click());
+    const card=page.locator('.view-card[data-chat-id="1"]');await card.focus();
+    assert.equal(await card.locator('time').evaluate(n=>getComputedStyle(n).opacity),'1');
+    assert.equal(await card.locator('.view-card-heading .view-card-count').textContent(),'12');
+    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-list.png`)});
+    await page.locator('.view-card[data-chat-id="1"]').click();
     const editor=page.locator('[data-message-input]');await editor.waitFor();await editor.focus();
     const measure=()=>page.evaluate(()=>{
       const rect=s=>document.querySelector(s).getBoundingClientRect();
@@ -58,7 +60,9 @@ try {
     // an empty bar with a populated one, or even pass with two absent bars.
     const pinned=page.locator('.pinned-message-bar[data-message-id="1"]');
     await pinned.waitFor({state:'visible',timeout:5000});
+    await settleAuditLayout(source => page.evaluate(source));
     const normal=await measure();
+    if(native) assert.equal(normal.headerTop,24,'The header must respect the native top inset before the keyboard opens');
     assert.ok(normal.pinned>0,'The pinned message must be painted before the keyboard opens');
     assert.equal(normal.keyboard,false,'Hardware-keyboard focus preserves layout');
     await page.setViewportSize({width,height:470});await page.waitForTimeout(200);
