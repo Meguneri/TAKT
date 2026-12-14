@@ -18,6 +18,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more)');
   const shell = app.querySelector('.app-shell');
   const timeline = shell.querySelector('.message-area');
+  const jumpButton = shell.querySelector('.conversation-jump-bottom');
   // A rail or list covers every child, including feed cards and the blank area below them.
   const surfaces = [
     '.nav-rail', '.list-panel', '.chat-header', '.composer', '.pinned-message-bar', '.pinterest-toolbar',
@@ -70,7 +71,11 @@
     let path = '';
     for (const element of app.querySelectorAll(surfaces)) {
       const shape = outline(element, timeline.contains(element) ? scroll : bounds);
-      if (shape) { path += shape; next.add(element); }
+      if (!shape) continue;
+      path += shape;
+      // The viewport toggles the jump button inside its own ResizeObserver.
+      // Its visibility already triggers our mutation observer on the next frame.
+      if (element !== jumpButton) next.add(element);
     }
     for (const element of watched) if (!next.has(element)) sizes.unobserve(element);
     for (const element of next) if (!watched.has(element)) sizes.observe(element);
