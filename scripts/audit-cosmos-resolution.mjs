@@ -194,6 +194,11 @@ try {
         await chooser.focus();await page.keyboard.press('Enter');
         await page.locator('.app-choice-dialog[open]').waitFor();
         await page.keyboard.press('End');await page.keyboard.press('Enter');
+        assert.equal(await chooser.inputValue(),'aurora');
+        await page.locator('.app-choice-dialog').waitFor({state:'detached'});
+        await chooser.focus();await page.keyboard.press('Enter');
+        await page.locator('.app-choice-dialog[open]').waitFor();
+        await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
         assert.equal(await chooser.inputValue(),'stars');
         await page.locator('.app-choice-dialog').waitFor({state:'detached'});
         await chooser.click();await page.keyboard.press('Escape');
