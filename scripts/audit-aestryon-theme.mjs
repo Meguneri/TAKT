@@ -154,6 +154,16 @@ async function checkGlassThemes(page) {
         return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
       }, png.toString('base64'));
     };
+    // Use a fixed test patch behind this one measurement. The Cosmos canvas
+    // and parallax keep moving, even while the cursor is stationary.
+    if (theme === 'cosmos') await page.evaluate(({x, y}) => {
+      const patch = document.createElement('div');
+      patch.id = 'cosmos-glass-sample';
+      patch.style.cssText = 'position:fixed;pointer-events:none;width:220px;height:220px;background:#25223a';
+      patch.style.left = (x - 110) + 'px';
+      patch.style.top = (y - 110) + 'px';
+      document.querySelector('.app-shell').before(patch);
+    }, {x, y});
     const rest = await sample();
     await page.mouse.move(x - 30, y);
     await moveOverGlass(page, x + 3, y + 3);
@@ -167,12 +177,9 @@ async function checkGlassThemes(page) {
       await page.mouse[action]();
       assert.equal(await pane.count(), 1);
       assert.equal(await point(), position, 'Press must keep the same highlight centre');
-      // The Cosmos starfield continues to move behind the material.
-      const pressed = await sample();
-      const tolerance = theme === 'cosmos' ? 2 : 0;
-      assert.ok(pressed.every((value, i) => Math.abs(value - active[i]) <= tolerance),
-        theme + ' changed on mouse ' + action + ': ' + [active, pressed]);
+      assert.deepEqual(await sample(), active, theme + ' changed on mouse ' + action);
     }
+    if (theme === 'cosmos') await page.evaluate(() => document.getElementById('cosmos-glass-sample').remove());
     await page.keyboard.press('Shift');
     assert.equal(await page.locator('[data-glass-active]').count(), 0);
   };
