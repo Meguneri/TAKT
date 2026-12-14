@@ -86,28 +86,33 @@ function visiblePalette(page) {
 }
 
 async function glassPaint(locator) {
-  await locator.evaluate(async element => {
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    await Promise.all(element.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})));
-  });
-  // Closing a chat can replace the invitation during the transition.
-  return locator.evaluate(element => {
-    const style = getComputedStyle(element);
-    const ctx = document.createElement('canvas').getContext('2d');
-    const rgba = color => {
-      ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = color;
-      ctx.fillRect(0, 0, 1, 1);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    };
-    return {fill: rgba(style.backgroundColor), edge: rgba(style.borderTopColor), filter: style.backdropFilter};
-  });
+  // Closing a chat can replace the invitation while its transition settles.
+  // Only retry a detached node. A connected node with wrong paint must fail.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const paint = await locator.evaluate(async element => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await Promise.all(element.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})));
+      if (!element.isConnected) return null;
+      const style = getComputedStyle(element);
+      const ctx = document.createElement('canvas').getContext('2d');
+      const rgba = color => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      };
+      return {fill: rgba(style.backgroundColor), edge: rgba(style.borderTopColor), filter: style.backdropFilter};
+    });
+    if (paint) return paint;
+  }
+  throw new Error('Glass element did not stay connected: ' + locator);
 }
 
 async function checkCenteredHint(page) {
   const hint = page.locator('.has-no-chat .empty-conversation');
   const paint = await glassPaint(hint);
-  const {width, height, dx, dy} = await hint.evaluate(el => {
+  const {width, height, dx, dy} = await page.evaluate(() => {
+    const el = document.querySelector('.has-no-chat .empty-conversation');
     const box = el.getBoundingClientRect();
     const pane = el.closest('.chat-panel').getBoundingClientRect();
     return {width: box.width, height: box.height,
@@ -130,10 +135,14 @@ async function moveOverGlass(page, x, y) {
 async function checkGlassThemes(page) {
   await page.emulateMedia({reducedMotion: 'no-preference'});
   const checkGlass = async theme => {
+    // The theme class can settle before Chromium removes the transition
+    // snapshot. Until then pointer events can still target the root element.
+    await page.waitForFunction(() => !document.activeViewTransition);
     await page.keyboard.press('Shift');
     await settleAuditLayout(source => page.evaluate(source));
     const list = await page.locator('.list-panel').boundingBox();
     const x = Math.round(list.x + list.width - 55), y = Math.round(list.y + list.height - 86);
+    await page.waitForFunction(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.list-panel'), [x, y]);
     const sample = async () => {
       const png = await page.screenshot({clip: {x, y, width: 8, height: 8}, scale: 'css'});
       return page.evaluate(async data => {

@@ -104,7 +104,8 @@ try {
     await page.waitForFunction(name => {
       const root = document.documentElement;
       return (name === 'custom' ? root.dataset.customTheme : (root.dataset.themeVariant || root.dataset.theme) === name)
-        && !root.classList.contains('theme-transitioning') && document.querySelector('.glass-fog');
+        && !root.classList.contains('theme-transitioning') && !document.activeViewTransition
+        && document.querySelector('.glass-fog');
     }, theme);
     if (theme === 'aestryon') await page.locator('[data-aestryon-wallpaper] img').waitFor();
     await bottom();
