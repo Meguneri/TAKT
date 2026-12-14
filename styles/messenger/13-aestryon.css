@@ -24,7 +24,7 @@ html[data-theme][data-theme-variant="aestryon"] {
   --soft-blue: color-mix(in srgb, var(--blue) 34%, var(--surface-solid));
   --line: color-mix(in srgb, var(--primary) 17%, transparent);
   --line-strong: color-mix(in srgb, var(--primary) 37%, transparent);
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 37%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 24%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface-solid) 64%, transparent);
   --glass-raised: color-mix(in srgb, var(--soft) 84%, transparent);
   --glass-control: color-mix(in srgb, var(--primary) 13%, transparent);
@@ -59,36 +59,6 @@ html[data-theme-variant="aestryon"] .aestryon-wallpaper {
 }
 .aestryon-frame { position: absolute; inset: 0; animation: aestryon-reveal 560ms ease both; }
 .aestryon-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.aestryon-optics { display: none; }
-.has-aestryon-lens .aestryon-optics {
-  display: block; position: absolute; inset: 0; pointer-events: none;
-  clip-path: var(--lens-surfaces, inset(50%));
-  --lens-radius: clamp(104px, 22vw, 181px) clamp(67px, 14.08vw, 116px);
-  --focus-at: ellipse var(--lens-radius) at var(--lens-x, -200px) var(--lens-y, -200px);
-}
-.aestryon-optics::before, .aestryon-focus::before, .aestryon-focus::after {
-  content: ''; position: absolute; inset: 0;
-  background: var(--frame-image) center / cover no-repeat;
-}
-.aestryon-optics::before {
-  clip-path: var(--lens-window); filter: blur(13px) saturate(1.06) brightness(.80);
-}
-.aestryon-focus {
-  position: absolute; inset: 0; opacity: 0; transition: opacity 140ms ease-out;
-  clip-path: var(--lens-window);
-}
-.is-lens-active .aestryon-focus { opacity: 1; }
-.aestryon-focus::before {
-  filter: blur(28px) saturate(1.06) brightness(.80);
-  -webkit-mask-image: radial-gradient(var(--focus-at), transparent 0%, #0001 55%, #000d 77%, #0008 91%, transparent);
-  mask-image: radial-gradient(var(--focus-at), transparent 0%, #0001 55%, #000d 77%, #0008 91%, transparent);
-}
-.aestryon-focus::after {
-  transform-origin: var(--lens-x) var(--lens-y); transform: scale(1.082);
-  filter: saturate(1.06) brightness(.80);
-  -webkit-mask-image: radial-gradient(var(--focus-at), black, #000f 46%, #000c 67%, #0002 81%, transparent 93%);
-  mask-image: radial-gradient(var(--focus-at), black, #000f 46%, #000c 67%, #0002 81%, transparent 93%);
-}
 .aestryon-wallpaper::after {
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(180deg, #0004, #0002 46%, #0005);
@@ -116,7 +86,7 @@ html[data-theme][data-theme-variant="aestryon"] .rail-button.is-active {
 }
 html[data-theme-variant="aestryon"] .view-card-copy {
   --faint: color-mix(in srgb, var(--wallpaper-ink) 38%, #dedede);
-  text-shadow: 0 1px 2px rgb(0 0 0 / .24);
+  text-shadow: 0 1px 3px rgb(0 0 0 / .58);
 }
 html[data-theme][data-theme-variant="aestryon"] :is(.avatar-blue, .avatar-lilac, .avatar-peach, .avatar-mint, .user-avatar, .message-author-avatar, .profile-avatar-preview, .call-avatar) {
   color: var(--primary); background-color: var(--soft-blue); border-color: var(--line);

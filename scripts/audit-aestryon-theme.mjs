@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
 import {setAuditAppearance} from './audit-appearance.mjs';
 import {resolveAuditBrowser, resolveAuditPython} from './audit-python.mjs';
 
@@ -121,13 +122,55 @@ async function checkCenteredHint(page) {
 
 async function moveOverGlass(page, x, y) {
   await page.mouse.move(x, y);
-  await page.waitForFunction(({x, y}) => {
-    const glass = document.querySelector('.aestryon-wallpaper.is-lens-active');
-    if (!glass) return false;
-    const style = glass.style, box = glass.getBoundingClientRect();
-    return Math.abs(parseFloat(style.getPropertyValue('--lens-x')) * box.width / glass.clientWidth + box.left - x) <= 1
-      && Math.abs(parseFloat(style.getPropertyValue('--lens-y')) * box.height / glass.clientHeight + box.top - y) <= 1;
-  }, {x, y}, {timeout: 3000});
+  await page.waitForFunction(() => document.querySelector('.glass-fog.is-lens-active')?.style.getPropertyValue('--fog-mask'),
+    null, {timeout: 3000});
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function checkThemeTrails(page) {
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  const checkTrail = async theme => {
+    await page.keyboard.press('Shift');
+    await settleAuditLayout(source => page.evaluate(source));
+    const list = await page.locator('.list-panel').boundingBox();
+    const x = Math.round(list.x + list.width - 55), y = Math.round(list.y + list.height - 86);
+    const sample = async () => {
+      const png = await page.screenshot({clip: {x, y, width: 8, height: 8}, scale: 'css'});
+      return page.evaluate(async data => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(image, 0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }, png.toString('base64'));
+    };
+    const rest = await sample();
+    await page.mouse.move(x - 30, y);
+    await moveOverGlass(page, x + 3, y + 3);
+    const clear = await sample();
+    assert.ok(rest.some((value, i) => Math.abs(value - clear[i]) >= 4), theme + ' should visibly clear: ' + [rest, clear]);
+    await page.keyboard.press('Shift');
+    assert.equal(await page.locator('.glass-fog.is-lens-active').count(), 0);
+  };
+  // A local palette takes precedence even if Aestryon is still the account preference.
+  await page.locator('[data-personal-new-theme]').evaluate(button => button.click());
+  await page.locator('[data-personal-save-theme]').evaluate(button => button.click());
+  await page.waitForFunction(() => !!document.documentElement.dataset.customTheme);
+  assert.equal(await page.locator('[data-aestryon-wallpaper] img').count(), 0);
+  assert.equal(await page.locator('[data-action="open-aestryon-original"]:not([hidden])').count(), 0);
+  await checkTrail('custom');
+  for (const theme of ['light', 'dark', 'graphite', 'cosmos', 'kda-firestar']) {
+    await page.locator('[data-theme-choice="' + theme + '"]').evaluate(button => button.click());
+    await page.waitForFunction(expected => {
+      const root = document.documentElement;
+      return (root.dataset.themeVariant || root.dataset.theme) === expected && !root.classList.contains('theme-transitioning')
+        && document.querySelector('.glass-fog')?.style.getPropertyValue('--lens-surfaces');
+    }, theme);
+    await checkTrail(theme);
+  }
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.locator('.glass-fog').waitFor({state: 'detached'});
 }
 
 async function checkPointerBlur(page) {
@@ -149,7 +192,8 @@ async function checkPointerBlur(page) {
     }, png.toString('base64'));
   };
   await page.emulateMedia({reducedMotion: 'no-preference'});
-  // Use real, decoded stripes for both the wallpaper and its optical copies.
+  await settleAuditLayout(source => page.evaluate(source));
+  // Use decoded stripes so local contrast measures the actual backdrop blur.
   await art.evaluate(async el => {
     const canvas = document.createElement('canvas');
     canvas.width = window.innerWidth;
@@ -163,11 +207,6 @@ async function checkPointerBlur(page) {
     img.dataset.original = img.src;
     img.src = canvas.toDataURL();
     await img.decode();
-    img.parentElement.style.setProperty('--frame-image', 'url("' + img.src + '")');
-  });
-  const settle = () => page.waitForFunction(() => {
-    const layer = document.querySelector('.aestryon-optics .aestryon-focus');
-    return layer && getComputedStyle(layer).opacity === '1';
   });
   const clean = () => page.keyboard.press('Shift');
   try {
@@ -186,11 +225,15 @@ async function checkPointerBlur(page) {
       await clean();
       const rest = await sample();
       await moveOverGlass(page, list.x + 3, y);
-      await settle();
       const active = await sample();
       assert.ok(active.every((value, i) => value > rest[i] + 30),
         'One lens must resolve stripes on BOTH sides of the navigation seam in ' + section + ': ' + [rest, active]);
+      await page.mouse.move(list.x + 4, y);
       await moveOverGlass(page, list.x + list.width - 22, y);
+      const trail = await sample();
+      assert.ok(trail.every((v, i) => v > rest[i] + 20), 'Moving away should leave a clear trail: ' + [rest, trail]);
+      assert.ok(await contrastAt(list.x + 123, y) > 40, 'Even a fast sweep should clear the entire path');
+      await page.waitForFunction(() => !document.querySelector('.is-lens-active'), null, {timeout: 3500});
       const restored = await sample();
       assert.ok(restored.every((v, i) => Math.abs(v - rest[i]) <= 2), 'Both sides must return to frost: ' + [rest, restored]);
     }
@@ -201,7 +244,6 @@ async function checkPointerBlur(page) {
     await clean();
     const feedRest = await contrastAt(hx, hy);
     await moveOverGlass(page, hx, hy);
-    await settle();
     assert.ok(await contrastAt(hx, hy) > feedRest + 20, 'The opened news header shares the same optical field');
     await page.keyboard.press('Escape');
     await page.locator('.rail-button[data-view="chats"]').click();
@@ -210,7 +252,6 @@ async function checkPointerBlur(page) {
     await clean();
     const idle = await contrastAt(x, top);
     await moveOverGlass(page, x, top);
-    await settle();
     assert.ok(await contrastAt(x, top) > idle + 18, 'The centered invitation should use the same clear lens');
     const outside = {x: h.x + h.width + 58, y: top};
     const untouched = await contrastAt(outside.x, outside.y);
@@ -230,13 +271,12 @@ async function checkPointerBlur(page) {
     await page.keyboard.press('Escape');
     await hint.waitFor();
     await page.emulateMedia({contrast: 'more'});
-    await art.locator('.aestryon-focus').first().waitFor({state: 'hidden'});
+    await page.locator('.glass-fog').waitFor({state: 'detached'});
   } finally {
     await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
     await art.evaluate(async el => {
       const img = el.querySelector('img');
       img.src = img.dataset.original;
-      img.parentElement.style.setProperty('--frame-image', 'url("' + img.src + '")');
       delete img.dataset.original;
       await img.decode();
     });
@@ -326,6 +366,7 @@ try {
       await page.emulateMedia({reducedMotion: 'no-preference'});
       await chat.click();
       await page.locator('.view-card.is-active[data-chat-id="1"]').waitFor();
+      await settleAuditLayout(source => page.evaluate(source));
       const header = await page.locator('.chat-header').boundingBox();
       const dragPoint = {x: header.x + header.width / 2, y: header.y + 14};
       const canDrag = () => page.evaluate(({x, y}) => document.elementFromPoint(x, y)?.matches('[data-tauri-drag-region]'), dragPoint);
@@ -429,7 +470,7 @@ try {
         ctx.fillRect(0, 0, 1, 1);
         return {alpha: ctx.getImageData(0, 0, 1, 1).data[3], filter: getComputedStyle(el.parentElement, '::before').backdropFilter};
       });
-      assert.ok((await sidebarPaint()).alpha < 180, 'The Mac sidebar must let the wallpaper show through');
+      assert.ok((await sidebarPaint()).alpha < 76, 'The Mac sidebar must let the wallpaper show through');
       await page.emulateMedia({contrast: 'more'});
       await page.waitForFunction(() => matchMedia('(prefers-contrast: more)').matches
         && getComputedStyle(document.querySelector('.app-shell'), '::before').backdropFilter === 'none');
@@ -438,6 +479,7 @@ try {
       assert.equal(accessibleCard.fill[3], 255);
       assert.equal(accessibleCard.filter, 'none');
       await page.emulateMedia({contrast: 'no-preference'});
+      await checkThemeTrails(page);
       await page.locator('[data-theme-toggle]').hover();
       await page.locator('[data-theme-choice="light"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
@@ -447,8 +489,9 @@ try {
       await page.locator('[data-action="mobile-back"]').click();
       await chat.waitFor({state: 'visible'});
       assert.equal(await page.locator('.view-card.is-active').count(), 0);
-      assert.equal(await page.locator('.glass-pointer-plane').count(), 0);
-      assert.equal(await page.locator('html.has-aestryon-lens').count(), 0);
+      await page.emulateMedia({reducedMotion: 'no-preference'});
+      assert.equal(await page.locator('.glass-fog').count(), 0);
+      assert.equal(await page.locator('html.has-glass-fog').count(), 0);
       assert.deepEqual(await glassPaint(chat), await glassPaint(savedCard), 'Touch navigation should restore the resting card');
     }
     await context.close();

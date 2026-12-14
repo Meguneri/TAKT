@@ -1,4 +1,4 @@
-html[data-native-platform="macos"] {
+html:is([data-native-platform="macos"], .has-glass-fog) {
   --glass-sidebar: color-mix(in srgb, var(--surface-solid) 74%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface-solid) 84%, transparent);
   --glass-raised: color-mix(in srgb, var(--surface-solid) 88%, transparent);
@@ -6,7 +6,7 @@ html[data-native-platform="macos"] {
   --glass-rim: inset 0 1px 0 color-mix(in srgb, white 14%, transparent);
   --glass-filter: blur(16px) saturate(1.12);
 }
-html:is([data-native-platform="macos"], [data-theme-variant="aestryon"]) {
+html:is([data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) {
   --glass-sheen: linear-gradient(145deg, rgb(255 255 255 / .10), transparent 36%, transparent 72%, rgb(255 255 255 / .045));
   --glass-tile: color-mix(in srgb, var(--soft) 40%, transparent);
   --glass-tile-hover: color-mix(in srgb, color-mix(in srgb, var(--primary) 23%, var(--surface-solid)) 57%, transparent);
@@ -14,26 +14,26 @@ html:is([data-native-platform="macos"], [data-theme-variant="aestryon"]) {
   --glass-tile-edge: color-mix(in srgb, var(--text) 20%, transparent);
   --glass-tile-filter: none;
 }
-html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card) {
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card) {
   background: var(--glass-sheen), var(--glass-tile); border-color: var(--glass-tile-edge);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .10);
   -webkit-backdrop-filter: var(--glass-tile-filter); backdrop-filter: var(--glass-tile-filter);
 }
 @media (hover: hover) and (pointer: fine) {
-  html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.is-active):hover {
+  html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) .messenger-app .list-panel :is(.view-card, .inbox-card):not(.is-active):hover {
     background-color: var(--glass-tile-hover); border-color: color-mix(in srgb, var(--primary) 48%, transparent);
     box-shadow: var(--glass-rim), 0 2px 6px rgb(0 0 0 / .08);
   }
 }
-html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card).is-active {
+html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card).is-active {
   background-color: var(--glass-tile-selected); border-color: color-mix(in srgb, var(--primary) 75%, transparent);
   box-shadow: inset 2px 0 var(--primary), var(--glass-rim);
 }
 @media (min-width: 821px) {
-  html:is([data-native-platform="macos"], [data-theme-variant="aestryon"]) {
+  html:is([data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) {
     --glass-tile-filter: blur(5px) saturate(1.14);
   }
-  html[data-theme-variant="aestryon"] .messenger-app .nav-rail .rail-nav {
+  html:is([data-theme-variant="aestryon"], .has-glass-fog) .messenger-app .nav-rail .rail-nav {
     background: var(--glass-sheen), var(--glass-tile); border-color: var(--glass-tile-edge); box-shadow: var(--glass-rim);
     -webkit-backdrop-filter: var(--glass-tile-filter); backdrop-filter: var(--glass-tile-filter);
   }
@@ -43,17 +43,17 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
     content: ''; pointer-events: none; position: absolute; inset: 0; grid-column: 1 / 3; grid-row: 1;
     -webkit-backdrop-filter: var(--sidebar-filter, var(--glass-filter)); backdrop-filter: var(--sidebar-filter, var(--glass-filter));
   }
-  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.nav-rail, .list-panel) {
+  html:is([data-app-shell="native"][data-native-platform="macos"], .has-glass-fog)[data-theme] .messenger-app :is(.nav-rail, .list-panel) {
     background: var(--glass-sidebar); border-color: var(--line);
   }
-  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app .list-header { background: transparent; }
-  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.chat-header, .composer) {
+  html:is([data-app-shell="native"][data-native-platform="macos"], .has-glass-fog)[data-theme] .messenger-app .list-header { background: transparent; }
+  html:is([data-app-shell="native"][data-native-platform="macos"], .has-glass-fog)[data-theme] .messenger-app :is(.chat-header, .composer) {
     background: var(--glass-bar); border-color: var(--line);
   }
-  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.brand-mark, .rail-bottom, .composer-row) {
+  html:is([data-app-shell="native"][data-native-platform="macos"], .has-glass-fog)[data-theme] .messenger-app :is(.brand-mark, .rail-bottom, .composer-row) {
     background: var(--glass-sheen), var(--glass-control); border-color: var(--line); box-shadow: var(--glass-rim);
   }
-  html[data-app-shell="native"][data-native-platform="macos"][data-theme] .messenger-app :is(.chat-header, .list-header, .composer-row) .icon-button:not(:hover) {
+  html:is([data-app-shell="native"][data-native-platform="macos"], .has-glass-fog)[data-theme] .messenger-app :is(.chat-header, .list-header, .composer-row) .icon-button:not(:hover) {
     background: var(--glass-sheen), var(--glass-control); border-color: var(--line); box-shadow: var(--glass-rim);
   }
   html[data-app-shell="native"][data-native-platform="macos"][data-theme] :is(.theme-picker, .attachment-popover, .header-menu, .message-menu, .profile-popover, .chat-card-menu, .media-picker, .dialog-shell) {
@@ -64,27 +64,49 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-theme][data-theme-variant="aestryon"] { --glass-floating: var(--glass-bar); }
 }
-/* The decoded artwork supplies the optical layers once across the window.
-   The surfaces above it supply colour, edges and sharp foreground content. */
-html[data-theme][data-theme-variant="aestryon"].has-aestryon-lens {
+/* One live backdrop under the controls. The opacity mask clears only
+   condensation, leaving the wallpaper at its original scale. */
+.glass-fog {
+  position: absolute; pointer-events: none; overflow: hidden;
+  --fog-layers: var(--lens-surfaces, none), var(--fog-mask, linear-gradient(black, black));
+  -webkit-mask-image: var(--fog-layers); mask-image: var(--fog-layers);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+  -webkit-backdrop-filter: blur(9px) saturate(1.09);
+  backdrop-filter: blur(9px) saturate(1.09);
+  background: var(--fog-tint);
+}
+html[data-theme].has-glass-fog {
   --sidebar-filter: none; --glass-floating-filter: none; --glass-tile-filter: none; --glass-filter: none;
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 40%, transparent);
+  --glass-bar: color-mix(in srgb, var(--surface-solid) 58%, transparent);
+  --fog-tint: color-mix(in srgb, var(--text) 10%, transparent);
 }
-/* The lens paints below the existing glass. Its rounded clip follows the
-   surface, while only a small disc around the pointer needs a live filter. */
-:where(.glass-pointer-anchor) { position: relative; }
-.glass-pointer-plane {
-  position: fixed; top: 0; left: 0; width: 1px; height: 1px; pointer-events: none;
+html[data-theme="light"].has-glass-fog { --fog-tint: color-mix(in srgb, var(--primary) 13%, transparent); }
+html[data-theme].has-glass-fog:is([data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"]) {
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 31%, transparent);
+  --fog-tint: color-mix(in srgb, var(--primary) 7%, transparent);
 }
-.glass-pointer-clip { position: absolute; overflow: hidden; pointer-events: none; }
-.glass-pointer-spot {
-  position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0;
-  background: rgb(255 255 255 / .065);
-  -webkit-backdrop-filter: blur(18px) saturate(1.12); backdrop-filter: blur(18px) saturate(1.12);
-  -webkit-mask-image: radial-gradient(closest-side, #000 24%, rgb(0 0 0 / .78) 52%, transparent 100%);
-  mask-image: radial-gradient(closest-side, #000 24%, rgb(0 0 0 / .78) 52%, transparent 100%);
-  transition: opacity 140ms ease-out;
+html[data-theme].has-glass-fog[data-personal-wallpaper] {
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 60%, transparent);
 }
-.glass-pointer-plane.is-visible .glass-pointer-spot { opacity: 1; }
+html[data-theme].has-glass-fog[data-theme-variant="aestryon"] {
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 24%, transparent);
+  --fog-tint: color-mix(in srgb, var(--surface-solid) 11%, transparent);
+}
+html[data-theme].has-glass-fog .messenger-app :is(.app-shell, .chat-panel, .message-area) {
+  background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+@media (min-width: 821px) {
+  html[data-theme]:is([data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) {
+    --glass-tile: color-mix(in srgb, var(--soft) 27%, transparent);
+    --glass-tile-hover: color-mix(in srgb, color-mix(in srgb, var(--primary) 24%, var(--surface-solid)) 45%, transparent);
+    --glass-tile-selected: color-mix(in srgb, var(--soft-blue) 59%, transparent);
+  }
+  html[data-theme-variant="aestryon"] :is(.list-header, .nav-rail, .chat-header) {
+    text-shadow: 0 1px 3px rgb(0 0 0 / .52);
+  }
+}
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html[data-theme][data-native-platform="macos"], html[data-theme][data-theme-variant="aestryon"] {
     --glass-sidebar: var(--surface-solid); --glass-bar: var(--surface-solid); --glass-raised: var(--surface-solid);

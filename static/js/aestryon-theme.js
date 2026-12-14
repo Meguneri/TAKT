@@ -151,12 +151,9 @@
         const page = artworkPage(source, art.page);
         clearOutgoing();
         outgoing = current?.image || null;
-        // The sharp image and its glass share the decoded bitmap and crossfade together.
         const frame = document.createElement('div');
         frame.className = 'aestryon-frame';
-        frame.style.setProperty('--frame-image', `url("${candidate.src}")`);
-        frame.innerHTML = '<div class="aestryon-optics"><div class="aestryon-focus"></div></div>';
-        frame.prepend(candidate);
+        frame.append(candidate);
         layer.append(frame);
         current = {image: candidate, source, page, mode, cached};
         mounted = true;

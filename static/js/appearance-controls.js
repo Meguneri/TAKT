@@ -115,7 +115,7 @@ window.TaktAppearanceControls = ({
     const applyTheme = () => {
       if (transitionToken !== themeTransitionToken) return;
       applyThemeAttributes(nextTheme);
-      aestryonTheme?.setActive(nextTheme === 'aestryon');
+      aestryonTheme?.setActive(root.dataset.themeVariant === 'aestryon');
       if (nextTheme === 'cosmos') {
         if (!mobileLayoutPreference.matches) void loadCosmosPanorama();
         void loadCosmosCatalog(); syncCosmosAnimation();
