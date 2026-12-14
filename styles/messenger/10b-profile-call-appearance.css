@@ -1,0 +1,30 @@
+/* Keep the profile's existing theme gradient as the plain cover and fallback. */
+.peer-profile-cover:is([data-cover="theme"], [data-cover="aurora"]) > img,
+.peer-profile-cover:not([data-cover="aurora"]) > canvas { display: none; }
+.peer-profile-cover > canvas { display: block; width: 100%; height: 100%; }
+
+/* The rings are decoration only. Video keeps the whole avatar hidden. */
+.call-dialog[open] .call-stage:not(.has-video) .call-avatar.with-light-waves {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #182440, 0 0 0 5px #b1dcff, 0 0 32px #83cfff5c;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-dialog[open] .call-stage:not(.has-video) .call-avatar.with-light-waves::before,
+  .call-dialog[open] .call-stage:not(.has-video) .call-avatar.with-light-waves::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border: 1px solid #adf6ff;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: call-light-wave 3.6s ease-out infinite;
+  }
+  .call-dialog[open] .call-stage:not(.has-video) .call-avatar.with-light-waves::after {
+    border-color: #c5b2ff;
+    animation-delay: -1.8s;
+  }
+}
+@keyframes call-light-wave {
+  from { opacity: .73; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.92); }
+}

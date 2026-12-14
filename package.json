@@ -1,12 +1,13 @@
 {
   "name": "takt-messenger-beta",
   "private": true,
-  "version": "0.8.187",
+  "version": "0.8.188",
   "type": "module",
   "scripts": {
     "test:client": "node --test tests/test_*client.mjs",
     "test:stability": "node scripts/check-stability.mjs",
     "test:release": "node scripts/check-release.mjs",
+    "release:version": "node scripts/release-version.mjs",
     "build": "node scripts/build.mjs",
     "build:styles": "node scripts/build-messenger-css.mjs",
     "build:icons": "node scripts/generate-icons.mjs",

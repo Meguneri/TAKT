@@ -157,7 +157,6 @@ html[data-app-shell="native"][data-native-platform="macos"] .nav-rail { padding-
 html[data-app-shell="native"][data-native-platform="macos"] :is(.list-panel, .chat-panel) { padding-top: 0; }
 html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 68px; min-height: 66px; gap: 3px; margin-bottom: 9px; padding: 6px; border-radius: 19px; }
 html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 40px; height: 40px; }
-html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 80px; height: 80px; }
 html[data-app-shell="native"][data-native-platform="macos"] .brand-name { font-size: 12.5px; }
 html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 72px; gap: 3px; padding: 4px; border-radius: 20px; }
 html[data-app-shell="native"][data-native-platform="macos"] .rail-button { grid-template-rows: 30px auto; gap: 3px; min-height: 64px; padding: 6px 2px; border-radius: 16px; }
@@ -197,7 +196,6 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   }
   html[data-app-shell="native"][data-native-platform="macos"] .brand-mark { max-width: 76px; min-height: 72px; }
   html[data-app-shell="native"][data-native-platform="macos"] .brand-icon { width: 44px; height: 44px; }
-  html[data-app-shell="native"][data-native-platform="macos"] .brand-mark .takt-brand { width: 88px; height: 88px; }
   html[data-app-shell="native"][data-native-platform="macos"] .rail-nav { max-width: 78px; }
   html[data-app-shell="native"][data-native-platform="macos"] .rail-icon { width: 32px; height: 32px; }
   html[data-app-shell="native"][data-native-platform="macos"] .rail-icon .ui-icon { width: 28px; height: 28px; }
@@ -351,6 +349,12 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     padding: var(--takt-native-safe-top) var(--takt-native-safe-right) var(--takt-native-safe-bottom) var(--takt-native-safe-left);
   }
   html[data-app-shell="native"] .app-shell { height: 100%; }
+}
+
+/* Give the longer settings label room at 320px without shrinking type. */
+@media (max-width: 375px) {
+  .rail-nav .rail-button { flex: 1 1 0; min-width: 44px; }
+  .rail-nav .mobile-settings-button { flex-grow: 1.32; }
 }
 
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {

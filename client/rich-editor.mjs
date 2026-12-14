@@ -4,6 +4,7 @@ import {EditorView} from 'prosemirror-view';
 import {baseKeymap, chainCommands, newlineInCode, splitBlock, toggleMark, wrapIn, lift, setBlockType} from 'prosemirror-commands';
 import {history, undo, redo, closeHistory} from 'prosemirror-history';
 import {keymap} from 'prosemirror-keymap';
+import {emojiPacks} from './emoji-packs.mjs';
 
 // Keep the existing message/draft protocol. Only the editing surface is rich;
 // the server still receives the same safe, portable formatting syntax.
@@ -13,6 +14,8 @@ const emojiCatalog = new Map((window.TaktHotsCatalog?.heroes || []).flatMap(hero
     `:hots_${hero.id}_${emotion}:`,
     `/static/packs/hots/${hero.emojiPack || 'emojis-v1.svg'}#${hero.id}-${index}`,
   ])));
+window.TaktEmojiPacks = emojiPacks;
+for (const [token, item] of emojiPacks.byToken) emojiCatalog.set(token, item.url);
 const emojiURL = token => {
   const path = emojiCatalog.get(token);
   return path && (window.taktNativeApiResourceUrl?.(path) || path);
@@ -27,7 +30,8 @@ const schema = new Schema({
     hard_break: {inline: true, group: 'inline', selectable: false, parseDOM: [{tag: 'br'}], toDOM: () => ['br']},
     emoji: {inline: true, group: 'inline', atom: true, draggable: false, attrs: {token: {}},
       parseDOM: [{tag: 'img[data-takt-emoji]', getAttrs: dom => emojiCatalog.has(dom.dataset.taktEmoji) ? {token: dom.dataset.taktEmoji} : false}],
-      toDOM: node => ['img', {'data-takt-emoji': node.attrs.token, src: emojiURL(node.attrs.token), alt: node.attrs.token, class: 'hots-emoji', draggable: 'false'}]},
+      toDOM: ({attrs: {token}}) => ['img', {'data-takt-emoji': token, src: emojiURL(token), alt: token,
+        class: emojiPacks.byToken.has(token) ? 'hots-emoji takt-emoji' : 'hots-emoji', draggable: 'false'}]},
   },
   marks: {
     bold: {parseDOM: [{tag: 'strong'}, {tag: 'b'}, {style: 'font-weight', getAttrs: value => /^(bold(er)?|[6-9]00)$/.test(value) && null}], toDOM: () => ['strong', 0]},
@@ -80,7 +84,7 @@ function clipboardSlice(html, plainText, parsedSlice) {
 }
 const plainInline = (text, marks = []) => {
   const nodes = []; let cursor = 0;
-  for (const match of text.matchAll(/:hots_[a-z]+_[a-z]+:/g)) {
+  for (const match of text.matchAll(/:(?:hots|takt)_[a-z]+_[a-z]+:/g)) {
     if (!emojiCatalog.has(match[0]) || marks.some(mark => mark.type.name === 'code')) continue;
     if (match.index > cursor) nodes.push(schema.text(text.slice(cursor, match.index), marks));
     nodes.push(schema.nodes.emoji.create({token: match[0]}, null, marks)); cursor = match.index + match[0].length;
@@ -147,7 +151,7 @@ function serialize(doc) {
     // URLs and custom emoji are tokens in the existing parser. Escaping their
     // underscores would change the URL or break a saved emoji on another device.
     const atomic = new Set();
-    if (!literal) for (const match of text.matchAll(/(?:https?:\/\/|mailto:)[^\s<>]+|:hots_[a-z]+_[a-z]+:/gi)) {
+    if (!literal) for (const match of text.matchAll(/(?:https?:\/\/|mailto:)[^\s<>]+|:(?:hots|takt)_[a-z]+_[a-z]+:/gi)) {
       for (let index = match.index; index < match.index + match[0].length; index++) atomic.add(index);
     }
     for (let index = 0; index < text.length; index++) {

@@ -29,9 +29,16 @@ try{
   page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
   if(baseline){const {execFileSync}=await import('node:child_process');for(const file of ['messenger.js'])await page.route('**/static/js/'+file+'?*',route=>route.fulfill({contentType:'application/javascript',body:execFileSync('git',['show','HEAD:static/js/'+file],{encoding:'utf8',maxBuffer:4*1024*1024})}));}
   await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();await page.locator(`.message-row[data-message-id="${oldReply.message.id}"]`).waitFor();
-  await page.waitForTimeout(180);
+  // The card preview can paint the very last message before history arrives.
+  // Start the queued-scroll regression only once the real 600px scroll exists.
+  await page.waitForFunction(id=>{
+    const area=document.querySelector('.message-area');
+    return area?.querySelector('.message-row[data-message-id="'+id+'"]') && area.scrollTop>600
+      && area.scrollHeight-area.scrollTop-area.clientHeight<3;
+  },source.id);
   // The queued old bottom scroll arrives after input, before default scrolling.
   const before=await page.evaluate(()=>{const area=document.querySelector('.message-area');area.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true}));area.dispatchEvent(new Event('scroll'));area.scrollTop-=600;area.dispatchEvent(new Event('scroll'));const viewport=area.getBoundingClientRect();const row=[...area.querySelectorAll('.message-row')].find(row=>{const box=row.getBoundingClientRect();return box.top>=viewport.top&&box.bottom<=viewport.bottom;});return {id:row.dataset.messageId,offset:row.getBoundingClientRect().top-viewport.top,top:area.scrollTop};});
+  assert.ok(before.top>0,'The reading probe must be inside loaded history');
   const incoming=await send(`Новое входящее ${width}`);await page.waitForFunction(id=>document.querySelector(`.view-card[data-chat-id="1"]`)?.textContent.includes('Новое входящее'),incoming.id);await page.waitForTimeout(400);
   const after=await page.evaluate(id=>{const area=document.querySelector('.message-area'),row=area.querySelector(`[data-message-id="${id}"]`);return {offset:row?.getBoundingClientRect().top-area.getBoundingClientRect().top,top:area.scrollTop,jump:!document.querySelector('[data-conversation-jump-bottom]').hidden,unread:document.querySelector('.view-card[data-chat-id="1"]')?.textContent};},before.id);
   report.scenarios.push({width,kind:'incoming-while-reading',before,after});

@@ -146,7 +146,7 @@
       const clean = (value) => {
         const output = privacy.redactText(value, aliases);
         const text = typeof output === 'string' ? output : output.text;
-        changed ||= text !== value; return text;
+        changed = changed || text !== value; return text;
       };
       draft.question = clean(draft.question);
       draft.quotes.forEach((quote) => { quote.text = clean(quote.text); });

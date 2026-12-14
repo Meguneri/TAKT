@@ -92,6 +92,9 @@ window.TaktConversationLifecycle = ({
   };
 
   const closeActiveConversation = (swipeOffset = 0) => {
+    // Capture before changing panel classes. Finishing an interrupted exit
+    // must not remeasure the hidden chat or store its clamped offset.
+    const closingScrollTop = navigation.activeChatId ? messageArea.scrollTop : 0;
     globalThis.TaktMessageSelection?.reset();
     if (!navigation.activeChatId) return;
     closeDisputeAnalysis();
@@ -118,7 +121,7 @@ window.TaktConversationLifecycle = ({
       window.clearTimeout(timer);
       closingAnimation?.cancel();
       chatPanel.classList.remove('is-collapsing');
-      cacheConversationView(closingChatId);
+      cacheConversationView(closingChatId, closingScrollTop);
       renderNoActiveChat({ preserveViews: true });
     };
     chatPanel.finishClose = finish;
@@ -136,7 +139,7 @@ window.TaktConversationLifecycle = ({
     chatPanel.finishClose?.();
     chatId = Number(chatId);
     if (Number(navigation.activeChatId) !== chatId) closeDisputeAnalysis();
-    focusMessageId ??= userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
+    if (focusMessageId == null) focusMessageId = userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
       && (userInitiated || !manuallyUnreadChats.has(chatId));
     const previousChatId = navigation.activeChatId;
@@ -234,14 +237,13 @@ window.TaktConversationLifecycle = ({
         return result;
       };
       const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
-      const confirmedCached = (cachedBeforeRequest?.messages || []).filter((message) => !message.provisional);
-      const newestCachedId = latestConfirmedMessageId(confirmedCached);
-      const deltaStartId = confirmedCached[Math.max(0, confirmedCached.length - 21)]?.id || 0;
+      const newestCachedId = latestConfirmedMessageId(cachedBeforeRequest?.messages);
       const expectedLatestId = Number(visibleChat?.last_message_id || 0);
       const canFetchDelta = newestCachedId > 0 && expectedLatestId > newestCachedId
         && !conversationDirty.has(chatId) && !cachedBeforeRequest?.focus_message_id;
       let payload = null;
       if (canFetchDelta) {
+        const deltaStartId = latestConfirmedMessageId(cachedBeforeRequest.messages, 20);
         const delta = await requestStartupJson(`${requestBase}&after=${deltaStartId}&limit=80&complete=1${readQuery}`).then(confirmHistoryRead);
         if (requestToken !== navigation.chatRequestToken) return;
         if (!delta.next_after && delta.messages.length
@@ -254,10 +256,11 @@ window.TaktConversationLifecycle = ({
       navigation.activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
       if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
-        stateChat ||= getState()?.chats.find((chat) => Number(chat.id) === chatId);
+        if (!stateChat) stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
-        if (current?.messages?.length && Number(current.messages[0].id) < Number(payload.messages[0]?.id)) {
-          payload = mergeHistoryPage(current, payload);
+        if (current && (current !== cachedBeforeRequest
+            || Number(current.messages[0]?.id) < Number(payload.messages[0]?.id))) {
+          payload = mergeHistoryPage(current, payload, {refreshFrom: cachedBeforeRequest || null});
         }
         payload = mergePendingMessagePreviews(current, payload, stateChat?.last_message_id);
       }

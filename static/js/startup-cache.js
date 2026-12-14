@@ -13,7 +13,9 @@
       appearance: state.appearance || {}, session_count: state.session_count || 1,
       event_cursor: 0, calls: [], incoming_call: null,
     };
-    return clone ? structuredClone(result) : result;
+    if (!clone) return result;
+    // The persisted snapshot is already restricted to JSON display data.
+    return typeof structuredClone === 'function' ? structuredClone(result) : JSON.parse(JSON.stringify(result));
   };
   window.TaktStartupCache = {
     create({ storage, read, write }) {

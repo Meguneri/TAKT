@@ -18,21 +18,32 @@ window.TaktMessageRows = ({
 
   const messageBodyElement = (body) => {
     const paragraph = make('p', 'message-body');
+    const appendInline = (node, text) => {
+      // Keep skin tones, flags and joined emoji together. Links and code bypass this renderer.
+      let cursor = 0;
+      const emoji = /\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*/gu;
+      for (const match of text.matchAll(emoji)) {
+        if (match.index > cursor) appendHotsText(node, text.slice(cursor, match.index));
+        node.append(make('span', 'inline-emoji', match[0]));
+        cursor = match.index + match[0].length;
+      }
+      if (cursor < text.length) appendHotsText(node, text.slice(cursor));
+    };
     if (globalThis.TaktTextFormatting) return globalThis.TaktTextFormatting.render(paragraph, body, (target, text) => {
       let cursor = 0;
       for (const match of extractMessageLinks(text)) {
-        appendHotsText(target, text.slice(cursor, match.index));
+        appendInline(target, text.slice(cursor, match.index));
         const link = make('a', 'message-link', match.text); link.href = match.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
         target.append(link); cursor = match.end;
       }
-      appendHotsText(target, text.slice(cursor));
+      appendInline(target, text.slice(cursor));
     });
     const value = String(body || '');
     let cursor = 0;
     for (const match of extractMessageLinks(value)) {
       if (match.index > cursor) {
         const text = value.slice(cursor, match.index);
-        if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+        if (text.includes(':hots_') || text.includes(':takt_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
       }
       const link = make('a', 'message-link', match.text);
       link.href = match.href;
@@ -44,7 +55,7 @@ window.TaktMessageRows = ({
     }
     if (cursor < value.length) {
       const text = value.slice(cursor);
-      if (text.includes(':hots_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
+      if (text.includes(':hots_') || text.includes(':takt_')) appendHotsText(paragraph, text); else paragraph.append(document.createTextNode(text));
     }
     return paragraph;
   };
@@ -284,9 +295,20 @@ window.TaktMessageRows = ({
     const bubbleStack = make('div', 'message-bubble-stack');
     const bubble = make('div', 'message-bubble');
     if (message.forward) {
-      const forwarded = make('div', 'message-forwarded-label');
-      forwarded.innerHTML = iconMarkup('forward');
-      forwarded.append(make('span', '', `${tr('Переслано от', 'Forwarded from')} ${message.forward.sender || tr('пользователя', 'a user')}`));
+      const hasSource = Boolean(message.forward.chat_id && !message.deleted);
+      const forwarded = make(hasSource ? 'button' : 'div', 'message-forwarded-label');
+      const byline = `${tr('Переслано от', 'Forwarded from')} ${message.forward.sender || tr('пользователя', 'a user')}`;
+      if (hasSource) {
+        forwarded.type = 'button';
+        forwarded.dataset.action = 'open-saved-source';
+        forwarded.title = tr('Перейти к оригиналу', 'Go to original');
+        forwarded.setAttribute('aria-label', `${byline}. ${forwarded.title}`);
+        forwarded.innerHTML = iconMarkup('chevron-right');
+        forwarded.prepend(make('span', '', byline));
+      } else {
+        forwarded.innerHTML = iconMarkup('forward');
+        forwarded.append(make('span', '', byline));
+      }
       bubble.append(forwarded);
     }
     if (message.reply) {

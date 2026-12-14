@@ -1,4 +1,5 @@
 import { createStateRoute } from '../worker/state-route.mjs';
+import { createConversationReads } from '../worker/conversation-reads.mjs';
 import { createRealtimePoll } from '../worker/realtime-poll.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -224,6 +225,9 @@ test('feed catalog is opt-in, and repeated subscriptions preserve mute preferenc
     assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM chats').get().n, 2);
     const chat = (await (await f.api.subscribeFeed(f.db, 'news', { id: 1 })).json()).chat;
     assert.equal(chat.feed_key, 'news');
+    const { messages } = createConversationReads({ ...f.ctx, pinnedMessagesForChat: () => [] });
+    const history = await (await messages(f.db, chat.id, {id: 1})).json();
+    assert.equal(history.chat.feed_key, 'news', 'opening history keeps the read-only source identity');
     assert.equal(f.sqlite.prepare('SELECT mode FROM chat_notification_settings WHERE user_id=1').get().mode, 'muted');
     f.sqlite.prepare("UPDATE chat_notification_settings SET mode='all' WHERE user_id=1").run();
     f.sqlite.prepare('UPDATE chat_read_state SET last_read_message_id=99 WHERE user_id=1').run();
@@ -255,7 +259,7 @@ test('per-user notification modes reach feed and ordinary chat summaries and set
   const f = fixture({ presenceNow: () => 1800000000, validQuietTime: value => /^\d\d:\d\d$/.test(value),
     validTimezone: value => value === 'UTC', validNotificationModes: new Set(['all', 'mentions', 'muted']) });
   try {
-    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')
+    vm.runInContext(section('async function chatSummaryBatch(', 'const { messageJson, pinnedMessagesForChat } =')
       + section('async function notificationSettings(', 'async function appearanceForUser(')
       + section('async function updateNotificationSettings(', 'async function savePushSubscription(')
       + 'globalThis.notifications = { chatForUser, chatSummaryBatch, notificationSettings, updateNotificationSettings };', f.ctx);

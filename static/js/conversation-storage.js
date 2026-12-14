@@ -11,7 +11,7 @@ window.TaktConversationStorage = ({
 
   const openConversationDatabase = () => {
     if (!window.indexedDB) return Promise.resolve(null);
-    conversationDatabasePromise ||= openClientDatabase('takt-conversations', (database) => {
+    if (!conversationDatabasePromise) conversationDatabasePromise = openClientDatabase('takt-conversations', (database) => {
         if (!database.objectStoreNames.contains('snapshots')) {
           const snapshots = database.createObjectStore('snapshots', { keyPath: 'key' });
           snapshots.createIndex('userId', 'userId');

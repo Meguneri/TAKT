@@ -53,7 +53,7 @@ window.TaktRealtimeMessages = ({
     syncCachedReceipts(cached, (candidate) => Number(candidate.id) <= readThrough,
       { delivered_at: payload.read_at, read_at: payload.read_at }, watermark);
     if (stateChat?.last_sent_message_id && Number(stateChat.last_sent_message_id) <= readThrough) {
-      stateChat.last_sent_read_at ||= payload.read_at;
+      if (!stateChat.last_sent_read_at) stateChat.last_sent_read_at = payload.read_at;
     }
     for (const message of messagesById.values()) {
       if (!message.mine || Number(message.chat_id) !== chatId || Number(message.id) > readThrough) continue;

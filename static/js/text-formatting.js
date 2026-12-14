@@ -11,7 +11,7 @@
     const flush=()=>{if(plain){result.push({type:'text',text:plain});plain='';}};
     while(index<text.length){
       if(depth>=6){plain+=text.slice(index);break;}
-      const rest=text.slice(index), emoji=rest.match(/^:hots_[a-z]+_[a-z]+:/), url=rest.match(/^(?:https?:\/\/|mailto:)[^\s<>]+/i);
+      const rest=text.slice(index), emoji=rest.match(/^:(?:hots|takt)_[a-z]+_[a-z]+:/), url=rest.match(/^(?:https?:\/\/|mailto:)[^\s<>]+/i);
       if(rest[0]==='\\'&&/[\[\]\\*_~|`>]/.test(rest[1]||'')){plain+=rest[1];index+=2;continue;}
       if(emoji||url){const token=(emoji||url)[0];plain+=token;index+=token.length;continue;}
       if(rest.startsWith('***')){const end=text.indexOf('***',index+3);if(end>index+3){flush();result.push({type:'bold',children:[{type:'italic',children:parse(text.slice(index+3,end),depth+1)}]});index=end+3;continue;}}

@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Local visual regression for the real Takt mark and the in-flow connection line.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -46,9 +47,7 @@ try {
     await context.request.post(`${base}api/auth/demo`);
     const page = await context.newPage();
     page.on('pageerror', (error) => console.error(`${platform}: ${error.stack || error.message}`));
-    await page.route('**/static/js/messenger-shell.js?*', (route) => route.fulfill({
-      contentType: 'application/javascript', body: injected,
-    }));
+    await auditClientScript(page, 'messenger-shell', () => injected);
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();

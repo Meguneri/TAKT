@@ -1,0 +1,104 @@
+[
+  {
+    "id": "nox", "ru": "Кот Нокс", "en": "Nox the Cat",
+    "items": [
+      ["wave", "Мяу!", "Hey!", "здороваюсь привет кот лапка пока машу hello hi paw bye", "👋"],
+      ["grin", "Хе-хе", "Hehe", "хитрый улыбка ухмылка клыки smirk grin sneaky", "😼"],
+      ["sideeye", "Серьёзно?", "Really?", "сомнение подозреваю осуждаю взгляд skeptical sus side eye", "😒"],
+      ["love", "Мурчу", "Purring", "обнимаю любовь сердце котик люблю hug heart love", "😻"],
+      ["hide", "Я не смотрю", "Not looking", "стесняюсь прячусь подглядываю стыдно shy peek hide", "🙈"],
+      ["cry", "Ну вот…", "Oh no…", "грусть плачу слёзы слезы жалко sob cry sad", "😿"],
+      ["mad", "Ш-ш-ш!", "Hiss!", "сердитый злюсь гнев бесит злой mad angry", "😾"],
+      ["shock", "Чего?!", "Wait, what?!", "ого шок испуг удивление страх испугался shocked scared wow", "🙀"],
+      ["sip", "Чаёк", "Tea break", "утро кофе кружка пью чай кофеёк coffee mug sip morning", "☕"],
+      ["work", "В работе", "On it", "дела ноутбук работаю печатаю компьютер занят work busy typing laptop", "💻"],
+      ["listen", "На своей волне", "Vibing", "слушаю музыка наушники танцую трек headphones music song", "🎧"],
+      ["nap", "Сплю", "Catnap", "устал спокойной ночи сон уснул сладких снов sleep night zzz", "😴"]
+    ]
+  },
+  {
+    "id": "spark", "ru": "Искра", "en": "Spark",
+    "items": [
+      ["comet", "Лечу!", "On my way!", "комета звезда бегу спешу скоро буду полёт comet star fast", "💫"],
+      ["wink", "Подмигиваю", "Wink", "звёздочка хи ладно ок wink okay", "😉"],
+      ["heart", "Люблю", "Love you", "сердечки любовь обожаю влюбилась star heart eyes love", "😍"],
+      ["laugh", "Не могу", "Too funny", "ахаха смеюсь ржу слёзы смешно до слез tears haha lol laugh", "😂"],
+      ["dizzy", "Кругом голова", "Dizzy", "спираль кручусь растерялся шок обморок dizzy confused", "😵‍💫"],
+      ["cool", "Звезда", "Superstar", "круто очки солнце стиль класс sunglasses cool style", "😎"],
+      ["blush", "Ой, спасибо", "Aww, thanks", "смущение мило краснею стесняюсь shy blush cute", "😊"],
+      ["sob", "Грустинка", "Teary", "слеза плачу грустно жаль слезы sad tear cry", "🥲"],
+      ["meh", "Ну да, ну да", "Sure…", "скука устал понятно что сомнения недоволен bored meh tired", "😑"],
+      ["angel", "Сама невинность", "Innocent", "нимб ангел святой angel halo", "😇"],
+      ["devil", "Есть идея", "Up to something", "бес черт чёрт рожки коварство хитро шалю devil mischief", "😈"],
+      ["sleepy", "До завтра", "Sweet dreams", "луна ночь дремлю сплю сон спокойной ночи moon sleep night", "🌙"]
+    ]
+  },
+  {
+    "id": "pixel", "ru": "8 бит", "en": "8-bit",
+    "items": [
+      ["mail", "Письмо тебе", "Love letter", "конверт почта сообщение люблю письмо сердце mail love heart message", "💌"],
+      ["chat", "Печатаю…", "Typing…", "чат набираю три точки многоточие пузырь chat typing bubble", "💬"],
+      ["signal", "Есть контакт", "Connected", "спутник антенна связь сигнал интернет wifi online dish", "📡"],
+      ["heart", "Ещё одна жизнь", "Extra life", "крылья любовь сердечко жизнь лайк летит winged heart life like", "💗"],
+      ["fire", "Горю!", "On fire", "огонь жар круто пламя горячо burn hot flame", "🔥"],
+      ["music", "Кассета", "Mixtape", "музыка трек песня слушаю магнитофон cassette music tape", "🎶"],
+      ["play", "Сыграем?", "Game on?", "геймпад джойстик игра играем катка game controller play", "🎮"],
+      ["low", "Сел", "Running low", "батарейка заряд нет сил устал разряжен батарея low battery tired", "🪫"],
+      ["disk", "Сохранил", "Saved", "дискета сохранить записал запомню память floppy disk save", "💾"],
+      ["online", "Я здесь", "I'm here", "компьютер комп онлайн монитор привет сеть computer pc screen hello", "🖥️"],
+      ["night", "Ночной режим", "Night mode", "луна звёзды сон спокойной ночи месяц moon stars sleep", "🌙"],
+      ["plane", "Отправлено", "Sent", "самолётик самолетик отправить бумага сообщение полёт paper plane send", "✈️"]
+    ]
+  },
+  {
+    "id": "panda", "ru": "Рыжая панда", "en": "Red Panda",
+    "items": [
+      ["wave", "Привет!", "Hello!", "пока машу hi bye hello", "👋"],
+      ["laugh", "До слёз", "Cracking up", "смешно смех ахаха слезы lol laugh tears", "😂"],
+      ["love", "Влюбилась", "In love", "сердце любовь обожаю heart eyes", "😍"],
+      ["shy", "Смущаюсь", "Feeling shy", "румянец мило спасибо blush cute", "😊"],
+      ["cry", "Рыдаю", "Sobbing", "грусть плачу слёзы слезы sad cry tears", "😭"],
+      ["angry", "Сердитая", "Angry", "бесит злость rage mad", "😡"],
+      ["wow", "Вот это да!", "Wow!", "ого удивление шок surprise shocked", "😮"],
+      ["think", "Хм…", "Thinking", "думаю вопрос сомнение hmm unsure", "🤔"],
+      ["like", "Класс!", "Thumbs up", "да отлично лайк одобряю yes ok great", "👍"],
+      ["kiss", "Целую", "Kiss", "поцелуй любовь чмок love", "😘"],
+      ["sleep", "Спокойной ночи", "Good night", "сон сплю устала sleepy tired zzz", "😴"],
+      ["cool", "На стиле", "Cool", "круто очки sunglasses", "😎"]
+    ]
+  },
+  {
+    "id": "ghost", "ru": "Призрак Луми", "en": "Lumi the Ghost",
+    "items": [
+      ["happy", "Ура!", "Yay!", "улыбка радость привет happy smile", "😄"],
+      ["giggle", "Хихикаю", "Giggle", "смешно смех хи-хи lol laugh", "🤭"],
+      ["hug", "Обнимаю", "Big hug", "сердце любовь обнимашки heart love", "🫶"],
+      ["wink", "Дразнюсь", "Cheeky", "язык подмигиваю wink tongue", "😜"],
+      ["melt", "Растаял", "Melting", "устал жара лужа tired hot", "🫠"],
+      ["please", "Ну пожалуйста", "Pretty please", "грусть слёзы слезы молю sad puppy eyes", "🥺"],
+      ["scared", "А-а-а!", "Screaming", "страх ужас шок испуг scared shock", "😱"],
+      ["devil", "Шалю", "Mischief", "рожки хитрый дьявол devil evil", "😈"],
+      ["stars", "Восторг", "Starstruck", "вау звёзды звезды круто wow amazing", "🤩"],
+      ["coffee", "Кофе?", "Coffee time", "доброе утро чашка чай morning tea", "☕"],
+      ["music", "В своём ритме", "In the groove", "музыка наушники танцы music headphones dance", "🎧"],
+      ["moon", "Сладких снов", "Sweet dreams", "луна сплю сон ночи sleep goodnight moon", "🌙"]
+    ]
+  },
+  {
+    "id": "gems", "ru": "Леденцы", "en": "Candy Glass",
+    "items": [
+      ["heart", "Алое сердце", "Cherry heart", "красное любовь люблю red love", "❤️"],
+      ["star", "Золотая звезда", "Gold star", "блеск супер класс sparkle great", "⭐"],
+      ["fire", "Огонь", "On fire", "пламя жарко круто hot flame", "🔥"],
+      ["diamond", "Бриллиант", "Diamond", "кристалл алмаз драгоценность gem crystal", "💎"],
+      ["orbit", "Сердце на орбите", "Cosmic heart", "фиолетовое любовь космос purple love space", "💜"],
+      ["bolt", "Молния", "Lightning", "энергия заряд гром power thunder", "⚡"],
+      ["drop", "Капля", "Water drop", "вода дождь слеза blue rain tear", "💧"],
+      ["bloom", "Сакура", "Cherry blossom", "цветок весна розовый flower spring pink", "🌸"],
+      ["cherry", "Вишенки", "Cherries", "ягоды фрукты черешня berry fruit", "🍒"],
+      ["planet", "Сатурн", "Saturn", "планета космос звёзды planet space", "🪐"],
+      ["broken", "Разбитое сердце", "Broken heart", "боль грусть печаль sad heartbreak", "💔"],
+      ["rocket", "Взлетаем!", "Liftoff!", "ракета космос полет полёт старт rocket space launch", "🚀"]
+    ]
+  }
+]

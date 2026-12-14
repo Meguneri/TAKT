@@ -67,7 +67,7 @@ window.TaktConversationCards = ({
       card.tabIndex = 0;
       card.dataset.chatId = chat.id;
       card.dataset.kind = chat.kind;
-      retainedAvatars ||= captureListAvatars('.view-card');
+      if (!retainedAvatars) retainedAvatars = captureListAvatars('.view-card');
       const avatar = reuseListAvatar(retainedAvatars, chat.id, `avatar avatar-${chat.accent || 'blue'} ${chat.saved ? 'is-saved' : chat.kind === 'group' ? 'is-group' : 'is-person'}`, chat.avatar, chat.title, chat.saved ? 0 : chat.kind === 'direct' ? chat.peer_user_id : 0);
       let dot = null;
       if (!chat.saved) {
@@ -148,7 +148,7 @@ window.TaktConversationCards = ({
       renderedCards.set(card, { signature });
       card.tabIndex = 0; card.dataset.chatId = space.id;
       updateCurrentCard(card, active);
-      retainedAvatars ||= captureListAvatars('.view-card');
+      if (!retainedAvatars) retainedAvatars = captureListAvatars('.view-card');
       const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');

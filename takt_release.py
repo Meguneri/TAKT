@@ -1,7 +1,39 @@
 """Content-based release identity shared by every process in a deployment."""
 
 import hashlib
+import re
+from functools import lru_cache
 from pathlib import Path
+
+
+@lru_cache(maxsize=1)
+def client_assets(root: Path) -> tuple[str, dict[str, tuple[bytes, str]]]:
+    """Prepare classic scripts once per release, using the same groups as the native build."""
+    assets = {}
+    seen = set()
+    source = (root / 'templates/messenger.html').read_text(encoding='utf-8')
+    script = re.compile(r"""<script defer src="\{\{ url_for\('static', filename='(js/[a-z0-9-]+\.js)'\) \}\}\?v=__RELEASE_VERSION__"></script>""")
+
+    def pack(group: re.Match) -> str:
+        filename = f'js/bundle-{group[1]}.js'
+        lines = [script.fullmatch(line.strip()) for line in group[2].strip().splitlines()]
+        if not lines or not all(lines) or filename in assets:
+            raise ValueError(f'Invalid client group: {filename}')
+        paths = []
+        for line in lines:
+            if line[1] in seen:
+                raise ValueError(f'Repeated client module: {line[1]}')
+            seen.add(line[1])
+            paths.append(root / 'static' / line[1])
+        data = b'\n;\n'.join(path.read_bytes() for path in paths)
+        digest = hashlib.sha256(data).hexdigest()
+        assets[filename] = (data, digest)
+        return """<script defer src="{{ url_for('static', filename='%s') }}?v=%s"></script>""" % (filename, digest)
+
+    page = re.sub(r'<!-- takt-bundle:([a-z0-9-]+) -->(.*?)<!-- /takt-bundle -->', pack, source, flags=re.S)
+    if not assets or 'takt-bundle:' in page:
+        raise ValueError('Missing client script groups')
+    return page, assets
 
 
 def compute_release(root: Path) -> str:

@@ -13,7 +13,8 @@ object NotificationTone {
   const val LEGACY_CHANNEL = "takt_messages"
   private const val KEY = "notification_tone"
   private val names = mapOf("classic" to "Такт", "drop" to "Капля", "crystal" to "Кристалл",
-    "velvet" to "Бархат", "orbit" to "Орбита", "pulse" to "Пульс")
+    "velvet" to "Бархат", "orbit" to "Орбита", "pulse" to "Пульс",
+    "north" to "Север", "dew" to "Капля росы", "dusk" to "Сумерки", "spark" to "Искра")
   fun valid(id: String) = id == "system" || names.containsKey(id)
   fun channelId(id: String) = if (names.containsKey(id)) "takt_messages_${id}_v1" else LEGACY_CHANNEL
   fun isMessageChannel(id: String?) = id == LEGACY_CHANNEL || names.keys.any { channelId(it) == id }

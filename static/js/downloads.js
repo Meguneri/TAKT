@@ -9,7 +9,7 @@
   };
   const formatSize = (bytes) => `${(Number(bytes || 0) / 1024 / 1024).toFixed(1)} МБ`;
   const renderDownloads = (downloads) => {
-    list.replaceChildren();
+    list.textContent = '';
     for (const item of downloads) {
       const link = document.createElement('a');
       link.className = 'download-item';

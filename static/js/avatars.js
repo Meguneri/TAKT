@@ -2,30 +2,70 @@
 'use strict';
 
 window.TaktAvatars = ({
-  app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId, loadYoutubePreview,
+  app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId, loadYoutubePreview, getUserId,
 }) => {
   const avatarInitials = (value) => {
-    const name = String(value || '?').trim();
+    const name = String(value || '?').replace(/[\uD800-\uDFFF\uFFFD]/gu, '').trim();
     if (!name) return '?';
-    if (!/\s/.test(name) && name.length <= 2) return name.toUpperCase();
-    return name.split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase() || '?';
+    if (name.length <= 4 && !/\s/.test(name) && Array.from(name).length <= 2) return name.toUpperCase();
+    // Match the server's first two Unicode initials, including emoji.
+    return name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
   };
   const decodedAvatarCopies = new WeakMap();
-  const setAvatar = (node, value, fallback = '?', expectedUserId = 0) => {
+  // Only failed portraits need observation. A chat may be parked in a
+  // DocumentFragment or scrolled off screen when the network comes back.
+  const recoveryDelays = [2000, 8000, 30000];
+  const recoveries = new WeakMap();
+  let visibilityObserver;
+  const cancelRecovery = node => {
+    const pending = recoveries.get(node);
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    visibilityObserver?.unobserve(node);
+    recoveries.delete(node);
+  };
+  const recoverAvatar = node => {
+    const pending = recoveries.get(node);
+    if (!pending) return;
+    cancelRecovery(node);
+    if (!node.isConnected || document.hidden || app.classList.contains('is-locked') || !canReachServer()
+        || pending.user !== getUserId?.() || !node.dataset.avatarRetryValue) return;
+    setAvatar(node, node.dataset.avatarRetryValue, pending.fallback, node.dataset.avatarExpectedUserId, pending.attempt);
+  };
+  const scheduleRecovery = (node, fallback, attempt, user) => {
+    if (attempt >= recoveryDelays.length) return;
+    const timer = window.setTimeout(() => {
+      if (typeof IntersectionObserver !== 'function') {
+        if (node.getClientRects().length) recoverAvatar(node);
+        return;
+      }
+      if (!visibilityObserver) visibilityObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) if (entry.isIntersecting) recoverAvatar(entry.target);
+      });
+      visibilityObserver.observe(node);
+    }, recoveryDelays[attempt]);
+    recoveries.set(node, {timer, fallback, attempt: attempt + 1, user});
+  };
+  const setAvatar = (node, value, fallback = '?', expectedUserId = 0, recoveryAttempt = 0) => {
     if (!node) return node;
     const safeFallback = avatarInitials(fallback);
-    const avatarValue = isAvatarImage(value) ? String(value) : String(value || safeFallback);
-    const imageValue = isAvatarImage(avatarValue);
+    const imageValue = isAvatarImage(value);
+    const avatarValue = !imageValue && (!value || value === fallback || /[\uD800-\uDFFF\uFFFD]|^(?:\/api\/|https?:|takt-api:)/iu.test(value))
+      ? safeFallback : String(value);
     const sourceUserId = avatarUserId(avatarValue);
     const ownerUserId = Number(expectedUserId) || 0;
+    const previousOwner = Number(node.dataset.avatarExpectedUserId || node.dataset.avatarUserId);
     if (ownerUserId) node.dataset.avatarExpectedUserId = String(ownerUserId);
     else delete node.dataset.avatarExpectedUserId;
     if (sourceUserId) node.dataset.avatarUserId = String(sourceUserId);
     else delete node.dataset.avatarUserId;
-    if (node.dataset.avatarValue === avatarValue && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) {
+    if (node.dataset.avatarValue === avatarValue && node.dataset.avatarState !== 'mismatch'
+        && (!ownerUserId || !sourceUserId || ownerUserId === sourceUserId)) {
       node.classList.toggle('has-avatar-image', node.dataset.avatarState === 'visible');
       return node;
     }
+    cancelRecovery(node);
+    const retry = node.dataset.avatarRetryValue === avatarValue;
     node.dataset.avatarValue = avatarValue;
     delete node.dataset.avatarRetryValue;
     const token = crypto.randomUUID();
@@ -83,21 +123,30 @@ window.TaktAvatars = ({
       node.replaceChildren(image);
       if (dot) node.append(dot);
     }, { once: true });
-    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, { protectedBlob: true, retainAvatar: Boolean(sourceUserId), onError: () => {
+    const user = getUserId?.();
+    const failed = error => {
       if (node.dataset.avatarLoadToken !== token) return;
       delete node.dataset.avatarValue;
       node.dataset.avatarRetryValue = avatarValue;
       node.classList.remove('has-avatar-image');
       node.dataset.avatarState = 'error';
       commitFallback();
-    } });
+      if (sourceUserId && error?.name !== 'AbortError' && ![401, 403, 404].includes(error?.status) && user === getUserId?.()) {
+        scheduleRecovery(node, safeFallback, recoveryAttempt, user);
+      }
+    };
+    const loadOriginalAvatar = () => loadImageSource(image, avatarValue, {
+      protectedBlob: true, retainAvatar: Boolean(sourceUserId), reload: retry,
+      retries: recoveryAttempt ? 0 : 2, onError: failed,
+    });
     if (reusableAvatar) {
       image.addEventListener('error', () => {
         if (node.dataset.avatarLoadToken === token) loadOriginalAvatar();
       }, { once: true });
       image.src = reusableAvatar;
     } else loadOriginalAvatar();
-    if (!node.childNodes.length) commitFallback();
+    if (!node.childNodes.length || (node.childNodes.length === 1 && currentDot())
+        || (previousOwner && previousOwner !== (ownerUserId || sourceUserId))) commitFallback();
     return node;
   };
   let lastImageRecoveryAt = -Infinity;

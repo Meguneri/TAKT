@@ -32,7 +32,11 @@ window.TaktClientConnection = ({
         if (motionPreference.matches || document.hidden) { connectionBrandSpins.delete(element); return; }
         const settle = element.animate([{rotate: `${angle}deg`}, {rotate: `${target}deg`}], {duration: Math.max(240, Math.min(900, Math.abs(target - angle) * 6)), easing: 'cubic-bezier(.16,.72,.25,1)'});
         connectionBrandSpins.set(element, {settle});
-        settle.finished.then(() => { if (connectionBrandSpins.get(element)?.settle === settle) { settle.cancel(); connectionBrandSpins.delete(element); } }).catch(() => {});
+        const finish = () => {
+          if (connectionBrandSpins.get(element)?.settle === settle) { settle.cancel(); connectionBrandSpins.delete(element); }
+        };
+        if (settle.finished) settle.finished.then(finish).catch(() => {});
+        else settle.onfinish = finish;
       }
     });
   };

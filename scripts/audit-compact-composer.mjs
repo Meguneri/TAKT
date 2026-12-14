@@ -54,10 +54,16 @@ try {
         overflow:document.documentElement.scrollWidth>window.innerWidth,
         targets:[...document.querySelectorAll('.composer-row > button')].map(b=>({width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height}))};
     });
-    await page.waitForTimeout(150);const normal=await measure();
+    // Pin data arrives after the conversation opens. A fixed delay could compare
+    // an empty bar with a populated one, or even pass with two absent bars.
+    const pinned=page.locator('.pinned-message-bar[data-message-id="1"]');
+    await pinned.waitFor({state:'visible',timeout:5000});
+    const normal=await measure();
+    assert.ok(normal.pinned>0,'The pinned message must be painted before the keyboard opens');
     assert.equal(normal.keyboard,false,'Hardware-keyboard focus preserves layout');
     await page.setViewportSize({width,height:470});await page.waitForTimeout(200);
     const compact=await measure();
+    assert.ok(await pinned.isVisible(),'The same pinned message must stay visible with the keyboard');
     if(width<821){
       assert.equal(compact.keyboard,true);assert.equal(compact.header,normal.header,'Typing must preserve the header');
       assert.equal(compact.headerTop,normal.headerTop);

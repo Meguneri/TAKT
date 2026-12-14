@@ -1,8 +1,9 @@
 import sqlite3
 
-from flask import Flask, Response, current_app, jsonify
+from flask import Flask, Response, current_app
 
 import takt_feeds
+from takt_conversation_reads import conversation_response
 
 
 def fetch_chat_rows(connection: sqlite3.Connection, chat_ids: set[int]) -> dict[int, sqlite3.Row]:
@@ -50,7 +51,7 @@ def register_state_routes(
                    last_sent.id AS last_sent_message_id, last_sent.read_at AS last_sent_read_at,
                    COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
                    COALESCE((
-                       SELECT COUNT(*) FROM messages unread
+                       SELECT COUNT(*) FROM messages unread INDEXED BY idx_messages_chat_id
                        WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
                          AND unread.id > COALESCE((
                              SELECT state.last_read_message_id FROM chat_read_state state
@@ -61,7 +62,9 @@ def register_state_routes(
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN messages last_sent ON last_sent.id = (
-                SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
+                -- Only the publisher can post to an automatic feed.
+                SELECT id FROM messages WHERE (c.feed_key IS NULL OR cm.role = 'admin')
+                  AND chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
                 ORDER BY created_at DESC, id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
@@ -163,7 +166,7 @@ def register_state_routes(
             serialized_calls.append(data)
         incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
         session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]
-        return jsonify({
+        return conversation_response({
             "current_user": serialize_user(user),
             "appearance": appearance_for_user(connection, user_id),
             "chats": chat_items,

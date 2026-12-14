@@ -20,6 +20,25 @@ function fullscreenHarness() {
   return {context,calls,mediaViewer,document,complete:()=>complete()};
 }
 
+test('embedded and denied fullscreen stay inside the app and leave the host alone', async () => {
+  for (const embedded of [true,false]) {
+    const h=fullscreenHarness();
+    const shell=h.mediaViewer.querySelector();
+    if (embedded) {
+      h.context.window.top = {};
+      h.document.fullscreenElement = {host:true};
+    } else shell.requestFullscreen=()=>Promise.reject(new Error('denied'));
+    await h.context.toggle();
+    assert.equal(h.mediaViewer.dataset.layoutFullscreen, 'true');
+    assert.equal(h.mediaViewer.dataset.videoFullscreen, 'true');
+    await h.context.toggle();
+    assert.equal(h.mediaViewer.dataset.layoutFullscreen, undefined);
+    assert.equal(h.mediaViewer.dataset.videoFullscreen, undefined);
+    assert.equal(h.calls.includes('enter') || h.calls.includes('exit'), false);
+    if (embedded) assert.equal(h.document.fullscreenElement.host,true);
+  }
+});
+
 test('repeated fullscreen clicks during entry share one transition without toggling exit', async () => {
   const h=fullscreenHarness();
   const first=h.context.toggle();

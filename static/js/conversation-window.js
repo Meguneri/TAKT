@@ -8,15 +8,42 @@ window.TaktConversationWindow = ({
 }) => {
   let conversationWindowFrame = 0;
 
-  const indexCache = new WeakMap();
-  const messageIndexes = (state) => {
-    let indexes = indexCache.get(state.messages);
-    if (!indexes) {
-      indexes = new Map();
-      state.messages.forEach((message, index) => indexes.set(String(message.id), index));
-      indexCache.set(state.messages, indexes);
-    }
+  // Only mounted rows can supply a reading anchor. A full id -> index map
+  // for a long chat wastes memory and has to be rebuilt after every page.
+  const mountedIndexes = (state) => {
+    const indexes = new Map();
+    const add = index => indexes.set(String(state.messages[index].id), index);
+    if (state.visibleIndexes) state.visibleIndexes.forEach(add);
+    else for (let i = state.start; i < state.end; i++) add(i);
     return indexes;
+  };
+
+  // Cache sums for complete blocks and measure the two partial edges directly.
+  // New lists and width changes invalidate all sums. A resized row only
+  // invalidates its own block. This cache must not keep old snapshots alive.
+  const blockSize = 128;
+  const heightBlocks = new WeakMap();
+  const blockHeight = (state, start) => {
+    let blocks = heightBlocks.get(state);
+    if (!blocks || blocks.messages !== state.messages || blocks.width !== state.width) {
+      blocks = {messages: state.messages, width: state.width, sums: new Float64Array(Math.ceil(state.messages.length / blockSize))};
+      heightBlocks.set(state, blocks);
+    }
+    const block = start / blockSize;
+    if (!blocks.sums[block]) {
+      let height = 0;
+      for (let i = start; i < start + blockSize; i++) height += conversationMessageHeight(state, state.messages[i]);
+      blocks.sums[block] = height;
+    }
+    return blocks.sums[block];
+  };
+
+  const rangeHeight = (state, from, to) => {
+    let size = 0;
+    while (from < to && from % blockSize) size += conversationMessageHeight(state, state.messages[from++]);
+    for (; from + blockSize <= to; from += blockSize) size += blockHeight(state, from);
+    while (from < to) size += conversationMessageHeight(state, state.messages[from++]);
+    return size;
   };
 
   const captureReadingAnchor = () => {
@@ -49,11 +76,15 @@ window.TaktConversationWindow = ({
     if (state.width !== width) { state.heights.clear(); state.width = width; }
     const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained)')];
     const rects = rows.map((row) => row.getBoundingClientRect());
-    const indexes = messageIndexes(state);
+    const indexes = mountedIndexes(state);
+    const blocks = heightBlocks.get(state);
     rows.forEach((row, index) => {
       const consecutive = rows[index + 1] && indexes.get(rows[index + 1].dataset.messageId) === indexes.get(row.dataset.messageId) + 1;
-      state.heights.set(row.dataset.messageId,
-        Math.max(1, (consecutive ? rects[index + 1].top : rects[index].bottom + 4) - rects[index].top));
+      const height = Math.max(1, (consecutive ? rects[index + 1].top : rects[index].bottom + 4) - rects[index].top);
+      const id = row.dataset.messageId;
+      if (state.heights.get(id) === height) return;
+      state.heights.set(id, height);
+      if (blocks && indexes.has(id)) blocks.sums[Math.floor(indexes.get(id) / blockSize)] = 0;
     });
   };
 
@@ -61,10 +92,13 @@ window.TaktConversationWindow = ({
     || (message.attachment || message.media ? 320 : 90 + Math.ceil(String(message.body || '').length / 40) * 18);
 
   const syncConversationWindowSpacers = (state) => {
+    // A short focused page may never request a full block. Release the long
+    // history immediately even in that case.
+    const previousBlocks = heightBlocks.get(state);
+    if (previousBlocks && previousBlocks.messages !== state.messages) heightBlocks.delete(state);
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
     const insert = (from, to, before = null) => {
-      let size = 0;
-      for (let index = from; index < to; index++) size += conversationMessageHeight(state, state.messages[index]);
+      const size = rangeHeight(state, from, to);
       if (!size) return;
       const edge = from === 0 ? 'top' : before ? 'middle' : 'bottom';
       const spacer = make('div', `conversation-window-spacer is-${edge}`);
@@ -84,28 +118,74 @@ window.TaktConversationWindow = ({
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
     if (!state || isLoadingEarlier() || Number(getRenderedChatId()) !== chatId || isClosing()) return;
-    const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained):not(.is-window-protected)')];
-    if (!rows.length) return;
-    const area = messageArea.getBoundingClientRect(), first = rows[0].getBoundingClientRect(), last = rows.at(-1).getBoundingClientRect();
-    if (!(state.start > 0 && first.top > area.top - 450) && !(state.end < state.messages.length && last.bottom < area.bottom + 600)) return;
+    // Rows are direct children. Check only the edges that can reveal more
+    // history, skipping controls, retained players and protected selections.
+    const selector = '.message-row:not(.is-window-retained):not(.is-window-protected)';
+    let first = state.start > 0 ? messageArea.firstElementChild : null;
+    let last = state.end < state.messages.length ? messageArea.lastElementChild : null;
+    while (first && !first.matches(selector)) first = first.nextElementSibling;
+    while (last && !last.matches(selector)) last = last.previousElementSibling;
+    if (!first && !last) return;
+    const area = messageArea.getBoundingClientRect();
+    if (!(first && first.getBoundingClientRect().top > area.top - 450)
+        && !(last && last.getBoundingClientRect().bottom < area.bottom + 600)) return;
     const anchor = captureReadingAnchor();
-    let index = anchor ? (messageIndexes(state).get(anchor.id) ?? -1) : -1;
-    if (index < 0) {
-      let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;
-      index = state.messages.findIndex((message) => {
-        position += conversationMessageHeight(state, message);
-        return position > messageArea.scrollTop;
-      });
-      if (index < 0) index = state.messages.length - 1;
-    }
-    const start = Math.max(0, Math.min(index - 18, state.messages.length - conversationRenderLimit));
-    if (start === state.start) return;
     const top = messageArea.scrollTop;
+    // A fling can land in any spacer. Paint the viewport first instead of
+    // constructing and laying out the entire buffer in the same frame.
+    const jumped = !anchor && state.messages.length > conversationRenderLimit;
+    const atStart = jumped && top <= 140;
+    const atEnd = jumped && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
+    let index = anchor ? (mountedIndexes(state).get(anchor.id) ?? -1) : -1;
+    if (index < 0 && !atStart && !atEnd) {
+      let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;
+      index = 0;
+      while (index + blockSize <= state.messages.length) {
+        const height = blockHeight(state, index);
+        if (position + height > top) break;
+        position += height;
+        index += blockSize;
+      }
+      while (index < state.messages.length && (position += conversationMessageHeight(state, state.messages[index])) <= top) index++;
+      index = Math.min(index, state.messages.length - 1);
+    }
+    const fullStart = atStart ? 0 : atEnd ? state.messages.length - conversationRenderLimit
+      : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - conversationRenderLimit));
+    // On a recently slow device, spread the same overscan over three paints.
+    // Never split normal anchored scrolling or change the final buffer size.
+    const paints = state.slowRenderUntil > Date.now() ? 3 : 2;
+    const limit = jumped ? Math.ceil(conversationRenderLimit / paints) : conversationRenderLimit;
+    // Put the estimated first visible row near the top of the smaller window.
+    // It must be inside both ranges so the second frame can restore the anchor.
+    const lastStart = fullStart + conversationRenderLimit - limit;
+    const start = atEnd ? lastStart : Math.max(fullStart, Math.min(index - Math.floor(limit / 4), lastStart));
+    if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
-    renderMessages(conversationCache.get(chatId), true);
-    restoreReadingAnchor(anchor, top);
-    window.requestAnimationFrame(() => { setLoadingEarlier(false); });
+    renderMessages(conversationCache.get(chatId), true, false, limit);
+    restoreReadingAnchor(anchor, atEnd ? messageArea.scrollHeight - messageArea.clientHeight : top);
+    const mounted = state.messages;
+    let previousStart = start, count = limit;
+    const expand = () => {
+      let more = false;
+      try {
+        // A new render, navigation or chat switch supersedes unfinished work.
+        if (count === conversationRenderLimit || Number(getActiveChatId()) !== chatId
+            || Number(getRenderedChatId()) !== chatId || isClosing()
+            || conversationWindows.get(chatId) !== state || state.messages !== mounted
+            || state.start !== previousStart || state.end !== previousStart + count || !conversationCache.has(chatId)) return;
+        const currentAnchor = captureReadingAnchor(), currentTop = messageArea.scrollTop;
+        const extra = Math.min(limit, conversationRenderLimit - count);
+        count += extra;
+        previousStart = Math.max(fullStart, previousStart - extra);
+        conversationRenderStart.set(chatId, previousStart);
+        renderMessages(conversationCache.get(chatId), true, false, count);
+        restoreReadingAnchor(currentAnchor, currentTop);
+        more = count < conversationRenderLimit;
+        if (more) window.requestAnimationFrame(expand);
+      } finally { if (!more) setLoadingEarlier(false); }
+    };
+    window.requestAnimationFrame(expand);
   };
 
   const scheduleConversationWindow = () => {

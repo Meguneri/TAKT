@@ -349,6 +349,49 @@ def test_read_only_feed_keeps_reactions_reading_forwarding_and_normal_chat_sends
     assert client.post(f"/api/chats/{feed_id}/members", headers=headers, json={"username": "anton"}).status_code == 403
 
 
+def test_saved_forward_links_only_to_an_accessible_origin_and_keeps_its_copy(tmp_path):
+    application = make_app(tmp_path)
+    client = application.test_client()
+    headers = login(client)
+    saved = next(chat["id"] for chat in client.get("/api/state").json["chats"] if chat["saved"])
+    group = client.post("/api/chats", headers=headers, json={
+        "kind": "group", "title": "Обсуждение", "usernames": ["anton"],
+    }).json["chat"]["id"]
+    feed = client.post("/api/feeds/news/subscribe", headers=headers).json["chat"]["id"]
+    payload = rss([{"title": "Материал", "url": "https://www.kommersant.ru/doc/121"}])
+    takt_feeds.poll_feed(application, "news", app_module.get_db, app_module.notify_chat_members,
+                         fetcher=lambda *args, **kwargs: (payload, {}, 200))
+    post = client.get(f"/api/chats/{feed}/messages?peek=1").json["messages"][0]
+    attribution = {"id": post["id"], "sender": post["sender"]}
+
+    def forward(message, destination):
+        response = client.post(f"/api/messages/{message['id']}/forward", headers=headers, json={"chat_id": destination})
+        assert response.status_code == 201
+        return response.json["message"]
+
+    def saved_copy():
+        return client.get(f"/api/chats/{saved}/messages?peek=1").json["messages"][0]
+
+    assert post["forward"] is None
+    assert forward(post, group)["forward"] == attribution
+    copy = forward(post, saved)
+    assert forward(copy, group)["forward"] == {"id": copy["id"], "sender": copy["sender"]}
+    assert copy["forward"] == saved_copy()["forward"] == {**attribution, "chat_id": feed}
+    assert client.post(f"/api/chats/{feed}/trash", headers=headers).status_code == 200
+    assert saved_copy()["forward"] == attribution
+    assert client.delete(f"/api/chats/{feed}", headers=headers).status_code == 200
+    assert saved_copy()["forward"] == attribution
+    assert client.post("/api/feeds/news/subscribe", headers=headers).status_code == 200
+    assert saved_copy()["forward"] == copy["forward"]
+    with application.app_context():
+        db = app_module.get_db()
+        db.execute("UPDATE messages SET deleted_at='now', body='changed' WHERE id=?", (post["id"],))
+        db.commit()
+    retained = saved_copy()
+    assert retained["forward"] == attribution
+    assert retained["body"] == post["body"]
+
+
 def test_trashing_and_removing_feed_does_not_silently_resubscribe(tmp_path):
     application = make_app(tmp_path)
     client = application.test_client()

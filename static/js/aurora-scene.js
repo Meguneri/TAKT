@@ -1,0 +1,505 @@
+// «Северное сияние». The landscape is drawn in the 1480 × 1024 coordinates
+// of the original Takt concept. Wide screens see more of the same sky.
+(() => {
+  'use strict';
+  const {sin, cos, exp, abs, min, max, floor, round, sqrt, PI} = Math;
+  const random = seed => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const mix = (a, b, k) => a + (b - a) * k;
+  const clamp = x => min(1, max(0, x));
+  function surface(w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    return canvas.getContext('2d');
+  }
+  function gradient(g, y, end, ...colors) {
+    const fill = g.createLinearGradient(0, y, 0, end);
+    colors.forEach((c, i) => fill.addColorStop(i / (colors.length - 1), c));
+    return fill;
+  }
+  function glow(g, x, y, size, color) {
+    const fill = g.createRadialGradient(x, y, 0, x, y, size);
+    fill.addColorStop(0, color);
+    fill.addColorStop(1, color.slice(0, 7) + '00');
+    g.fillStyle = fill;
+    g.fillRect(x - size, y - size, size * 2, size * 2);
+  }
+  function noiseTable(seed) {
+    const rnd = random(seed);
+    const values = Float32Array.from({length: 4096}, () => rnd() * 2 - 1);
+    return x => {
+      const n = floor(x), t = x - n;
+      return mix(values[n & 4095], values[(n + 1) & 4095], t * t * (3 - 2 * t));
+    };
+  }
+  function view(w, h) {
+    const span = min(2120, max(810, 1024 * w / h));
+    const left = 740 - span / 2 + 120 * clamp(1 - w / h);
+    const sx = w / span, sy = h / 1024;
+    return {w, h, span, left, sx, sy, unit: sqrt(sx * sy)};
+  }
+  function sky({w, h, span, left, sx, sy, unit}) {
+    const g = surface(w, h);
+    g.setTransform(sx, 0, 0, sy, -left * sx, 0);
+    g.fillStyle = gradient(g, 0, 1024, '#06091d', '#171849', '#303273', '#572b69', '#120f30');
+    g.fillRect(left - 1, 0, span + 2, 1024);
+    glow(g, 585, 483, 568, '#9928c56b');
+    glow(g, 1290, 283, 475, '#007cbb78');
+    glow(g, 165, 650, 483, '#7253c856');
+    g.save();
+    g.translate(747, 844);
+    g.scale(1, .285);
+    glow(g, 0, 0, 1070, '#ef7ca54d');
+    g.restore();
+    g.resetTransform();
+    const rnd = random(813);
+    // A distant, stationary dusting of faint points anchors the moving stars.
+    for (let i = 0; i < 4600; i++) {
+      const size = max(.65, unit * (.2 + rnd() * .38));
+      g.fillStyle = 'rgba(220,221,255,' + (.1 + rnd() * .36) + ')';
+      g.fillRect(rnd() * w, rnd() * h * .79, size, size);
+    }
+    // Dither the very dark gradients once, never per animation frame.
+    const tile = surface(251, 251), grain = tile.createImageData(251, 251);
+    for (let i = 0; i < grain.data.length; i += 4) {
+      grain.data[i] = grain.data[i+1] = grain.data[i+2] = rnd() * 255;
+      grain.data[i+3] = 18;
+    }
+    tile.putImageData(grain, 0, 0);
+    g.globalCompositeOperation = 'overlay';
+    g.fillStyle = g.createPattern(tile.canvas, 'repeat');
+    g.fillRect(0, 0, w, h);
+    return g.canvas;
+  }
+
+  function forest({w, h, left, sx, sy, unit}) {
+    // Only the lower part of the image needs an occlusion layer.
+    const height = Math.ceil(h * .42);
+    const g = surface(w, height);
+    const rnd = random(173), rough = noiseTable(31);
+    const tones = [
+      ['#37235c', '#774071'], ['#251948', '#462556'],
+      ['#141030', '#281a42'], ['#090a20', '#07091a']
+    ];
+    for (let j = 0; j < tones.length; j++) {
+      const ridge = px => {
+        const x = px / sx + left;
+        const y = 810 + 50*j + sin(x*.006+j)*37 + cos(x*.021+j*.7)*11 +
+          sin(x*.051)*6 - 100*abs((x-740)/740) + 4*rough(x*.092+j*307) + 1.35*rough(x*.38);
+        return y * sy - h + height;
+      };
+      g.fillStyle = gradient(g, ridge(w / 2) - 80*sy, ridge(w / 2) + 125*sy, ...tones[j]);
+      g.beginPath();
+      g.moveTo(-1, height);
+      for (let px = 0; px <= w; px++) g.lineTo(px, ridge(px));
+      g.lineTo(w + 1, height);
+      g.closePath();
+      for (let px = -3; px < w + 3; px += max(.65, unit*(.72 + rnd()*(1 + j*.44)))) {
+        const y = ridge(px) + unit;
+        const tall = (2.5 + rnd()**2 * (4.6 + 2.7*j)) * unit;
+        const half = tall * (.095 + rnd()*.098);
+        g.moveTo(px, y - tall);
+        for (let k = 1; k <= 4; k++) {
+          g.lineTo(px + half*k*.25, y - tall*(1-k*.25));
+          g.lineTo(px + half*k*.11, y - tall*(1-k*.25));
+        }
+        for (let k = 4; k >= 1; k--) {
+          g.lineTo(px - half*k*.25, y - tall*(1-k*.25));
+          g.lineTo(px - half*(k-1)*.11, y - tall*(1-(k-1)*.25));
+        }
+        g.closePath();
+      }
+      g.fill();
+    }
+    return g.canvas;
+  }
+
+  // Only six rows of coefficients change each frame. Let the GPU sample the
+  // vertical light profiles instead of uploading a full 4K image every frame.
+  function lightRenderer() {
+    if (typeof OffscreenCanvas === 'undefined') return null;
+    const layer = new OffscreenCanvas(1, 1);
+    if (!layer.transferToImageBitmap) return null;
+    const gl = layer.getContext('webgl2', {alpha:false, antialias:false, depth:false, failIfMajorPerformanceCaveat:true});
+    if (!gl) return null;
+    const program = gl.createProgram();
+    function compile(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, '#version 300 es' + source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    compile(gl.VERTEX_SHADER, `
+      void main() {
+        vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(corner * 2. - 1., 0., 1.);
+      }`);
+    compile(gl.FRAGMENT_SHADER, `
+      precision highp float;
+      uniform highp sampler2D columns;
+      uniform sampler2D profile;
+      uniform float height;
+      out vec4 color;
+      void main() {
+        float y = 1024. * (1. - gl_FragCoord.y / height);
+        vec3 sum = vec3(0.);
+        for (int i = 0; i < 3; i++) {
+          ivec2 pos = ivec2(int(gl_FragCoord.x), i * 2);
+          vec4 shape = texelFetch(columns, pos, 0);
+          vec4 dye = texelFetch(columns, pos + ivec2(0, 1), 0);
+          float u = (192.5 + (shape.x - y) * shape.y) / 1024.;
+          vec3 light = texture(profile, vec2(u, .5)).rgb;
+          float rim = light.b * shape.w;
+          sum += dye.rgb * (.42 * light.r + shape.z * light.g + rim) + dye.a * rim;
+        }
+        color = vec4(sum, 1.);
+      }`);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return null;
+    }
+    gl.useProgram(program);
+    function bind(unit, name, filter) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.uniform1i(gl.getUniformLocation(program, name), unit);
+    }
+    bind(1, 'profile', gl.LINEAR);
+    bind(0, 'columns', gl.NEAREST);
+    let frame;
+    function resize(w, h, halo, ray, edge) {
+      layer.width = w;
+      layer.height = h;
+      gl.viewport(0, 0, w, h);
+      gl.uniform1f(gl.getUniformLocation(program, 'height'), h);
+      const table = new Uint8Array(1024*4);
+      for (let i = 0; i < 1024; i++) {
+        table[4*i] = round(halo[i]*255);
+        table[4*i+1] = round(ray[i]*255);
+        table[4*i+2] = round(edge[i]*255);
+      }
+      gl.activeTexture(gl.TEXTURE1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, table);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, 6, 0, gl.RGBA, gl.FLOAT, null);
+    }
+    function render(data) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, layer.width, 6, gl.RGBA, gl.FLOAT, data);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      frame?.close();
+      frame = layer.transferToImageBitmap();
+      return frame;
+    }
+    return {
+      resize, render, lost: () => gl.isContextLost(),
+      dispose() {
+        frame?.close();
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    };
+  }
+
+  // The table represents a cross section of a curtain of light. Both render
+  // paths share the light, colour and motion calculations.
+  function aurora(v, gpu) {
+    const tilt = .135, pad = 74;
+    const width = min(round(v.w * (1 + 2 * pad / v.span)), gpu ? 4096 : 1536);
+    const height = gpu ? v.h : min(v.h, 328);
+    const columns = gpu ? new Float32Array(width * 24) : null;
+    const g = gpu ? null : surface(width, height);
+    const field = g?.createImageData(width, height), pixels = field?.data;
+    const reset = pixels ? new Uint32Array(pixels.buffer) : null;
+    let image = g?.canvas;
+    const halo = new Float32Array(1024), ray = new Float32Array(1024), edge = new Float32Array(1024);
+    for (let i = 0; i < halo.length; i++) {
+      const u = (i - 192) / 660;
+      const fade = clamp(i/108) * clamp((1023-i)/200);
+      halo[i] = (exp(-abs(u)*8) * .48 + exp(-abs(u)*3.8) * .13) * fade;
+      ray[i] = (u > 0 ? exp(-u*3.15) : exp(-((u*19)**2))) * fade;
+      edge[i] = exp(-((u*29)**2));
+    }
+    gpu?.resize(width, height, halo, ray, edge);
+    const ribbons = [
+      // elevation, slope, initial phase, height, intensity, colours west to east
+      [660, -435, .45, 1.15, 1, [[109,99,255],[197,99,255],[120,93,255],[31,220,255]]],
+      [625, -293, 1.34, 1.4, .64, [[171,122,255],[116,115,255],[74,128,255],[45,245,211]]],
+      [825, -480, .35, .68, .89, [[97,105,255],[210,86,255],[255,97,172],[32,219,255]]]
+    ];
+    const noise = noiseTable(557);
+    function update(elapsed) {
+      // Slow only the curtains. Star twinkle and pointer easing use real time.
+      const time = elapsed * .85;
+      reset?.fill(0xff000000);
+      let row = 0;
+      for (const [y0, slope, phase, scale, power, colors] of ribbons) {
+        const sweep = time * .19 + phase * 5;
+        const offset = phase * 1827;
+        for (let col = 0; col < width; col++) {
+          const x0 = v.left - pad + col / width * (v.span + pad*2);
+          let x = x0, y;
+          // Intersect a slanted ray with the original landscape-space curve.
+          for (let k = 0; k < 3; k++) {
+            const t = x / 1480;
+            y = y0 + slope*t + sin(7.7*t+phase)*121 + sin(14.2*t+phase)*56 + cos(23*t)*17;
+            x = x0 + (y-512)*tilt;
+          }
+          const p = x + offset, u = p + time * 6 + 23*sin(.012*p + sweep);
+          const fold = noise(.018*u) + .35*noise(.049*u) + .11*noise(.11*u);
+          const wave = 12*sin(x*.012+sweep) + 6*sin(x*.031-.68*sweep) + 4.5*fold;
+          const bottom = y + wave;
+          const stream = u + 5*fold + 4*sin(x*.046 - time*.23);
+          const silk = .51*noise(stream*.14) + .35*noise(stream*.37) + .14*noise(stream*.77);
+          const pulse = .5+.5*cos(.013*x - time*.46 + 1.6*noise(.004*p) + offset);
+          const falloff = 1 - .62*clamp((x - 1350)/300);
+          const strength = power * falloff * (.72 + .35*pulse + .22*fold + .085*sin(x*.009 + time*.45));
+          const shaft = .45 + .30*silk + .13*noise(.077*u) + .29*max(0,silk)**2;
+          const light = .087 + pulse**4*.21 + .075*fold;
+          const length = scale * (232 + 31*sin(.021*x+sweep) + 65*sin(x*.005) + 41*fold + 38*silk);
+          const hue = x/1480 + .035*sin(sweep + x*.006) + .016*fold;
+          const band = hue < .37 ? 0 : hue < .65 ? 1 : 2;
+          const t = clamp(band === 0 ? (hue-.105)/.265 : band === 1 ? (hue-.37)/.28 : (hue-.65)/.155);
+          const k = t*t*(3-2*t), a = colors[band], b = colors[band+1];
+          const r = mix(a[0],b[0],k), green = mix(a[1],b[1],k), blue = mix(a[2],b[2],k);
+          if (gpu) {
+            const n = row + col*4;
+            columns[n] = bottom;
+            columns[n+1] = 660/length;
+            columns[n+2] = shaft;
+            columns[n+3] = light;
+            const tint = n + width*4;
+            columns[tint] = r*strength/255;
+            columns[tint+1] = green*strength/255;
+            columns[tint+2] = blue*strength/255;
+            columns[tint+3] = 49*strength/255;
+            continue;
+          }
+          const center = bottom * height / 1024;
+          const step = 660 * 1024 / (height * length);
+          const low = min(height-1, floor(center + 192/step));
+          let idx = 192 + (center-low)*step;
+          for (let n = (low*width + col)*4; idx < 1024 && n >= 0; n -= width*4, idx += step) {
+            const z = idx | 0;
+            const line = edge[z]*light;
+            const lum = strength * (.42*halo[z] + shaft*ray[z] + line);
+            const gleam = strength*line*49;
+            pixels[n] += r*lum + gleam;
+            pixels[n+1] += green*lum + gleam;
+            pixels[n+2] += blue*lum + gleam;
+          }
+        }
+        row += width*8;
+      }
+      if (gpu) image = gpu.render(columns);
+      else g.putImageData(field, 0, 0);
+    }
+    function paint(ctx) {
+      ctx.setTransform(v.sx, 0, tilt*v.sx, v.sy, -(pad+512*tilt)*v.sx, 0);
+      ctx.drawImage(image, 0, 0, v.span + 2*pad, 1024);
+      ctx.resetTransform();
+    }
+    return {update, paint};
+  }
+
+  function starSprites() {
+    const g = surface(4*96, 3*96);
+    ['#b5ceff', '#f5e6ff', '#9bfffa', '#ffcfb3'].forEach((color, i) => {
+      const x = i*96 + 48;
+      for (let j = 0; j < 3; j++) {
+        const y = j*96 + 48;
+        if (j > 0) {
+          glow(g, x, y, 45, color+'1f');
+          glow(g, x, y, 19, color+'6b');
+        }
+        if (j === 2) {
+          g.save();
+          g.translate(x, y);
+          for (let arm = 0; arm < 4; arm++) {
+            g.rotate(PI/2);
+            g.fillStyle = gradient(g, 0, -44, '#ffffffff', color+'61', color+'00');
+            g.beginPath();
+            g.moveTo(-2.8, 0);
+            g.lineTo(0, arm%2 ? -45 : -31);
+            g.lineTo(2.8, 0);
+            g.fill();
+          }
+          g.restore();
+        }
+        glow(g, x, y, 10, color+'ff');
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(x, y, 4.4, 0, PI*2);
+        g.fill();
+      }
+    });
+    return g.canvas;
+  }
+  function stars({w,h,left,span,sx,sy,unit}) {
+    const atlas = starSprites();
+    // Seed at the star pass of the original painting. Use another sequence
+    // for motion so twinkle changes never rearrange the constellations.
+    const source = random(2894923693), rnd = random(908);
+    // Pick the foreground once, independently of framing, twinkle and colour.
+    const foreground = random(221);
+    const points = [];
+    const add = (x, y, r) => {
+      const depth = clamp(.63*r/1.64 + rnd()*.49);
+      const tint = rnd(), phase = rnd()*PI*2, frequency = .77 + rnd()*1.3;
+      const color = tint < .46 ? 0 : tint < .87 ? 1 : tint < .965 ? 2 : 3;
+      const size = max(6, (r**1.25 * 13 + 1.1) * unit);
+      const type = r > 1.595 ? 2 : r > 1.23 ? 1 : 0;
+      const distance = foreground() < .5*depth ? (3 + 46*depth**2) * min(unit, w/1000) : 0;
+      if (x > left - 95 && x < left + span + 95) {
+        points.push({x:(x-left)*sx, y:y*sy, size, phase, frequency, distance, color, type});
+      }
+    };
+    for (let i=0; i<1250; i++) add(source()*1480, source()*820, source()**4*1.36+.28);
+    for (let i=0; i<850; i++) {
+      add((i%2 ? 1480 : -440) + rnd()*440, rnd()*870-50, rnd()**4*1.36+.28);
+    }
+    for (let i=0; i<84; i++) add(rnd()*1480, rnd()*55-55, rnd()**4*1.32+.28);
+    return (ctx, time, dx, dy) => {
+      for (const s of points) {
+        const phase = s.phase + s.frequency*time;
+        const twinkle = .5 + .32*sin(phase) + .18*sin(phase*1.73 + s.phase);
+        const size = s.size * (.89 + .23*twinkle);
+        const x = s.x - dx*s.distance - size/2;
+        const y = s.y - dy*s.distance*.68 - size/2;
+        ctx.globalAlpha = min(1, (s.type ? .48 : .25) + twinkle*.66);
+        ctx.drawImage(atlas, s.color*96, s.type*96, 96, 96, x, y, size, size);
+      }
+      ctx.globalAlpha = 1;
+    };
+  }
+
+  function makeScene(w, h, gpu) {
+    const v = view(w, h);
+    return {w, h, base:sky(v), curtain:aurora(v, gpu), trees:forest(v), sparkle:stars(v)};
+  }
+  function paint(ctx, {h, base, curtain, trees, sparkle}, time, dx, dy) {
+    ctx.drawImage(base, 0, 0);
+    ctx.globalCompositeOperation = 'screen';
+    curtain.paint(ctx);
+    ctx.globalCompositeOperation = 'source-over';
+    sparkle(ctx, time, dx, dy);
+    ctx.drawImage(trees, 0, h-trees.height);
+  }
+  // A profile needs a single frame, without a WebGL context or input listeners.
+  function paintStill(canvas) {
+    const ctx = canvas.getContext('2d', {alpha:false});
+    if (!ctx) return false;
+    const scene = makeScene(canvas.width, canvas.height, null);
+    scene.curtain.update(0);
+    paint(ctx, scene, 0, 0, 0);
+    return true;
+  }
+
+  function mount(canvas, {input = canvas, wallpaper = false} = {}) {
+    const ctx = canvas.getContext('2d', {alpha:false});
+    if (!ctx) return () => {};
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let gpu = null;
+    try { gpu = lightRenderer(); } catch { /* Software canvas on restricted WebViews. */ }
+    let frame = 0, previous = 0, time = 0, lastLight = -1, visible = true;
+    let dx = 0, dy = 0, tx = 0, ty = 0, scene;
+    function draw() {
+      if (time - lastLight >= (wallpaper ? .07 : .043)) {
+        try {
+          scene.curtain.update(time);
+        } catch (error) {
+          if (!gpu) throw error;
+          useSoftware();
+        }
+        if (gpu?.lost()) useSoftware();
+        lastLight = time;
+      }
+      paint(ctx, scene, time, dx, dy);
+    }
+    function useSoftware() {
+      gpu.dispose();
+      gpu = null;
+      scene.curtain = aurora(view(scene.w, scene.h), null);
+      scene.curtain.update(time);
+    }
+    function tick(now) {
+      const elapsed = previous ? now - previous : 0;
+      const moving = abs(dx-tx) + abs(dy-ty) > .001;
+      if (!previous || elapsed >= (moving ? 15 : wallpaper ? 40 : 30)) {
+        previous = now;
+        const dt = min(.1, elapsed / 1000);
+        time += dt;
+        const follow = 1 - exp(-dt*6.7);
+        dx += (tx-dx)*follow;
+        dy += (ty-dy)*follow;
+        draw();
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    function sync() {
+      cancelAnimationFrame(frame);
+      previous = 0;
+      if (!scene || !visible || document.hidden) return;
+      if (reduced.matches) dx = dy = tx = ty = 0;
+      draw();
+      if (!reduced.matches) {
+        previous = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
+    }
+    function resize() {
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      if (!width || !height) return;
+      const ratio = min(devicePixelRatio || 1, 3840/max(width,height), sqrt(3840*2160/(width*height)));
+      const w = max(1,round(width*ratio)), h = max(1,round(height*ratio));
+      if (scene?.w === w && scene.h === h) return;
+      canvas.width = w;
+      canvas.height = h;
+      scene = makeScene(w, h, gpu);
+      lastLight = -1;
+      sync();
+    }
+    function move(e) {
+      if (reduced.matches || !visible || e.isPrimary === false) return;
+      const box = canvas.getBoundingClientRect();
+      tx = 2*clamp((e.clientX-box.left)/box.width)-1;
+      ty = 2*clamp((e.clientY-box.top)/box.height)-1;
+    }
+    function rest(e) {
+      if (e.type === 'pointerup' && e.pointerType === 'mouse') return;
+      tx = ty = 0;
+    }
+    const listeners = new AbortController();
+    const opts = {signal:listeners.signal,passive:true};
+    input.addEventListener('pointermove',move,opts);
+    input.addEventListener('pointerdown',move,opts);
+    input.addEventListener('pointerup',rest,opts);
+    input.addEventListener('pointercancel',rest,opts);
+    (input === window ? document.documentElement : input).addEventListener('pointerleave',rest,opts);
+    window.addEventListener('blur',rest,opts);
+    window.addEventListener('resize',resize,opts);
+    document.addEventListener('visibilitychange',sync,opts);
+    reduced.addEventListener('change',sync,opts);
+    const size = new ResizeObserver(resize);
+    size.observe(canvas);
+    const visibility = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    visibility.observe(canvas);
+    resize();
+    return () => {
+      listeners.abort();
+      size.disconnect();
+      visibility.disconnect();
+      cancelAnimationFrame(frame);
+      gpu?.dispose();
+      scene = null;
+    };
+  }
+  globalThis.TaktAurora = {mount, paintStill};
+})();

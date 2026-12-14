@@ -10,10 +10,12 @@
   const isNativeApiResource = (value) => isNativeApiImageSource(value);
   // Share protected requests without changing their exact, authenticated URLs.
   const protectedImageLoads = new Map();
+  const delayedAvatars = new Map();
   const readyAvatars = new Map();
   const maxAvatarBytes = 4 * 1024 * 1024;
   const maxReadyAvatars = 32;
   let readyAvatarBytes = 0;
+  let avatarGeneration = 0;
   const releaseProtectedImage = (source, entry) => {
     if (entry.users || readyAvatars.get(source) === entry) return;
     if (protectedImageLoads.get(source) === entry) protectedImageLoads.delete(source);
@@ -25,6 +27,8 @@
     releaseProtectedImage(source, entry);
   };
   const clearAvatarImageCache = () => {
+    avatarGeneration++;
+    delayedAvatars.clear();
     for (const [source, entry] of readyAvatars) forgetAvatar(source, entry);
     // Detach pending requests as well, so they cannot refill a cleared cache.
     for (const source of protectedImageLoads.keys()) {
@@ -41,14 +45,34 @@
       forgetAvatar(oldSource, oldEntry);
     }
   };
-  const acquireProtectedImage = (source) => {
+  const fetchImageBlob = async (source, reload, avatar) => {
+    const options = { cache: reload ? 'reload' : 'force-cache', credentials: 'include' };
+    const controller = avatar && typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) options.signal = controller.signal;
+    const read = fetch(source, options).then(response => {
+      if (!response.ok) throw Object.assign(new Error(`Image request failed (${response.status})`), {status: response.status});
+      return response.blob();
+    });
+    if (!controller) return read;
+    // A suspended WebView can also stall after headers. Bound the complete
+    // shared read so all copies can retry, even if the bridge ignores abort.
+    let timer;
+    try {
+      return await Promise.race([read, new Promise((_, reject) => {
+        timer = window.setTimeout(() => {
+          reject(new Error('Avatar read timed out'));
+          controller.abort();
+        }, 10000);
+      })]);
+    } finally { window.clearTimeout(timer); }
+  };
+  const acquireProtectedImage = (source, reload) => {
+    const avatar = Boolean(avatarUserId(source));
     let entry = protectedImageLoads.get(source);
     if (!entry) {
       entry = { users: 0, url: '', bytes: 0, promise: null };
       protectedImageLoads.set(source, entry);
-      entry.promise = fetch(source, { cache: 'force-cache', credentials: 'include' }).then(async (response) => {
-        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-        const blob = await response.blob();
+      entry.promise = fetchImageBlob(source, avatar && reload, avatar).then(blob => {
         if (!String(blob.type || '').toLowerCase().startsWith('image/') || !Number(blob.size) || Number(blob.size) > 4 * 1024 * 1024) {
           throw new Error('Invalid protected image response');
         }
@@ -62,20 +86,51 @@
     }
     entry.users += 1;
     let released = false;
-    return { url: entry.url, promise: entry.promise, rememberAvatar: () => rememberAvatar(source, entry), release: () => {
-      if (released) return;
-      released = true;
-      entry.users -= 1;
-      releaseProtectedImage(source, entry);
-    } };
+    return {
+      url: entry.url, promise: entry.promise, rememberAvatar: () => rememberAvatar(source, entry),
+      invalidate: () => {
+        if (!avatar || protectedImageLoads.get(source) !== entry) return;
+        protectedImageLoads.delete(source);
+        if (readyAvatars.get(source) === entry) forgetAvatar(source, entry);
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.users -= 1;
+        releaseProtectedImage(source, entry);
+      },
+    };
+  };
+  // The list, header and message rows can mount between attempts. Keep a
+  // single retry budget for the exact URL, including its owner and revision.
+  const retryAvatar = (source, attempt, retries, delay) => {
+    let pending = delayedAvatars.get(source);
+    if (!pending) {
+      pending = {retries, attempts: []};
+      delayedAvatars.set(source, pending);
+      window.setTimeout(() => {
+        if (delayedAvatars.get(source) === pending) delayedAvatars.delete(source);
+        for (const run of pending.attempts) run();
+      }, delay);
+    }
+    pending.attempts.push(attempt);
   };
   const loadImageSource = (image, value, options = {}) => {
     const token = crypto.randomUUID();
     image.dataset.imageLoadToken = token;
-    let retries = Math.max(0, Number(options.retries ?? 2));
+    const generation = avatarGeneration;
+    const retryLimit = Math.max(0, Number(options.retries ?? 2));
+    let retries = retryLimit;
     const attempt = () => {
       if (image.dataset.imageLoadToken !== token) return;
+      if (options.retainAvatar && generation !== avatarGeneration) { options.onError?.({name:'AbortError'}); return; }
       const source = String(value || '');
+      const pending = options.retainAvatar && delayedAvatars.get(source);
+      if (pending) {
+        retries = Math.min(retries, pending.retries);
+        pending.attempts.push(attempt);
+        return;
+      }
       let imageLease = null;
       const releaseObjectUrl = () => {
         imageLease?.release();
@@ -86,15 +141,20 @@
         if (image.dataset.imageLoadToken === token && options.retainAvatar) imageLease?.rememberAvatar();
         if (imageLease) window.setTimeout(releaseObjectUrl, 0);
       };
-      const failed = () => {
+      const failed = (error) => {
         image.removeEventListener?.('load', loaded);
         image.removeEventListener?.('error', failed);
+        const lease = imageLease;
+        if (image.dataset.imageLoadToken === token) lease?.invalidate();
         releaseObjectUrl();
         if (image.dataset.imageLoadToken !== token) return;
-        if (retries > 0) {
+        const permanent = options.retainAvatar && [401, 403, 404].includes(error?.status);
+        if (retries > 0 && !permanent) {
           retries -= 1;
-          window.setTimeout(attempt, 240 * (3 - retries));
-        } else options.onError?.();
+          const delay = 240 * (3 - retries);
+          if (lease && options.retainAvatar) retryAvatar(source, attempt, retries, delay);
+          else window.setTimeout(attempt, delay);
+        } else options.onError?.(error);
       };
       if (!options.protectedBlob || (!isNativeApiImageSource(source) && !/^\/api\/users\/\d+\/avatar(?:\?|$)/i.test(source))) {
         image.addEventListener('load', loaded, { once: true });
@@ -102,7 +162,7 @@
         image.src = source;
         return;
       }
-      imageLease = acquireProtectedImage(source);
+      imageLease = acquireProtectedImage(source, options.reload || retries < retryLimit);
       const assign = (objectUrl) => {
         if (!imageLease) return;
         if (image.dataset.imageLoadToken !== token) {

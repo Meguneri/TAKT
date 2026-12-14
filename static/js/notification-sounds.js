@@ -7,6 +7,10 @@
     ['velvet', 'Бархат', 'Velvet', 'Тёплый и мягкий', 'Warm and soft'],
     ['orbit', 'Орбита', 'Orbit', 'Воздушный электронный перелив', 'An airy electronic shimmer'],
     ['pulse', 'Пульс', 'Pulse', 'Три чёткие ноты · для шумной обстановки', 'Three clear notes · for noisy surroundings'],
+    ['north', 'Север', 'North', 'Три лёгкие ноты по восходящей', 'Three light, rising notes'],
+    ['dew', 'Капля росы', 'Dewdrop', 'Две ноты от высокой к низкой', 'Two falling notes'],
+    ['dusk', 'Сумерки', 'Dusk', 'Тёплое трезвучие', 'A warm arpeggio'],
+    ['spark', 'Искра', 'Spark', 'Один короткий мягкий звук', 'A single soft pluck'],
   ];
   if (globalThis.TaktFirebasePush?.getNotificationTone) catalog.unshift(
     ['system', 'Системный', 'System', 'Звук, выбранный в Android', 'The sound chosen in Android']);
@@ -113,7 +117,8 @@
       const step = ['ArrowDown','ArrowRight'].includes(event.key) ? 1 : -1;
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
         : (options.indexOf(event.target) + step + options.length) % options.length;
-      options[index].click(); options[index].focus();
+      options[index].click(); options[index].focus({preventScroll:true});
+      options[index].scrollIntoView({block:'nearest'});
     });
     shell.append(header, description, list); dialog.append(shell); app.append(dialog); update();
     let backdrop = false;
@@ -121,8 +126,12 @@
     dialog.addEventListener('click', event => { if (backdrop && event.target === dialog) dialog.close(); backdrop = false; });
     dialog.addEventListener('close', () => { stopPreview(); dialog.remove(); if (trigger?.isConnected) trigger.focus({preventScroll:true}); }, {once:true});
     openDialog(dialog);
+    // The longer list can extend below the fold. Leave room for the sticky
+    // mobile heading when Home or the arrow keys bring an earlier row back.
+    shell.style.scrollPaddingTop = header.offsetHeight + 'px';
+    list.querySelector('[aria-checked="true"]')?.scrollIntoView({block:'nearest'});
   };
   globalThis.TaktNotificationSounds = {catalog, normalize, selected, select, play, stopPreview, open};
-  // Only the selected new sound is warmed; no download of all six on startup.
+  // Warm only the selected tone, even when more sounds join the catalog.
   if (!['classic','system'].includes(selected())) player(selected(), false);
 })();

@@ -74,6 +74,7 @@ window.TaktOutboxQueue = ({
         if (!ownsSession()) return;
         if (item.type !== 'operation') renderOutboxItem(item);
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
+        let operationResponse;
         try {
           const response = await sendOutboxItem(item);
           if (!ownsSession()) return;
@@ -82,7 +83,13 @@ window.TaktOutboxQueue = ({
             removeOutboxVisual(item);
             applyConfirmedOutboxResponse(item, response);
           }
-          await deleteOutboxItem(item, false); removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId); changed = true;
+          await deleteOutboxItem(item, false);
+          if (!ownsSession()) return;
+          removeOutboxVisual(item);
+          removeOutboxOperation(item);
+          releaseOutboxPreview(item.clientId);
+          changed = true;
+          if (item.type === 'operation' && item.operation !== 'draft') operationResponse = response;
         } catch (error) {
           if (!ownsSession()) return;
           if (error.cancelled) return;
@@ -114,6 +121,9 @@ window.TaktOutboxQueue = ({
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
         }
+        // Keep newer taps queued above the confirmed row. A rendering error
+        // here must never make the transport retry an acknowledged operation.
+        if (operationResponse) applyConfirmedOutboxResponse(item, operationResponse);
       };
       // One ordered lane per chat. Two media uploads leave capacity for text in
       // other chats, including messages queued after this flush already began.

@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Real Chromium regressions for the shared video viewer, using isolated data.
 // Native transport/decoder behavior still needs a physical Android device.
 import assert from 'node:assert/strict';
@@ -132,6 +133,22 @@ const assertGalleryArrowsFit = async (page, label) => {
   assert.ok(arrows.every(arrow => arrow.visible && arrow.inside && arrow.centered), `${label}: ${JSON.stringify(arrows)}`);
   return arrows;
 };
+const measureFade = async page => {
+  const hiddenAfter = await page.evaluate(async () => {
+    const start = performance.now();
+    const controls = document.querySelector('[data-media-viewer-video-controls]');
+    let fading = false;
+    while (performance.now() - start < 2500) {
+      const opacity = Number(getComputedStyle(controls).opacity);
+      if (!opacity) break;
+      if (opacity < 1) fading = true;
+      await new Promise(requestAnimationFrame);
+    }
+    return {elapsed:performance.now()-start,fading};
+  });
+  assert.ok(hiddenAfter.fading && hiddenAfter.elapsed <= 2000, JSON.stringify(hiddenAfter));
+  return hiddenAfter;
+};
 const assertAutohideRecovery = async page => {
   const video = page.locator('[data-media-viewer-video]');
   await video.evaluate(video => { video.loop = true; video.currentTime = 0; });
@@ -144,19 +161,21 @@ const assertAutohideRecovery = async page => {
   assert.equal(await page.locator('[data-media-viewer]').evaluate(viewer => viewer.classList.contains('video-controls-hidden')), false,
     'Autohide removed the focused quality control');
   await page.locator('[data-viewer-video-quality]').evaluate(select => select.blur());
-  await page.mouse.move(20, 20);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0', null, { timeout: 6000 });
   const viewport = page.viewportSize();
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  const hiddenAfter = await measureFade(page);
   await page.mouse.move(viewport.width / 2 + 5, viewport.height / 2 + 5);
   await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').classList.contains('video-controls-hidden'));
   assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Pointer movement must not bring back the central desktop control during playback');
   await video.evaluate(video => { video.pause(); video.loop = false; });
+  await page.locator('[data-viewer-fill]').click();
+  assert.equal(await video.evaluate(v=>getComputedStyle(v).objectFit), 'contain');
   await page.mouse.move(2, 2);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '0');
   await page.mouse.move(viewport.width / 2, viewport.height / 2);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-video-controls]')).opacity === '1');
   await page.locator('[data-viewer-video-play]').waitFor({ state: 'visible' });
-  return { pausedHoverRestored: true, focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true };
+  return { pausedHoverRestored: true, focusedControlsRetained: true, idleControlsHidden: true, pointerRestored: true, hiddenAfter };
 };
 
 try {
@@ -191,13 +210,11 @@ try {
     await context.request.post(`${base}/api/auth/demo`);
     page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
-    await page.route('**/static/js/messenger-shell.js?*', async route => {
-      const response = await route.fetch();
-      const source = await response.text();
+    await auditClientScript(page, 'messenger-shell', source => {
       const end = source.lastIndexOf('  return {');
       assert.ok(end > 0);
-      await route.fulfill({ response, body: source.slice(0, end)
-        + 'window.auditMedia = { messageAttachment, messageAttachmentAlbum };\n' + source.slice(end) });
+      return source.slice(0, end)
+        + 'window.auditMedia = { messageAttachment, messageAttachmentAlbum };\n' + source.slice(end);
     });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
@@ -295,6 +312,21 @@ try {
       return image.complete && image.naturalWidth > 0 && !image.hidden;
     });
     const image = page.locator('[data-media-viewer-image]');
+    await page.waitForTimeout(400);
+    if (!mobile) {
+      assert.notEqual(await image.evaluate(el=>getComputedStyle(el).cursor), 'zoom-in', 'Zoom cursor active on open');
+      await page.mouse.move(width/2, height/2);
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-image]')).cursor === 'zoom-in');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-media-viewer-image]')).cursor !== 'zoom-in', null, {timeout:2000});
+      await page.mouse.move(width/2 + 10, height/2);
+      await page.mouse.move((await image.boundingBox()).x+1, (await image.boundingBox()).y+1);
+      assert.notEqual(await image.evaluate(el=>getComputedStyle(el).cursor), 'zoom-in', 'Zoom cursor leaked into the margin');
+    }
+    await page.screenshot({path:resolve(output,name+'-photo.png')});
+    await page.locator('[data-viewer-save]').click({timeout:4000});
+    await page.locator('[data-viewer-save].is-saved').waitFor({timeout:4000});
+    assert.equal(await page.locator('[data-toast][data-tone="saved"]').isVisible(),true);
+    await dismissToast(page);
     // Keyboard zoom is shared with the touch/pointer path and must survive the video redesign.
     await image.focus(); await image.press('Enter');
     assert.equal(await page.locator('[data-media-viewer-stage]').evaluate(stage => stage.classList.contains('is-zoomed')), true);
@@ -331,6 +363,10 @@ try {
     await page.locator('[data-action="viewer-next"]').click();
     await readyVideo(page);
     const video = page.locator('[data-media-viewer-video]');
+    const frame = await video.boundingBox();
+    assert.ok(frame.width < width && frame.height < height, 'Default playback must leave reachable translucent margins');
+    assert.ok(!await page.evaluate(()=>document.fullscreenElement));
+    await page.screenshot({path:resolve(output,name+'-viewer.png')});
     assert.equal(await video.evaluate(video => video.paused), true);
     assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), true, 'Blocked autoplay must leave an obvious play action');
     await page.locator('[data-viewer-video-play]').click();
@@ -361,6 +397,31 @@ try {
     const qualityLabel = await page.locator('[data-viewer-video-quality] option:checked').textContent();
     assert.equal(qualityLabel, '720p', 'Visible quality must match the decoded height without a ceiling prefix');
     result.qualityLabel = qualityLabel;
+    const slider = page.locator('[data-viewer-video-progress]');
+    const track = await slider.boundingBox();
+    const touch = mobile ? await context.newCDPSession(page) : null;
+    const scrubTo = ratio => ({x:track.x + track.width * ratio, y:track.y + track.height/2, id:47});
+    if (mobile) {
+      await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[scrubTo(.25)]});
+      await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[scrubTo(.5)]});
+    } else {
+      await page.mouse.move(track.x+track.width*.5, track.y+track.height*.5);
+      await page.mouse.down();
+    }
+    await page.waitForSelector('.viewer-samples canvas[data-ready="true"]:last-child',{timeout:8000});
+    await page.waitForSelector('.viewer-preview canvas[data-ready="true"]',{timeout:5000});
+    assert.ok(await slider.isVisible());
+    await page.screenshot({path:resolve(output,name+'-scrub.png')});
+    if (mobile) await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    else await page.mouse.up();
+    assert.ok(Math.abs(await video.evaluate(v=>v.currentTime) - 4)<.2);
+    await page.locator('[data-viewer-filmstrip]').waitFor({state:'hidden'});
+    await page.locator('[data-viewer-jump="-5"]').click();
+    assert.equal(await video.evaluate(v=>v.currentTime),0);
+    await page.locator('[data-viewer-jump="5"]').click();
+    assert.equal(await video.evaluate(v=>v.currentTime),5);
+    await video.evaluate(v=>{v.currentTime=2});
+    await page.waitForFunction(()=>!document.querySelector('[data-media-viewer-video]').seeking);
     if (mobile) {
       await page.locator('[data-viewer-video-play]').tap();
       await page.waitForFunction(() => !document.querySelector('[data-media-viewer-video]').paused);
@@ -414,9 +475,26 @@ try {
       await page.locator('[data-viewer-video-speed]').selectOption('2');
       assert.equal(await video.evaluate(video => video.playbackRate), 2);
       await page.screenshot({ path: resolve(output, 'windows-fullscreen.png') });
+      await page.locator('[data-viewer-fill]').click();
+      assert.equal(await video.evaluate(v=>getComputedStyle(v).objectFit), 'cover');
       result.autohide = await assertAutohideRecovery(page);
       await page.evaluate(() => document.exitFullscreen());
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-media-viewer-video]')).objectFit==='contain');
     } else {
+      const expand = page.locator('[data-action="viewer-video-fullscreen"]');
+      await expand.tap();
+      await page.locator('[data-media-viewer][data-video-fullscreen="true"]').waitFor();
+      await page.locator('[data-viewer-fill]').tap();
+      await video.evaluate(v=>{v.currentTime=0;});
+      await page.locator('[data-viewer-video-play]').tap();
+      result.touchFade = await measureFade(page);
+      await page.touchscreen.tap(width/2,height/2);
+      const controls = await page.locator('.media-viewer-video-play, .viewer-jump').evaluateAll(buttons =>
+        buttons.map(button => [getComputedStyle(button).opacity,getComputedStyle(button).transitionDuration]));
+      assert.deepEqual(controls, Array(3).fill(['1','0s']));
+      await page.locator('[data-viewer-video-play]').tap();
+      await expand.tap();
+      await page.waitForFunction(()=>!document.querySelector('[data-media-viewer]').dataset.videoFullscreen);
       for (const [w, h] of [[320, 720], [844, 390], [390, 844]]) {
         await page.setViewportSize({ width: w, height: h });
         await showControls(page);
@@ -450,7 +528,7 @@ try {
     if (!mobile) {
       await imageTrigger(videoMessage.id).click();
       await readyVideo(page);
-      await page.locator('[data-action="close-media-viewer"]').click();
+      await page.mouse.click(4, height*.35);
       await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
       await imageTrigger(videoMessage.id).click({modifiers:['Shift']});
       const inline = page.locator('.message-youtube-player video');

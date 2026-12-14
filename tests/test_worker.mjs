@@ -1,3 +1,7 @@
+import {createMessageFanout} from '../worker/message-fanout.mjs';
+import {createMessageActions} from '../worker/message-actions.mjs';
+import {createMessageRecords, messageSql} from '../worker/message-records.mjs';
+import {exceedsMessageLimit} from '../worker/message-content.mjs';
 import { createRealtimePoll } from '../worker/realtime-poll.mjs';
 import {createAttachmentReads} from '../worker/attachment-reads.mjs';
 import { createConversationReads } from '../worker/conversation-reads.mjs';
@@ -9,9 +13,13 @@ import { inflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import vm from 'node:vm';
 
-import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
+import worker, { sniffRasterAttachmentType, concealMessageSpoilers, messagePreviewSlice, pushMessageText, consumeRateLimit, encryptWebPushPayload, isQuietHours, mentionsUsername, normalizeOperationalMetric, recordDeliveryLatencyBatch, recordOperationalMetric, validateAvatarImage, vapidAuthorization } from '../dist/server/index.js';
 
 const workerSource = readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8');
+const messageRecordsSource = readFileSync(new URL('../worker/message-records.mjs', import.meta.url), 'utf8');
+const publicationSource = readFileSync(new URL('../worker/message-publication.mjs', import.meta.url), 'utf8');
+const actionsSource = readFileSync(new URL('../worker/message-actions.mjs', import.meta.url), 'utf8');
+const uploadsSource = readFileSync(new URL('../worker/attachment-writes.mjs', import.meta.url), 'utf8');
 const conversationReadsSource = readFileSync(new URL('../worker/conversation-reads.mjs', import.meta.url), 'utf8');
 const attachmentReadsSource = readFileSync(new URL('../worker/attachment-reads.mjs', import.meta.url), 'utf8');
 const realtimePollSource = readFileSync(new URL('../worker/realtime-poll.mjs', import.meta.url), 'utf8');
@@ -85,21 +93,19 @@ test('Worker realtime message includes its own photo and reply on first paint', 
   const serialized = { kind: 'text', client_id: 'outbox-photo', avatar: '/avatar', attachment: photo, attachments: [photo], media: null,
     reply: { id: 8, body: 'Earlier photo', attachment: photo, attachments: [photo] }, reply_to_id: 8 };
   const db = { async batch(statements) { events.push(...statements); }, prepare(sql) { return { bind() { return this; }, async run() {}, async first() {
-    if (sql.includes('SELECT display_name FROM users')) return { display_name: 'Peer' };
+    assert.doesNotMatch(sql, /SELECT display_name FROM users/);
     if (sql.includes('SELECT 1 AS ok FROM chats')) return null;
-    return { body: 'Photo' };
+    return { body: 'Photo', display_name: 'Peer' };
   } }; } };
-  const context = vm.createContext({
+  const context = createMessageFanout({
     messageSql: () => 'serialized-message', messageJson: () => serialized,
     messagePreviewSlice,
     providerMediaFromBody: () => null, systemEventLabel: () => null,
     chatEventStatements: async (...args) => [args],
   });
-  const start = workerSource.indexOf('async function notifyMembers(');
-  const end = workerSource.indexOf('async function ensureSavedChat(', start);
-  vm.runInContext(`${workerSource.slice(start, end)}; globalThis.notifyMembers = notifyMembers;`, context);
   await context.notifyMembers(db, 3, 9, 7, '2026-09-17');
   assert.equal(events.length, 3);
+  assert.equal(events[1][3].sender, 'Peer');
   assert.equal(events[1][3].attachment.id, 42);
   assert.equal(events[1][3].reply.id, 8);
   assert.equal(events[1][3].client_id, 'outbox-photo');
@@ -146,12 +152,10 @@ test('Worker retries a failed message fanout without duplicating inbox or events
       messageJson: row => ({kind: row.kind, client_id: row.client_id, avatar: '', attachment: null, attachments: []}),
       providerMediaFromBody: () => null, systemEventLabel: () => null,
     });
-    const start = workerSource.indexOf('async function notifyMembers(');
-    const end = workerSource.indexOf('async function ensureSavedChat(', start);
     const eventStart = workerSource.indexOf('const eventPayload = ');
     const eventEnd = workerSource.indexOf('async function emitDraftEvent(', eventStart);
-    vm.runInContext(`${workerSource.slice(eventStart, eventEnd)}\n${workerSource.slice(start, end)};
-      globalThis.api = { notifyMembers, repairPendingMessageFanout };`, context);
+    vm.runInContext(workerSource.slice(eventStart, eventEnd), context);
+    context.api = createMessageFanout(context);
     const message = {id: 10, chat_id: 1, sender_id: 1};
     await assert.rejects(context.api.repairPendingMessageFanout(db, message), /injected failure/);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM inbox_items').get().total, 0);
@@ -289,11 +293,15 @@ test('Worker catches up 100 messages with one atomic delivery batch and one late
 });
 
 test('Worker message, edit, media caption and draft accept 12000 Unicode characters without truncation', () => {
-  assert.match(workerSource, /if \(\[\.\.\.body\]\.length > 12000\) return json\(\{ error: 'Сообщение длиннее 12000 символов'/);
-  assert.match(workerSource, /if \(\[\.\.\.messageBody\]\.length > 12000\)/);
-  assert.match(workerSource, /if \(!body \|\| \[\.\.\.body\]\.length > 12000\)/);
-  assert.match(workerSource, /if \(\[\.\.\.body\]\.length > 12000\) return json\(\{ error: 'Черновик длиннее 12000 символов'/);
-  assert.doesNotMatch(workerSource, /String\(payload\.body \|\| ''\)\.slice\(0, 4000\)/);
+  for (const char of ['a', 'я', '🙂']) {
+    assert.equal(exceedsMessageLimit(char.repeat(12000)), false);
+    assert.equal(exceedsMessageLimit(char.repeat(12001)), true);
+  }
+  assert.match(publicationSource, /if \(exceedsMessageLimit\(body\)\) return json\(\{ error: 'Сообщение длиннее 12000 символов'/);
+  assert.match(uploadsSource, /if \(exceedsMessageLimit\(messageBody\)\)/);
+  assert.match(actionsSource, /if \(!body \|\| exceedsMessageLimit\(body\)\)/);
+  assert.match(actionsSource, /if \(exceedsMessageLimit\(body\)\) return json\(\{ error: 'Черновик длиннее 12000 символов'/);
+  assert.doesNotMatch(publicationSource + actionsSource + uploadsSource, /String\(payload\.body \|\| ''\)\.slice\(0, 4000\)/);
 });
 
 test('Worker read receipt does not acknowledge messages newer than the visible one', async () => {
@@ -379,13 +387,13 @@ test('Worker read watermark rolls back when its event cannot be written', async 
 
 test('Sites and local deployments expose the same shared pinned-message model', () => {
   assert.match(databaseSchema, /CREATE TABLE IF NOT EXISTS chat_pinned_messages/);
-  assert.match(workerSource, /async function pinnedMessagesForChat/);
+  assert.match(messageRecordsSource, /async function pinnedMessagesForChat/);
   assert.match(workerSource, /async function pinnedMessages\(db, chatId, user\)/);
   assert.match(workerSource, /pinnedMatch[^\n]+\/pinned/);
-  assert.match(workerSource, /async function updatePinnedMessage/);
+  assert.match(actionsSource, /async function updatePinnedMessage/);
   assert.match(workerSource, /messagePinMatch[^\n]+\/pin/);
-  assert.match(workerSource, /emitChatEvent\(db, message\.chat_id, 'chat', \{ action, message_id: messageId \}\)/);
-  assert.match(workerSource, /DELETE FROM chat_pinned_messages WHERE message_id = \?/);
+  assert.match(actionsSource, /emitChatEvent\(db, message\.chat_id, 'chat', \{ action, message_id: messageId \}\)/);
+  assert.match(actionsSource, /DELETE FROM chat_pinned_messages WHERE message_id = \?/);
 });
 
 test('Sites lets any current chat member pin and unpin a message', async () => {
@@ -405,15 +413,12 @@ test('Sites lets any current chat member pin and unpin a message', async () => {
         async run() { const result = statement.run(...this.args); return { meta: { changes: result.changes } }; } };
     } };
     const events = [];
-    const context = vm.createContext({
-      json: (data, status = 200) => ({ data, status }), Date, blockedResponse: async () => null,
+    const context = createMessageActions({
+      json: (data, status = 200) => ({ data, status }), blockedResponse: async () => null,
       isMember: async (_db, chatId, userId) => Boolean(sqlite.prepare('SELECT 1 FROM chat_members WHERE chat_id = ? AND user_id = ?').get(chatId, userId)),
       emitChatEvent: async (...args) => events.push(args),
       pinnedMessagesForChat: async () => sqlite.prepare('SELECT message_id AS id FROM chat_pinned_messages ORDER BY pinned_at DESC').all(),
     });
-    const start = workerSource.indexOf('async function updatePinnedMessage(');
-    const end = workerSource.indexOf('async function deleteMessage(', start);
-    vm.runInContext(`${workerSource.slice(start, end)}; globalThis.updatePinnedMessage = updatePinnedMessage;`, context);
     const pinned = await context.updatePinnedMessage({ method: 'PUT' }, db, 10, { id: 2 });
     assert.deepEqual(Array.from(pinned.data.pinned_messages, (item) => item.id), [10]);
     const unpinned = await context.updatePinnedMessage({ method: 'DELETE' }, db, 10, { id: 1 });
@@ -496,7 +501,7 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
         async first() { return statement.get(...this.args) || null; } };
     } };
     const context = vm.createContext({
-      createConversationReads,
+      createConversationReads, messageSql,
       json: (data, status = 200) => ({ data, status }),
       messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
       chatForUser: async (_db, row) => row, URL,
@@ -504,9 +509,8 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
     });
     vm.runInContext(`const hotsCatalog = ${readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8')};
       ${sourceSection('const STICKER_PREFIX =', 'const MLS_CIPHER_SUITE =')}
-      ${sourceSection('const messageSql =', 'const messageJson =')}
       ${sourceSection('async function isMember(', 'async function blockState(')}
-      ${sourceSection('  const trimMessageUrl =', 'const { messages, sharedMessages } =')}
+      ${sourceSection('  const trimMessageUrl =', 'const { messages, sharedMessages, chatSummary } =')}
       ${sourceSection('async function search(', 'async function handleRequest(')}
       globalThis.api = { ...createConversationReads({ json, isMember, messageSql, messageJson, extractMessageLinks,
         heroStickerSql, chatForUser, pinnedMessagesForChat }), search };`, context);
@@ -917,7 +921,7 @@ test('Sites worker persists account appearance and wakes other sessions', () => 
 });
 
 test('Sites worker includes message reports, group moderation, and revocable invites', () => {
-  assert.match(workerSource, /async function reportMessage/);
+  assert.match(actionsSource, /async function reportMessage/);
   assert.match(workerSource, /async function chatModeration/);
   assert.match(workerSource, /async function reviewReport/);
   assert.match(workerSource, /async function revokeInvite/);
@@ -929,7 +933,7 @@ test('Sites worker includes message reports, group moderation, and revocable inv
 });
 
 test('Sites worker includes forwarding, missed calls, version notices, and mutual blocking', () => {
-  assert.match(workerSource, /async function forwardMessage/);
+  assert.match(publicationSource, /async function forwardMessage/);
   assert.match(workerSource, /CALL_EVENT_PREFIX.*missed/);
   assert.match(workerSource, /async function updateUserBlock/);
   assert.match(workerSource, /blockedResponse/);
@@ -978,8 +982,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(outboxTransportSource, /form\.append\('message_client_id', item\.clientId\)/);
   assert.match(outboxTransportSource, /form\.append\('body', item\.body\)/);
   assert.match(outboxTransportSource, /form\.append\('reply_to_id', String\(item\.reply\.id\)\)/);
-  assert.match(workerSource, /const messageBody = String\(form\.get\('body'\)/);
-  assert.match(workerSource, /reply_to_id, reply_quote, client_id, created_at/);
+  assert.match(uploadsSource, /const messageBody = String\(form\.get\('body'\)/);
+  assert.match(uploadsSource, /reply_to_id, reply_quote, client_id, created_at/);
   assert.match(messengerCss, /\.message-media-album/);
   assert.match(messengerCss, /--scrollbar-thumb-hover/);
   assert.match(messengerCss, /\*::-webkit-scrollbar-thumb:hover/);
@@ -989,8 +993,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerCss, /button, textarea, input, select \{ font: inherit; \}/);
   assert.match(messengerCss, /\.chat-card-menu button \{ min-height: 40px; font-size: var\(--font-supporting\)/);
   assert.match(messengerCss, /\.profile-popover > button \{ min-height: 44px; \}/);
-  assert.match(workerSource, /message_attachments/);
-  assert.match(workerSource, /attachments_json/);
+  assert.match(uploadsSource, /message_attachments/);
+  assert.match(messageRecordsSource, /attachments_json/);
   assert.match(workerSource, /user_presence_sessions/);
   assert.match(workerSource, /payload\.active !== false/);
   assert.match(workerSource, /updatePresence\(request, env\.DB, user\)/);
@@ -1167,7 +1171,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /radial-gradient\(circle at 50% 0, rgba\(117,151,242,.14\), transparent 26%\)/);
   assert.match(css, /html\[data-theme="dark"\] \.nav-rail \{ color: #dbe5ff/);
   assert.match(css, /\.brand-name/);
-  assert.match(css, /\.brand-mark \.takt-brand \{ position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate\(-50%,-50%\) scale\(\.5\); transform-origin: center; filter: blur\(\.3px\)/);
+  assert.match(css, /\.brand-mark \.takt-brand \{ display: block; width: 100%; height: 100%; \}/);
   assert.match(css, /\.brand-name \{ font-size: 10\.5px; font-weight: 800/);
   assert.match(css, /\.brand-name \{ font-size: 13\.5px; \}/);
   assert.match(css, /\.view-card \.avatar \{ width: 35px; height: 35px; border-radius: 50%; \}/);
@@ -1301,18 +1305,34 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(themeSource, /offsetWidth/);
   assert.doesNotMatch(script, /Тёмная тема включена|Светлая тема включена/);
   assert.match(script, /TaktCallController/);
+  const bundleTags = [...page.matchAll(/<script defer src="(\/assets\/js\/bundle-[^"]+\.js\?v=[a-f0-9]{64})"><\/script>/g)];
+  assert.ok(bundleTags.length > 0 && bundleTags.length <= 9);
+  const scripts = [];
+  for (const tag of bundleTags) {
+    assert.ok(tag.index < page.indexOf('<script defer src="/assets/messenger.js?v='));
+    const response = await worker.fetch(new Request('https://takt.test' + tag[1]), {});
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /immutable/);
+    const body = await response.text();
+    assert.equal(body, readFileSync(new URL('../dist' + tag[1].split('?')[0], import.meta.url), 'utf8'));
+    new vm.Script(body);
+    scripts.push(body);
+    const stale = await worker.fetch(new Request('https://takt.test' + tag[1] + '0'), {});
+    assert.equal(stale.status, 404);
+    assert.equal(stale.headers.get('cache-control'), 'no-store');
+  }
+  const deferred = scripts.join('\n;\n');
   for (const name of [...assemblyModules, 'call-controller', 'video-playback', 'date-formatting', 'shared-materials', 'appearance-sync', 'message-search', 'native-notifications', 'push-registration', 'chat-sounds',
     'chat-trash', 'people-picker', 'group-moderation', 'chat-summary', 'account-sessions', 'peer-profile', 'message-forwarding', 'avatar-crop', 'inbox-list', 'conversation-cards', 'conversation-list',
     'conversation-viewport', 'conversation-storage', 'conversation-history', 'conversation-pagination', 'conversation-history-controls', 'conversation-cache',
     'message-order', 'conversation-dates', 'conversation-window', 'conversation-render',
     'message-navigation', 'inline-message-edit', 'conversation-menus', 'pinned-messages', 'outbox-storage', 'outbox-transport', 'image-sources', 'media-previews', 'avatars', 'composer-storage', 'composer-drafts', 'composer-send', 'realtime-messages', 'realtime-refresh', 'realtime-transport', 'media-gallery', 'media-preview-runtime', 'media-download', 'native-video-source', 'viewer-fullscreen', 'message-links', 'link-previews', 'inline-video', 'attachment-upload', 'composer-attachments', 'composer-sizing', 'composer-controls', 'mobile-layout', 'conversation-presence', 'voice-recording', 'attachment-intake', 'appearance-controls', 'localization', 'message-media', 'media-catalog', 'media-favorite-gestures', 'media-picker', 'media-viewer-gestures', 'media-viewer', 'dispute-privacy', 'dispute-ui', 'message-rows', 'message-reactions', 'local-presence', 'read-activity', 'profile-settings', 'outbox-messages', 'app-update-ui', 'messenger-motion', 'client-connection', 'select-dialog', 'outbox-queue', 'realtime-message-effects', 'realtime-event-router', 'conversation-lifecycle', 'client-storage', 'client-requests', 'client-metrics', 'client-state', 'client-session', 'client-refresh', 'account-actions', 'chat-notifications', 'notification-preferences', 'composer-input', 'messenger-keyboard', 'composer-reply', 'message-actions', 'inbox-actions', 'message-shortcuts', 'view-navigation', 'message-link-interactions', 'group-members', 'cache-settings', 'app-dialogs', 'popovers', 'status-toast', 'client-lifecycle', 'pinterest-space', 'message-previews', 'media-dimensions', 'account-security-workflow', 'settings-commands', 'conversation-commands', 'messenger-interactions', 'boot-ui', 'client-platform', 'notification-indicators', 'app-chrome', 'message-delivery', 'conversation-timeline', 'realtime-sync', 'messenger-media']) {
     const assetPath = `/assets/js/${name}.js`;
-    const modulePosition = page.indexOf(`<script defer src="${assetPath}?v=`);
-    assert.ok(modulePosition >= 0 && modulePosition < page.indexOf('<script defer src="/assets/messenger.js?v='), name);
     const response = await worker.fetch(new Request(`https://takt.test${assetPath}`), {});
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /javascript/);
     const moduleSource = await response.text();
+    assert.ok(deferred.includes(moduleSource), name);
     assert.equal(moduleSource, readFileSync(new URL(`../static/js/${name}.js`, import.meta.url), 'utf8'));
     if (name === 'inbox-list' || name === 'conversation-list' || name === 'conversation-cards') assert.match(moduleSource, /list\.removeAttribute\('aria-busy'\)/);
   }
@@ -1466,7 +1486,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(await interactionsAsset.text(), /event\.target\.closest\('\.message-row\[data-message-id\]'/);
   assert.match(css, /\.chat-panel::after \{ content: none; \}/);
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
-  assert.match(workerSource, /attachment_width/);
+  assert.match(messageRecordsSource, /attachment_width/);
   assert.match(workerSource, /private, no-cache, max-age=0, must-revalidate/);
   assert.match(attachmentReadsSource, /private, max-age=3600, stale-while-revalidate=60/);
   assert.match(script, /openStandaloneMedia/);
@@ -1483,7 +1503,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(attachmentReadsSource, /accept-ranges/);
   assert.match(attachmentReadsSource, /content-range/);
   assert.match(workerSource, /attachmentMatch && \['GET', 'HEAD'\]/);
-  assert.match(workerSource, /application\/octet-stream/);
+  assert.match(uploadsSource, /application\/octet-stream/);
   assert.match(attachmentReadsSource, /inlineTypes\.has/);
   assert.match(attachmentReadsSource, /params\.get\('download'\) === '1'/);
   assert.match(workerSource, /RETURNING reference, key_package, expires_at/);
@@ -1587,6 +1607,18 @@ test('built Sites worker reports unexpected failures without private request or 
   }
 });
 
+
+test('Worker stores complete Unicode initials for a display name beginning with emoji', async () => {
+  const database = new MemoryD1();
+  const response = await worker.fetch(new Request('https://takt.test/api/media/favorites', { headers: {
+    'oai-authenticated-user-id':'avatar-unicode',
+    'oai-authenticated-user-email':'avatar@example.test',
+    'oai-authenticated-user-full-name':encodeURIComponent('🌴Следопыт за облаками🌴'),
+    'oai-authenticated-user-full-name-encoding':'percent',
+  }}), {DB:database});
+  assert.equal(response.status, 200);
+  assert.equal(database.users[0].avatar, '🌴З');
+});
 
 test('built Sites worker persists media favorites with D1 user scoping and idempotency', async () => {
   const database = new MemoryD1();
@@ -1695,16 +1727,29 @@ test('Worker emoji favorites are canonical, idempotent, private and opt-in for o
     method,headers:{'oai-authenticated-user-id':user,'oai-authenticated-user-email':`${user}@example.test`,
       'oai-authenticated-user-full-name':user,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),
   }),{DB:database});
-  for(const emoji of ['❤️',':hots_fenix_happy:']) for(let i=0;i<2;i++) {
+  const packs=JSON.parse(readFileSync(new URL('../static/packs/takt/catalog.json',import.meta.url),'utf8'));
+  const accepted=['❤️',':hots_fenix_happy:'];
+  for(const pack of packs) {
+    const path='packs/takt/'+pack.id+'-v1.svg';
+    const response=await worker.fetch(new Request('https://takt.test/static/'+path),{});
+    assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/svg+xml');
+    assert.match(response.headers.get('cache-control'),/immutable/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync(new URL('../static/'+path,import.meta.url)));
+    const token=`:takt_${pack.id}_${pack.items[0][0]}:`;
+    assert.equal(pushMessageText(`Привет ${token} ||${token}||`),`Привет ${pack.items[0][4]} Скрытый текст`);
+    accepted.push(token);
+  }
+  assert.equal(pushMessageText(':takt_fake_wave: :hots_fenix_happy:'),':takt_fake_wave: :hots_fenix_happy:');
+  for(const emoji of accepted) for(let i=0;i<2;i++) {
     const response=await request('/api/emoji/favorites','PUT',{emoji,title:'untrusted',url:'https://evil.example'});
     assert.equal(response.status,200);const item=(await response.json()).favorite;
     assert.equal(item.provider_id,emoji);assert.equal(item.provider,'emoji');assert.equal(item.kind,'emoji');assert.notEqual(item.title,'untrusted');
   }
   assert.deepEqual((await(await request('/api/media/favorites?include=takt')).json()).favorites,[]);
-  assert.equal((await(await request('/api/media/favorites?include=takt&emoji=1')).json()).favorites.length,2);
+  assert.deepEqual(new Set((await(await request('/api/media/favorites?include=takt&emoji=1')).json()).favorites.map(item=>item.provider_id)),new Set(accepted));
   assert.deepEqual((await(await request('/api/media/favorites?emoji=1','GET',undefined,'other-emoji-owner')).json()).favorites,[]);
-  assert.equal((await(await request('/api/export')).json()).emoji_favorites.length,2);
-  for(const emoji of ['text',':hots_unknown_happy:',':hots_fenix_unknown:',null,{},[]]) assert.equal((await request('/api/emoji/favorites','PUT',{emoji})).status,400);
+  assert.equal((await(await request('/api/export')).json()).emoji_favorites.length,accepted.length);
+  for(const emoji of ['text',':hots_unknown_happy:',':hots_fenix_unknown:',':takt_fake_wave:',':takt_panda_unknown:',null,{},[]]) assert.equal((await request('/api/emoji/favorites','PUT',{emoji})).status,400);
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'},'other-emoji-owner')).json(),{ok:true,deleted:false});
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:true});
   assert.deepEqual(await(await request('/api/emoji/favorites','DELETE',{emoji:'❤️'})).json(),{ok:true,deleted:false});
@@ -1768,8 +1813,8 @@ test('Worker draft acknowledgements identify the exact emitted event for save an
       async run() { const result=statement.run(...this.args); return { meta: { last_row_id:Number(result.lastInsertRowid) } }; } }; } };
     const context=vm.createContext({ Date, json:data=>data, isMember:async()=>true, eventPayload:JSON.stringify });
     const emit=workerSource.slice(workerSource.indexOf('async function emitDraftEvent'),workerSource.indexOf('async function emitPresenceEvent'));
-    const routes=workerSource.slice(workerSource.indexOf('async function saveDraft'),workerSource.indexOf('async function chatMembers'));
-    vm.runInContext(`${emit}\n${routes}\nglobalThis.api={saveDraft,deleteDraft}`,context);
+    vm.runInContext(emit, context);
+    context.api = createMessageActions(context);
     const saved=await context.api.saveDraft({json:async()=>({body:'Черновик'})},db,7,{id:1});
     const cleared=await context.api.deleteDraft(db,7,{id:1});
     assert.ok(cleared.event_cursor>saved.event_cursor);

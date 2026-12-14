@@ -385,13 +385,14 @@ test('a new navigation cancels collapse and its stale completion cannot hide the
   let onFinish;
   const context = vm.createContext({
     activeChatId: 7, pendingConversationViewport: null,
+    messageArea:{scrollTop: 80},
     chatRequestToken: 1, historyNavigationEpoch: 1,
     chatPanel: {classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)}},
     mobileLayoutPreference:{matches:true},motionPreference:{matches:false},motionValue:()=>320,
     animateConversationClose: () => ({cancel:()=>calls.push('cancel'),addEventListener:(_,fn)=>{onFinish=fn;}}),
     window:{setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}},
     noteConversationClose(){},stopTyping(){},persistDraft:async()=>{},clearConversationViewport(){},syncActiveConversationCard(){},
-    setChatPanelOpen:open=>calls.push(open),cacheConversationView:()=>calls.push('cache'),
+    setChatPanelOpen:open=>calls.push(open),cacheConversationView:(_,top)=>{assert.equal(top,80);calls.push('cache');},
     renderNoActiveChat:()=>calls.push('empty'),
   });
   vm.runInContext(`${lifecycleBindings}${conversationLifecycleSection('  const closeActiveConversation =', '  const openChat =')}

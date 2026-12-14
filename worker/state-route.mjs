@@ -17,7 +17,7 @@ export function createStateRoute({
                last_sent.id AS last_sent_message_id, last_sent.read_at AS last_sent_read_at,
                COALESCE((SELECT COUNT(*) FROM inbox_items i WHERE i.chat_id = c.id AND i.user_id = ? AND i.status = 'active'), 0) AS attention_count,
                COALESCE((
-                 SELECT COUNT(*) FROM messages unread
+                 SELECT COUNT(*) FROM messages unread INDEXED BY idx_messages_chat_id
                  WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
                    AND unread.id > COALESCE((
                      SELECT state.last_read_message_id FROM chat_read_state state
@@ -29,7 +29,9 @@ export function createStateRoute({
           ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
         LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
         LEFT JOIN messages last_sent ON last_sent.id = (
-          SELECT id FROM messages WHERE chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
+          -- Only the publisher can post to an automatic feed.
+          SELECT id FROM messages WHERE (c.feed_key IS NULL OR cm.role = 'admin')
+            AND chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
           ORDER BY created_at DESC, id DESC LIMIT 1
         )
         LEFT JOIN users last_sender ON last_sender.id = m.sender_id

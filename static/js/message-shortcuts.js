@@ -23,6 +23,29 @@ window.TaktMessageShortcuts = ({
   };
 
   const tapControlSelector = 'button, a, input, textarea, select, video, audio, [contenteditable="true"], [role="button"]';
+  let desktopMenuTimer = null;
+  const cancelDesktopMenu = () => {
+    if (desktopMenuTimer !== null) window.clearTimeout(desktopMenuTimer);
+    desktopMenuTimer = null;
+  };
+  const scheduleDesktopMenu = (event) => {
+    if (mobileLayoutPreference.matches || event.defaultPrevented || event.button !== 0 || event.detail > 1
+      || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.target;
+    if (!target.closest('.message-bubble')
+      || target.closest(`${tapControlSelector}, [data-action], [data-open-media], [data-inline-message-editor]`)) return;
+    const row = target.closest('.message-row[data-message-id]');
+    const eligible = () => row && messageArea.contains(row) && !hasSelectedTextWithin(row)
+      && !row.matches('.is-system, .is-deleted, .is-pending, .is-failed, .is-editing');
+    if (!eligible()) return;
+    const chatId = getChatId();
+    const point = { x: event.clientX, y: event.clientY };
+    // Preserve native word selection and let the existing double click heart win.
+    desktopMenuTimer = window.setTimeout(() => {
+      desktopMenuTimer = null;
+      if (!mobileLayoutPreference.matches && getChatId() === chatId && eligible()) openMessageMenu(row, point);
+    }, 350);
+  };
 
   const handleMessageTap = (event) => {
     if (!mobileLayoutPreference.matches) return false;
@@ -63,17 +86,25 @@ window.TaktMessageShortcuts = ({
   };
 
   const bindMessageShortcuts = () => {
+    messageArea.addEventListener('click', scheduleDesktopMenu);
+    document.addEventListener('pointerdown', cancelDesktopMenu, true);
+    document.addEventListener('keydown', cancelDesktopMenu, true);
+    window.addEventListener('blur', cancelDesktopMenu);
+    window.addEventListener('pagehide', cancelDesktopMenu);
+    messageArea.addEventListener('scroll', cancelDesktopMenu, { passive: true });
     messageArea.addEventListener('scroll', cancelPendingMobileMessageTap, { passive: true });
     document.addEventListener('pointerup', clearMobileMessagePress, { passive: true });
     window.addEventListener('blur', cancelPendingMobileMessageTap);
     window.addEventListener('pagehide', cancelPendingMobileMessageTap);
     app.addEventListener('click', (event) => {
+      cancelDesktopMenu();
       if (!pendingMobileMessageTap) return;
       const sameRow = event.target.closest?.('.message-bubble-stack')?.closest('.message-row[data-message-id]') === pendingMobileMessageTap.row;
       if (!sameRow || event.target.closest?.(tapControlSelector)) cancelPendingMobileMessageTap();
     }, true);
 
     messageArea.addEventListener('dblclick', (event) => {
+      cancelDesktopMenu();
       if (mobileLayoutPreference.matches || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const target = event.target;
       const row = target.closest?.('.message-row[data-message-id]');

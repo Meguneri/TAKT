@@ -1,48 +1,35 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertReleaseMetadata } from './release-version.mjs';
+import { releaseConcurrency, runAuditQueue } from './release-audit-queue.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const clientTests = readdirSync(resolve(root, 'tests'))
-  .filter((name) => /^test_.*client\.mjs$/.test(name))
-  .sort()
-  .map((name) => `tests/${name}`);
+const started = performance.now();
 
-const run = (label, command, args) => {
-  console.log(`\n== ${label} ==`);
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
-  if (result.error || result.status !== 0) {
-    const detail = result.error ? `: ${result.error.message}` : '';
-    const error = new Error(`Stability gate stopped at "${label}"${detail}.`);
-    error.exitCode = result.status || 1;
-    throw error;
-  }
-};
+async function stage(label, work) {
+  console.log('\n== ' + label + ' ==');
+  const start = performance.now();
+  await work();
+  console.log('Passed: ' + label + ' (' + Math.round((performance.now() - start) / 1000) + 's)');
+}
 
-const releaseVersionFromCargoLock = (source) => {
-  for (const block of source.split(/\r?\n\r?\n/)) {
-    if (/^name\s*=\s*"takt"$/m.test(block)) return block.match(/^version\s*=\s*"([^"]+)"$/m)?.[1] || '';
-  }
-  return '';
-};
+function run(label, command, args) {
+  return stage(label, () => new Promise((done, fail) => {
+    const child = spawn(command, args, {cwd: root, stdio: 'inherit', windowsHide: true});
+    child.once('error', fail);
+    child.once('close', (code, signal) => {
+      if (code === 0) done();
+      else fail(new Error(label + ' failed (' + (signal || code) + ').'));
+    });
+  }));
+}
 
-const assertReleaseMetadata = () => {
-  const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-  const tauriConfig = JSON.parse(readFileSync(resolve(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
-  const cargoToml = readFileSync(resolve(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  const cargoLock = readFileSync(resolve(root, 'src-tauri', 'Cargo.lock'), 'utf8');
-  const cargoVersion = cargoToml.match(/^version\s*=\s*"([^"]+)"$/m)?.[1] || '';
-  const lockVersion = releaseVersionFromCargoLock(cargoLock);
-  const versions = [packageJson.version, tauriConfig.version, cargoVersion, lockVersion];
-  if (!versions.every((version) => /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(String(version)))) {
-    throw new Error(`Invalid release metadata version: ${versions.map(String).join(', ')}`);
-  }
-  if (!versions.every((version) => version === versions[0])) {
-    throw new Error(`Release metadata versions differ: ${versions.join(', ')}`);
-  }
-};
-
+// A new gate always tests the current files. Only packaging after the gate may
+// consume a receipt, never the gate that produces it.
+delete process.env.TAKT_VERIFIED_RELEASE_RECEIPT;
+assertReleaseMetadata();
 const configuredPython = process.env.TAKT_PYTHON;
 const virtualPython = resolve(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const python = configuredPython || (existsSync(virtualPython) ? virtualPython : (process.platform === 'win32' ? 'python' : 'python3'));
@@ -50,12 +37,12 @@ const serverTempRoot = resolve(root, '.test-tmp');
 mkdirSync(serverTempRoot, { recursive: true });
 const serverBaseTemp = mkdtempSync(resolve(serverTempRoot, `pytest-${process.pid}-`));
 
-let failure = null;
 try {
-  assertReleaseMetadata();
-  run('Web/Worker build', process.execPath, ['scripts/build.mjs']);
-  run('Client regressions', process.execPath, ['--test', '--test-concurrency=4', ...clientTests]);
-  run('Worker and private relay regressions', process.execPath, [
+  // Both entry points import the same editor and spelling generators. Run
+  // them once, before any suite reads the generated assets.
+  await stage('Web/Worker build', () => import('./build.mjs'));
+  await run('Patch integrity', 'git', ['diff', '--check']);
+  await run('Worker and private relay regressions', process.execPath, [
     '--test',
     'tests/test_worker.mjs',
     'tests/test_visible_formatting_worker.mjs',
@@ -69,16 +56,15 @@ try {
     'tests/test_dispute_worker.mjs',
     'tests/test_dispute_service.mjs',
   ]);
-  run('Server regressions', python, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', serverBaseTemp]);
-  run('Patch integrity', 'git', ['diff', '--check']);
-} catch (error) {
-  failure = error;
+  const native = process.argv.includes('--native');
+  const client = () => stage(native ? 'Client regressions and native frontend preparation' : 'Client regressions',
+    () => native ? import('./build-native-client.mjs') : import('./check-client-regressions.mjs'));
+  const server = () => run('Server regressions', python, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', serverBaseTemp]);
+  // Wait for both children even on failure. Timing-sensitive browser audits
+  // and serialized native tests must never compete with either suite.
+  await runAuditQueue([client, server], task => task(), Math.min(2, releaseConcurrency()));
 } finally {
   console.log(`Server test artifacts retained at ${serverBaseTemp}`);
 }
 
-if (failure) {
-  console.error(failure.message || failure);
-  process.exit(failure.exitCode || 1);
-}
-console.log('\nStability gate passed.');
+console.log('\nStability gate passed in ' + Math.round((performance.now() - started) / 1000) + 's.');

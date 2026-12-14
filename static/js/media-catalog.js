@@ -63,7 +63,7 @@ window.TaktMediaCatalog = ({ requestJson, motionPreference, tr }) => {
     pendingSearch = controller;
     const { signal } = controller;
     try {
-      configPromise ||= requestJson('/api/media/config').catch(error => {
+      if (!configPromise) configPromise = requestJson('/api/media/config').catch(error => {
         configPromise = null;
         throw error;
       });

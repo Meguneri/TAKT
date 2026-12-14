@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Opt-in feeds must stay read-only without changing ordinary chat mechanics.
 // Every run keeps its own database, uploads, logs and screenshots under output.
 import assert from 'node:assert/strict';
@@ -130,9 +131,7 @@ try {
       ['realtime-sync', null, null],
       ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
     ]) {
-      await page.route(`**/static/js/${file}.js?*`, async route => {
-        const response = await route.fetch();
-        let script = await response.text();
+      await auditClientScript(page, file, script => {
         if (signature) {
           const brace = signature.indexOf('{');
           assert.ok(script.replaceAll('\r\n', '\n').includes(signature), 'Missing notification entry point in '+file);
@@ -145,7 +144,7 @@ try {
           assert.ok(output > 0);
           script = script.slice(0, output) + '  window.__feedNotificationAudit.incoming = handleRealtimeEvents;\n' + script.slice(output);
         }
-        await route.fulfill({ response, body: script });
+        return script;
       });
     }
     currentPage = page;

@@ -177,9 +177,11 @@ body:has(.messenger-app.is-booting) .cosmos-credit { opacity: 0 !important; visi
 .brand-mark:focus-visible { outline: 3px solid rgba(103,183,255,.65); outline-offset: 3px; }
 .brand-icon { position: relative; display: grid; place-items: center; width: 32px; height: 32px; }
 .brand-mark img { display: block; width: 32px; height: 32px; }
-/* Paint the vector at twice its visible size and let the compositor reduce it.
-   This preserves the animated paths while smoothing diagonals at 100–150% DPI. */
-.brand-mark .takt-brand { position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate(-50%,-50%) scale(.5); transform-origin: center; filter: blur(.3px); backface-visibility: hidden; }
+/* Use the supersampled mark at rest. The two paths remain available for motion and offline fallback. */
+.brand-mark .takt-brand { display: block; width: 100%; height: 100%; }
+.brand-icon .brand-still { position: absolute; top: 0; left: 0; width: 100%; height: 100%; visibility: hidden; }
+.brand-icon .has-still:not(.is-message) { visibility: hidden; }
+.brand-icon .has-still:not(.is-message) + .brand-still { visibility: visible; }
 .brand-name { font-size: 10.5px; font-weight: 800; letter-spacing: .01em; line-height: 1.1; text-transform: none; }
 .rail-nav { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 58px; padding: 3px; border: 1px solid rgba(165,181,213,.48); border-radius: 17px; background: rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.58); }
 .rail-button { position: relative; display: grid; grid-template-rows: 23px auto; align-content: center; justify-items: center; gap: 2px; width: 100%; min-height: 49px; padding: 5px 2px; border: 0; border-radius: 13px; color: #71809b; background: transparent; cursor: pointer; }

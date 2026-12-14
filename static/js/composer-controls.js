@@ -107,7 +107,7 @@ window.TaktComposerControls = ({
     let preview = composer.querySelector('[data-hots-composer-preview]');
     if (messageInput.isRich) { preview?.remove(); return; }
     const body = messageInput.value;
-    const active = [...body.matchAll(/:hots_[a-z]+_[a-z]+:/g)].some(([token]) => hasHotsEmoji(token));
+    const active = [...body.matchAll(/:(?:hots|takt)_[a-z]+_[a-z]+:/g)].some(([token]) => hasHotsEmoji(token));
     if (!active) { preview?.remove(); return; }
     if (!preview) {
       preview = make('div', 'hots-composer-preview'); preview.dataset.hotsComposerPreview = '';

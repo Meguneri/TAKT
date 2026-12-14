@@ -1,4 +1,34 @@
 (() => {
+  // The same early script runs before the editor, native bridge and app in
+  // every shell. Fill only missing APIs on older system WebViews.
+  const provide = (target, key, value) => {
+    if (typeof target[key] !== 'function') {
+      Object.defineProperty(target, key, {value, configurable: true, writable: true});
+    }
+  };
+  if (typeof window.crypto?.getRandomValues === 'function') {
+    provide(window.crypto, 'randomUUID', () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64;
+      bytes[8] = (bytes[8] & 63) | 128;
+      const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+    });
+  }
+  provide(Object, 'hasOwn', (object, key) => Object.prototype.hasOwnProperty.call(object, key));
+  const at = function (index) {
+    const offset = Math.trunc(index) || 0;
+    const position = offset < 0 ? this.length + offset : offset;
+    return position >= 0 && position < this.length ? this[position] : undefined;
+  };
+  provide(Array.prototype, 'at', at);
+  provide(String.prototype, 'at', at);
+  if (typeof Element === 'function') {
+    provide(Element.prototype, 'replaceChildren', function (...children) {
+      this.textContent = '';
+      if (children.length) this.append(...children);
+    });
+  }
   const root = document.documentElement;
   // Paint the macOS titlebar layout before the stylesheet loads. The native
   // transport repeats this value after its async handshake; this avoids a

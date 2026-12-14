@@ -24,7 +24,7 @@ window.TaktMessengerConversations = (runtime) => {
     animateConversation, writeConversationViewport, checkConnection,
   } = runtime.shell;
   const {
-    remoteTypingByChat, syncAppBadge, syncTabNotification, syncFeedNotificationControl, applyOutboxOperations,
+    remoteTypingByChat, syncAppBadge, syncTabNotification, syncFeedNotificationControl, applyOutboxOperations, outboxOperationsByChat,
     optimisticMessagesByChat, failedSendsByChat, persistConversationSnapshot, clearReply, renderComposerAttachments,
     syncComposerState, persistDraft, applyDraft, focusComposer, acknowledgeConversationRead,
     confirmReadWhileComposing, scheduleRealtimeRefresh,
@@ -51,7 +51,7 @@ window.TaktMessengerConversations = (runtime) => {
 
   const { renderInbox } = window.TaktInboxList({
     app, list, attention, filterRow, caughtUp, getState,
-    getInboxFilter, getActiveChatId,
+    getInboxFilter, getActiveChatId, getSourceResultsContext: () => getSourceResultsContext(),
     make, tr, formatTime, formatReminder, messageSummaryText, iconMarkup,
     captureListAvatars, reuseListAvatar, syncAttentionIndicator,
   });
@@ -72,6 +72,8 @@ window.TaktMessengerConversations = (runtime) => {
   });
 
   const { compareMessagesChronologically, combineConversationMessages } = window.TaktMessageOrder();
+  const history = window.TaktConversationHistory({compareMessagesChronologically, getCurrentUser});
+  const requestHistory = history.historyRequest(requestStartupJson);
 
   const { messageReactions, animateReactionRemoval } = window.TaktMessageReactions({
     app, messageArea, messagesById, make, tr, setAvatar, motionPreference, releaseObservedMedia,
@@ -99,18 +101,27 @@ window.TaktMessengerConversations = (runtime) => {
     revealEarlierMessages, isLoadingEarlier,
   } = window.TaktConversationTimeline({
     navigation, messageArea, chatPanel, dateScrollIndicator, make, tr, iconMarkup, getLocale, getState,
-    getActiveChatId, getRenderedChatId, getNavigationEpoch, mobileLayoutPreference, getCurrentUser,
-    conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart, messagesById,
-    releaseConversationEnd, captureConversationViewport, observeFullMedia,
-    syncConversationScrollIntent, syncConversationJumpBottom, scheduleConversationViewportCapture,
+    getActiveChatId, getRenderedChatId, getNavigationEpoch, mobileLayoutPreference,
+    store: {conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart, messagesById},
+    viewport: {
+      releaseConversationEnd, captureConversationViewport, syncConversationScrollIntent, syncConversationJumpBottom,
+      scheduleConversationViewportCapture, restoreStoredConversationViewport, scrollConversationToEnd, observeConversationGeometry,
+    },
     calendarDateKey, formatConversationDate, syncHistoryActions: (...args) => syncHistoryActions(...args), syncPinnedMessages,
-    applyOutboxOperations, combineConversationMessages, compareMessagesChronologically, optimisticMessagesByChat, failedSendsByChat,
-    captureInlineMessageDraft: (...args) => runtime.dialogs.captureInlineMessageDraft(...args),
-    readInlineMessageDraft: (...args) => runtime.dialogs.readInlineMessageDraft(...args),
-    restoreInlineMessageDraft: (...args) => runtime.dialogs.restoreInlineMessageDraft(...args),
-    releaseObservedMedia, messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia,
-    settleRemoteTyping, restoreStoredConversationViewport, scrollConversationToEnd, observeConversationGeometry,
-    animateMessages, recordUiMetric, requestStartupJson, showToast, persistConversationSnapshot, requestJson,
+    history, combineConversationMessages,
+    outbox: {
+      applyOutboxOperations, hasOutboxOperations: id => outboxOperationsByChat.has(id),
+      optimisticMessagesByChat, failedSendsByChat,
+    },
+    // Dialog handlers become available after the conversation layer starts.
+    drafts: {
+      captureInlineMessageDraft: (...args) => runtime.dialogs.captureInlineMessageDraft(...args),
+      readInlineMessageDraft: (...args) => runtime.dialogs.readInlineMessageDraft(...args),
+      restoreInlineMessageDraft: (...args) => runtime.dialogs.restoreInlineMessageDraft(...args),
+    },
+    rows: {messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia},
+    releaseObservedMedia, observeFullMedia, settleRemoteTyping, animateMessages, recordUiMetric,
+    requestStartupJson: requestHistory, showToast, persistConversationSnapshot, requestJson: history.historyRequest(requestJson),
   });
 
   const { syncActiveConversationCard, renderNoActiveChat, closeActiveConversation, openChat, refreshAfterChatRemoval } = window.TaktConversationLifecycle({
@@ -126,7 +137,7 @@ window.TaktMessengerConversations = (runtime) => {
     writeConversationViewport, syncOpenChatChrome, mergeLatestChatSummary, restoreConversationView, renderMessages,
     restoreInlineMessageDraft: (...args) => runtime.dialogs.restoreInlineMessageDraft(...args), observeConversationGeometry, applyDraft,
     focusComposer, suspendConversationWarm, closeReadInboxItems, syncAppBadge, syncTabNotification, acknowledgeConversationRead,
-    latestConfirmedMessageId, requestStartupJson, mergeHistoryDelta, mergeHistoryPage, mergePendingMessagePreviews,
+    latestConfirmedMessageId, requestStartupJson: requestHistory, mergeHistoryDelta, mergeHistoryPage, mergePendingMessagePreviews,
     mergeFocusedHistoryPage, rememberConversation, confirmReadWhileComposing,
     warmPeerProfilePreview: (...args) => runtime.dialogs.warmPeerProfilePreview(...args), scrollConversationToEnd,
     focusConversationMessage: (...args) => focusConversationMessage(...args), isSearchSource: (...args) => isSearchSource(...args),

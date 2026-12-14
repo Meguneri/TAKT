@@ -157,16 +157,16 @@ test('composing at the visible end confirms reading once, but scrolling above do
   serverState:{current_user:{id:7},chats:[{id:1,last_message_id:12,last_sender_id:8}]},
   conversationCanMarkRead:()=>canRead,manuallyUnreadChats:new Set(),
   list:{querySelector:()=>null},closeReadInboxItems(){},syncActiveConversationCard(){},syncAppBadge(){},syncTabNotification(){},clearNativeReadNotifications(){},
-  requestJson:async url=>{requests.push(url);return {chat:{id:1,last_message_id:13}};},
+  requestJson:async url=>{requests.push(url);return requests.length === 1 ? {chat:{id:1,last_message_id:13}} : {ok:true};},
   messageInput:{value:'reply'},window:{clearTimeout(){},setTimeout(){return 1;}},typingTimer:0,localTypingChatId:null,lastTypingSentAt:0,Date});
  vm.runInContext(readHarnessSource+'globalThis.confirmRead=confirmReadWhileComposing;',context);
+ assert.equal(await context.confirmRead(1),true,'an older server may still return the full page');
  await context.confirmRead(1);
- await context.confirmRead(1);
- assert.deepEqual(requests,['/api/chats/1/messages?read=1&through=12&limit=1']);
+ assert.deepEqual(requests,['/api/chats/1/messages?read=1&through=12&limit=1&ack=1']);
  context.messagesById.set('13',{});
- await context.confirmRead(1);
+ assert.equal(await context.confirmRead(1),true,'a confirmation needs no history or pins');
  assert.equal(requests.length,2,'A rendered message newer than the list preview needs its own read confirmation');
- assert.equal(requests[1],'/api/chats/1/messages?read=1&through=13&limit=1');
+ assert.equal(requests[1],'/api/chats/1/messages?read=1&through=13&limit=1&ack=1');
  context.messagesById.set('14',{});
  canRead=false;
  await context.confirmRead(1);

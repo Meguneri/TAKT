@@ -34,7 +34,16 @@
     const foreground = readable(theme.background);
     const contrast = (Math.max(luminance(theme.accent),luminance(theme.background))+.05)/(Math.min(luminance(theme.accent),luminance(theme.background))+.05);
     const ink = contrast >= 4.5 ? theme.accent : foreground;
-    const values = [theme.background,theme.accent,ink,foreground,`color-mix(in srgb, ${foreground} 72%, ${theme.background})`,`color-mix(in srgb, ${foreground} 58%, ${theme.background})`,ink,ink,theme.background,readable(theme.accent)];
+    const nativeMix = globalThis.CSS?.supports?.('color', 'color-mix(in srgb, black, white)');
+    const labelColor = percent => {
+      if (nativeMix) return `color-mix(in srgb, ${foreground} ${percent}%, ${theme.background})`;
+      const channels = [1,3,5].map(i => {
+        const text = parseInt(foreground.slice(i,i+2),16), bg = parseInt(theme.background.slice(i,i+2),16);
+        return Math.round((text * percent + bg * (100 - percent)) / 100);
+      });
+      return `rgb(${channels.join(',')})`;
+    };
+    const values = [theme.background,theme.accent,ink,foreground,labelColor(72),labelColor(58),ink,ink,theme.background,readable(theme.accent)];
     properties.forEach((name,i)=>{ if(root.style.getPropertyValue(name)!==values[i]) root.style.setProperty(name,values[i]); });
   };
   const refresh = () => { apply(); document.dispatchEvent(new Event('takt:custom-appearance')); };
@@ -44,14 +53,14 @@
   };
   apply();
   let dbPromise, imageURL = '', imageRequest = 0;
-  const db = () => dbPromise ||= new Promise((resolve,reject) => {
+  const db = () => dbPromise || (dbPromise = new Promise((resolve,reject) => {
     const request=indexedDB.open('takt-personal-wallpapers',2);
     request.onupgradeneeded=()=>{
       const store=request.result.objectStoreNames.contains('images') ? request.transaction.objectStore('images') : request.result.createObjectStore('images',{keyPath:'id'});
       if(!store.indexNames.contains('name')) store.createIndex('name','name');
     };
     request.onsuccess=()=>{request.result.onversionchange=()=>{request.result.close();dbPromise=null;};resolve(request.result);}; request.onerror=()=>reject(request.error);
-  }).catch(error=>{dbPromise=null;throw error;});
+  }).catch(error=>{dbPromise=null;throw error;}));
   const transaction = async (mode,operation) => {
     const database=await db();
     return new Promise((resolve,reject)=>{

@@ -4,15 +4,46 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
+test('spoiler height and reveal are measured on the clicked message even if delivery replaced the row', async () => {
+  const source = read('../scripts/audit-performance.mjs');
+  const {observeSpoilerClick} = await import('../scripts/audit-layout-settled.mjs');
+  assert.match(source, /recoveryPage\.evaluate\(observeSpoilerClick,spoilerId\)/);
+  let capture, onClick;
+  const window = {addEventListener(type, listener, options) {
+    assert.equal(type, 'click');
+    assert.ok(options.capture && options.once);
+    capture = listener;
+  }};
+  observeSpoilerClick('678', window);
+  // The element did not exist when the probe was installed.
+  let hidden = true;
+  const button = {
+    closest: () => ({dataset:{messageId:'678'}}),
+    parentElement: {
+      getBoundingClientRect: () => ({height:hidden ? 128 : 132}),
+      classList: {contains: name => hidden ? name === 'is-spoiler' : name === 'is-spoiler-revealing'},
+      querySelector: () => ({disabled:hidden}),
+    },
+    addEventListener: (type, handler) => { assert.equal(type, 'click'); onClick = handler; },
+  };
+  capture({target:{closest: () => button}});
+  hidden = false;
+  onClick();
+  assert.equal(window.auditSpoilerReveal.height, 128);
+  assert.equal(window.auditSpoilerReveal.revealed, true);
+  assert.match(source, /Math\.abs\(.*-concealed\.height\)<1/);
+});
+
 test('the shared stability gate covers server, browser, worker and relay regressions', () => {
   const gate = read('../scripts/check-stability.mjs');
   const packageJson = JSON.parse(read('../package.json'));
   assert.equal(packageJson.scripts['test:stability'], 'node scripts/check-stability.mjs');
-  assert.match(gate, /test_\.\*client/);
+  assert.match(read('../scripts/check-client-regressions.mjs'), /test_\.\*client/);
+  assert.match(gate, /check-client-regressions\.mjs/);
   assert.match(gate, /tests\/test_worker\.mjs/);
   assert.match(gate, /tests\/test_performance_worker\.mjs/);
   assert.match(gate, /tests\/test_private_relay\.mjs/);
-  assert.match(gate, /scripts\/build\.mjs/);
+  assert.match(gate, /import\('\.\/build\.mjs'\)/);
   assert.match(gate, /-m['"],\s*['"]pytest/);
   assert.match(gate, /diff['"],\s*['"]--check/);
 });
@@ -30,12 +61,15 @@ test('server regressions use a per-run temp directory inside the workspace', () 
 
 test('the gate rejects release metadata drift before expensive test and native build work', () => {
   const gate = read('../scripts/check-stability.mjs');
+  const metadata = read('../scripts/release-version.mjs');
   assert.match(gate, /assertReleaseMetadata\(\)/);
-  assert.match(gate, /packageJson\.version/);
-  assert.match(gate, /tauriConfig\.version/);
-  assert.match(gate, /Cargo\.toml/);
-  assert.match(gate, /Cargo\.lock/);
-  assert.match(gate, /Release metadata versions differ/);
+  assert.match(metadata, /packageJson\.version/);
+  assert.match(metadata, /package-lock\.json/);
+  assert.match(metadata, /tauriConfig\.version/);
+  assert.match(metadata, /Cargo\.toml/);
+  assert.match(metadata, /Cargo\.lock/);
+  assert.match(metadata, /Release metadata versions differ/);
+  assert.ok(gate.indexOf('assertReleaseMetadata()') < gate.indexOf("import('./build.mjs')"));
 });
 
 test('browser audits cover 200 percent text and repeated-navigation resource growth', () => {
@@ -125,7 +159,8 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     '../scripts/build-macos.sh',
   ]) {
     const script = read(path);
-    assert.match(script, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
+    const gate = script.includes('Initialize-TaktReleaseGate') ? read('../scripts/native-release.ps1') : script;
+    assert.match(gate, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
     if (path.endsWith('build-macos.sh')) {
       const gate = read('../scripts/check-release.mjs');
       assert.match(gate, /nativeArgs\s*=\s*\[\s*'test'[\s\S]*?Cargo\.toml[\s\S]*?'--locked'[\s\S]*?'--test-threads=1'/);
@@ -140,9 +175,14 @@ test('every supported release wrapper runs the shared gate and native tests', ()
 
 test('browser release audits retry once from a fresh fixture without weakening deterministic checks', () => {
   const gate = read('../scripts/check-release.mjs');
-  assert.match(gate, /for \(let attempt = 1; attempt <= attempts; attempt \+= 1\)/);
-  assert.match(gate, /retrying from a fresh fixture/);
-  assert.match(gate, /run\('Shared stability checks', 'check-stability\.mjs'\);/);
+  const queue = read('../scripts/release-audit-queue.mjs');
+  for (const flag of ['TAKT_AUDIT_AVATARS_ONLY', 'TAKT_AUDIT_CONTROLS_ONLY']) {
+    const reset = gate.indexOf('delete process.env.' + flag);
+    assert.ok(reset >= 0 && reset < gate.indexOf('await runReleaseAudits('), 'local probes cannot narrow a release: ' + flag);
+  }
+  assert.match(queue, /for\s*\(let attempt\s*=\s*1;\s*attempt\s*<=\s*attempts;\s*attempt\+\+\)/);
+  assert.match(queue, /Retrying .* from a fresh fixture/);
+  assert.match(gate, /check-stability\.mjs.*--native/);
   for (const script of [
     'audit-sync.mjs',
     'audit-performance.mjs',
@@ -157,12 +197,23 @@ test('browser release audits retry once from a fresh fixture without weakening d
   }
 });
 
+test('release runs fresh client regressions exactly once before preparing the native interface', () => {
+  const release = read('../scripts/check-release.mjs');
+  const gate = read('../scripts/check-stability.mjs');
+  const build = read('../scripts/build-native-client.mjs');
+  assert.doesNotMatch(release, /build-native-client\.mjs|check-client-regressions\.mjs/);
+  assert.match(gate, /delete process\.env\.TAKT_VERIFIED_RELEASE_RECEIPT/);
+  assert.match(gate, /--native[\s\S]*?\? import\('\.\/build-native-client\.mjs'\)[\s\S]*?: import\('\.\/check-client-regressions\.mjs'\)/);
+  assert.match(build, /await verifyMessengerStyles\(\);[\s\S]+await import\('\.\/check-client-regressions\.mjs'\);[\s\S]+await nativeClientScripts/);
+  assert.equal((build.match(/check-client-regressions\.mjs/g) || []).length, 1);
+  assert.doesNotMatch(read('../scripts/check-client-regressions.mjs'), /process\.exit\(/, 'await the server process on failure');
+});
+
 test('the release receipt certifies serialized native regressions before protected signing', () => {
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');
   const windows = read('../scripts/build-windows.ps1');
-  assert.match(gate, /import \{prepareNativeClient\} from '\.\/build-native-client\.mjs'/);
-  assert.match(gate, /run\('Shared stability checks', 'check-stability\.mjs'\);[\s\S]*?await prepareNativeClient\(\);[\s\S]*?Native Rust regressions/);
+  assert.match(gate, /check-stability\.mjs.*--native[\s\S]*?Native Rust regressions/);
   assert.match(gate, /Native Rust regressions/);
   assert.match(gate, /spawnSync\('cargo', nativeArgs, nativeOptions\)/);
   assert.match(gate, /native\.error\?\.code === 'ENOENT'[\s\S]*?spawnSync\('rustup', \['which', 'cargo'\]/);
@@ -170,7 +221,8 @@ test('the release receipt certifies serialized native regressions before protect
   assert.match(gate, /'--test-threads=1'/);
   assert.match(gate, /nativeTests: true/);
   for (const wrapper of [android, windows]) {
-    assert.match(wrapper, /receipt\.nativeTests -ne \$true/);
+    assert.match(wrapper, /Initialize-TaktReleaseGate/);
+    assert.match(read('../scripts/native-release.ps1'), /receipt\.nativeTests -ne \$true/);
     assert.match(wrapper, /validatedReleaseReceipt/);
   }
   assert.match(android, /if \(-not \$validatedReleaseReceipt\)[\s\S]*?\$cargo test/);
@@ -254,20 +306,17 @@ test('native privilege split accepts only a fresh receipt for the exact clean co
   assert.match(gate, /\.build-temp/);
   assert.match(gate, /--porcelain/);
   assert.match(gate, /git[\s\S]*rev-parse[\s\S]*HEAD/);
-  assert.match(android, /ReleaseGateReceipt/);
-  assert.match(android, /receipt\.commit/);
-  assert.match(android, /receipt\.version/);
-  assert.match(android, /TotalMinutes -gt 60/);
-  assert.match(android, /--porcelain/);
-  assert.match(android, /check-release\.mjs/);
-  assert.doesNotMatch(android, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
+  assert.match(gate, /cleanReleaseCommit\(\) : null;[\s\S]*check-stability\.mjs/);
+  assert.match(gate, /await runReleaseAudits[\s\S]*cleanReleaseCommit\(\) !== receiptCommit[\s\S]*writeFileSync\(receiptPath/);
+  const shared = read('../scripts/native-release.ps1');
+  assert.match(shared, /receipt\.commit/);
+  assert.match(shared, /receipt\.version/);
+  assert.match(shared, /TotalMinutes -gt 60/);
+  assert.match(shared, /--porcelain/);
+  assert.match(shared, /check-release\.mjs/);
+  assert.doesNotMatch(shared, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
   for (const wrapper of [android, windows]) {
-    assert.match(wrapper, /ReleaseGateReceipt/);
-    assert.match(wrapper, /receipt\.commit/);
-    assert.match(wrapper, /receipt\.version/);
-    assert.match(wrapper, /TotalMinutes -gt 60/);
-    assert.match(wrapper, /--porcelain/);
-    assert.match(wrapper, /check-release\.mjs/);
+    assert.match(wrapper, /Initialize-TaktReleaseGate .* -ReleaseGateReceipt \$ReleaseGateReceipt/);
     assert.doesNotMatch(wrapper, /SkipReleaseChecks|TAKT_RELEASE_SKIP_BROWSER_GATE/);
   }
 });
@@ -301,7 +350,7 @@ test('swipe audit cancels queued end restoration before testing jump-to-bottom',
 });
 
 test('Android receipt timestamps survive both Windows PowerShell and PowerShell 7 JSON types', () => {
-  const build = read('../scripts/build-android-release.ps1');
+  const build = read('../scripts/native-release.ps1');
   assert.match(build, /\$passedAtValue -is \[DateTimeOffset\]/);
   assert.match(build, /\$passedAtValue -is \[DateTime\]/);
   assert.match(build, /DateTimeStyles\]::RoundtripKind/);

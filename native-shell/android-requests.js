@@ -12,19 +12,22 @@
     return url.pathname + url.search;
   };
   const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+  const throwIfAborted = (signal) => {
+    if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  };
   const encode = (bytes) => {
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     return btoa(binary);
   };
   let binarySupport;
-  const supportsBinary = () => binarySupport ||= invoke('native_request_capabilities', new Uint8Array([84,65,75,84]), {headers:{'x-takt-request-id':'probe'}}).then(value => value === true, () => false);
+  const supportsBinary = () => binarySupport || (binarySupport = invoke('native_request_capabilities', new Uint8Array([84,65,75,84]), {headers:{'x-takt-request-id':'probe'}}).then(value => value === true, () => false));
   const send = async (input, init = {}, progress) => {
     const request = new Request(new URL(input instanceof Request ? input.url : input, location.href), input instanceof Request ? input : init);
     const effective = input instanceof Request ? new Request(request, init) : request;
     const effectivePath = apiPath(effective);
     const signal = effective.signal;
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     // Blob keeps multipart bytes and its generated boundary together. Only one
     // 64 KiB slice crosses IPC at a time; Rust applies bounded backpressure.
     let blob;
@@ -35,7 +38,7 @@
       throw error;
     }
     if (blob.size > 105 * 1024 * 1024) throw new TypeError('Request is too large');
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     const id = crypto.randomUUID();
     const events = new Channel();
     let settled = false;
@@ -65,7 +68,7 @@
     void (async () => {
       try {
         const binary = blob.size > 0 && await supportsBinary();
-        signal.throwIfAborted();
+        throwIfAborted(signal);
         await invoke('native_request_start', {id, path:effectivePath, method:effective.method, headers:Object.fromEntries(effective.headers), total:blob.size, events});
         if (signal.aborted) { cancel(); return; }
         for (let offset = 0; offset < blob.size && !settled; offset += 65536) {

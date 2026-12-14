@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 
 const soundSource = readFileSync(new URL('../static/js/chat-sounds.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../static/js/notification-sounds.js', import.meta.url), 'utf8');
@@ -19,6 +20,23 @@ function harness(initial = {}, bridge) {
   vm.runInContext(source, context);
   return {api:context.TaktNotificationSounds, storage, audios};
 }
+test('shipped v1 notification sounds keep their channel names, samples, order and saved preferences', () => {
+  const originals = {
+    classic:'dba918691dcea1f5fcb5f7d201af86c47633428efc0249bd5de9e683bba1cb0e',
+    drop:'561422f42338482b1d92572e77a8bc464129242c61b488b059bee8566f3af6f9',
+    crystal:'8d94312fffe0b4c5cb0496894a4f5c3ce71cc81be2d8f74458a6145fc2d564fb',
+    velvet:'57813d05fd3037e2a6b898bd6392fec917feff48135ce19d1d001fb4ab1de3bb',
+    orbit:'f15953dccbb4a9a2f28a40b3bdf493e7f9b15b4d1626a163eb920622ec2f62d7',
+    pulse:'9844f2e1fd032c0b1b7ce7c387ce1393ad7d064f1b1bf7a803a67b652202cc43',
+  };
+  assert.deepEqual(Array.from(harness().api.catalog, ([id])=>id).slice(0,6),Object.keys(originals));
+  for(const [id,digest] of Object.entries(originals)){
+    const wav=readFileSync(new URL('../static/sounds/'+id+'-v1.wav',import.meta.url));
+    assert.equal(createHash('sha256').update(wav).digest('hex'),digest,id);
+    assert.equal(harness({'takt.notificationTone':id}).api.selected(),id);
+    assert.equal(harness({}, {getNotificationTone:()=>id}).api.selected(),id);
+  }
+});
 test('default and corrupt preferences retain the original tone without prefetching the pack', () => {
   for (const value of [undefined, 'missing', '../outside.wav']) {
     const h = harness(value ? {'takt.notificationTone':value} : {});
@@ -50,7 +68,30 @@ test('desktop previews and incoming tones share a quieter level while Android re
   const phone=harness({}, {getNotificationTone:()=> 'drop'});await phone.api.play('drop',true);
   assert.equal(phone.audios.at(-1).volume,1);
 });
-test('all original PCM assets are distinct, bounded and decode to clean silence at the edges',()=>{
+test('soft tones preview independently, persist per device and play on both web and native',async()=>{
+  const soft = ['north','dew','dusk','spark'];
+  const desktop=harness();
+  let native='system';
+  const android=harness({}, {getNotificationTone:()=>native,setNotificationTone:id=>{native=id;return true;}});
+  for(const device of [desktop,android]){
+    assert.deepEqual(Array.from(device.api.catalog,([id])=>id).slice(-soft.length),soft);
+    for(const lang of [1,2])assert.equal(new Set(device.api.catalog.map(t=>t[lang])).size,device.api.catalog.length);
+    for(const id of soft){
+      const before=device.api.selected();
+      await device.api.play(id,true);
+      assert.equal(device.api.selected(),before);
+      device.api.select(id);
+      if(device===android)assert.equal(native,id);
+      const restarted=harness(Object.fromEntries(device.storage));
+      assert.equal(restarted.api.selected(),id);
+      await restarted.api.play();
+      assert.equal(restarted.audios.length,1);
+      assert.ok(restarted.audios[0].src.endsWith('/sounds/'+id+'-v1.wav'));
+      assert.equal(restarted.audios[0].src,device.audios.at(-1).src);
+    }
+  }
+});
+test('all PCM assets are distinct, bounded and decode to clean silence at the edges',()=>{
   const h=harness(), assets=new Set();let total=0;
   for(const [id] of h.api.catalog){
     const wav=readFileSync(new URL(`../static/sounds/${id}-v1.wav`,import.meta.url));total+=wav.length;
@@ -61,7 +102,7 @@ test('all original PCM assets are distinct, bounded and decode to clean silence 
     let peak=0; for(let n=44;n<wav.length;n+=2) peak=Math.max(peak,Math.abs(wav.readInt16LE(n)));
     assert.ok(peak>24000&&peak<31000); assets.add(wav.toString('base64'));
   }
-  assert.equal(assets.size,6); assert.ok(total<310000);
+  assert.equal(assets.size,10); assert.equal(assets.size,h.api.catalog.length);assert.ok(total<490000);
 });
 
 test('selected tone reaches both Windows notification commands without bypassing the sound switch',async()=>{

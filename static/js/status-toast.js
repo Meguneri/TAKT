@@ -9,6 +9,9 @@ window.TaktStatusToast = ({
   const dismiss = toast.querySelector('[data-toast-dismiss]');
   let toastTimer = 0;
   let clearanceObserver = null;
+  const closePopover = () => {
+    if (typeof toast.hidePopover === 'function' && toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover();
+  };
 
   const stopTrackingClearance = () => {
     clearanceObserver?.disconnect();
@@ -35,7 +38,7 @@ window.TaktStatusToast = ({
     cancelMotion(toast);
     toast.classList.remove('is-visible');
     toastTimer = window.setTimeout(() => {
-      if (!toast.classList.contains('is-visible') && toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover?.();
+      if (!toast.classList.contains('is-visible')) closePopover();
     }, motionPreference.matches ? 0 : motionValue('--motion-ui', 200));
   };
   const scheduleToastDismiss = () => {
@@ -48,7 +51,7 @@ window.TaktStatusToast = ({
     stopTrackingClearance();
     const label = String(text);
     copy.textContent = label;
-    icon.innerHTML = iconMarkup(tone === 'success' ? 'check' : 'bell');
+    icon.innerHTML = iconMarkup(tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
     dismiss.setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
     toast.dataset.tone = tone;
     toast.dataset.placement = placement;
@@ -60,7 +63,7 @@ window.TaktStatusToast = ({
     const dialogToast = host !== app;
     toast.classList.toggle('is-dialog-toast', dialogToast);
     if (dialogToast) {
-      if (toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover?.();
+      closePopover();
       // Safari/WKWebView can stretch a popover nested in a modal dialog to the
       // dialog's full box. The dialog is already top-layer and owns this card.
       toast.removeAttribute('popover');

@@ -211,3 +211,176 @@ test('unchanged dates retain their elements and equal widths without another lay
   context.sync([]);
   assert.equal(area.querySelectorAll('.date-divider').length, 0);
 });
+
+test('compact phones mount two history chunks without shrinking the page or changing taller and desktop layouts', () => {
+  const timeline = readFileSync(new URL('../static/js/conversation-timeline.js', import.meta.url), 'utf8');
+  for (const [width, height, mobile, expected] of [[320, 640, true, 36], [390, 844, true, 36],
+    [844, 390, true, 36], [768, 1024, true, 48], [1280, 800, false, 72]]) {
+    const window = {innerWidth: width, innerHeight: height};
+    const limits = [];
+    for (const part of ['HistoryControls', 'Dates', 'Window', 'Render', 'History', 'Pagination', 'Cache']) {
+      window['TaktConversation' + part] = options => {
+        if (part === 'Window' || part === 'Render') {
+          assert.equal(options.conversationRenderChunkSize, 18);
+          limits.push(options.conversationRenderLimit);
+        }
+        return {};
+      };
+    }
+    vm.runInNewContext(timeline, {window});
+    window.TaktConversationTimeline({mobileLayoutPreference: {matches: mobile}});
+    assert.deepEqual(limits, [expected, expected]);
+  }
+});
+
+test('scrolling checks only real window edges, ignoring playing media and protected editors', () => {
+  const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
+  for (const limit of [36, 48, 72]) {
+    const messages = Array.from({ length: 500 }, (_, index) => ({ id: index + 1 }));
+    const state = { start: 100, end: 100 + limit, messages };
+    const frames = [], renders = [], reads = [];
+    let scans = 0;
+    const window = { requestAnimationFrame: callback => frames.push(callback) };
+    const row = (id, top, regular = true) => ({
+      dataset: { messageId: String(id) }, top, matches: () => regular,
+      getBoundingClientRect() { reads.push(id); return { top: this.top, bottom: this.top + 100 }; },
+    });
+    const rows = messages.slice(state.start, state.end).map(({ id }, index) => row(id, index * 100 - 900));
+    const nodes = [row('protected', -5000, false), row('date', -925, false), ...rows, row('retained', 30000, false)];
+    nodes.forEach((node, index) => {
+      node.previousElementSibling = nodes[index - 1]; node.nextElementSibling = nodes[index + 1];
+    });
+    const messageArea = {
+      firstElementChild: nodes[0], lastElementChild: nodes.at(-1), scrollTop: 10000,
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+      querySelectorAll: () => { scans++; return rows; },
+      querySelector: () => rows[limit - 12],
+    };
+    const starts = new Map();
+    vm.runInNewContext(source, { window, CSS: { escape: String } });
+    const { scheduleConversationWindow } = window.TaktConversationWindow({
+      messageArea, conversationWindows: new Map([[7, state]]), conversationCache: new Map([[7, { messages }]]),
+      conversationRenderLimit: limit, conversationRenderChunkSize: 18, conversationRenderStart: starts,
+      getActiveChatId: () => 7, getRenderedChatId: () => 7, isClosing: () => false,
+      isLoadingEarlier: () => false, setLoadingEarlier() {}, renderMessages: () => renders.push(starts.get(7)),
+    });
+    scheduleConversationWindow(); scheduleConversationWindow();
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.deepEqual(reads, [101, 100 + limit]);
+    assert.equal(scans, 0);
+    rows.forEach((row, i) => { row.top = (i - limit + 12) * 100 - 10; });
+    scheduleConversationWindow(); frames.shift()();
+    assert.deepEqual(renders, [100 + limit - 12 - 18], 'an edge crossing must still re-center on the visible anchor');
+    frames.shift()();
+    state.start = 0; state.end = messages.length;
+    reads.length = 0;
+    scheduleConversationWindow(); frames.shift()();
+    assert.deepEqual(reads, [], 'a fully mounted history needs no edge measurements');
+  }
+});
+
+for (const limit of [36, 48, 72]) test('long jumps fill the ' + limit + '-row buffer across two frames', () => {
+  const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
+  const messages = Array.from({length: 500}, (_, i) => ({id: i + 1}));
+  const state = {start: 150, end: 150 + limit, messages, heights: new Map(messages.map(m => [String(m.id), 100]))};
+  const frames = [], starts = new Map(), renders = [];
+  let activeChat = 7;
+  const window = {requestAnimationFrame: task => frames.push(task)};
+  const area = {
+    scrollHeight: 50000, clientHeight: 600, scrollTop: 60,
+    getBoundingClientRect: () => ({top: 0, bottom: 600, height: 600}),
+    querySelectorAll: () => messages.slice(state.start, state.end).map((_, i) => row(state.start + i)),
+    querySelector: key => key === '.earlier-messages' ? null : row(Number(key.match(/data-message-id="(\d+)"/)[1]) - 1),
+    get firstElementChild() {return row(state.start);},
+    get lastElementChild() {return row(state.end - 1);},
+  };
+  const row = i => ({dataset: {messageId: String(i + 1)}, matches: () => true,
+    getBoundingClientRect: () => ({top: i * 100 - area.scrollTop, bottom: (i + 1) * 100 - area.scrollTop})});
+  vm.runInNewContext(source, {window, CSS: {escape: String}});
+  const {scheduleConversationWindow} = window.TaktConversationWindow({
+    messageArea: area, conversationWindows: new Map([[7, state]]), conversationCache: new Map([[7, {messages}]]),
+    conversationRenderLimit: limit, conversationRenderChunkSize: 18, conversationRenderStart: starts,
+    getActiveChatId: () => activeChat, getRenderedChatId: () => 7, isClosing: () => false, isLoadingEarlier: () => false,
+    setLoadingEarlier() {}, renderMessages(payload, preserve, force, count = limit) {
+      state.start = starts.get(7);
+      state.end = Math.min(state.start + count, messages.length);
+      renders.push([state.start, state.end]);
+    },
+  });
+  for (const top of [60, 800, 49400, 48000]) {
+    area.scrollTop = top;
+    scheduleConversationWindow();
+    frames.shift()();
+    if (top === 60 || top === 49400) {
+      const [start, end] = renders.at(-1);
+      assert.equal(end - start, limit / 2);
+    }
+    while (frames.length) frames.shift()();
+    assert.equal(area.scrollTop, top);
+    assert.equal(state.end - state.start, limit);
+  }
+  assert.deepEqual(renders, [[0, limit / 2], [0, limit], [500 - limit / 2, 500], [500 - limit, 500]]);
+  area.scrollTop = 60;
+  scheduleConversationWindow();
+  frames.shift()();
+  activeChat = 8;
+  while (frames.length) frames.shift()();
+  assert.equal(renders.length, 5, 'a deferred expansion must not redraw a different conversation');
+
+  activeChat = 7;
+  area.scrollTop = 25130;
+  scheduleConversationWindow();
+  frames.shift()();
+  const [start, end] = renders.at(-1);
+  assert.equal(end - start, limit / 2, 'a jump into a middle spacer should paint the viewport first');
+  assert.ok(start <= 251 && end >= 258, 'the first frame covers the complete visible range');
+  while (frames.length) frames.shift()();
+  assert.equal(area.scrollTop, 25130);
+  assert.deepEqual(renders.at(-1), [251 - 18, 251 - 18 + limit]);
+
+  // Slow frames should reduce the work per slice, never the final range.
+  state.slowRenderUntil = Date.now() + 5000;
+  for (const top of [60, 49400]) {
+    area.scrollTop = top;
+    const previous = renders.length;
+    scheduleConversationWindow();
+    while (frames.length) frames.shift()();
+    assert.deepEqual(renders.slice(previous).map(([a,b])=>b-a),[limit/3,limit*2/3,limit]);
+    assert.equal(area.scrollTop,top);
+    assert.equal(top === 60 ? state.start : state.end, top === 60 ? 0 : messages.length);
+  }
+  area.scrollTop = 60;
+  scheduleConversationWindow();
+  frames.shift()();
+  frames.shift()();
+  const duringExpansion = renders.length;
+  activeChat = 8;
+  while (frames.length) frames.shift()();
+  assert.equal(renders.length,duringExpansion);
+});
+
+test('the floating date follows the current conversation without a full DOM search on each frame', () => {
+  const window = {};
+  vm.runInNewContext(datesSource, { window });
+  let scans = 0, writes = 0, hidden = true;
+  const divider = (text, top) => ({ textContent: text, dateTime: text, getAttribute: () => text, getBoundingClientRect: () => ({ top }) });
+  const days = [divider('A', -200), divider('B', 0), divider('C', 200)];
+  const messageArea = {
+    getBoundingClientRect: () => ({ top: 0 }), getElementsByClassName: () => days,
+    querySelectorAll: () => { scans++; return days; },
+  };
+  const dateScrollIndicator = { get hidden() { return hidden; }, set hidden(value) { writes++; hidden = value; },
+    getAttribute() { return this.label; }, setAttribute(key, value) { this.label = value; } };
+  const { syncConversationDateIndicator } = window.TaktConversationDates({ messageArea, dateScrollIndicator });
+  syncConversationDateIndicator(); syncConversationDateIndicator();
+  assert.equal(dateScrollIndicator.textContent, 'B');
+  days.splice(0, days.length, divider('D', -20));
+  syncConversationDateIndicator();
+  assert.equal(dateScrollIndicator.label, 'D');
+  days.length = 0;
+  syncConversationDateIndicator();
+  assert.ok(hidden);
+  assert.equal(writes, 2);
+  assert.equal(scans, 0);
+});

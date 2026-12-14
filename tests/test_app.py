@@ -138,7 +138,8 @@ def test_takt_is_available_on_root_and_legacy_path(tmp_path):
         assert "<title>Такт</title>" in html
         assert 'data-auth-dialog' in html
         assert 'data-new-chat-dialog' in html
-        assert '/static/js/message-link-interactions.js' in html
+        assert '/static/js/bundle-commands.js?v=' in html
+        assert (ROOT / 'static/js/message-link-interactions.js').read_bytes() in client.get('/static/js/bundle-commands.js').data
         assert "frame-src https://www.youtube.com;" in response.headers['Content-Security-Policy']
         assert response.headers['Referrer-Policy'] == 'strict-origin-when-cross-origin'
     version = client.get('/api/version')
@@ -2365,6 +2366,27 @@ def test_invalid_reminder_and_unsafe_production_defaults_are_rejected(tmp_path):
     assert all(not chat["test_companion"] for chat in production_state["chats"])
 
 
+@pytest.mark.parametrize("final_newline", [b"", b"\r\n"])
+def test_webkit_upload_preserves_original_bytes(tmp_path, final_newline):
+    client = make_test_app(tmp_path).test_client()
+    token = demo_login(client)
+    boundary = b"----WebKitFormBoundaryF4pz9Et92rB71jAv"
+    original = b"sample\r\n\x00\xff" * 8000
+    body = (
+        b"--" + boundary + b'\r\nContent-Disposition: form-data; name="kind"\r\n\r\nfile\r\n'
+        b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="sample.bin"\r\n'
+        b"Content-Type: application/octet-stream\r\n\r\n" + original + b"\r\n--" + boundary + b"--" + final_newline
+    )
+    upload = client.post(
+        "/api/chats/1/attachments", data=body,
+        content_type="multipart/form-data; boundary=" + boundary.decode(),
+        headers=auth_headers(token) | {"User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"},
+    )
+    assert upload.status_code == 201, upload.get_json()
+    attachment = upload.get_json()["message"]["attachment"]
+    assert client.get(attachment["url"]).data == original
+
+
 def test_file_upload_is_stored_and_access_controlled(tmp_path):
     app = make_test_app(tmp_path)
     client = app.test_client()
@@ -2828,7 +2850,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "messageArea.removeAttribute('aria-busy')" in client_script("conversation-lifecycle")
     assert ".messenger-app.is-booting .app-boot-screen" in css
     assert "matchMedia('(max-width: 820px)')" in client_script("conversation-lifecycle")
-    assert "item.chat_id === selectedChatId" in inbox_script
+    assert "Number(item.chat_id) === selectedChatId" in inbox_script
+    assert "inSelectedChat(item) && Number(item.message_id) === source.messageId" in inbox_script
+    assert "focused || items.find(inSelectedChat)" in inbox_script
+    assert "item === selected ? ' is-active'" in inbox_script
     assert "last_message_id" in client_script("client-state")
     assert "next-session:" in client_script("inbox-actions")
     assert "message.queued ? 'queued'" in client_script("message-rows")
@@ -2981,9 +3006,10 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "Включена тема" not in script
     assert "TaktCosmosBackground" in script
     cosmos = (ROOT / "static" / "js" / "cosmos-background.js").read_text(encoding="utf-8")
-    assert b"/static/js/cosmos-background.js" in page.data
-    assert b"/static/js/shared-materials.js" in page.data
-    assert b"/static/js/appearance-sync.js" in page.data
+    assert b"/static/js/bundle-contacts.js?v=" in page.data
+    contacts = client.get('/static/js/bundle-contacts.js').data
+    for name in ['cosmos-background', 'shared-materials', 'appearance-sync']:
+        assert (ROOT / 'static/js' / f'{name}.js').read_bytes() in contacts
     assert "scheduleCosmosParallax" in cosmos
     assert "buildCosmosStars" in cosmos
     assert "drawCosmosStarfield" in cosmos
@@ -3049,7 +3075,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert 'html[data-theme="dark"] .nav-rail { color: #dbe5ff' in css
     assert 'html[data-theme="dark"] .rail-button' in css
     assert 'class="brand-name">Такт</span>' in page.get_data(as_text=True)
-    assert ".brand-mark .takt-brand { position: absolute; top: 50%; left: 50%; display: block; width: 64px; height: 64px; max-width: none; transform: translate(-50%,-50%) scale(.5); transform-origin: center; filter: blur(.3px);" in css
+    assert ".brand-mark .takt-brand { display: block; width: 100%; height: 100%; }" in css
     assert ".brand-name { font-size: 10.5px; font-weight: 800" in css
     assert ".brand-name { font-size: 13.5px; }" in css
     assert ".view-card .avatar { width: 35px; height: 35px; border-radius: 50%; }" in css

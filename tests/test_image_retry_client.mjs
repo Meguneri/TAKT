@@ -13,9 +13,70 @@ function harness(){
   });
   vm.runInContext(imageSources, context);
   const image=new EventTarget();image.dataset={};image.src='';
-  return {load:context.window.TaktImageSources.loadImageSource,
+  return {context,load:context.window.TaktImageSources.loadImageSource,
     clearAvatars:context.window.TaktImageSources.clearAvatarImageCache,image,timers,fetches,revoked};
 }
+test('one stalled avatar body cannot hold all copies or poison a later retry',async()=>{
+  const {context,load,image,timers,fetches}=harness();
+  context.AbortController=AbortController;
+  context.window.clearTimeout=()=>{};
+  const source='https://takt-api.localhost/api/users/7/avatar?v=one';
+  let endBody, failures=0;
+  const options={protectedBlob:true,retainAvatar:true,retries:0,onError:()=>failures++};
+  load(image,source,options);
+  const second=Object.assign(new EventTarget(),{dataset:{}});
+  load(second,source,options);
+  fetches[0].resolve({ok:true,blob:()=>new Promise(resolve=>{endBody=resolve;})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(timers.length,1);
+  timers.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(fetches[0].options.signal.aborted,true);
+  assert.equal(failures,2);
+  load(image,source,options);
+  assert.equal(fetches.length,2);
+  const blob={type:'image/png',size:50};
+  endBody(blob);
+  fetches[1].resolve({ok:true,blob:async()=>blob});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(image.src,'blob:native-avatar-1');
+  assert.equal(second.src,undefined);
+});
+
+test('opening a chat during avatar backoff joins the existing retry budget', async () => {
+  const {load,image,timers,fetches}=harness();
+  const source='/api/users/7/avatar?v=one';
+  const second=Object.assign(new EventTarget(),{dataset:{}});
+  let errors=0;
+  const options={protectedBlob:true,retainAvatar:true,retries:1,onError:()=>errors++};
+  load(image,source,options);
+  fetches[0].reject(new Error('disconnected'));
+  await new Promise(resolve=>setImmediate(resolve));
+  load(second,source,options);
+  assert.equal(fetches.length,1);
+  assert.equal(timers.length,1);
+  timers.shift()();
+  assert.equal(fetches.length,2);
+  fetches[1].reject(new Error('disconnected'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(errors,2);
+  assert.equal(timers.length,0);
+});
+
+test('an undecodable cached avatar is replaced on retry without discarding other avatars',async()=>{
+  const {load,image,timers,fetches,revoked}=harness();
+  const source='/api/users/7/avatar?v=one';
+  const options={protectedBlob:true,retainAvatar:true,retries:1};
+  load(image,source,options);
+  fetches[0].resolve({ok:true,blob:async()=>({type:'image/gif',size:90})});
+  await new Promise(resolve=>setImmediate(resolve));
+  image.dispatchEvent(new Event('load'));timers.shift()();
+  load(image,source,options);
+  image.dispatchEvent(new Event('error'));timers.shift()();
+  assert.equal(fetches.length,2);
+  assert.equal(fetches[1].options.cache,'reload');
+  assert.deepEqual(revoked,['blob:native-avatar-1']);
+});
 test('a delayed image retry cannot replace a newer successfully loaded source',()=>{
   const {load,image,timers}=harness();
   load(image,'old-preview');image.dispatchEvent(new Event('error'));

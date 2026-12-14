@@ -62,10 +62,18 @@ try {
       window.auditedChatCard = { copy: card.querySelector('.view-card-copy'), avatar: card.querySelector('.avatar') };
       return card.querySelector('.online-dot').hidden;
     });
+    // Keep interception installed across both refreshes. Disabling and
+    // re-enabling it between focus events can let a real response through.
+    let updateTitle = false, titleResponses = 0;
     await page.route('**/api/state*', async route => {
       const response = await route.fetch();
       const state = await response.json();
-      state.chats.find(chat => Number(chat.id) === 1).online = online;
+      const chat = state.chats.find(chat => Number(chat.id) === 1);
+      if (updateTitle) {
+        chat.title = 'Updated chat title';
+        chat.unread_count = 3;
+        titleResponses++;
+      } else chat.online = online;
       await route.fulfill({ response, json: state });
     });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -76,15 +84,10 @@ try {
       delete window.auditedChatCard;
       return retained;
     }), 'An online status update must retain the preview and avatar nodes');
-    await page.unrouteAll({ behavior: 'wait' });
-    await page.route('**/api/state*',async route=>{
-      const response=await route.fetch();const state=await response.json();
-      const chat=state.chats.find(chat=>Number(chat.id)===1);
-      chat.title='Updated chat title';chat.unread_count=3;
-      await route.fulfill({response,json:state});
-    });
+    updateTitle = true;
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] strong')?.textContent==='Updated chat title');
+    assert.ok(titleResponses > 0, 'The renamed chat must arrive through a refreshed state response');
     assert.equal(await page.locator('.view-card[data-chat-id="1"] .view-card-count').textContent(),'3');
     if(platform==='macos') {
       const geometry=await page.locator('.view-card[data-chat-id="1"]').evaluate(card=>{

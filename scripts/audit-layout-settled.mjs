@@ -1,3 +1,19 @@
+// This function also runs directly in the browser through page.evaluate.
+export function observeSpoilerClick(id, view = window) {
+  view.auditSpoilerReveal = null;
+  view.addEventListener('click', event => {
+    const button = event.target.closest('.media-spoiler-cover');
+    if (button?.closest('[data-message-id]')?.dataset.messageId !== id) return;
+    const figure = button.parentElement;
+    const height = figure.getBoundingClientRect().height;
+    button.addEventListener('click', () => {
+      const revealed = figure.classList.contains('is-spoiler-revealing')
+        && !figure.classList.contains('is-spoiler') && !figure.querySelector('.message-media-open').disabled;
+      view.auditSpoilerReveal = {height, revealed};
+    }, {once: true});
+  }, {capture: true, once: true});
+}
+
 // Measure settled geometry without disabling the application's motion.
 export async function settleAuditLayout(evaluate, timeout = 5000) {
   if (!Number.isFinite(timeout) || timeout <= 0) throw new Error('Invalid layout deadline');

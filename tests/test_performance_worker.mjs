@@ -1,3 +1,5 @@
+import {createAttachmentWrites,validatedPreview} from '../worker/attachment-writes.mjs';
+import {messageSql} from '../worker/message-records.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -5,8 +7,45 @@ import vm from 'node:vm';
 import test from 'node:test';
 import {sniffRasterAttachmentType} from '../dist/server/index.js';
 import {automaticFeed} from '../worker/feed-sources.mjs';
+import {createConversationReads} from '../worker/conversation-reads.mjs';
 const source=readFileSync(new URL('../worker/index.mjs',import.meta.url),'utf8');
 const section=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)));
+
+test('a read-only acknowledgement commits delivery without fetching a history page or pins', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(readFileSync(new URL('../app.py',import.meta.url),'utf8').split('SCHEMA = """')[1].split('"""')[0]);
+    sqlite.exec(`INSERT INTO users(id,username,display_name,avatar,created_at) VALUES
+      (1,'one','One','','now'),(2,'two','Two','','now');
+      INSERT INTO chats(id,kind,title,avatar,created_at) VALUES(1,'direct','Chat','','now');
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at) VALUES(1,1,2,'Visible','now'),(2,1,2,'Newer','now')`);
+    const db = {
+      prepare(sql) {
+        const stmt = sqlite.prepare(sql);
+        return {bind: (...args) => ({
+          first: () => stmt.get(...args),
+          all: () => ({results: stmt.all(...args)}),
+          run: () => stmt.run(...args),
+        })};
+      },
+      batch: statements => statements.forEach(stmt => stmt.run()),
+    };
+    const events = [];
+    const {messages} = createConversationReads({
+      json: data => data, isMember: () => true,
+      chatEventStatements: (_db, _chatId, _kind, payload) => [{run: () => events.push(payload)}],
+      recordDeliveryLatencyBatch: () => {},
+      messageSql: () => assert.fail('history requested'),
+      chatForUser: () => assert.fail('chat profile requested'),
+      pinnedMessagesForChat: () => assert.fail('pins requested'),
+    });
+    const ack = await messages(db, 1, {id: 1}, true, 0, 0, 1, 1, 0, false, true);
+    assert.deepEqual(ack, {ok: true});
+    assert.deepEqual(events.map(event => event.last_read_message_id), [1]);
+    assert.ok(sqlite.prepare('SELECT read_at FROM messages WHERE id=1').get().read_at);
+    assert.equal(sqlite.prepare('SELECT read_at FROM messages WHERE id=2').get().read_at, null);
+  } finally { sqlite.close(); }
+});
 
 test('D1 metric migration keeps existing counters and admits UI samples',()=>{
   const db=new DatabaseSync(':memory:');
@@ -39,7 +78,7 @@ test('D1 summaries preserve every direct/group field while batching queries', as
     const db={prepare(sql){queries++;const statement=sqlite.prepare(sql);return {args:[],bind(...args){assert.ok(args.length<=100);this.args=args;return this;},
       async first(){return statement.get(...this.args);},async all(){return {results:statement.all(...this.args)};}};}};
     const context=vm.createContext({automaticFeed,systemEventLabel:()=>null,providerMediaFromBody:()=>null,presenceNow:()=>1800000000,TEST_COMPANION_PLATFORM_ID:'test'});
-    vm.runInContext(section('async function chatSummaryBatch(', 'const messageSql =')+section('async function blockState(', 'async function directChatBlock(')
+    vm.runInContext(section('async function chatSummaryBatch(', 'const { messageJson, pinnedMessagesForChat } =')+section('async function blockState(', 'async function directChatBlock(')
       +'globalThis.api={chatSummaryBatch,chatForUser};',context);
     const old=await Promise.all(rows.map(row=>context.api.chatForUser(db,row,1)));
     queries=0;
@@ -55,14 +94,12 @@ test('D1 summaries preserve every direct/group field while batching queries', as
 });
 
 test('Worker preview validation rejects spoofed types and oversized dimensions',async()=>{
-  const context=vm.createContext({File,Uint8Array,DataView});
-  vm.runInContext(section('async function validatedPreview(', 'async function uploadAttachment(')+'globalThis.validate=validatedPreview;',context);
   const png=Buffer.alloc(32);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.write('IHDR',12);png.writeUInt32BE(96,16);png.writeUInt32BE(54,20);
-  assert.equal((await context.validate(new File([png],'preview.svg',{type:'image/svg+xml'}))).contentType,'image/png');
+  assert.equal((await validatedPreview(new File([png],'preview.svg',{type:'image/svg+xml'}))).contentType,'image/png');
   png.writeUInt32BE(50000,16);
-  assert.equal(await context.validate(new File([png],'bomb.png')),null);
-  assert.equal(await context.validate(new File(['<svg>'+'.'.repeat(60)],'spoof.webp')),null);
-  assert.equal(await context.validate(new File([Buffer.alloc(600000)],'large.webp')),null);
+  assert.equal(await validatedPreview(new File([png],'bomb.png')),null);
+  assert.equal(await validatedPreview(new File(['<svg>'+'.'.repeat(60)],'spoof.webp')),null);
+  assert.equal(await validatedPreview(new File([Buffer.alloc(600000)],'large.webp')),null);
 });
 
 test('an unavailable optional preview never fails the original upload or duplicates its message on retry',async()=>{
@@ -80,23 +117,22 @@ test('an unavailable optional preview never fails the original upload or duplica
       puts.push(key);if(key.endsWith('.preview-display'))throw new Error('storage temporarily unavailable');
       stored.set(key,new Uint8Array(await new Response(body).arrayBuffer()));
     }}};
-    const context=vm.createContext({File,Uint8Array,DataView,crypto,TextEncoder,sniffRasterAttachmentType,
+    const {uploadAttachment}=createAttachmentWrites({messageSql,sniffRasterAttachmentType,
       json:(data,status=200)=>({data,status}),isMember:async()=>true,blockedResponse:async()=>null,
       messageJson:row=>row,respondAsTestCompanion:async()=>null,notifyMembers:async()=>notifications.push('new'),
       repairPendingMessageFanout:async()=>false,
       emitChatEvent:async()=>notifications.push('update')});
-    vm.runInContext(section('const messageSql =','const messageJson =')+section('async function validatedPreview(','const { getAttachment, updateAttachmentDimensions } =')+'globalThis.upload=uploadAttachment;',context);
     const png=Buffer.alloc(32);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.write('IHDR',12);png.writeUInt32BE(96,16);png.writeUInt32BE(54,20);
     const original=Buffer.from('original file bytes stay unchanged');
     const form=new FormData();form.set('file',new File([original],'photo.png',{type:'image/png'}));
     form.set('client_id','one-upload');form.set('preview',new File([png],'display.png'));form.set('thumbnail',new File([png],'thumb.png'));
     const request={formData:async()=>form};
-    const first=await context.upload(request,env,1,{id:1});
+    const first=await uploadAttachment(request,env,1,{id:1});
     assert.equal(first.status,201);assert.equal(first.data.duplicate,false);
     const attachment=sqlite.prepare('SELECT * FROM attachments').get();
     assert.deepEqual(Buffer.from(stored.get(attachment.storage_key)),original);
     assert.ok(stored.has(`${attachment.storage_key}.preview-thumb`),'one failed variant must not suppress the other');
-    const second=await context.upload(request,env,1,{id:1});
+    const second=await uploadAttachment(request,env,1,{id:1});
     assert.equal(second.status,200);assert.equal(second.data.duplicate,true);
     assert.equal(puts.length,3);assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM messages').get().n,1);
     assert.deepEqual(notifications,['new']);

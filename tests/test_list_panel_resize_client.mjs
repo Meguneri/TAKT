@@ -45,7 +45,7 @@ test('list width is resizable, bounded, remembered and absent from mobile; histo
       const minimum=await width();
       const box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+100);await page.mouse.down();await page.mouse.move(box.x+100,box.y+100);await page.keyboard.press('Escape');await page.mouse.up();await expectWidth(minimum);
       await handle.dblclick();await expectWidth(original);
-      await drag(140);
+      await drag(140);await expectWidth(enlarged);
       await page.setViewportSize({width:900,height:800});await page.waitForTimeout(80);
       assert.ok(await page.locator('.chat-panel').evaluate(n=>n.getBoundingClientRect().width)>=399);
       const geometry=await page.evaluate(()=>{const n=document.querySelector('.inbox-list');n.scrollTop=500;return {x:n.scrollWidth-n.clientWidth,y:n.scrollTop,overflow:getComputedStyle(n).overflowX,body:document.documentElement.scrollWidth-innerWidth};});
@@ -55,7 +55,7 @@ test('list width is resizable, bounded, remembered and absent from mobile; histo
       if(platform!=='macos') {
         await page.setViewportSize({width:390,height:844});await page.waitForTimeout(80);assert.equal(await handle.isVisible(),false);
         assert.ok(await width()>=380,'Mobile keeps its full-width list');
-        await page.setViewportSize({width:1280,height:800});await page.waitForTimeout(80);assert.equal(await width(),enlarged);
+        await page.setViewportSize({width:1280,height:800});await expectWidth(enlarged);
       }
       assert.deepEqual(errors,[]);
       await page.close();

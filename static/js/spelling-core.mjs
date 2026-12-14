@@ -46,7 +46,7 @@ export function spellingWords(value) {
     const start = match.index, end = start + match[0].length;
     while (excludedIndex < excluded.length && excluded[excludedIndex][1] <= start) excludedIndex++;
     if (excludedIndex < excluded.length && excluded[excludedIndex][0] < end) continue;
-    const word = match[0].normalize('NFC').toLowerCase().replaceAll('’', "'").replace(/[\u2010\u2011]/g, '-');
+    const word = match[0].normalize('NFC').toLowerCase().replace(/’/g, "'").replace(/[\u2010\u2011]/g, '-');
     if (word.length < 2 || word.length > 64 || known.has(word) || /[\p{N}_]/u.test(text[start - 1] || '') || /[\p{N}_]/u.test(text[end] || '')) continue;
     const language = /^[а-яё-]+$/u.test(word) ? 'ru' : /^[a-z'-]+$/.test(word) ? 'en' : '';
     if (language) result.push({ start, end, word, language });

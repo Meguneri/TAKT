@@ -5,6 +5,7 @@ window.TaktMessengerMedia = ({
   app, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize,
   packagedDesktop, packagedAndroid, packagedMac, nativeShellDetected, motionPreference, mobileLayoutPreference,
   getLocale, getState, getUserId, getActiveChatId, getMenuMessage, getMessages, canReachServer,
+  canSaveMessage, saveMessage,
   showToast, requestJson, waitForClientOperation, recordUiMetric, persistMediaDimensions, deletePersistedMediaDimensions,
   enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover, messageAuthorKey,
   playMotion, motionValue, easingValue, openAppDialog, syncCosmosAnimation, releaseConversationEnd,
@@ -58,7 +59,7 @@ window.TaktMessengerMedia = ({
 
   const { setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages } = window.TaktAvatars({
     app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId: window.TaktImageSources.avatarUserId,
-    loadYoutubePreview,
+    loadYoutubePreview, getUserId,
   });
 
   const { mediaDimensionKey, knownMediaDimensions, learnMediaDimensions, resetDimensionReports } = window.TaktMediaDimensions({
@@ -67,7 +68,7 @@ window.TaktMessengerMedia = ({
 
   const {
     appendHotsText, hasHotsEmoji, heroStickerBlob, mediaFavoriteKey, favoriteItem, favoriteItemFromControl,
-    syncFavoriteButtons, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
+    syncFavoriteButtons, syncFavoriteMessageMenu, getFavoriteMedia, viewerFavoriteItem, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount,
     renderMediaPicker, openMediaPicker, handleMediaPickerClick, handleMediaPickerKey, bindMediaPicker,
   } = window.TaktMediaPicker({
     app, mediaPicker, mediaSearch, mediaResults, mediaTabs, emojiCategories, stickerSources, giphyAttribution,
@@ -103,6 +104,7 @@ window.TaktMessengerMedia = ({
     tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
     loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
     mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation,
+    canSaveMessage, saveMessage,
     stopInlinePlayback: () => stopInlinePlayback(),
   });
 
@@ -131,7 +133,7 @@ window.TaktMessengerMedia = ({
     setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages,
     attachmentPreviewLabel, compactMessagePreviewText, quoteNeedsExpansion, messageSummaryText, isGeneratedAlbumBody, chatCardMediaPreview,
     appendHotsText, hasHotsEmoji, mediaFavoriteKey, favoriteItem, favoriteItemFromControl, getFavoriteMedia, viewerFavoriteItem,
-    loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount, renderMediaPicker, openMediaPicker, handleMediaPickerClick,
+    syncFavoriteMessageMenu, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount, renderMediaPicker, openMediaPicker, handleMediaPickerClick,
     handleMediaPickerKey, bindMediaPicker,
     attachmentUploadState, applyMediaSpoiler, messageAttachment, messageAttachmentAlbum, providerMedia, retainMessageMedia,
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerSource,

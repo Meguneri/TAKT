@@ -1,3 +1,4 @@
+import {auditClientScript} from './audit-client-script.mjs';
 // Isolated UI regression audit. Test hooks are injected only into the local response.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -64,7 +65,7 @@ try {
     await context.request.post(base+'api/auth/demo');
     const page = await context.newPage();
     page.on('pageerror', error => report.errors.push(`${platform}: ${error.message}`));
-    await page.route('**/static/js/messenger-conversations.js?*', route => route.fulfill({contentType:'application/javascript',body:injected}));
+    await auditClientScript(page, 'messenger-conversations', () => injected);
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();

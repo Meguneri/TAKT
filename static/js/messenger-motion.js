@@ -77,10 +77,15 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
     ], { duration, easing: easingValue('--ease-panel-exit', 'cubic-bezier(.32, 0, .2, 1)'), fill: 'both' });
   };
 
-  const animateMessage = (row, incoming = false, timing = {}) => playMotion(row, [
-    { opacity: 0, transform: `translateY(8px) translateX(${incoming ? '-3px' : '3px'}) scale(.985)` },
-    { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
-  ], { ...timing, duration: timing.duration ?? motionValue('--motion-reveal', 240) });
+  // Only the outbox starts this effect. Rows span the full chat width, so
+  // scaling about the centre would pull short messages away from their edge.
+  const animateMessage = (row) => {
+    const transformOrigin = mobileLayoutPreference.matches ? 'right center' : 'left center';
+    return playMotion(row, [
+      { opacity: .65, transform: 'translateY(7px) scale(.97)', transformOrigin },
+      { opacity: 1, transform: 'translateY(0) scale(1)', transformOrigin },
+    ], { duration: 210, easing: 'ease-out' });
+  };
 
   const animateMessages = (rows) => {
     if (!rows.length || motionPreference.matches || document.hidden || app.classList.contains('is-initializing')) return;
@@ -92,10 +97,21 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
       return rect.bottom > bounds.top && rect.top < bounds.bottom;
     });
     const timing = { duration: motionValue('--motion-reveal', 240), easing: easingValue('--ease-soft', 'cubic-bezier(.22, .8, .24, 1)') };
-    visibleRows.forEach((row) => animateMessage(row, row.classList.contains('incoming'), timing));
+    visibleRows.forEach((row) => playMotion(row, [
+      { opacity: 0, transform: `translateY(8px) translateX(${row.classList.contains('incoming') ? '-3px' : '3px'}) scale(.985)` },
+      { opacity: 1, transform: 'translateY(0) translateX(0) scale(1)' },
+    ], timing));
   };
 
   const brandMark = app.querySelector('.brand-mark .takt-brand');
+  const still = brandMark?.nextElementSibling;
+  if (still?.matches('.brand-still')) {
+    const showStill = () => {
+      if (still.naturalWidth) brandMark.classList.add('has-still');
+    };
+    if (still.complete) showStill();
+    else still.addEventListener('load', showStill, {once: true});
+  }
   let brandMessageTimer = 0;
   const animateBrandMessage = () => {
     if (document.hidden || motionPreference.matches || brandMessageTimer) return;

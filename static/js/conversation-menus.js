@@ -4,8 +4,8 @@
 window.TaktConversationMenus = ({
   app, messageArea, messageInput, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
   getState, getActiveChatId, onChatMenu, onMessageMenu, showPopover, hidePopover, showReplyTarget,
-  scheduleDraftSave, hasSelectedTextWithin, isEditableOwnMessage, isFavoriteMedia, mobileLayoutPreference,
-  clearMobileMessageSelection, dismissMobileKeyboard, tr,
+  scheduleDraftSave, hasSelectedTextWithin, isEditableOwnMessage, syncFavoriteMessageMenu, mobileLayoutPreference,
+  clearMobileMessageSelection, dismissMobileKeyboard, tr, canSaveMessage,
 }) => {
   const positionPopover = (popover, anchor) => {
     const rect = anchor.getBoundingClientRect();
@@ -67,7 +67,7 @@ window.TaktConversationMenus = ({
     const formatting = globalThis.TaktTextFormatting;
     const source = formatting ? formatting.plain(formatting.parse(message.body || '')) : String(message.body || '');
     if (!text.trim() || !source.includes(text)) return null;
-    const quote = text.replace(/(?:https?:\/\/|mailto:)[^\s<>]+|:hots_[a-z]+_[a-z]+:|[\\[\]*_~|`>]/g, value => value.length === 1 ? '\\' + value : value);
+    const quote = text.replace(/(?:https?:\/\/|mailto:)[^\s<>]+|:(?:hots|takt)_[a-z]+_[a-z]+:|[\\[\]*_~|`>]/g, value => value.length === 1 ? '\\' + value : value);
     return {quote, body: message.body, messageId: String(message.id), chatId: Number(getActiveChatId()), userId: Number(getState()?.current_user?.id)};
   };
   let menuReplySelection = null;
@@ -118,6 +118,8 @@ window.TaktConversationMenus = ({
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
     const replyAction = messageMenu.querySelector('[data-action="menu-reply"]');
     if (replyAction) replyAction.hidden = readOnly;
+    const saveAction = messageMenu.querySelector('[data-action="menu-save"]');
+    if (saveAction) saveAction.hidden = !canSaveMessage(message);
     messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
@@ -128,10 +130,7 @@ window.TaktConversationMenus = ({
     pinAction.setAttribute('aria-label', pinAction.textContent);
     const mediaAction = messageMenu.querySelector('[data-media-message]');
     mediaAction.hidden = !message.media?.provider_id;
-    if (message.media?.provider_id) {
-      const active = isFavoriteMedia(message.media);
-      mediaAction.querySelector('[data-menu-favorite-label]').textContent = active ? tr('Убрать из избранного', 'Remove from favorites') : tr('В избранное', 'Add to favorites');
-    }
+    if (!mediaAction.hidden) syncFavoriteMessageMenu();
     if (mobileLayoutPreference.matches) {
       clearMobileMessageSelection();
       dismissMobileKeyboard();

@@ -1,0 +1,7 @@
+{
+  "build": {
+    "beforeBuildCommand": "node scripts/build-native-client.mjs --android",
+    "beforeDevCommand": "node scripts/build-native-client.mjs --android",
+    "frontendDist": "../native-client-dist-android"
+  }
+}

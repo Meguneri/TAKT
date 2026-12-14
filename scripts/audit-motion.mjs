@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveAuditPython } from './audit-python.mjs';
+import { settleAuditLayout } from './audit-layout-settled.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root, 'output/ui-audit', `motion-${new Date().toISOString().replaceAll(':', '-')}`));
@@ -76,18 +77,18 @@ try {
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
-    await page.waitForTimeout(450);
+    await settleAuditLayout(code => page.evaluate(code));
     const baseline = await geometry();
     await context.setOffline(true);
     await page.locator('[data-connection-notice][data-state="offline"]:visible').waitFor();
-    await page.waitForTimeout(400);
+    await settleAuditLayout(code => page.evaluate(code));
     const expanded = await checkNotice();
     assert.equal(expanded.fits && expanded.readable, true, JSON.stringify(expanded));
     assert.equal(expanded.inFlow, true, 'The connection status must stay a full-width line.');
     assert.equal(expanded.overlapsComposer, false);
     assert.ok(expanded.retry.width >= 44 && expanded.retry.height >= 44);
     const offlineGeometry = await geometry();
-    assert.ok(Math.abs(baseline['.chat-header'].y - offlineGeometry['.chat-header'].y) <= 0.5);
+    assert.ok(Math.abs(baseline['.chat-header'].y - offlineGeometry['.chat-header'].y) <= 0.5, JSON.stringify({baseline, offlineGeometry}));
     assert.ok(Math.abs(baseline['.composer'].y - offlineGeometry['.composer'].y) <= 0.5);
     assert.ok(Math.abs(offlineGeometry['.message-area'].y - expanded.bottom) <= 1,
       'Messages must begin below the connection line.');
@@ -109,6 +110,18 @@ try {
       await page.screenshot({ path: resolve(output, `${name}-${variant || theme}.png`) });
     }
     const body = `Плавность: очередь ${name} ${Date.now()}`;
+    // Inspect the actual start, even on a fast machine where the animation
+    // might finish before Playwright gets the next turn.
+    await page.evaluate(body => {
+      const animate = Element.prototype.animate;
+      window.sendMotions = [];
+      Element.prototype.animate = function (frames, options) {
+        if (this.matches('.message-row.outgoing') && this.dataset.messageBody === body) {
+          window.sendMotions.push({ pending: this.classList.contains('is-pending'), duration: options.duration });
+        }
+        return animate.call(this, frames, options);
+      };
+    }, body);
     await page.locator('[data-message-input]').fill(body);
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(body => [...document.querySelectorAll('.message-row')].some(row => row.textContent.includes(body)), body);
@@ -122,6 +135,8 @@ try {
       return payload.messages.filter(message => message.body === body).length;
     }, body);
     assert.equal(delivered, 1, 'Queued message must arrive exactly once.');
+    const sendMotions = await page.evaluate(() => window.sendMotions);
+    assert.deepEqual(sendMotions, [{pending:true, duration:210}], 'Confirmation must not replay the send animation.');
     // Server failure while the device remains online gets a distinct status.
     // Block the API as well as its health check: a healthy history/event
     // response must correctly clear an obsolete failed health probe.
@@ -159,7 +174,7 @@ try {
     await page.locator('[data-settings-dialog] [data-action="language"]').click();
     await page.keyboard.press('Escape');
     assert.equal((await checkNotice()).text, 'You’re offline');
-    report.scenarios.push({ name, viewport: [width, height], expanded, compact, queuedDelivered: delivered, reducedMotion: true, errors: 0 });
+    report.scenarios.push({ name, viewport: [width, height], expanded, compact, queuedDelivered: delivered, sendMotions, reducedMotion: true, errors: 0 });
     await context.close();
   }
   assert.deepEqual(report.errors, []);

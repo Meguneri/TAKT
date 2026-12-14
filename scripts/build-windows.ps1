@@ -1,5 +1,6 @@
 param(
-    [string]$ReleaseGateReceipt = ''
+    [string]$ReleaseGateReceipt = '',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BenchmarkRun
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,42 +8,8 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
-$validatedReleaseReceipt = $false
-if ($ReleaseGateReceipt) {
-    $receiptRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot '.build-temp'))
-    $receiptPath = [IO.Path]::GetFullPath($ReleaseGateReceipt)
-    if (-not $receiptPath.StartsWith($receiptRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Release gate receipt must be inside the repository .build-temp directory.'
-    }
-    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Release gate receipt does not exist.' }
-    $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
-    $currentCommit = (& git -C $repoRoot rev-parse HEAD | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $currentCommit) { throw 'Could not resolve the current Git commit.' }
-    $trackedStatus = (& git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $trackedStatus) { throw 'Release gate receipt requires a clean tracked working tree.' }
-    try {
-        $passedAtValue = $receipt.passedAt
-        if ($passedAtValue -is [DateTimeOffset]) { $passedAt = $passedAtValue }
-        elseif ($passedAtValue -is [DateTime]) { $passedAt = [DateTimeOffset]$passedAtValue }
-        else { $passedAt = [DateTimeOffset]::Parse([string]$passedAtValue, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) }
-    }
-    catch { throw 'Release gate receipt has an invalid timestamp.' }
-    $receiptAge = [DateTimeOffset]::UtcNow - $passedAt.ToUniversalTime()
-    if ($receipt.schema -ne 1 -or [string]$receipt.commit -ne $currentCommit -or [string]$receipt.version -ne $configuredVersion -or
-        $receipt.nativeTests -ne $true -or
-        $receiptAge.TotalMinutes -gt 60 -or $receiptAge.TotalMinutes -lt -5) {
-        throw 'Release gate receipt is stale or does not match this clean commit and version.'
-    }
-    $validatedReleaseReceipt = $true
-    $env:TAKT_VERIFIED_RELEASE_RECEIPT = $receiptPath
-    Write-Host "Verified release gate receipt for $currentCommit."
-}
-else {
-    & node (Join-Path $repoRoot 'scripts\check-release.mjs')
-    if ($LASTEXITCODE -ne 0) {
-        throw "Release checks failed; Windows packaging stopped."
-    }
-}
+. (Join-Path $PSScriptRoot 'native-release.ps1')
+$validatedReleaseReceipt = Initialize-TaktReleaseGate -RepoRoot $repoRoot -Version $configuredVersion -ReleaseGateReceipt $ReleaseGateReceipt
 & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
 $cargoCommand = Get-Command cargo.exe -ErrorAction SilentlyContinue
@@ -182,21 +149,14 @@ if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."
 }
 $appsDirectory = Join-Path $repoRoot $(if ($unsignedRelease) { "artifacts\unsigned" } else { "artifacts\apps" })
+if ($BenchmarkRun) { $appsDirectory = Join-Path $repoRoot ".build-temp\bench-$BenchmarkRun\windows" }
 New-Item -ItemType Directory -Path $appsDirectory -Force | Out-Null
 $output = Join-Path $appsDirectory "Takt-$version-windows-x64-setup.exe"
 Copy-Item -LiteralPath $installer.FullName -Destination $output -Force
 $signatureOutput = "$output.sig"
 if (-not $unsignedRelease) { Copy-Item -LiteralPath $installerSignaturePath -Destination $signatureOutput -Force }
 
-$sha256 = [System.Security.Cryptography.SHA256]::Create()
-$stream = [System.IO.File]::OpenRead($output)
-try {
-    $hash = [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "")
-}
-finally {
-    $stream.Dispose()
-    $sha256.Dispose()
-}
+$hash = Get-TaktSha256 $output
 Write-Host "Installer: $output"
 if (-not $unsignedRelease) { Write-Host "Updater signature: $signatureOutput" }
 Write-Host "SHA256: $hash"

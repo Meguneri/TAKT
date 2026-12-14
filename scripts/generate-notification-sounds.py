@@ -53,6 +53,9 @@ def tone(duration, notes, harmonics, attack=.006, decay=7, sweep=0, echo=0):
 
 
 def render():
+    # Keep the 125 ms spacing and faint detuned overtone from the aurora
+    # sketch. Give the last note a short, soft release for notifications.
+    chime = [(1, 1, 0), (2.01, .135, 10)]
     return {
         'classic': classic(),
         'drop': tone(.36, [(760, 0, .29, 1)], [(1, 1, 0), (2, .18, 22)], sweep=.9, decay=6),
@@ -64,6 +67,14 @@ def render():
                       [(1, 1, 0), (1.5, .16, 8), (2, .08, 14)], sweep=-.22, attack=.018, decay=4, echo=.12),
         'pulse': tone(.57, [(880, 0, .22, 1), (880, .14, .22, .85), (1174.66, .28, .24, .85)],
                       [(1, 1, 0), (2, .26, 12), (3, .08, 20)], decay=4),
+        'north': tone(.64, [(587.33, 0, .39, 1), (880, .125, .39, .88), (1174.66, .25, .39, .61)],
+                      chime, attack=.011, decay=4.9),
+        'dew': tone(.47, [(1318.51, 0, .29, .78), (880, .125, .345, 1)],
+                    chime, attack=.009, decay=5.3),
+        'dusk': tone(.67, [(392, 0, .42, 1), (493.88, .125, .42, .82), (659.25, .25, .42, .70)],
+                     chime, attack=.017, decay=4.5),
+        'spark': tone(.32, [(698.46, 0, .29, 1)], [(1, 1, 0), (1.5, .19, 21), (3, .05, 32)],
+                      attack=.009, decay=5.8, sweep=.055),
     }
 
 

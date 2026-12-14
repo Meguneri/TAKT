@@ -30,7 +30,7 @@
     if (days === 1) return tr('Вчера', 'Yesterday');
     const withYear = date.getFullYear() !== today.getFullYear();
     const key = `${currentLocale}:${withYear}`;
-    const formatters = formatConversationDate.formatters ||= new Map();
+    const formatters = formatConversationDate.formatters || (formatConversationDate.formatters = new Map());
     if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(currentLocale, {
       day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
     }));

@@ -12,7 +12,7 @@ window.TaktConversationCommands = ({
   hidePopover, togglePopover, openMediaPicker, retryOutboxItem, cancelOutboxItem, discardOutboxItem, enqueueOutboxItem,
   failedSendsByChat, openMessageMenu, chatCardMenu, closeChatCardMenu, openChatCardMenu, requestJson, manuallyUnreadChats,
   forgetAcknowledgedRead, syncAppBadge, syncTabNotification, renderChats, showToast, moveChatToTrash, restoreTrashedChat,
-  deleteTrashedChat, replyFromMenu, openForwardDialog, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
+  deleteTrashedChat, replyFromMenu, openForwardDialog, saveMessage, navigateToSource, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
   pinnedMessageIds, pinnedListDialog, renderPinnedList, openAppDialog, jumpToReplySource, pinnedMessageBar, openReportMessage,
   getFavoriteMedia, mediaFavoriteKey, favoriteItem, toggleMediaFavorite, startInlineMessageEdit, cancelInlineMessageEdit,
   deleteSelectedMessage, headerMenu, positionPopover, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
@@ -75,6 +75,27 @@ window.TaktConversationCommands = ({
     'reply': (target) => { void replyFromInbox(target); },
     'reply-message': (target) => { replyFromRow(target); },
     'jump-reply': (target) => { jumpToQuotedMessage(target); },
+    'open-saved-source': async (target) => {
+      const message = messagesById.get(target.closest('.message-row')?.dataset.messageId);
+      const chats = session.serverState?.chats || [];
+      if (!message?.forward || message.deleted || message.chat_id !== navigation.activeChatId
+        || !chats.some(chat => chat.id === message.chat_id && chat.saved)) return;
+      const source = message.forward;
+      if (!chats.some(chat => chat.id === source.chat_id && !chat.trashed_at && !chat.removed_at)) {
+        showToast(tr('Оригинал недоступен', 'Original unavailable'));
+        return;
+      }
+      const generation = session.startupViewGeneration;
+      const pending = navigateToSource('saved', source.chat_id, source.id, closeFloatingMenus);
+      const epoch = navigation.historyNavigationEpoch;
+      // A cached copy may outlive its source. Do not override a later navigation or account switch.
+      if (await pending !== null || generation !== session.startupViewGeneration
+        || epoch !== navigation.historyNavigationEpoch || navigation.activeChatId !== source.chat_id) return;
+      const restored = await navigateToSource('saved', message.chat_id, message.id, closeFloatingMenus);
+      if (restored && generation === session.startupViewGeneration && navigation.activeChatId === message.chat_id) {
+        showToast(tr('Оригинал недоступен', 'Original unavailable'));
+      }
+    },
     'toggle-reply-preview': (target) => { toggleReplyPreview(target); },
     'cancel-reply': () => { clearReply(); syncComposerState(); scheduleDraftSave(); },
     'later': (target) => { openLater(target); },
@@ -157,6 +178,7 @@ window.TaktConversationCommands = ({
     'delete-chat-permanently': (target) => { const chatId = Number(target.closest('[data-trash-chat-id]')?.dataset.trashChatId); if (chatId) void deleteTrashedChat(chatId); },
     'menu-reply': () => { replyFromMenu(); },
     'menu-forward': () => { const menuMessage = getMenuMessage(); if (menuMessage) openForwardDialog(menuMessage); closeFloatingMenus(); },
+    'menu-save': () => { const message = getMenuMessage(); closeFloatingMenus(); void saveMessage(message); },
     'menu-later': (target) => { openLater(target); closeFloatingMenus(); },
     'menu-copy': () => { const menuMessage = getMenuMessage(); if (menuMessage) void copyMessageToClipboard(menuMessage); closeFloatingMenus(); },
     'menu-dispute-analysis': () => { const id = getMenuMessage()?.id; closeFloatingMenus(); getDisputeAnalysis()?.open(id); },

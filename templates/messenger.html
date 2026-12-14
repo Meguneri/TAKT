@@ -7,9 +7,6 @@
   <script src="{{ url_for('static', filename='js/boot.js') }}?v=__RELEASE_VERSION__" data-cosmos-image="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r" data-cosmos-srcset="{{ url_for('static', filename='images/cosmos-real-sky-fast.jpg') }}?v=20260903r 2560w, {{ url_for('static', filename='images/cosmos-real-sky.jpg') }}?v=20261026 3200w, {{ url_for('static', filename='images/cosmos-real-sky-6000.webp') }}?v=20261026 6000w" data-cosmos-sizes="max(125.28vw, 250.56vh)"></script>
   <script src="{{ url_for('static', filename='js/wallpaper-preferences.js') }}?v=__RELEASE_VERSION__"></script>
   <script src="{{ url_for('static', filename='js/custom-appearance.js') }}?v=__RELEASE_VERSION__"></script>
-  <script defer src="{{ url_for('static', filename='js/aestryon-theme.js') }}?v=__RELEASE_VERSION__"></script>
-  <script defer src="{{ url_for('static', filename='js/aestryon-lens.js') }}?v=__RELEASE_VERSION__"></script>
-  <script defer src="{{ url_for('static', filename='js/glass-pointer.js') }}?v=__RELEASE_VERSION__"></script>
   <meta name="application-name" content="Такт">
   <meta name="apple-mobile-web-app-title" content="Такт">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -84,6 +81,7 @@
     <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
+    <symbol id="icon-shrink" viewBox="0 0 24 24"><path d="M4 9h5V4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
     <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
     <symbol id="icon-volume" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM16 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
@@ -111,7 +109,10 @@
       </div>
       <aside class="nav-rail" aria-label="Основная навигация">
         <a class="brand-mark" href="{{ url_for('messenger') }}" aria-label="Такт">
-          <span class="brand-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg></span>
+          <span class="brand-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision" data-takt-icon="meeting" class="takt-brand" aria-hidden="true" width="42" height="42"><defs><linearGradient id="takt-mark-2-0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8ACFF"/><stop offset="0.5" stop-color="#8F7FFF"/><stop offset="1" stop-color="#6255DC"/></linearGradient><linearGradient id="takt-mark-2-1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8BE9E5"/><stop offset="0.5" stop-color="#54BCCD"/><stop offset="1" stop-color="#4B8DD2"/></linearGradient></defs><path class="takt-brand-part takt-brand-0" d="M7 20C7 12.27 13.27 6 21 6H43C50.73 6 57 12.27 57 20C57 20.92 56.4 21.4 54.8 21.95C44.2 25.62 25.8 31.93 15.2 35.55C11.1 36.95 7 34.6 7 30.5V20Z" fill="url(#takt-mark-2-0)"/><path class="takt-brand-part takt-brand-1" d="M57 44C57 51.73 50.73 58 43 58H21C13.27 58 7 51.73 7 44C7 43.08 7.6 42.6 9.2 42.05C19.8 38.38 38.2 32.07 48.8 28.45C52.9 27.05 57 29.4 57 33.5V44Z" fill="url(#takt-mark-2-1)"/></svg>
+            <img class="brand-still" src="{{ url_for('static', filename='icons/app-icon-192.png') }}?v=__RELEASE_VERSION__" alt="">
+          </span>
           <span class="brand-name">Такт</span>
         </a>
         <nav class="rail-nav" aria-label="Основная навигация">
@@ -676,8 +677,10 @@
         <header class="media-viewer-header">
           <div class="media-viewer-copy"><strong id="media-viewer-title" data-media-viewer-title>Медиа</strong><span data-media-viewer-meta></span></div>
           <div class="media-viewer-actions">
+            <button type="button" data-viewer-fill aria-pressed="false" aria-label="Заполнить экран" title="Заполнить экран" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v13a2 2 0 0 0 2 2h13M3 6h13a2 2 0 0 1 2 2v13"/></svg></button>
+            <button type="button" data-viewer-save aria-label="Добавить в избранное" title="Добавить в избранное" hidden><svg class="ui-icon"><use href="#icon-star"/></svg></button>
             <button type="button" data-action="viewer-favorite" data-viewer-favorite hidden><svg class="ui-icon"><use href="#icon-star"/></svg><span>В избранное</span></button>
-            <a target="_blank" rel="noopener" aria-label="Открыть оригинал" title="Открыть оригинал" data-viewer-open><svg class="ui-icon"><use href="#icon-expand"/></svg><span>Открыть оригинал</span></a>
+            <a target="_blank" rel="noopener" aria-label="Открыть оригинал" title="Открыть оригинал" data-viewer-open><svg class="ui-icon" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9m-1-8H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg><span>Открыть оригинал</span></a>
             <button type="button" data-action="viewer-download" aria-label="Скачать" title="Скачать" data-viewer-download><svg class="ui-icon"><use href="#icon-download"/></svg><span>Скачать</span></button>
             <button class="media-viewer-close" type="button" data-action="close-media-viewer" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
           </div>
@@ -687,16 +690,23 @@
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
           <video playsinline preload="auto" data-media-viewer-video hidden></video>
           <span class="media-viewer-video-impulse" aria-hidden="true"><i></i><i></i></span>
+          <button type="button" class="viewer-jump" data-viewer-jump="-5" aria-label="Назад на 5 секунд" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v6h6M3.5 8A9 9 0 1 1 3 14"/></svg><b aria-hidden="true">5</b></button>
           <button class="media-viewer-video-play" type="button" data-action="viewer-toggle-play" data-viewer-video-play aria-label="Воспроизвести" hidden><svg class="ui-icon"><use href="#icon-play" data-viewer-center-play-icon/></svg></button>
+          <button type="button" class="viewer-jump" data-viewer-jump="5" aria-label="Вперёд на 5 секунд" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3v6h-6M20.5 8A9 9 0 1 0 21 14"/></svg><b aria-hidden="true">5</b></button>
           <p class="media-viewer-video-notice" data-viewer-video-notice role="status" hidden></p>
           <div class="media-viewer-video-controls" hidden data-media-viewer-video-controls>
             <div class="media-viewer-timeline">
-              <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
-              <time data-viewer-video-time>0:00 / 0:00</time>
+              <time data-viewer-video-time>0:00</time>
+              <div class="viewer-track">
+                <div data-viewer-filmstrip hidden aria-hidden="true"><div class="viewer-samples"></div><div class="viewer-preview"><canvas width="256" height="144"></canvas><span></span></div></div>
+                <input type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео" data-viewer-video-progress>
+              </div>
+              <time data-viewer-duration>0:00</time>
             </div>
             <button type="button" class="media-viewer-transport" data-action="viewer-toggle-play" aria-label="Воспроизвести"><svg class="ui-icon"><use href="#icon-play" data-viewer-play-icon/></svg></button>
-            <span class="media-viewer-controls-spacer"></span>
-            <label class="media-viewer-setting"><span>Качество</span><select aria-label="Качество видео" data-viewer-video-quality><option value="original">Оригинал</option></select></label>
+            <button type="button" data-action="viewer-toggle-mute" aria-label="Выключить звук"><svg class="ui-icon"><use href="#icon-volume" data-viewer-volume-icon/></svg></button>
+            <div class="media-viewer-controls-spacer"><input type="range" min="0" max="100" value="100" step="1" data-viewer-volume aria-label="Громкость"></div>
+            <div class="viewer-settings">
             <label class="media-viewer-setting"><span>Скорость</span><select aria-label="Скорость воспроизведения" data-viewer-video-speed>
               <option value="0.25">0,25×</option>
               <option value="0.5">0,5×</option>
@@ -707,8 +717,9 @@
               <option value="1.75">1,75×</option>
               <option value="2">2×</option>
             </select></label>
+            <label class="media-viewer-setting"><span>Качество</span><select aria-label="Качество видео" data-viewer-video-quality><option value="original">Оригинал</option></select></label>
+            </div>
             <button type="button" data-action="viewer-download" data-viewer-video-download aria-label="Скачать"><svg class="ui-icon"><use href="#icon-download"/></svg></button>
-            <button type="button" data-action="viewer-toggle-mute" aria-label="Выключить звук"><svg class="ui-icon"><use href="#icon-volume" data-viewer-volume-icon/></svg></button>
             <button type="button" data-action="viewer-video-fullscreen" aria-label="Полный экран"><svg class="ui-icon"><use href="#icon-expand"/></svg></button>
           </div>
           <p class="media-viewer-error" data-media-viewer-error hidden>Не удалось загрузить медиа</p>
@@ -791,6 +802,18 @@
         </div>
       </div>
       <fieldset class="wallpaper-settings" data-wallpaper-settings><legend>Фон KDA FIRESTAR</legend><label class="wallpaper-rotation"><span>Чередовать при запуске</span><input type="checkbox" role="switch" aria-label="Чередовать фон при запуске"><span class="wallpaper-switch" aria-hidden="true"></span></label><label class="wallpaper-selection"><span>Изображение</span><select aria-label="Фон KDA FIRESTAR"></select></label><small>Выбор изображения отключает чередование. Применяется только к теме KDA FIRESTAR.</small></fieldset>
+      <fieldset class="wallpaper-settings" data-profile-call-appearance>
+        <legend>Профили и звонки</legend>
+        <label class="wallpaper-rotation"><span>Волны вокруг аватара в звонках</span><input type="checkbox" role="switch" data-call-waves><span class="wallpaper-switch" aria-hidden="true"></span></label>
+        <label class="wallpaper-selection"><span>Обложка профиля собеседника</span>
+          <select data-profile-cover-choice>
+            <option value="cosmos">Космос</option>
+            <option value="aurora">Северное сияние</option>
+            <option value="theme">Цвет темы</option>
+          </select>
+        </label>
+        <small>Изменения видны только вам на этом устройстве.</small>
+      </fieldset>
       <fieldset class="personal-appearance" data-custom-appearance>
         <legend>Свои фоны и темы</legend>
         <p>Сохраняются на этом устройстве. Изображения не сжимаются и не отправляются на сервер.</p>
@@ -913,11 +936,12 @@
       </div>
       <button type="button" data-action="menu-reply">Ответить</button>
       <button type="button" data-action="menu-forward">Переслать</button>
+      <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
       <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
       <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
       <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
-      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label>В избранное</span></button>
+      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
       <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
       <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
@@ -937,10 +961,15 @@
   <script defer src="{{ url_for('static', filename='js/text-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/rich-editor.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/notification-sounds.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- takt-bundle:contacts -->
   <script defer src="{{ url_for('static', filename='js/call-controller.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/video-playback.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/viewer-scrub.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/date-formatting.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/cosmos-background.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/aurora-scene.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/aurora-wallpaper.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/profile-call-appearance.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/shared-materials.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/appearance-sync.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-search.js') }}?v=__RELEASE_VERSION__"></script>
@@ -960,6 +989,8 @@
   <script defer src="{{ url_for('static', filename='js/inbox-list.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-cards.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-list.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:history -->
   <script defer src="{{ url_for('static', filename='js/conversation-viewport.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-history.js') }}?v=__RELEASE_VERSION__"></script>
@@ -972,6 +1003,8 @@
   <script defer src="{{ url_for('static', filename='js/conversation-render.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-navigation.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-lifecycle.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:outbox -->
   <script defer src="{{ url_for('static', filename='js/inline-message-edit.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-menus.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/pinned-messages.js') }}?v=__RELEASE_VERSION__"></script>
@@ -982,6 +1015,8 @@
   <script defer src="{{ url_for('static', filename='js/image-sources.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-preview-runtime.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-previews.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:media -->
   <script defer src="{{ url_for('static', filename='js/message-media.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-catalog.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-favorite-gestures.js') }}?v=__RELEASE_VERSION__"></script>
@@ -989,6 +1024,8 @@
   <script defer src="{{ url_for('static', filename='js/media-viewer-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/media-viewer.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/avatars.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:transfers -->
   <script defer src="{{ url_for('static', filename='js/composer-storage.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-drafts.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-send.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1004,6 +1041,8 @@
   <script defer src="{{ url_for('static', filename='js/message-links.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/link-previews.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/inline-video.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:commands -->
   <script defer src="{{ url_for('static', filename='js/attachment-upload.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-attachments.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/composer-sizing.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1026,6 +1065,11 @@
   <script defer src="{{ url_for('static', filename='js/account-security-workflow.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/settings-commands.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/conversation-commands.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:interface -->
+  <script defer src="{{ url_for('static', filename='js/aestryon-theme.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/aestryon-lens.js') }}?v=__RELEASE_VERSION__"></script>
+  <script defer src="{{ url_for('static', filename='js/glass-pointer.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger-interactions.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/boot-ui.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/client-platform.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1042,6 +1086,8 @@
   <script defer src="{{ url_for('static', filename='js/conversation-gestures.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-reactions.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/message-rows.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:session -->
   <script defer src="{{ url_for('static', filename='js/read-activity.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/local-presence.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/profile-settings.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1060,6 +1106,8 @@
   <script defer src="{{ url_for('static', filename='js/voice-recording.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/attachment-intake.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/appearance-controls.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
+  <!-- takt-bundle:runtime -->
   <script defer src="{{ url_for('static', filename='js/localization.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-privacy.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/dispute-ui.js') }}?v=__RELEASE_VERSION__"></script>
@@ -1070,6 +1118,7 @@
   <script defer src="{{ url_for('static', filename='js/messenger-dialogs.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger-account.js') }}?v=__RELEASE_VERSION__"></script>
   <script defer src="{{ url_for('static', filename='js/messenger-bindings.js') }}?v=__RELEASE_VERSION__"></script>
+  <!-- /takt-bundle -->
   <script defer src="{{ url_for('static', filename='js/messenger.js') }}?v=__RELEASE_VERSION__"></script>
 </body>
 </html>

@@ -4,6 +4,109 @@ from pathlib import Path
 import time
 
 import app as app_module
+from takt_conversation_reads import conversation_response
+from test_app import demo_login, make_test_app
+
+
+def test_conversation_responses_preserve_unicode_without_expanding_it(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    text = 'Привет, мир 🌍!\n' * 100
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        message = db.execute(
+            "INSERT INTO messages(chat_id, sender_id, body, created_at) VALUES(1, 1, ?, '2099-01-01')",
+            (text,),
+        ).lastrowid
+        db.execute("INSERT INTO chat_pinned_messages VALUES(1, ?, 1, 'now')", (message,))
+    state = client.get('/api/state')
+    history = client.get('/api/chats/1/messages?peek=1&limit=1')
+    pins = client.get('/api/chats/1/pinned')
+    for response in (state, history, pins):
+        assert response.status_code == 200 and response.is_json
+        assert 'Привет, мир 🌍!'.encode() in response.data
+        assert response.cache_control.no_store and response.cache_control.private
+    assert next(item for item in state.get_json()['chats'] if item['id'] == 1)['last_message'] == text
+    assert history.get_json()['messages'][0]['body'] == text
+    assert pins.get_json()['pinned_messages'][0]['body'] == text
+    with app.app_context():
+        legacy = conversation_response({'text': 'Такт\ud800'})
+        assert legacy.get_json() == {'text': 'Такт\ud800'}
+        assert b'\\ud800' in legacy.data
+
+
+def test_legacy_delivery_timestamps_do_not_break_valid_samples(tmp_path):
+    app = make_test_app(tmp_path)
+    with app.app_context():
+        db = app_module.get_db()
+        samples = ['2026-09-10 00:00:00', '2026-09-10T00:00:01Z']
+        assert app_module.record_delivery_latency_batch(db, samples, '2026-09-10T00:00:02Z') == 1
+        metric = db.execute("SELECT sample_count, value_total FROM operational_metrics WHERE metric='delivery_latency_ms'").fetchone()
+        assert tuple(metric) == (1, 1000)
+
+
+def test_state_and_history_cost_is_bounded_by_the_current_chat(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    headers = {'X-CSRF-Token': demo_login(client), 'X-Takt-Features': 'feeds-v1'}
+    feed = client.post('/api/feeds/news/subscribe', headers=headers, json={}).get_json()['chat']['id']
+    with app.app_context():
+        db = app_module.get_db()
+        bot = db.execute("SELECT user_id FROM chat_members WHERE chat_id=? AND role='admin'", (feed,)).fetchone()[0]
+        db.executemany("INSERT INTO messages(chat_id, sender_id, body, created_at) VALUES(?, ?, 'News', 'now')",
+                       [(feed, bot)] * 6000)
+        db.execute("UPDATE chat_read_state SET last_read_message_id=(SELECT MAX(id)-2 FROM messages) WHERE user_id=1 AND chat_id=?", (feed,))
+        latest = db.execute("INSERT INTO messages(chat_id,sender_id,body,created_at) VALUES(1,1,'Latest','2099')").lastrowid
+        db.commit()
+        for path in ('/api/state', f'/api/chats/1/messages?read=1&through={latest}&ack=1',
+                     f'/api/chats/1/messages?peek=1&before={latest}'):
+            ticks = []
+            db.set_progress_handler(lambda: ticks.append(1), 1000)
+            try:
+                response = client.get(path, headers=headers)
+            finally:
+                db.set_progress_handler(None, 0)
+            assert response.status_code == 200
+            if path == '/api/state':
+                chats = {item['id']: item for item in response.get_json()['chats']}
+                assert chats[feed]['unread_count'] == 2 and chats[feed]['last_sent_message_id'] is None
+                assert chats[1]['last_sent_message_id'] == latest
+            assert len(ticks) < 20, (path, len(ticks) * 1000)
+
+
+def test_read_ack_skips_history_and_pins_without_marking_later_messages(tmp_path, monkeypatch):
+    statements = []
+    get_db = app_module.get_db
+
+    def trace():
+        db = get_db()
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(app_module, 'get_db', trace)
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    headers = {'X-CSRF-Token': token}
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        visible, latest = [
+            db.execute("INSERT INTO messages(chat_id,sender_id,body,created_at) VALUES(1,2,?,'2026-09-10')",
+                       (body,)).lastrowid for body in ('Visible', 'Later')
+        ]
+        db.execute("INSERT INTO chat_pinned_messages VALUES(1, ?, 2, 'now')", (visible,))
+    url = f'/api/chats/1/messages?read=1&through={visible}&limit=1'
+    assert client.get(url + '&ack=1').status_code == 403
+    statements.clear()
+    response = client.get(url + '&ack=1', headers=headers)
+    assert response.status_code == 200 and response.get_json() == {'ok': True}
+    assert not any('chat_pinned_messages' in sql or 'reactions_json' in sql for sql in statements)
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        assert db.execute('SELECT read_at FROM messages WHERE id=?', (visible,)).fetchone()[0]
+        assert db.execute('SELECT read_at FROM messages WHERE id=?', (latest,)).fetchone()[0] is None
+    legacy = client.get(url, headers=headers).get_json()
+    assert [row['id'] for row in legacy['messages']] == [latest]
+    assert [row['id'] for row in legacy['pinned_messages']] == [visible]
+    assert 'messages' in client.get('/api/chats/1/messages?peek=1&ack=1').get_json()
 
 
 def test_search_enriches_repeated_chat_once_without_changing_results(tmp_path, monkeypatch):
