@@ -16,6 +16,7 @@ export function releaseConcurrency(cpus = availableParallelism(), free = freemem
 
 const timingAudits = new Set([
   'audit-performance.mjs', 'audit-cosmos-resolution.mjs', 'audit-mobile-responsiveness.mjs', 'audit-sync.mjs',
+  'audit-reading-focus.mjs',
 ]);
 export const isTimingAudit = job => timingAudits.has(job[1]);
 
