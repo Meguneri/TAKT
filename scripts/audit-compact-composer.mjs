@@ -18,7 +18,8 @@ const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
   browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
-  for (const [width,native] of [[390,false],[320,false],[1280,false],[390,true]]) {
+  for (const [width,platform] of [[1440,'macos'],[390,'web'],[320,'web'],[1280,'web'],[390,'android']]) {
+    const native=platform==='android';
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await (await context.request.post(base+'/api/auth/demo')).json();
     assert.ok((await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}})).ok());
@@ -29,6 +30,10 @@ try {
       await route.fulfill({response,json:state});
     });
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
+    if(platform==='macos') await page.evaluate(()=>{
+      document.documentElement.dataset.appShell='native';
+      document.documentElement.dataset.nativePlatform='macos';
+    });
     // The native shell supplies safe areas before opening a chat or focusing the editor.
     if(native) await page.evaluate(()=>{
       document.documentElement.dataset.appShell='native';
@@ -42,7 +47,7 @@ try {
     const card=page.locator('.view-card[data-chat-id="1"]');await card.focus();
     assert.equal(await card.locator('time').evaluate(n=>getComputedStyle(n).opacity),'1');
     assert.equal(await card.locator('.view-card-heading .view-card-count').textContent(),'12');
-    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-list.png`)});
+    await page.screenshot({path:resolve(output,`${width}-${platform}-list.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();
     const editor=page.locator('[data-message-input]');await editor.waitFor();await editor.focus();
     const measure=()=>page.evaluate(()=>{
@@ -60,11 +65,40 @@ try {
     // an empty bar with a populated one, or even pass with two absent bars.
     const pinned=page.locator('.pinned-message-bar[data-message-id="1"]');
     await pinned.waitFor({state:'visible',timeout:5000});
+    // The test account can restore the previous viewport's last attachment draft.
+    await editor.fill('');
     await settleAuditLayout(source => page.evaluate(source));
     const normal=await measure();
+    assert.equal(normal.editor.text,0);
     if(native) assert.equal(normal.headerTop,24,'The header must respect the native top inset before the keyboard opens');
     assert.ok(normal.pinned>0,'The pinned message must be painted before the keyboard opens');
     assert.equal(normal.keyboard,false,'Hardware-keyboard focus preserves layout');
+    // A formatted paste must grow before the editor scrolls the caret into view.
+    // A deferred one-line box can move the entire conversation in WebKit.
+    const paste=await editor.evaluate(e=>{
+      const data=new DataTransfer();
+      data.setData('text/plain','Важно\nВторая строка\nТретья строка');
+      data.setData('text/html','<div><strong>Важно</strong></div><div>Вторая строка</div><div>Третья строка</div>');
+      e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+      return {height:e.clientHeight,scroll:e.scrollHeight,bold:e.querySelector('strong')?.textContent};
+    });
+    assert.equal(paste.bold,'Важно');
+    assert.ok(paste.height>normal.editor.height && paste.scroll<=paste.height+1,JSON.stringify(paste));
+    await settleAuditLayout(source => page.evaluate(source));
+    const multiline=await measure();
+    assert.equal(multiline.editor.height,paste.height,'No resize jump after a formatted paste');
+    assert.equal(multiline.headerTop,normal.headerTop);
+    const sendAndCheckReset=async height=>{
+      const sent=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/chats/1/messages');
+      if(width>820) await editor.press('Enter');
+      else await page.locator('.send-button').click();
+      assert.equal((await sent).status(),201);
+      await page.waitForFunction(()=>!document.querySelector('[data-message-input]').value);
+      await settleAuditLayout(source => page.evaluate(source));
+      assert.equal((await measure()).editor.height,height,'Sending restores the one-line input');
+      await editor.focus();
+    };
+    await sendAndCheckReset(normal.editor.height);
     await page.setViewportSize({width,height:470});await page.waitForTimeout(200);
     const compact=await measure();
     assert.ok(await pinned.isVisible(),'The same pinned message must stay visible with the keyboard');
@@ -90,7 +124,14 @@ try {
     } else {
       assert.ok(expanded.editor.height>100 && expanded.editor.height<=Math.ceil(470*.29),JSON.stringify(expanded));
     }
-    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-long.png`)});
+    await page.screenshot({path:resolve(output,`${width}-${platform}-long.png`)});
+    await editor.fill('д'.repeat(1800));
+    await settleAuditLayout(source => page.evaluate(source));
+    const continuous=await measure();
+    assert.equal(continuous.editor.height,expanded.editor.height);
+    assert.ok(continuous.editor.scroll>continuous.editor.height && !continuous.overflow);
+    assert.ok(await editor.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await sendAndCheckReset(compact.editor.height);
     await editor.fill('Короткое сообщение');
     // Preserve reply details, cancel, attachment preview, remove and send targets.
     await page.evaluate(()=>{
@@ -99,11 +140,11 @@ try {
     });
     await page.locator('[data-file-input]').setInputFiles({name:'preview.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=','base64')});
     await page.waitForTimeout(200);await editor.focus();
-    await page.screenshot({path:resolve(output,`${width}-${native?'android':'web'}-attachment.png`)});
+    await page.screenshot({path:resolve(output,`${width}-${platform}-attachment.png`)});
     const withAttachment=await measure();assert.ok(withAttachment.history>100,JSON.stringify(withAttachment));assert.equal(withAttachment.overflow,false);
     await page.setViewportSize({width,height:844});await page.waitForTimeout(200);
     assert.equal((await measure()).keyboard,false);
-    report.scenarios.push({width,native,normal,compact,withAttachment});await page.unrouteAll({behavior:'wait'});await context.close();
+    report.scenarios.push({width,native,platform,normal,paste,compact,continuous,withAttachment});await page.unrouteAll({behavior:'wait'});await context.close();
   }
   assert.deepEqual(report.errors,[]);
 } finally {

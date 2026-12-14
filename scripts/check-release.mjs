@@ -100,6 +100,7 @@ run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', {
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
 run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
 run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
+run('Stable wallpaper and glass during scrolling and sending in every theme', 'audit-glass-stability.mjs');
 run('Resizable chat list on desktop and compact mobile layout', 'audit-list-panel-resize.mjs');
 run('Cached startup and contact avatar reuse', 'audit-cached-startup.mjs');
 run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');

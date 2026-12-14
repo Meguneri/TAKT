@@ -122,14 +122,14 @@ async function checkCenteredHint(page) {
 
 async function moveOverGlass(page, x, y) {
   await page.mouse.move(x, y);
-  await page.waitForFunction(() => document.querySelector('.glass-fog.is-lens-active')?.style.getPropertyValue('--fog-mask'),
+  await page.waitForFunction(() => document.querySelector('[data-glass-active]'),
     null, {timeout: 3000});
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
-async function checkThemeTrails(page) {
+async function checkGlassThemes(page) {
   await page.emulateMedia({reducedMotion: 'no-preference'});
-  const checkTrail = async theme => {
+  const checkGlass = async theme => {
     await page.keyboard.press('Shift');
     await settleAuditLayout(source => page.evaluate(source));
     const list = await page.locator('.list-panel').boundingBox();
@@ -148,10 +148,24 @@ async function checkThemeTrails(page) {
     const rest = await sample();
     await page.mouse.move(x - 30, y);
     await moveOverGlass(page, x + 3, y + 3);
-    const clear = await sample();
-    assert.ok(rest.some((value, i) => Math.abs(value - clear[i]) >= 4), theme + ' should visibly clear: ' + [rest, clear]);
+    const active = await sample();
+    assert.ok(rest.some((value, i) => Math.abs(value - active[i]) >= 4), theme + ' should respond to hover: ' + [rest, active]);
+    const pane = page.locator('.glass-fog[data-glass-active]');
+    const point = () => pane.evaluate(node => node.style.getPropertyValue('--glass-point'));
+    const position = await point();
+    assert.ok(position);
+    for (const action of ['down', 'up']) {
+      await page.mouse[action]();
+      assert.equal(await pane.count(), 1);
+      assert.equal(await point(), position, 'Press must keep the same highlight centre');
+      // The Cosmos starfield continues to move behind the material.
+      const pressed = await sample();
+      const tolerance = theme === 'cosmos' ? 2 : 0;
+      assert.ok(pressed.every((value, i) => Math.abs(value - active[i]) <= tolerance),
+        theme + ' changed on mouse ' + action + ': ' + [active, pressed]);
+    }
     await page.keyboard.press('Shift');
-    assert.equal(await page.locator('.glass-fog.is-lens-active').count(), 0);
+    assert.equal(await page.locator('[data-glass-active]').count(), 0);
   };
   // A local palette takes precedence even if Aestryon is still the account preference.
   await page.locator('[data-personal-new-theme]').evaluate(button => button.click());
@@ -159,15 +173,15 @@ async function checkThemeTrails(page) {
   await page.waitForFunction(() => !!document.documentElement.dataset.customTheme);
   assert.equal(await page.locator('[data-aestryon-wallpaper] img').count(), 0);
   assert.equal(await page.locator('[data-action="open-aestryon-original"]:not([hidden])').count(), 0);
-  await checkTrail('custom');
+  await checkGlass('custom');
   for (const theme of ['light', 'dark', 'graphite', 'cosmos', 'kda-firestar']) {
     await page.locator('[data-theme-choice="' + theme + '"]').evaluate(button => button.click());
     await page.waitForFunction(expected => {
       const root = document.documentElement;
       return (root.dataset.themeVariant || root.dataset.theme) === expected && !root.classList.contains('theme-transitioning')
-        && document.querySelector('.glass-fog')?.style.getPropertyValue('--lens-surfaces');
+        && document.querySelector('.glass-fog');
     }, theme);
-    await checkTrail(theme);
+    await checkGlass(theme);
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.locator('.glass-fog').waitFor({state: 'detached'});
@@ -202,7 +216,7 @@ async function checkPointerBlur(page) {
     ctx.fillStyle = '#ececec';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#242424';
-    for (let x = 0; x < canvas.width; x += 24) ctx.fillRect(x, 0, 12, canvas.height);
+    for (let x = 0; x < canvas.width; x += 44) ctx.fillRect(x, 0, 22, canvas.height);
     const img = el.querySelector('img');
     img.dataset.original = img.src;
     img.src = canvas.toDataURL();
@@ -226,16 +240,15 @@ async function checkPointerBlur(page) {
       const rest = await sample();
       await moveOverGlass(page, list.x + 3, y);
       const active = await sample();
-      assert.ok(active.every((value, i) => value > rest[i] + 30),
-        'One lens must resolve stripes on BOTH sides of the navigation seam in ' + section + ': ' + [rest, active]);
-      await page.mouse.move(list.x + 4, y);
+      assert.ok(active.every((value, i) => value < rest[i] - 12),
+        'The glass must soften both sides of the navigation seam in ' + section + ': ' + [rest, active]);
+      await page.mouse.down();
+      assert.deepEqual(await sample(), active, 'Press must not reset the local blur');
+      await page.mouse.up();
+      assert.deepEqual(await sample(), active, 'Releasing the button must not reset the local blur');
       await moveOverGlass(page, list.x + list.width - 22, y);
-      const trail = await sample();
-      assert.ok(trail.every((v, i) => v > rest[i] + 20), 'Moving away should leave a clear trail: ' + [rest, trail]);
-      assert.ok(await contrastAt(list.x + 123, y) > 40, 'Even a fast sweep should clear the entire path');
-      await page.waitForFunction(() => !document.querySelector('.is-lens-active'), null, {timeout: 3500});
       const restored = await sample();
-      assert.ok(restored.every((v, i) => Math.abs(v - rest[i]) <= 2), 'Both sides must return to frost: ' + [rest, restored]);
+      assert.ok(restored.every((v, i) => Math.abs(v - rest[i]) <= 2), 'No trail may remain across the seam: ' + [rest, restored]);
     }
     await page.locator('.feed-card[data-feed-key="news"] .feed-subscribe-button').click();
     await page.locator('[data-feed-notice]').waitFor();
@@ -244,7 +257,8 @@ async function checkPointerBlur(page) {
     await clean();
     const feedRest = await contrastAt(hx, hy);
     await moveOverGlass(page, hx, hy);
-    assert.ok(await contrastAt(hx, hy) > feedRest + 20, 'The opened news header shares the same optical field');
+    const feedActive = await contrastAt(hx, hy);
+    assert.ok(feedActive < feedRest - 5, 'The opened news header should soften: ' + [feedRest, feedActive]);
     await page.keyboard.press('Escape');
     await page.locator('.rail-button[data-view="chats"]').click();
     const h = await hint.boundingBox();
@@ -252,10 +266,12 @@ async function checkPointerBlur(page) {
     await clean();
     const idle = await contrastAt(x, top);
     await moveOverGlass(page, x, top);
-    assert.ok(await contrastAt(x, top) > idle + 18, 'The centered invitation should use the same clear lens');
+    const hovered = await contrastAt(x, top);
+    assert.ok(hovered < idle - 5, 'The centered invitation should soften: ' + [idle, hovered]);
     const outside = {x: h.x + h.width + 58, y: top};
     const untouched = await contrastAt(outside.x, outside.y);
-    await moveOverGlass(page, outside.x, outside.y);
+    await page.mouse.move(outside.x, outside.y);
+    await page.locator('[data-glass-active]').waitFor({state: 'detached'});
     assert.ok(Math.abs(await contrastAt(outside.x, outside.y) - untouched) <= 2, 'Exposed artwork stays sharp and unscaled');
     await page.locator('.view-card[data-chat-id="1"]').click();
     // The latest outgoing preview is replaced when the full conversation arrives.
@@ -479,7 +495,7 @@ try {
       assert.equal(accessibleCard.fill[3], 255);
       assert.equal(accessibleCard.filter, 'none');
       await page.emulateMedia({contrast: 'no-preference'});
-      await checkThemeTrails(page);
+      await checkGlassThemes(page);
       await page.locator('[data-theme-toggle]').hover();
       await page.locator('[data-theme-choice="light"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
