@@ -242,6 +242,70 @@ async function checkGlassThemes(page) {
   await page.locator('.glass-fog').waitFor({state: 'detached'});
 }
 
+// Measure the painted padding alongside each label. CSS opacity alone misses
+// the combined effects of the shared sidebar, the tile sheen and the wallpaper.
+async function checkGlassContrast(page, art) {
+  const image = art.locator('img').last();
+  const original = await image.getAttribute('src');
+  const measure = async fill => {
+    await image.evaluate(async (el, fill) => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      el.src = canvas.toDataURL();
+      await el.decode();
+    }, fill);
+    const png = await page.screenshot({scale: 'css'});
+    return page.evaluate(async data => {
+      const shot = new Image();
+      shot.src = 'data:image/png;base64,' + data;
+      await shot.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = shot.width;
+      canvas.height = shot.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(shot, 0, 0);
+      const luminance = rgb => rgb.slice(0, 3).map(c => c / 255)
+        .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+        .reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+      const results = {};
+      function sample(selector, labels, inset = 6) {
+        const el = document.querySelector(selector);
+        const rect = el.getBoundingClientRect();
+        const bg = ctx.getImageData(rect.left + inset, rect.top + rect.height / 2, 1, 1).data;
+        const background = luminance([...bg]);
+        for (const label of labels) {
+          ctx.fillStyle = getComputedStyle(label ? el.querySelector(label) : el).color;
+          ctx.fillRect(0, 0, 1, 1);
+          const foreground = luminance([...ctx.getImageData(0, 0, 1, 1).data]);
+          results[(selector + ' ' + label).trim()] = {green: bg[1], ratio: (foreground + .05) / (background + .05)};
+        }
+      }
+      sample('.view-card[data-chat-id="1"]', ['strong', 'time', '.chat-card-preview', '.chat-card-status']);
+      sample('.view-card.is-saved', ['strong']);
+      sample('.rail-nav', ['[data-view="feeds"]'], 3);
+      sample('.brand-mark', ['']);
+      sample('.list-header [data-action="new-chat"]', [''], 4);
+      sample('.empty-conversation', ['strong', 'p']);
+      sample('.aestryon-source-empty', ['']);
+      return results;
+    }, png.toString('base64'));
+  };
+  try {
+    const bright = await measure('white');
+    const dark = await measure('black');
+    const minimum = Math.min(...Object.values(bright).map(sample => sample.ratio));
+    console.log('Aestryon desktop minimum contrast on white: ' + minimum.toFixed(2));
+    for (const [label, {ratio, green}] of Object.entries(bright)) {
+      assert.ok(ratio >= 4.5, label + ' loses contrast over white: ' + ratio.toFixed(2));
+      assert.ok(green - dark[label].green >= 30, label + ' obscures the artwork');
+    }
+  } finally {
+    await image.evaluate(async (img, src) => { img.src = src; await img.decode(); }, original);
+  }
+}
+
 async function checkSteadyGlass(page) {
   const hint = page.locator('.has-no-chat .empty-conversation');
   const art = page.locator('[data-aestryon-wallpaper]');
@@ -253,6 +317,7 @@ async function checkSteadyGlass(page) {
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await settleAuditLayout(source => page.evaluate(source));
   await page.screenshot({path: resolve(fixture, 'macos-static-glass.png'), scale: 'css'});
+  await checkGlassContrast(page, art);
   // Use decoded stripes so local contrast measures the actual backdrop blur.
   await art.evaluate(async el => {
     const canvas = document.createElement('canvas');
@@ -451,6 +516,8 @@ try {
       await page.emulateMedia({reducedMotion: 'reduce'});
       await page.mouse.move(900, 110);
       const opened = await glassPaint(chat);
+      assert.ok(rest.fill[3] < hover.fill[3] && hover.fill[3] < opened.fill[3] && opened.fill[3] < 230,
+        'Resting, hovered and selected chat cards must remain distinct and translucent');
       assert.notDeepEqual(opened.fill, hover.fill);
       assert.notDeepEqual(opened.edge, rest.edge);
       await chat.hover();

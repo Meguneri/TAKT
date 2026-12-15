@@ -5246,6 +5246,7 @@ html[data-theme].has-glass-fog[data-personal-wallpaper] {
 }
 html[data-theme].has-glass-fog[data-theme-variant="aestryon"] {
   --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
+  --glass-floating-filter: var(--glass-filter) brightness(.86);
   --fog-tint: transparent;
 }
 html[data-theme].has-glass-fog .messenger-app :is(.app-shell, .chat-panel, .message-area) {
@@ -5278,6 +5279,30 @@ html.has-glass-fog .message-bubble[data-glass-active]::before {
     --glass-tile: color-mix(in srgb, var(--soft) 27%, transparent);
     --glass-tile-hover: color-mix(in srgb, color-mix(in srgb, var(--primary) 24%, var(--surface-solid)) 45%, transparent);
     --glass-tile-selected: color-mix(in srgb, var(--soft-blue) 59%, transparent);
+  }
+  /* Give text and controls their own contrast while keeping the spaces
+     between cards clear. No new backdrop layers on the scrolling list. */
+  html[data-theme]:is([data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"], [data-theme-variant="cosmos"], [data-personal-wallpaper]) {
+    --glass-sheen: linear-gradient(145deg, rgb(255 255 255 / .055), transparent 40%, transparent 72%, rgb(255 255 255 / .035));
+    --glass-tile: color-mix(in srgb, var(--surface-solid) 65%, transparent);
+    --glass-tile-hover: color-mix(in srgb, var(--soft) 72%, transparent);
+    --glass-tile-selected: color-mix(in srgb, var(--soft-blue) 79%, transparent);
+    --glass-tile-edge: color-mix(in srgb, var(--text) 26%, transparent);
+    --glass-bar: color-mix(in srgb, var(--surface-solid) 70%, transparent);
+  }
+  html[data-theme][data-theme-variant="aestryon"] {
+    --glass-floating: color-mix(in srgb, var(--surface-solid) 61%, transparent);
+  }
+  html[data-theme][data-theme-variant="aestryon"] :is(.brand-mark, .rail-bottom, .list-header-actions .icon-button) {
+    --glass-control: var(--glass-tile);
+    color: var(--text);
+  }
+  html[data-theme][data-theme-variant="aestryon"] .list-header-actions .icon-button:hover {
+    background: var(--glass-tile-hover); border-color: var(--primary);
+  }
+  html[data-theme][data-theme-variant="aestryon"] :is(.view-card-copy, .nav-rail, .chat-header, .composer) {
+    --muted: color-mix(in srgb, var(--text) 65%, var(--wallpaper-ink));
+    --faint: color-mix(in srgb, var(--text) 50%, var(--wallpaper-ink));
   }
   html[data-theme-variant="aestryon"] :is(.list-header, .nav-rail, .chat-header) {
     text-shadow: 0 1px 3px rgb(0 0 0 / .52);
