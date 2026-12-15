@@ -17,6 +17,18 @@ window.TaktMessengerShell = (runtime) => {
   const { nativeUpdateState, checkNativeAppUpdate, syncNativeUpdateUI, openNativeUpdate, closeNativeUpdate,
     applyNativeUpdate, checkForUpdate, bindUpdateEvents } = window.TaktAppUpdateUI({
     app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,
+    prepareRestart: async () => {
+      const userId = getUserId();
+      const { composerSendLocks, activeUploadRequests, persistDraft, waitForComposerWrites } = runtime.data;
+      const sending = () => composerSendLocks.size || activeUploadRequests.size;
+      if (!sending()) {
+        await waitForClientOperation(persistDraft());
+        await waitForClientOperation(waitForComposerWrites());
+        if (!sending()) return Boolean(userId) && userId === getUserId();
+      }
+      showToast(tr('Дождитесь отправки вложений и повторите попытку.', 'Wait for uploads to finish and try again.'));
+      return false;
+    },
     dismissMobileKeyboard: () => runtime.data.dismissMobileKeyboard(), openAppDialog, requestJson: (...args) => requestJson(...args),
     waitForClientOperation: (...args) => waitForClientOperation(...args), tr,
     showToast: (...args) => showToast(...args),

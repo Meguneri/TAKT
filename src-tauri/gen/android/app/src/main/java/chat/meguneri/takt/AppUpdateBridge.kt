@@ -179,7 +179,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
     installer.recover(versionCode(installed()))
     if (installer.active || (status == "installing" && installer.status.isNotEmpty())) { handleInstallerState(); return@onPage }
     if (busy()) return@onPage
-    if (installFlow.requested) return@onPage
+    if (installFlow.requested || (apkReady && status == "ready" && !force)) return@onPage
     val now = SystemClock.elapsedRealtime()
     if (!force && lastCheck != 0L && now - lastCheck < 300_000) return@onPage
     lastCheck = now
@@ -203,6 +203,13 @@ class AppUpdateBridge(private val activity: MainActivity) {
       // An older package may remain after a failed download of this candidate.
       val ready = try { verify(apk, next); true } catch (_: Exception) { false }
       apkReady = ready
+      // Stage the signed APK without requesting permission or starting an
+      // installer. Only a previous explicit install action may continue.
+      if (!ready && !installAfterCheck) {
+        installer.clear()
+        downloadPackage(next, false)
+        return@work
+      }
       publish(if (ready) "ready" else "available")
       onPage {
         if (installAfterCheck) {
@@ -233,29 +240,32 @@ class AppUpdateBridge(private val activity: MainActivity) {
     if (update == null) { installAfterCheck = true; checkForUpdate(true); return@onPage }
     if (!installFlow.request()) return@onPage
     installer.clear()
-    apkReady = false
     publish("downloading")
-    work {
-      if (!directory.isDirectory && !directory.mkdirs()) throw UpdateFailure("storage")
-      if (directory.usableSpace < update.size * 2) throw UpdateFailure("storage")
-      val partial = File(directory, "update.part")
-      try {
-        val request = open(update.path)
-        val declared = request.contentLengthLong
-        if (declared >= 0 && declared != update.size) throw UpdateFailure("invalid")
-        request.inputStream.use { input -> partial.outputStream().use { output ->
-          AppUpdateTransfer.copy(input, output, update.size,
-            { closed || Thread.currentThread().isInterrupted }, { publish("downloading", percent = it) })
-        } }
-        publish("verifying")
-        verify(partial, update)
-        if (apk.exists() && !apk.delete()) throw UpdateFailure("storage")
-        if (!partial.renameTo(apk)) throw UpdateFailure("storage")
-        apkReady = true
-        publish("ready")
-        onPage { showInstaller() }
-      } finally { partial.delete() }
-    }
+    work { downloadPackage(update, true) }
+  }
+
+  private fun downloadPackage(update: Candidate, install: Boolean) {
+    apkReady = false
+    if (!install) publish("downloading")
+    if (!directory.isDirectory && !directory.mkdirs()) throw UpdateFailure("storage")
+    if (directory.usableSpace < update.size * 2) throw UpdateFailure("storage")
+    val partial = File(directory, "update.part")
+    try {
+      val request = open(update.path)
+      val declared = request.contentLengthLong
+      if (declared >= 0 && declared != update.size) throw UpdateFailure("invalid")
+      request.inputStream.use { input -> partial.outputStream().use { output ->
+        AppUpdateTransfer.copy(input, output, update.size,
+          { closed || Thread.currentThread().isInterrupted }, { publish("downloading", percent = it) })
+      } }
+      publish("verifying")
+      verify(partial, update)
+      if (apk.exists() && !apk.delete()) throw UpdateFailure("storage")
+      if (!partial.renameTo(apk)) throw UpdateFailure("storage")
+      apkReady = true
+      publish("ready")
+      if (install) onPage { showInstaller() }
+    } finally { partial.delete() }
   }
 
   @Suppress("DEPRECATION") private fun signers(info: PackageInfo): Set<String> {

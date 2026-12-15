@@ -110,11 +110,11 @@ window.TaktComposerSend = ({
     writeComposerJournal(cleared);
     // Once the durable outbox is visible, render without another async gap:
     // otherwise cleanup can replay a stale queued row over an active upload.
+    if (Number(getState()?.current_user?.id) === snapshot.userId) scheduleOutboxFlush();
     beforeRender?.();
     if (Number(getState()?.current_user?.id) === snapshot.userId) {
       queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
-      scheduleOutboxFlush();
     }
     // The outbox and transfer journal already protect this send. Cleanup may
     // finish later; recovery reuses every client_id instead of sending twice.

@@ -22,7 +22,7 @@ function harness(operation, response, { active = 7, focus = 0, switchAccount = f
   const rendered = [], discarded = [], persisted = [];
   let userId = 3;
   const deps = {
-    conversationCache, conversationDirty: new Set(), conversationCacheLimit: 12,
+    compareMessagesChronologically: (a,b) => a.id - b.id, conversationCache, conversationDirty: new Set(), conversationCacheLimit: 12,
     getState: () => ({ current_user: { id: userId } }), getChatId: () => active, getRenderedChatId: () => active,
     optimisticMessagesByChat: new Map(), failedSendsByChat: new Map(), outboxOperationsByChat: new Map(),
     persistConversationSnapshot: async page => persisted.push(page),
@@ -110,4 +110,13 @@ test('a late edit cannot overwrite a newer edit or a different account after dur
     assert.equal(h.rendered.length, 0);
     assert.equal(h.persisted.length, 0);
   }
+});
+
+test('a hidden chat discards the pending view and repaints an acknowledgement received during closing', () => {
+  const h = harness('reaction', {}, { active: null });
+  assert.equal(h.applyConfirmedOutboxResponse({chatId:7,type:'attachment'}, {message:row(201)}),true);
+  assert.equal(h.current().messages.at(-1).id,201);
+  assert.deepEqual(h.discarded,[7]);
+  assert.ok(h.conversationDirty.has(7));
+  assert.equal(h.rendered.length,0);
 });

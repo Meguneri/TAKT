@@ -3890,6 +3890,7 @@ test('native update actions follow download, verification, permission and instal
   const context = vm.createContext({ tr: (ru, en) => en });
   vm.runInContext(`${section('  const nativeUpdatePresentation =', '  const syncNativeUpdateUI =', updaterSource)}
     globalThis.present = nativeUpdatePresentation;`, context);
+  context.packagedDesktop = false;
   const state = { installed_version: '0.8.4', version: '0.8.5' };
   const available = context.present({ ...state, status: 'available' });
   assert.equal(available.action, 'download');
@@ -3924,12 +3925,16 @@ test('native updates preserve the bottom button without automatically opening a 
     nativeUpdateSettings:{}, nativeUpdateVersion:{}, nativeUpdateStatus:{}, nativeUpdateApply:{dataset:{}}, nativeUpdateProgress:{removeAttribute(){}},
     updateBanners:[banner], webUpdateAvailable:false,
     openNativeUpdate:()=>{throw Error('Must wait for a click');}, queueMicrotask:()=>{throw Error('Must not schedule a dialog');}});
-  vm.runInContext(`const nativeUpdateState=()=>state;
+  vm.runInContext(`const packagedDesktop=true; const nativeUpdateState=()=>state;
     ${section('  const nativeUpdatePresentation =', '  const checkNativeAppUpdate =', updaterSource)}
     globalThis.refresh=syncNativeUpdateUI;`, context);
-  for (const status of ['available','downloading','ready']) {
-    context.state.status=status;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'native-update');
+  context.refresh();
+  assert.equal(banner.hidden,false); assert.equal(button.dataset.action,'native-update');
+  for (const status of ['downloading','verifying','installing']) {
+    context.state.status=status;context.refresh();assert.equal(banner.hidden,true);
   }
+  context.state.status='ready';context.refresh();
+  assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'apply-native-update');
   context.state={status:'current',version:'',installed_version:'0.8.26'};context.refresh();assert.equal(banner.hidden,true);
   context.webUpdateAvailable=true;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'reload-app');
 });

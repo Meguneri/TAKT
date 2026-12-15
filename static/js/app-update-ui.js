@@ -3,7 +3,7 @@
 
 window.TaktAppUpdateUI = ({
   app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,
-  dismissMobileKeyboard, openAppDialog, requestJson, waitForClientOperation, tr, showToast,
+  prepareRestart, dismissMobileKeyboard, openAppDialog, requestJson, waitForClientOperation, tr, showToast,
 }) => {
   const updateBanners = app.querySelectorAll('[data-update-banner]');
   const nativeUpdateSettings = app.querySelector('[data-native-update-settings]');
@@ -38,6 +38,12 @@ window.TaktAppUpdateUI = ({
     if (state.status === 'downloading') message = tr(`Загружаем обновление: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`, `Downloading update: ${Math.max(0, Math.min(100, Number(state.progress) || 0))}%`);
     if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
     if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
+    if (state.status === 'ready' && packagedDesktop) {
+      label = tr('Перезапустить Такт', 'Restart Takt');
+      message = state.error === 'installer'
+        ? tr('Перезапуск не удался. Обновление сохранено, попробуйте ещё раз.', 'Restart failed. The update is saved. Try again.')
+        : tr(`Версия ${version} готова. Перезапустите Такт, чтобы применить обновление.`, `Version ${version} is ready. Restart Takt to apply it.`);
+    }
     if (state.status === 'ready' && ['cancelled', 'interrupted'].includes(state.error)) {
       message = tr('Установка не завершилась. Обновление сохранено — повторная загрузка не нужна.', 'Installation did not finish. The update is saved; no new download is needed.');
       label = tr('Повторить установку', 'Retry installation');
@@ -77,16 +83,17 @@ window.TaktAppUpdateUI = ({
     nativeUpdateProgress.hidden = !['downloading', 'verifying'].includes(state.status);
     if (state.status === 'downloading') nativeUpdateProgress.value = Math.max(0, Math.min(100, Number(state.progress) || 0));
     else nativeUpdateProgress.removeAttribute('value');
+    const ready = state.status === 'ready';
     for (const banner of updateBanners) {
-      banner.hidden = !webUpdateAvailable && !view.offered;
+      banner.hidden = !webUpdateAvailable && (!view.offered || view.busy);
       const button = banner.querySelector('button');
-      button.dataset.action = view.offered ? 'native-update' : 'reload-app';
-      button.setAttribute('aria-label', view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
-      button.title = tr('Доступно обновление', 'Update available');
+      button.dataset.action = ready ? 'apply-native-update' : view.offered ? 'native-update' : 'reload-app';
+      button.setAttribute('aria-label', ready ? view.label : view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
+      button.title = ready ? view.label : tr('Доступно обновление', 'Update available');
     }
   };
   const checkNativeAppUpdate = (force = false) => {
-    if (!getCurrentUser() || document.hidden) return;
+    if (!getCurrentUser() || (document.hidden && !packagedDesktop)) return;
     try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
   };
   const desktopVersionParts = (value) => String(value || '').split('.').map(Number);
@@ -148,13 +155,26 @@ window.TaktAppUpdateUI = ({
     else if (['idle', 'current', 'error'].includes(nativeUpdateState()?.status)) checkNativeAppUpdate(true);
   };
 
+  let preparingRestart = false;
+  const installPreparedUpdate = async (state) => {
+    if (preparingRestart) return;
+    preparingRestart = true;
+    try {
+      if (prepareRestart && !await prepareRestart()) return;
+      const current = nativeUpdateState();
+      if (current?.version === state.version && current.status === state.status) nativeUpdateBridge().installUpdate();
+    } catch {
+      showToast(tr('Не удалось подготовить перезапуск. Повторите попытку.', 'Could not prepare to restart. Try again.'));
+    } finally { preparingRestart = false; }
+  };
+
   const applyNativeUpdate = (target) => {
     const state = nativeUpdateState();
     if (state) {
       const view = nativeUpdatePresentation(state);
       if (!view.busy) {
         if (view.action === 'download') nativeUpdateBridge().downloadUpdate();
-        else if (view.action === 'install') nativeUpdateBridge().installUpdate();
+        else if (view.action === 'install') void installPreparedUpdate(state);
         else checkNativeAppUpdate(true);
       }
     } else if (packagedDesktop && (target.dataset.updateAction === 'downloads'
@@ -201,6 +221,7 @@ window.TaktAppUpdateUI = ({
   };
 
   const bindUpdateEvents = () => {
+    if (nativeUpdateBridge()) window.setInterval(() => checkNativeAppUpdate(), 5 * 60 * 1000);
     document.addEventListener('visibilitychange', resumeUpdateChecks);
     window.addEventListener('focus', resumeUpdateChecks);
     window.addEventListener('pageshow', resumeWebUpdateChecks);
