@@ -16,10 +16,26 @@ window.TaktStatusToast = ({
   const stopTrackingClearance = () => {
     clearanceObserver?.disconnect();
     clearanceObserver = null;
+    app.style.removeProperty('--toast-slot');
   };
-  const trackComposerClearance = () => {
+  const trackClearance = (preferList) => {
+    const list = preferList && app.querySelector('.list-panel');
     const composer = app.querySelector('.chat-panel .composer');
     const syncClearance = () => {
+      // Use the real, resizable column, including split views and centred windows.
+      const rect = list && list.getBoundingClientRect();
+      const dock = rect && rect.width >= 216 && rect.left >= 0 && rect.right <= window.innerWidth + 1
+        && !window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)').matches
+        && getComputedStyle(list).visibility === 'visible';
+      toast.dataset.dock = dock ? 'list' : 'bottom';
+      if (dock) {
+        toast.style.setProperty('--toast-left', `${rect.left + 12}px`);
+        toast.style.setProperty('--toast-width', `${rect.width - 24}px`);
+        toast.style.setProperty('--toast-bottom', `${Math.max(0, window.innerHeight - rect.bottom) + 12}px`);
+        app.style.setProperty('--toast-slot', `${toast.offsetHeight + 20}px`);
+        return;
+      }
+      app.style.removeProperty('--toast-slot');
       const active = composer?.closest('.chat-panel:not([inert]):not(.has-no-chat)');
       const bounds = active ? composer.getBoundingClientRect() : null;
       const clearance = bounds?.height ? Math.max(0, window.innerHeight - bounds.top + 16) : 0;
@@ -29,6 +45,10 @@ window.TaktStatusToast = ({
     if (typeof ResizeObserver !== 'function') return;
     clearanceObserver = new ResizeObserver(syncClearance);
     clearanceObserver.observe(app, { box: 'border-box' });
+    if (list) {
+      clearanceObserver.observe(list, { box: 'border-box' });
+      clearanceObserver.observe(toast, { box: 'border-box' });
+    }
     if (composer) clearanceObserver.observe(composer, { box: 'border-box' });
   };
 
@@ -54,13 +74,14 @@ window.TaktStatusToast = ({
     icon.innerHTML = iconMarkup(tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
     dismiss.setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
     toast.dataset.tone = tone;
-    toast.dataset.placement = placement;
+    delete toast.dataset.dock;
     toast.dataset.duration = String(Math.min(8000, Math.max(3200, label.length * 38)));
     const dialog = topAppDialog();
     const fullscreen = globalThis.document?.fullscreenElement || globalThis.document?.webkitFullscreenElement;
     const host = placement === 'bottom' && fullscreen && dialog?.contains(fullscreen) ? fullscreen : dialog || app;
     if (toast.parentElement !== host) host.append(toast);
     const dialogToast = host !== app;
+    toast.dataset.placement = dialogToast ? placement : 'bottom';
     toast.classList.toggle('is-dialog-toast', dialogToast);
     if (dialogToast) {
       closePopover();
@@ -69,13 +90,13 @@ window.TaktStatusToast = ({
       toast.removeAttribute('popover');
     } else {
       toast.setAttribute('popover', 'manual');
-      if (placement === 'bottom') trackComposerClearance();
     }
     if (!dialogToast && typeof toast.showPopover === 'function') {
       if (!toast.matches(':popover-open')) toast.showPopover();
     }
+    if (!dialogToast) trackClearance(placement !== 'bottom');
     toast.classList.add('is-visible');
-    const enterOffset = placement === 'bottom' ? 8 : -8;
+    const enterOffset = toast.dataset.placement === 'bottom' ? 8 : -8;
     playMotion(toast, [{ opacity: 0, transform: `translateY(${enterOffset}px) scale(.97)` }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });
     scheduleToastDismiss();
   };

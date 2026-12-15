@@ -14,8 +14,8 @@ const nativeDeliverySection = (start, end) => {
 function harness(){
  const timers=new Map(),listeners={},classes=new Set(),attributes=new Map([['popover','manual']]);let timer=0,popover=false,closed=0,activeDialog=null;
  const copy={},icon={},dismiss={setAttribute(){},addEventListener:(name,fn)=>{listeners['dismiss:'+name]=fn;}};
- const app={append(el){el.parentElement=this;}};
- const toast={dataset:{},parentElement:app,classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)},
+ const app={append(el){el.parentElement=this;},querySelector:()=>null,style:{removeProperty(){}}};
+ const toast={dataset:{},style:{setProperty(){}},parentElement:app,classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)},
  querySelector:selector=>selector.includes('copy')?copy:selector.includes('icon')?icon:dismiss,
  addEventListener:(name,fn)=>{listeners[name]=fn;},matches:selector=>selector===':popover-open'&&popover,showPopover:()=>{popover=true;},hidePopover:()=>{popover=false;closed++;},
  setAttribute:(name,value)=>attributes.set(name,value),removeAttribute:name=>attributes.delete(name),hasAttribute:name=>attributes.has(name)};

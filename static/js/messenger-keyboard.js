@@ -8,6 +8,8 @@ window.TaktMessengerKeyboard = ({
   isMessageSearchShortcut, openSearch, messageSearchChatScope, navigateMediaViewer, toggleViewerVideoPlayback, focusComposer,
 }) => {
   const handleNativeBack = () => {
+    const videoChoices = globalThis.document?.querySelector('.viewer-choice-list');
+    if (videoChoices) { videoChoices.dispatchEvent(new Event('cancel')); return true; }
     const choice = globalThis.document?.querySelector('.app-choice-dialog[open]');
     if (choice) { choice.close(); return true; }
     if (globalThis.TaktTextFormatting?.closeMenu?.()) return true;

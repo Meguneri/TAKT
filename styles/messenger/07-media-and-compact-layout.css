@@ -383,6 +383,15 @@ html .toast.is-dialog-toast[data-placement="bottom"] {
   align-self: end;
 }
 html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bottom center; }
+/* The list scrolls above its status slot. Opening it never resizes the timeline. */
+.list-panel .inbox-list { margin-bottom: var(--toast-slot, 0px); }
+html .toast[popover][data-dock="list"] {
+  inset: auto auto var(--toast-bottom) var(--toast-left); margin: 0;
+  inline-size: min(var(--toast-width), 320px);
+  color: var(--text); background: color-mix(in srgb, var(--surface-solid) 87%, transparent);
+  border-color: color-mix(in srgb, var(--text) 19%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff12, 0 4px 16px #0002;
+}
 
 .media-viewer-video-notice { position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(8,12,15,.86); color: #fff; font-size: 12px; line-height: 1.4; }
 .media-viewer-video-notice[hidden] { display: none; }

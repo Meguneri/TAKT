@@ -3950,6 +3950,15 @@ html .toast.is-dialog-toast[data-placement="bottom"] {
   align-self: end;
 }
 html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bottom center; }
+/* The list scrolls above its status slot. Opening it never resizes the timeline. */
+.list-panel .inbox-list { margin-bottom: var(--toast-slot, 0px); }
+html .toast[popover][data-dock="list"] {
+  inset: auto auto var(--toast-bottom) var(--toast-left); margin: 0;
+  inline-size: min(var(--toast-width), 320px);
+  color: var(--text); background: color-mix(in srgb, var(--surface-solid) 87%, transparent);
+  border-color: color-mix(in srgb, var(--text) 19%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff12, 0 4px 16px #0002;
+}
 
 .media-viewer-video-notice { position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(8,12,15,.86); color: #fff; font-size: 12px; line-height: 1.4; }
 .media-viewer-video-notice[hidden] { display: none; }
@@ -4075,6 +4084,29 @@ html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bo
 .media-viewer.is-video-viewer :is(button, select, input):focus-visible { outline: 2px solid #c8bbff; outline-offset: 3px; }
 .media-viewer.is-video-viewer .media-viewer-setting:focus-within { box-shadow: inset 0 0 0 2px #c8bbff; }
 .media-viewer.is-video-viewer .media-viewer-setting select:focus-visible { outline: none; }
+.media-viewer.is-video-viewer .viewer-choice-list {
+  position: absolute; z-index: 2; inset: auto 54px calc(100% + 8px) auto;
+  width: min(148px, calc(100% - 60px)); box-sizing: border-box; padding: 5px;
+  max-height: min(390px, calc(100dvh - 144px - var(--takt-native-safe-bottom, 0px) - var(--takt-native-safe-top, 0px)));
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  border: var(--viewer-line); border-radius: 17px; color: #fafafa;
+  background: linear-gradient(150deg,#ffffff10,transparent 65%), #121722ed;
+  box-shadow: var(--viewer-highlight), 0 8px 26px #0004; font-variant-numeric: tabular-nums;
+}
+.media-viewer.is-video-viewer .viewer-choice-list button {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; height: auto;
+  min-height: 34px; padding: 5px 11px; border-radius: 11px; color: inherit; font-size: 13px;
+  font-weight: 550; text-align: start; overflow-wrap: anywhere;
+}
+.media-viewer.is-video-viewer .viewer-choice-list [aria-selected="true"] { background: #ffffff19; }
+.media-viewer.is-video-viewer .viewer-choice-list [aria-selected="true"]::after {
+  content: ""; flex: none; width: 5px; height: 10px; margin: -3px 4px 0 8px;
+  border: solid var(--viewer-accent); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.media-viewer.is-video-viewer .viewer-choice-list button:disabled { opacity: .46; cursor: default; }
+@media (pointer: coarse) {
+  .media-viewer.is-video-viewer .viewer-choice-list button { min-height: 44px; font-size: 15px; }
+}
 .media-viewer.is-video-viewer :is(.media-viewer-video-controls button, .media-viewer-actions button, .media-viewer-actions a, .media-viewer-nav, .media-viewer-video-play) {
   appearance: none; -webkit-appearance: none; -webkit-tap-highlight-color: transparent;
   overflow: hidden; isolation: isolate; outline: none;
@@ -4122,7 +4154,7 @@ html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bo
 }
 .viewer-preview canvas { width: 100%; border-radius: 9px; }
 .viewer-preview canvas:not([data-ready="true"]) { display: none; }
-.media-viewer-stage:has([data-viewer-filmstrip]:not([hidden])) :is(.viewer-jump, .media-viewer-video-play) { visibility: hidden; }
+.media-viewer-stage:has([data-viewer-filmstrip]:not([hidden]), .viewer-choice-list) :is(.viewer-jump, .media-viewer-video-play) { visibility: hidden; }
 .media-viewer.is-video-viewer .media-viewer-stage.is-loading::after { content: none; }
 .media-viewer-video-impulse { display: none; }
 .media-viewer.is-video-viewer .media-viewer-stage.is-loading > .media-viewer-video-impulse {

@@ -41,6 +41,27 @@ const readyVideo = page => page.waitForFunction(() => {
   const video = document.querySelector('[data-media-viewer-video]');
   return video && !video.hidden && video.readyState >= 2;
 }, null, { timeout: 120000 });
+const openVideoSetting = async (page, setting, label) => {
+  const control = page.locator('[data-viewer-video-' + setting + ']');
+  const bounds = await control.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width/2, bounds.y + bounds.height/2);
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) await control.tap();
+  else await control.click();
+  assert.equal(await page.locator('.app-choice-dialog[open]').count(), 0, 'Video choices must not open another modal');
+  const list = page.locator('[data-media-viewer-video-controls] [role="listbox"]');
+  await list.waitFor({ timeout: 2500 });
+  const geometry = await list.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const panel = node.closest('[data-media-viewer-video-controls]').getBoundingClientRect();
+    return { visible: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.width <= 184,
+      anchored: r.bottom <= panel.top && panel.top - r.bottom <= 16,
+      focused: node.contains(document.activeElement), selected: node.querySelectorAll('[aria-selected=true]').length,
+      fullscreen: !document.fullscreenElement || document.fullscreenElement.contains(node) };
+  });
+  assert.deepEqual(geometry, { visible: true, anchored: true, focused: true, selected: 1, fullscreen: true });
+  await page.screenshot({path: resolve(output, label + '-' + setting + '.png')});
+  return list;
+};
 const startInlineTransitionAudit = page => page.evaluate(() => {
   const viewer=document.querySelector('[data-media-viewer]'),shell=viewer.querySelector('.media-viewer-shell');
   const originalRequest=shell.requestFullscreen,originalAnimate=Element.prototype.animate,originalShow=viewer.showModal;
@@ -349,6 +370,20 @@ try {
     await assertDownloadToast(page, '.media-viewer-shell > footer');
     result.images = { zoom: true, navigation: true, download: true };
 
+    // At startup a paused element emits timeupdate before its first decoded frame.
+    await page.evaluate(() => {
+      const stage = document.querySelector('[data-media-viewer-stage]');
+      const video = stage.querySelector('video');
+      const observer = new MutationObserver(() => {
+        if (video.hidden || !video.paused || !stage.classList.contains('is-loading')) return;
+        observer.disconnect();
+        video.dispatchEvent(new Event('timeupdate'));
+        const visible = selector => Boolean(stage.querySelector(selector).getClientRects().length);
+        window.auditStartup = { loading: visible('.media-viewer-video-impulse'), play: visible('[data-viewer-video-play]') };
+      });
+      observer.observe(stage, { attributes: true, attributeFilter: ['class'] });
+    });
+
     // Deterministic one-shot autoplay rejection. The next trusted play click uses the real decoder.
     await page.evaluate(() => {
       const play = HTMLMediaElement.prototype.play;
@@ -368,6 +403,7 @@ try {
     assert.ok(!await page.evaluate(()=>document.fullscreenElement));
     await page.screenshot({path:resolve(output,name+'-viewer.png')});
     assert.equal(await video.evaluate(video => video.paused), true);
+    assert.deepEqual(await page.evaluate(() => window.auditStartup), { loading: true, play: false });
     assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), true, 'Blocked autoplay must leave an obvious play action');
     await page.locator('[data-viewer-video-play]').click();
     await page.waitForFunction(() => document.querySelector('[data-media-viewer-video]').currentTime > .1).catch(async error => {
@@ -382,11 +418,14 @@ try {
       assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Resuming after blocked autoplay must hide the central desktop control');
     }
     await showControls(page);
-    await page.locator('[data-viewer-video-speed]').selectOption('1.5');
+    const speeds = await openVideoSetting(page, 'speed', name);
+    await speeds.getByRole('option', {name:'1,5×', exact:true}).click();
+    assert.equal(await video.evaluate(video => video.playbackRate), 1.5);
     await page.locator('[data-viewer-video-progress]').fill('250');
     await page.locator('[data-viewer-video-progress]').dispatchEvent('input');
     assert.ok(Math.abs(await video.evaluate(video => video.currentTime) - 2) < .2, 'Scrubber did not seek');
-    await page.locator('[data-viewer-video-quality]').selectOption('hd');
+    const qualities = await openVideoSetting(page, 'quality', name);
+    await qualities.getByRole('option', {name:'720p', exact:true}).click();
     await page.waitForFunction(() => {
       const video = document.querySelector('[data-media-viewer-video]');
       return video.readyState >= 2 && video.videoWidth === 1280;
@@ -397,6 +436,14 @@ try {
     const qualityLabel = await page.locator('[data-viewer-video-quality] option:checked').textContent();
     assert.equal(qualityLabel, '720p', 'Visible quality must match the decoded height without a ceiling prefix');
     result.qualityLabel = qualityLabel;
+    if (mobile) await page.setViewportSize({width:667,height:360});
+    const choices = await openVideoSetting(page, 'speed', mobile ? 'landscape' : 'desktop');
+    await openVideoSetting(page, 'quality', mobile ? 'landscape' : 'desktop');
+    assert.equal(await choices.count(), 1);
+    await page.locator('[data-viewer-video-time]').click();
+    assert.equal(await choices.count(), 0, 'A click outside the list must dismiss just the choices');
+    assert.equal(await video.evaluate(v => v.paused && v.playbackRate === 1.5), true);
+    if (mobile) await page.setViewportSize({width,height});
     const slider = page.locator('[data-viewer-video-progress]');
     const track = await slider.boundingBox();
     const touch = mobile ? await context.newCDPSession(page) : null;
@@ -472,7 +519,13 @@ try {
       await page.locator('[data-viewer-download]').click();
       await page.evaluate(() => window.auditFinishDownload());
       await assertDownloadToast(page, '[data-media-viewer-video-controls]', true);
-      await page.locator('[data-viewer-video-speed]').selectOption('2');
+      const fullscreenChoices = await openVideoSetting(page, 'speed', 'fullscreen');
+      await page.keyboard.press('Escape');
+      await fullscreenChoices.waitFor({state:'detached', timeout:2000});
+      assert.equal(await page.evaluate(() => Boolean(document.fullscreenElement)), true);
+      await openVideoSetting(page, 'speed', 'fullscreen');
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
       assert.equal(await video.evaluate(video => video.playbackRate), 2);
       await page.screenshot({ path: resolve(output, 'windows-fullscreen.png') });
       await page.locator('[data-viewer-fill]').click();

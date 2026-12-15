@@ -109,7 +109,12 @@ try {
     await page.waitForFunction(()=>document.querySelector('[data-action="send"]').getAttribute('aria-busy')==='false');
     await page.locator('[data-message-input]').fill('Черновик под уведомлением');
     await page.waitForTimeout(400);
-    const shape=await toast.evaluate(el=>{const r=el.getBoundingClientRect(),composer=document.querySelector('.composer').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,readable:el.scrollWidth<=el.clientWidth+1,overlap:r.bottom>composer.top,topLayer:el.matches(':popover-open')};});
+    const shape = await toast.evaluate(el => {
+      const r = el.getBoundingClientRect(), composer = document.querySelector('.composer').getBoundingClientRect();
+      return { x:r.x, y:r.y, width:r.width, height:r.height, readable:el.scrollWidth <= el.clientWidth + 1,
+        overlap:r.bottom > composer.top && r.right > composer.left && r.left < composer.right,
+        topLayer:el.matches(':popover-open') };
+    });
     assert.ok(shape.x>=0 && shape.x+shape.width<=width && shape.readable && !shape.overlap && shape.topLayer,JSON.stringify(shape));
     await page.screenshot({path:resolve(output,`${name}-toast.png`)});
     await page.waitForTimeout(3400);
@@ -118,6 +123,20 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик под уведомлением');
+    await page.evaluate(() => window.auditShowToast('Сохранено в «Избранное»', { tone: 'saved' }));
+    await toast.waitFor();
+    await page.waitForTimeout(300);
+    const position = await toast.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const sidebar = document.querySelector('.list-panel').getBoundingClientRect();
+      const composer = document.querySelector('.composer').getBoundingClientRect();
+      const chats = document.querySelector('.inbox-list').getBoundingClientRect();
+      return { inList: r.left >= sidebar.left && r.right <= sidebar.right && r.bottom <= sidebar.bottom && r.top >= chats.bottom,
+        aboveInput: r.bottom <= composer.top && r.bottom >= composer.top - 64, belowPins: r.top > innerHeight / 3 };
+    });
+    assert.ok(position.belowPins && (mobile ? position.aboveInput : position.inList), JSON.stringify(position));
+    await page.screenshot({path:resolve(output, name + '-saved.png')});
+    await toast.locator('[data-toast-dismiss]').click();
     await page.evaluate(() => window.auditShowToast('Файл сохранён', { placement: 'bottom', tone: 'success' }));
     await toast.waitFor();
     const savedShape = await toast.evaluate(el => {

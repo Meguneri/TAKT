@@ -50,9 +50,10 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       volumeIcon.setAttribute('href', muted ? '#icon-volume-off' : '#icon-volume');
       speed.value = String(video.playbackRate);
       const hideDesktopPlay = !paused && desktopPointer.matches;
-      const movePlayFocus = hideDesktopPlay && centerButton.matches(focusSelector);
-      centerButton.hidden = stage.classList.contains('has-error') || hideDesktopPlay
-        || (stage.classList.contains('is-loading') && !paused);
+      // paused is also true while the first frame or a new rendition is pending.
+      const hideCenter = stage.classList.contains('is-loading') || stage.classList.contains('has-error') || hideDesktopPlay;
+      const movePlayFocus = hideCenter && centerButton.matches(focusSelector);
+      centerButton.hidden = hideCenter;
       for (const button of jumpButtons) {
         button.hidden = centerButton.hidden || !duration;
       }

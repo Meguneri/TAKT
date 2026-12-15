@@ -278,6 +278,7 @@ window.TaktMediaViewer = ({
           mediaViewerVideoRetry.hidden = true;
           mediaViewerVideo.hidden = false;
           mediaViewerVideoControls.hidden = false;
+          syncViewerVideoControls();
           showViewerVideoControls(true);
         },
       });
@@ -437,7 +438,9 @@ window.TaktMediaViewer = ({
     mediaViewerVideoControls.addEventListener(event, () => showViewerVideoControls());
   }
   mediaViewerVideoControls.addEventListener('change', () => { delete mediaViewerVideoControls.dataset.selecting; showViewerVideoControls(); });
-  mediaViewerVideoControls.addEventListener('focusout', () => { delete mediaViewerVideoControls.dataset.selecting; });
+  mediaViewerVideoControls.addEventListener('focusout', event => {
+    if (!mediaViewerVideoControls.contains(event.relatedTarget)) delete mediaViewerVideoControls.dataset.selecting;
+  });
   const syncViewerFullscreen = () => {
     const expanded = (document.fullscreenElement || document.webkitFullscreenElement) === mediaViewer.querySelector('.media-viewer-shell');
     const hadDomFullscreen = mediaViewer.dataset.domVideoFullscreen === 'true';
@@ -491,8 +494,9 @@ window.TaktMediaViewer = ({
     // Hidden controls cannot be the pointer target. Their bounds still need
     // to wake the panel, including when the controls sit below a wide video.
     const controls = mediaViewerVideoControls.getBoundingClientRect();
-    const overControls = event.clientX >= controls.left && event.clientX <= controls.right
-      && event.clientY >= controls.top && event.clientY <= controls.bottom;
+    const overControls = mediaViewerVideoControls.contains(event.target) ||
+      (event.clientX >= controls.left && event.clientX <= controls.right
+        && event.clientY >= controls.top && event.clientY <= controls.bottom);
     const overFrame = !overControls && viewerPointHitsMedia(event, mediaViewerVideo);
     const expanded = mediaViewer.dataset.videoFullscreen === 'true';
     mediaViewer.classList.toggle('pointer-off-video', !overControls && !overFrame && (!expanded || mediaViewerVideo.paused));
