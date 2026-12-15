@@ -149,4 +149,23 @@ test('Aestryon checks decoded dimensions before serving an original or a fallbac
   await context.wallpaper('mobile');
   assert.deepEqual(requests, ['https://aestryon.com/api/discovery-feed?nsfw=false&limit=48',
     undersized.original, valid.original, undersized.image, valid.image]);
+  for (const slot of ['-8', '8', '', 'other']) assert.equal((await context.wallpaper('mobile', slot)).status, 400);
+  assert.equal(requests.length, 5);
+  const items = ['a', 'b', 'c'].map(name => ({...valid, original: cdn + name + '.webp'}));
+  let feeds = 0;
+  context.fetch = async url => {
+    if (url.startsWith('https://aestryon.com/')) {
+      feeds++;
+      return Response.json({nsfw: false, items: [items[0], ...items]});
+    }
+    return new Response(sharp, {headers: {'content-type': 'image/webp'}});
+  };
+  vm.runInContext('aestryonWallpapers.clear(); aestryonCatalogs.clear()', context);
+  for (const [slot, index] of [['0', 0], ['-1', 2], ['1', 1], ['2', 2]]) {
+    const {data} = await context.wallpaper('mobile', slot);
+    assert.equal(data.original, items[index].original);
+    assert.equal(data.slot, index);
+    assert.equal(data.slots, 3);
+  }
+  assert.equal(feeds, 1, 'manual steps share the same catalog');
 });

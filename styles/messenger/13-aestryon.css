@@ -144,10 +144,54 @@ html[data-theme-variant="aestryon"] .has-no-chat .empty-conversation > span {
 html[data-theme-variant="aestryon"] .has-no-chat .empty-conversation > span svg { width: 23px; height: 23px; }
 html[data-theme-variant="aestryon"] .has-no-chat .empty-conversation strong { font-size: 14px; line-height: 1.3; }
 html[data-theme-variant="aestryon"] .has-no-chat .empty-conversation p { color: var(--text); font-size: 12px; line-height: 1.4; }
-.aestryon-source-empty { display: none; }
+.art-pager, .art-corner, .aestryon-source-empty { display: none; }
+.chat-panel.has-no-chat .art-corner {
+  position: absolute; inset-block-start: 14px; inset-inline-end: 14px; z-index: 3;
+  display: flex; align-items: center; gap: 8px;
+}
+.art-pager {
+  align-items: center; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  color: var(--text); background: color-mix(in srgb, var(--surface-solid) 62%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12);
+}
+.art-pager button {
+  display: grid; place-items: center; width: 32px; height: 30px; border: 0; padding: 0;
+  border-radius: inherit; background: transparent; color: inherit; cursor: pointer;
+}
+.art-pager button + button { position: relative; }
+.art-pager button + button::before {
+  content: ''; position: absolute; left: 0; width: 1px; height: 13px;
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+.art-pager .ui-icon { width: 16px; height: 16px; }
+.art-pager button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--primary) 23%, transparent); }
+.art-pager button:active { background: color-mix(in srgb, var(--primary) 36%, transparent); }
+html[data-art-loading] .art-pager button { opacity: .6; cursor: progress; }
+.art-corner .art-pager {
+  background: var(--glass-sheen, none), var(--glass-floating, color-mix(in srgb, var(--surface-solid) 70%, transparent));
+  -webkit-backdrop-filter: var(--glass-floating-filter, blur(9px)); backdrop-filter: var(--glass-floating-filter, blur(9px));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 3px 12px rgb(0 0 0 / .15);
+}
+.art-corner .art-pager button { height: 32px; width: 36px; }
+.header-menu .art-pager { border: 0; background: transparent; box-shadow: none; padding-inline-start: 10px; }
+.header-menu .art-pager span { margin-right: auto; }
+.header-menu .art-pager button { width: 44px; height: 44px; }
+html:is([data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"]):not([data-personal-wallpaper], [data-custom-theme]) {
+  --art-visibility: flex;
+}
+@media (min-width: 821px) {
+  html:not([data-native-platform="android"]) .art-corner .art-pager { display: var(--art-visibility, none); }
+}
+@media (min-width: 1081px) {
+  html:not([data-native-platform="android"]) .chat-actions .art-pager { display: var(--art-visibility, none); }
+}
+@media (max-width: 1080px), (pointer: coarse) and (max-height: 520px) {
+  .header-menu .art-pager { display: var(--art-visibility, none); }
+}
+html[data-native-platform="android"] .header-menu .art-pager { display: var(--art-visibility, none); }
 .chat-panel.has-no-chat .aestryon-source-empty {
   display: inline-flex; align-items: center; gap: 7px;
-  position: absolute; inset-block-start: 14px; inset-inline-end: 14px; z-index: 3;
   width: auto; height: auto; min-height: 34px; padding: 6px 12px; font-size: 12px;
 }
 html[data-theme][data-theme-variant="aestryon"] .chat-panel.has-no-chat :is(.empty-conversation, .aestryon-source-empty) {

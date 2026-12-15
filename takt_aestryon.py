@@ -103,24 +103,35 @@ def prepare_image(data, layout):
 
 
 @lru_cache(maxsize=4)
-def wallpaper(layout, period):
+def artwork_order(layout, period):
+    data, mime = download(FEED, 256 * 1024)
+    if mime != "application/json":
+        return ()
+    artworks = list({item[1]: item for item in candidates(json.loads(data), layout)}.values())
+    Random(period).shuffle(artworks)
+    return tuple(artworks[:8])
+
+
+@lru_cache(maxsize=12)
+def wallpaper(layout, period, slot=0):
     try:
-        data, mime = download(FEED, 256 * 1024)
-        if mime != "application/json":
+        order = artwork_order(layout, period)
+        if not order:
             return None
-        artworks = list(candidates(json.loads(data), layout))
-        Random(period).shuffle(artworks)
+        step = -1 if slot < 0 else 1
+        artworks = [order[(slot + step * i) % len(order)] for i in range(min(3, len(order)))]
         # Try originals from different posts before requesting any samples.
         # A sample is usable only if the decoded raster still meets MIN_SIZE.
-        originals = [(original, original, page) for _, original, page in artworks[:3]]
-        samples = [(sample, original, page) for sample, original, page in artworks[:3] if sample != original]
+        originals = [(original, original, page) for _, original, page in artworks]
+        samples = [(sample, original, page) for sample, original, page in artworks if sample != original]
         for url, original, page in (originals + samples)[:4]:
             try:
                 data, mime = download(url, ORIGINAL_LIMIT if url == original else IMAGE_LIMIT)
                 if raster_matches(data, mime):
                     image = prepare_image(data, layout)
+                    index = next(i for i, item in enumerate(order) if item[1] == original)
                     return {"image": b64encode(image).decode("ascii"), "type": "image/webp",
-                            "original": original, "source_page": page}
+                            "original": original, "source_page": page, "slot": index, "slots": len(order)}
             except (OSError, ValueError, Image.DecompressionBombError):
                 continue
     except (OSError, ValueError):
@@ -134,7 +145,10 @@ def install(app):
         layout = request.args.get("layout")
         if layout not in {"desktop", "mobile"}:
             return jsonify({"error": "Unknown wallpaper layout"}), 400
-        art = wallpaper(layout, int(time.time() // 300))
+        slot = request.args.get("slot", "0")
+        if not re.fullmatch(r"0|-?[1-7]", slot):
+            return jsonify({"error": "Unknown wallpaper slot"}), 400
+        art = wallpaper(layout, int(time.time() // 300), int(slot))
         if art is None:
             return jsonify({"error": "Aestryon temporarily unavailable"}), 503, {"Cache-Control": "no-store"}
         return jsonify(art), 200, {"Cache-Control": "public, max-age=120"}

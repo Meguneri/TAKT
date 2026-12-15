@@ -457,13 +457,22 @@ try {
     const size = mobile ? [1440, 1920] : [3840, 2160];
     const frames = await artworkFrames(page, mobile, size);
     let frame = 0;
+    const manualRequests = [];
     const start = Date.now();
     await page.clock.setFixedTime(start);
     let offline = false;
     await page.route('**/api/appearance/aestryon?*', route => {
       assert.equal(new URL(route.request().url()).searchParams.get('layout'), mode);
+      const slot = new URL(route.request().url()).searchParams.get('slot');
+      if (slot) {
+        manualRequests.push(slot);
+        return offline ? route.fulfill({status:503}) : route.fulfill({json:{
+          image:frames[1], type:'image/webp', original:original.replace('original', 'manual'),
+          source_page:sourcePage + '6', slot:1, slots:3,
+        }});
+      }
       return offline ? route.fulfill({status: 503}) : route.fulfill({
-        json: {image: frames[frame], type: 'image/webp', original: frame ? original.replace('original', 'art-' + frame) : original,
+        json: {image: frames[frame], type: 'image/webp', slot:0, slots:3, original: frame ? original.replace('original', 'art-' + frame) : original,
           source_page: mobile ? 'https://unapproved.test/post' : sourcePage},
       });
     });
@@ -481,6 +490,13 @@ try {
     const emptySource = page.locator('.aestryon-source-empty');
     if (!mobile) {
       await checkSource(emptySource, sourcePage);
+      await page.locator('.art-corner [data-art-step="1"]').click({timeout:3000});
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
+      await checkSource(emptySource, sourcePage + '6');
+      await page.locator('.art-corner [data-art-step="-1"]').click();
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
+      await checkSource(emptySource, sourcePage);
+      assert.deepEqual(manualRequests, ['1']);
       await checkCenteredHint(page);
       await page.setViewportSize({width: 1000, height: 620});
       await checkCenteredHint(page);
@@ -539,6 +555,32 @@ try {
       await checkSource(page.locator(`[data-header-menu] ${control}`), original);
       assert.equal(await page.locator('[data-header-menu]').isVisible(), false);
     } else await checkSource(page.locator('.chat-actions ' + control), sourcePage);
+    if (mobile) await page.locator('[data-action="chat-menu"]').click();
+    const nav = mobile ? '[data-header-menu]' : '.chat-actions';
+    const currentInk = () => page.locator('html').evaluate(el => el.style.getPropertyValue('--aestryon-ink'));
+    const originalInk = await currentInk();
+    const manual = async step => {
+      await page.locator(nav + ' [data-art-step="' + step + '"]').click();
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
+    };
+    await manual(1);
+    assert.notEqual(await currentInk(), originalInk);
+    const requestsAfterNext = manualRequests.length;
+    offline = true;
+    await manual(-1);
+    assert.equal(await currentInk(), originalInk);
+    await manual(1);
+    await manual(-1);
+    assert.equal(manualRequests.length, requestsAfterNext, 'Recent art must work in both directions offline');
+    await manual(-1);
+    assert.equal(manualRequests.at(-1), '-1');
+    assert.equal(await currentInk(), originalInk, 'A failed request keeps the current palette');
+    await manual(1);
+    await manual(-1);
+    assert.equal(manualRequests.length, requestsAfterNext + 1, 'A failed request must keep the history');
+    offline = false;
+    if (mobile) await checkSource(page.locator('[data-header-menu] ' + control), original);
+    await settleAuditLayout(source => page.evaluate(source));
     await page.locator('.message-row.outgoing .message-receipt use').first().waitFor({state: 'attached'});
     const receipt = page.locator('.message-row.outgoing .message-receipt use').first();
     const envelope = await receipt.getAttribute('href');
@@ -623,10 +665,17 @@ try {
       assert.equal(accessibleCard.filter, 'none');
       await page.emulateMedia({contrast: 'no-preference'});
       await checkGlassThemes(page);
+      const kda = () => page.locator('html').getAttribute('data-desktop-wallpaper');
+      const oldKda = await kda();
+      await manual(1);
+      assert.notEqual(await kda(), oldKda);
+      await manual(-1);
+      assert.equal(await kda(), oldKda);
       await page.locator('[data-theme-toggle]').hover();
       await page.locator('[data-theme-choice="light"]').click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       assert.equal(await wallpaper.count(), 0);
+      assert.equal(await page.locator('[data-art-step]:visible').count(), 0);
       assert.equal(await page.locator('[data-theme-icon]').getAttribute('href'), '#icon-sun');
     } else {
       await page.locator('[data-action="mobile-back"]').click();

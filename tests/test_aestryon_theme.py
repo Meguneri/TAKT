@@ -32,6 +32,41 @@ def test_only_explicitly_safe_approved_raster_art_matches_the_layout():
     assert not list(theme.candidates({"items": [wide]}, "desktop"))
 
 
+def test_manual_pages_share_the_rotation_and_ignore_untrusted_offsets(monkeypatch):
+    from flask import Flask
+    app = Flask(__name__)
+    theme.install(app)
+    client = app.test_client()
+    items = [{**art(3840, 2160), "original": f"https://safebooru.org/{n}.png"} for n in range(3)]
+    feed = json.dumps({"nsfw": False, "items": items}).encode()
+    calls = []
+
+    def download(url, limit):
+        calls.append(url)
+        if url == theme.FEED:
+            return feed, "application/json"
+        return b"\x89PNG\r\n\x1a\n", "image/png"
+
+    monkeypatch.setattr(theme, "download", download)
+    monkeypatch.setattr(theme, "prepare_image", lambda data, layout: data)
+    theme.wallpaper.cache_clear()
+    theme.artwork_order.cache_clear()
+    endpoint = "/api/appearance/aestryon?layout=desktop"
+    try:
+        for value in ["url", "999", "-8", "1.5"]:
+            assert client.get(endpoint + "&slot=" + value).status_code == 400
+        assert not calls
+        results = [client.get(endpoint + part).json for part in ["", "&slot=1", "&slot=-1", ""]]
+        assert [artwork["slot"] for artwork in results] == [0, 1, 2, 0]
+        assert all(artwork["slots"] == 3 for artwork in results)
+        first, second, previous, again = [artwork["original"] for artwork in results]
+        assert len({first, second, previous}) == 3 and first == again
+        assert calls.count(theme.FEED) == 1
+    finally:
+        theme.wallpaper.cache_clear()
+        theme.artwork_order.cache_clear()
+
+
 def test_wallpaper_skips_bad_bytes_and_returns_the_image_with_its_original(monkeypatch):
     width, height = 4800, 2700
     rejected = {**art(width, height), "image": "https://safebooru.org/unavailable.jpg",

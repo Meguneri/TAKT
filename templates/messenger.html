@@ -207,7 +207,10 @@
       </section>
 
       <main class="chat-panel has-no-chat" aria-label="Переписка">
-        <button class="icon-button aestryon-source-empty" type="button" data-action="open-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span>Источник обоев</span></button>
+        <div class="art-corner">
+          <div class="art-pager" role="group"></div>
+          <button class="icon-button aestryon-source-empty" type="button" data-action="open-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span>Источник обоев</span></button>
+        </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
             <div class="attachment-drop-choice" data-drop-compress="true"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><strong>Со сжатием</strong><small>Оптимизировать фотографии<br>Остальные файлы — без изменений</small></div>
             <div class="attachment-drop-choice" data-drop-compress="false"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><strong>Без сжатия</strong><small>Сохранить исходное качество<br>До 100 МБ на файл</small></div>
@@ -219,6 +222,7 @@
             <span class="chat-person"><strong></strong><span></span></span>
           </button>
           <div class="chat-actions">
+            <div class="art-pager" role="group"></div>
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
             <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden data-chat-notifications aria-label="Уведомления чата" title="Уведомления чата"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
             <button class="icon-button aestryon-original-desktop" type="button" data-action="open-aestryon-original" aria-label="Источник обоев" title="Источник обоев" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
@@ -912,6 +916,7 @@
     </dialog>
 
     <div class="header-menu" hidden data-header-menu>
+      <div class="art-pager" role="group"><span>Обои</span></div>
       <button class="aestryon-original-mobile" type="button" data-action="open-aestryon-original" hidden>Источник обоев</button>
       <button type="button" data-action="shared-materials">Медиа, файлы и ссылки</button>
       <button type="button" data-action="search-chat">Поиск в этом чате</button>

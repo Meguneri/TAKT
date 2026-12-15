@@ -91,7 +91,29 @@ window.TaktMessengerAccount = (runtime) => {
     layer: app.querySelector('[data-aestryon-wallpaper]'),
     controls: app.querySelectorAll('[data-action="open-aestryon-original"]'),
     mobile: mobileLayoutPreference,
+    onUnavailable: () => showToast(tr('Другой арт пока недоступен', 'No other artwork available yet')),
   });
+  const root = document.documentElement;
+  for (const pager of app.querySelectorAll('.art-pager')) {
+    const title = tr('Обои', 'Wallpaper');
+    pager.setAttribute('aria-label', title);
+    const caption = pager.querySelector('span');
+    if (caption) caption.textContent = title;
+    for (const direction of [-1, 1]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.artStep = String(direction);
+      button.title = direction < 0 ? tr('Предыдущий арт', 'Previous artwork') : tr('Следующий арт', 'Next artwork');
+      button.setAttribute('aria-label', button.title);
+      button.innerHTML = runtime.context.iconMarkup(direction < 0 ? 'chevron-left' : 'chevron-right');
+      button.addEventListener('click', () => {
+        if (root.hasAttribute('data-personal-wallpaper') || root.hasAttribute('data-custom-theme')) return;
+        if (root.dataset.themeVariant === 'aestryon') void aestryonTheme?.step(direction);
+        if (root.dataset.themeVariant === 'kda-firestar') globalThis.TaktWallpaperPreferences?.step(direction);
+      });
+      pager.append(button);
+    }
+  }
   const { currentTheme, setThemePickerOpen, syncThemeControls, setTheme, setMessageColor, bindThemePicker } = window.TaktAppearanceControls({
     ...appearancePreferences, aestryonTheme, tr, themeControl, themePicker, themeToggle, themeToggleIcon, themeLabels, themeChoices,
     mobileThemeChoices, messageColorChoices, mobileLayoutPreference, motionPreference, loadCosmosPanorama, loadCosmosCatalog,

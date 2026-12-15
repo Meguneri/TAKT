@@ -97,8 +97,12 @@
     };
   });
 
-  const create = ({root, layer, controls, mobile}) => {
+  const create = ({root, layer, controls, mobile, onUnavailable}) => {
     let enabled = false, request = null, current = null, outgoing = null;
+    // Keep compressed blobs, not decoded frames. Only the displayed art is
+    // persisted, and no portrait can leak into the landscape history.
+    const history = [];
+    let position = -1;
     let timer = 0, fadeTimer = 0, due = 0, generation = 0;
     const layout = () => root.dataset.nativePlatform === 'android' || mobile.matches ? 'mobile' : 'desktop';
     const dispose = image => {
@@ -118,6 +122,8 @@
       clearOutgoing();
       dispose(current?.image);
       current = null;
+      history.length = 0;
+      position = -1;
       root.style.removeProperty('--aestryon-surface');
       root.style.removeProperty('--aestryon-ink');
       root.style.removeProperty('--aestryon-accent');
@@ -130,7 +136,7 @@
       due = Date.now() + delay;
       timer = setTimeout(() => void refresh(), delay);
     };
-    const paint = async (art, mode, controller, cached = false) => {
+    const paint = async (art, mode, controller, cached = false, direction = 0) => {
       const revision = generation;
       const source = originalUrl(art?.source);
       const blob = art?.blob;
@@ -156,6 +162,19 @@
         frame.append(candidate);
         layer.append(frame);
         current = {image: candidate, source, page, mode, cached};
+        const known = history.indexOf(art);
+        if (known >= 0) position = known;
+        else if (history[position]?.source === source) history[position] = art;
+        else if (direction < 0) {
+          history.unshift(art);
+          if (history.length > 8) history.pop();
+          position = 0;
+        } else {
+          history.splice(position + 1);
+          history.push(art);
+          if (history.length > 8) history.shift();
+          position = history.length - 1;
+        }
         mounted = true;
         for (const [role, color] of Object.entries(palette)) root.style.setProperty('--aestryon-' + role, color);
         showSource(page);
@@ -165,37 +184,56 @@
         if (!mounted) dispose(candidate);
       }
     };
-    const refresh = async () => {
-      if (!enabled || document.hidden || request) return;
+    const refresh = async (direction = 0) => {
+      if (!enabled || document.hidden) return;
+      // A manual choice takes precedence over a delayed automatic refresh.
+      if (request) {
+        if (!direction || root.dataset.artLoading) return;
+        request.abort();
+      }
       clearTimeout(timer);
       const controller = new AbortController();
       request = controller;
+      if (direction) root.dataset.artLoading = 'true';
       const mode = layout();
-      if (!current) {
+      if (!direction && !current) {
         const revision = generation;
         void cachedWallpaper(mode).then(art => revision === generation && paint(art, mode, controller, true)).catch(() => {});
       }
       const deadline = setTimeout(() => controller.abort(), 22_000);
       let delay = retryDelay;
-      try {
-        const response = await fetch(`/api/appearance/aestryon?layout=${mode}`, {signal: controller.signal, cache: 'no-cache'});
-        if (!response.ok) return;
-        const {image, type, original, source_page: page} = await response.json();
-        const source = originalUrl(original);
-        if (!source || !types.has(type) || typeof image !== 'string' || image.length > 5_592_408) return;
-        if (current?.source === source && !current.cached) return;
-        const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
-        const art = {source, page: artworkPage(source, page), blob: new Blob([bytes], {type})};
-        // A restarted client can restore the same URL with new, sharper bytes.
-        if (await paint(art, mode, controller)) {
+      const display = async art => {
+        if (await paint(art, mode, controller, false, direction)) {
           void cachedWallpaper(mode, art).catch(() => {});
           delay = rotationDelay;
         }
+      };
+      try {
+        const adjacent = direction && history[position + direction];
+        if (adjacent) { await display(adjacent); return; }
+        const previous = history[position];
+        const count = previous?.slots || 8;
+        const next = direction ? ((previous?.slot || 0) + direction + count) % count : 0;
+        // A negative offset also tells the server which way to skip unavailable images.
+        const offset = direction < 0 && next ? next - count : next;
+        const url = `/api/appearance/aestryon?layout=${mode}` + (offset ? '&slot=' + offset : '');
+        const response = await fetch(url, {signal: controller.signal, cache: 'no-cache'});
+        if (!response.ok) return;
+        const {image, type, original, source_page: page, slot: index, slots} = await response.json();
+        const source = originalUrl(original);
+        if (!source || !types.has(type) || typeof image !== 'string' || image.length > 5_592_408) return;
+        if (current?.source === source && (direction || !current.cached)) return;
+        const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
+        const size = Number.isInteger(slots) && slots >= 1 && slots <= 8 ? slots : 8;
+        const resolved = Number.isInteger(index) && index >= 0 && index < size ? index : next % size;
+        await display({source, slot: resolved, slots: size, page: artworkPage(source, page), blob: new Blob([bytes], {type})});
       } catch { /* Keep the current art and retry when the service recovers. */ }
       finally {
         clearTimeout(deadline);
         if (request === controller) {
           request = null;
+          delete root.dataset.artLoading;
+          if (direction && delay === retryDelay) onUnavailable?.();
           if (enabled) schedule(delay);
         }
       }
@@ -205,6 +243,7 @@
       clearTimeout(timer);
       request?.abort();
       request = null;
+      delete root.dataset.artLoading;
     };
     mobile.addEventListener('change', () => {
       if (!enabled) return;
@@ -228,6 +267,7 @@
         else { cancel(); resetImage(); }
       },
       source: () => current?.page || '',
+      step: direction => refresh(direction),
     };
   };
   window.TaktAestryonTheme = {create};

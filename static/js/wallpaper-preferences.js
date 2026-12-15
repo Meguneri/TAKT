@@ -12,7 +12,7 @@
     const rotating = load('rotate') !== 'false';
     const selected = choices.includes(load('selected')) ? load('selected') : 'evelynn';
     const last = choices.indexOf(load('last'));
-    return {choices, titles, prefix, rotating, selected, current: rotating ? choices[last >= 0 && last < rotationCount ? (last + 1) % rotationCount : 0] : selected};
+    return {choices, titles, prefix, rotating, selected, rotationCount, current: rotating ? choices[last >= 0 && last < rotationCount ? (last + 1) % rotationCount : 0] : selected};
   };
   // Desktop picks never overwrite the existing mobile portrait preference.
   // Existing saved identities migrate lazily into the corresponding landscape.
@@ -29,7 +29,20 @@
     if(read(desktop.prefix + 'last') !== desktop.current) save(desktop.prefix + 'last', desktop.current);
   };
   paint();
-  let bound = false;
+  let bound = false, updateSelection;
+  const step = direction => {
+    const state = active();
+    const index = state.choices.indexOf(state.current);
+    const count = state.rotationCount;
+    const next = index >= count ? (direction < 0 ? count - 1 : 0) : (index + direction + count) % count;
+    state.current = state.choices[next];
+    if (!state.rotating) {
+      state.selected = state.current;
+      save(state.prefix + 'selected', state.current);
+    }
+    paint();
+    updateSelection?.();
+  };
   const bind = () => {
     if (bound) return;
     const host = document.querySelector('[data-wallpaper-settings]');
@@ -37,6 +50,7 @@
     bound = true;
     const toggle = host.querySelector('input');
     const select = host.querySelector('select');
+    updateSelection = () => { select.value = active().current; };
     const showChoices = () => {
       const state = active(); select.replaceChildren(); toggle.checked = state.rotating;
       state.choices.forEach((name,i) => { const option = document.createElement('option'); option.value=name; option.textContent=state.titles[i]; select.append(option); });
@@ -55,7 +69,7 @@
     });
   };
   const ensure = () => { paint(); if (document.readyState !== 'loading') bind(); };
-  globalThis.TaktWallpaperPreferences = { ensure };
+  globalThis.TaktWallpaperPreferences = { ensure, step };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
   else bind();
 })();

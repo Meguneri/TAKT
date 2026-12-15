@@ -10,9 +10,20 @@ const launch=(store,blocked=false,desktop=false,platform='',dataset={})=>{
  const handlers={};const toggle={addEventListener:(name,fn)=>handlers.toggle=fn};const select={options:[],append(option){this.options.push(option);},replaceChildren(){this.options=[];},addEventListener:(name,fn)=>handlers.select=fn};
  const root={dataset:{nativePlatform:platform,...dataset}};let ready;
  const media={matches:desktop,addEventListener:(name,fn)=>handlers.resize=fn};
- vm.runInNewContext(code,{matchMedia:()=>media,localStorage:{getItem:key=>{if(blocked)throw Error();return store.get(key)??null;},setItem:(key,value)=>{if(blocked)throw Error();store.set(key,value);}},document:{readyState:'loading',documentElement:root,addEventListener:(name,fn)=>ready=fn,createElement:()=>({}),querySelector:()=>({querySelector:selector=>selector==='input'?toggle:select})}});
- ready();return {root,toggle,select,handlers,media};
+ const sandbox={matchMedia:()=>media,localStorage:{getItem:key=>{if(blocked)throw Error();return store.get(key)??null;},setItem:(key,value)=>{if(blocked)throw Error();store.set(key,value);}},document:{readyState:'loading',documentElement:root,addEventListener:(name,fn)=>ready=fn,createElement:()=>({}),querySelector:()=>({querySelector:selector=>selector==='input'?toggle:select})}};
+ vm.runInNewContext(code,sandbox);
+ ready();return {root,toggle,select,handlers,media,step:sandbox.TaktWallpaperPreferences.step};
 };
+test('KDA arrows wrap the art set, keep launch rotation and update only the visible layout',()=>{
+ for(const [wide,platform,last] of [[true,'','kaisa'],[false,'','akali'],[true,'android','akali']]){
+  const store=new Map(), page=launch(store,false,wide,platform);
+  page.step(-1);assert.equal(page.select.value,last);assert.equal(page.toggle.checked,true);
+  page.step(1);assert.equal(page.select.value,'evelynn');
+  page.step(1);assert.equal(page.root.dataset[wide&&!platform?'mobileWallpaper':'desktopWallpaper'],'evelynn');
+  page.toggle.checked=false;page.handlers.toggle();
+  page.step(-1);assert.equal(launch(store,false,wide,platform).select.value,'evelynn');
+ }
+});
 test('adding built-in choices preserves existing order, identities and personal override on every layout',()=>{
  const personal=JSON.stringify({wallpaper:'local-1',dim:31});
  for(const [wide,platform,choices] of [[false,'',mobileOriginals],[true,'android',mobileOriginals],[true,'',desktopOriginals]]){

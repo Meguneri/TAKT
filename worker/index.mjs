@@ -1802,6 +1802,7 @@ const aestryonSources = new Map([
   ['wallhaven', ['g', 'w.wallhaven.cc', /^https:\/\/wallhaven\.cc\/w\/[a-z0-9]+$/]],
 ]);
 const aestryonWallpapers = new Map();
+const aestryonCatalogs = new Map();
 
 function aestryonImageUrl(value, host) {
   if (typeof value !== 'string' || value.length > 2048 || /[\s\\]/.test(value)) return '';
@@ -1832,15 +1833,13 @@ async function fetchAestryonBytes(url, limit) {
   return {bytes, type: response.headers.get('content-type')?.split(';')[0]};
 }
 
-async function loadAestryonWallpaper(layout) {
+async function aestryonCatalog(layout, fitsLayout, period) {
+  const cached = aestryonCatalogs.get(layout);
+  if (cached?.period === period) return cached.artworks;
   const feed = await fetchAestryonBytes('https://aestryon.com/api/discovery-feed?nsfw=false&limit=48', 256 * 1024);
   if (feed.type !== 'application/json') return null;
   const catalog = JSON.parse(new TextDecoder().decode(feed.bytes));
   if (catalog?.nsfw !== false || !Array.isArray(catalog.items)) return null;
-  const [minWidth, minHeight] = layout === 'desktop' ? [2560, 1440] : [1080, 1440];
-  const fitsLayout = (width, height) => Number.isInteger(width) && Number.isInteger(height)
-    && width >= minWidth && height >= minHeight && width <= 8192 && height <= 8192
-    && width * height <= 24_000_000 && (layout === 'desktop' ? width * 9 >= height * 16 : width * 4 <= height * 3);
   const artworks = [];
   for (const item of catalog.items.slice(0, 48)) {
     const [rating, host, postPattern] = aestryonSources.get(item?.source) || [];
@@ -1851,9 +1850,23 @@ async function loadAestryonWallpaper(layout) {
     if (!sample || !original) continue;
     const page = item.source_post_url;
     const sourcePage = typeof page === 'string' && page.length <= 2048 && postPattern.test(page) ? page : original;
-    artworks.push({sample, original, sourcePage});
-    if (artworks.length === 3) break;
+    if (!artworks.some(art => art.original === original)) artworks.push({sample, original, sourcePage});
+    if (artworks.length === 8) break;
   }
+  if (artworks.length) aestryonCatalogs.set(layout, {period, artworks});
+  return artworks;
+}
+
+async function loadAestryonWallpaper(layout, slot, period) {
+  const [minWidth, minHeight] = layout === 'desktop' ? [2560, 1440] : [1080, 1440];
+  const fitsLayout = (width, height) => Number.isInteger(width) && Number.isInteger(height)
+    && width >= minWidth && height >= minHeight && width <= 8192 && height <= 8192
+    && width * height <= 24_000_000 && (layout === 'desktop' ? width * 9 >= height * 16 : width * 4 <= height * 3);
+  const order = await aestryonCatalog(layout, fitsLayout, period);
+  if (!order?.length) return null;
+  const step = slot < 0 ? -1 : 1;
+  const artworks = Array.from({length: Math.min(3, order.length)}, (_, i) =>
+    order[((slot + step * i) % order.length + order.length) % order.length]);
   const originals = artworks.map(({original, sourcePage}) => [original, original, sourcePage]);
   const samples = artworks.filter(({sample, original}) => sample !== original)
     .map(({sample, original, sourcePage}) => [sample, original, sourcePage]);
@@ -1865,19 +1878,25 @@ async function loadAestryonWallpaper(layout) {
       for (let offset = 0; offset < bytes.length; offset += 16384) {
         binary.push(String.fromCharCode(...bytes.subarray(offset, offset + 16384)));
       }
-      return {image: btoa(binary.join('')), type, original, source_page: sourcePage};
+      return {image: btoa(binary.join('')), type, original, source_page: sourcePage,
+        slot: order.findIndex(art => art.original === original), slots: order.length};
     } catch { /* The next safe image may still be available. */ }
   }
   return null;
 }
 
-async function aestryonWallpaper(layout) {
+async function aestryonWallpaper(layout, slot = '0') {
   if (!['desktop', 'mobile'].includes(layout)) return json({error: 'Unknown wallpaper layout'}, 400);
-  const cached = aestryonWallpapers.get(layout);
+  if (!/^(?:0|-?[1-7])$/.test(slot)) return json({error: 'Unknown wallpaper slot'}, 400);
+  const period = Math.floor(Date.now() / 300_000);
+  const key = [layout, period, slot].join(':');
+  const cached = aestryonWallpapers.get(key);
   let art = cached?.art;
   if (!cached || Date.now() >= cached.expires) {
-    art = await loadAestryonWallpaper(layout).catch(() => null);
-    aestryonWallpapers.set(layout, {art, expires: Date.now() + (art ? 300_000 : 30_000)});
+    art = await loadAestryonWallpaper(layout, Number(slot), period).catch(() => null);
+    aestryonWallpapers.delete(key);
+    aestryonWallpapers.set(key, {art, expires: Date.now() + (art ? 300_000 : 30_000)});
+    while (aestryonWallpapers.size > 8) aestryonWallpapers.delete(aestryonWallpapers.keys().next().value);
   }
   return art ? json(art, 200, {'cache-control': 'public, max-age=120'})
     : json({error: 'Aestryon temporarily unavailable'}, 503, {'cache-control': 'no-store'});
@@ -2937,7 +2956,7 @@ async function handleRequest(request, env, context) {
     if (url.pathname.startsWith('/assets/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     if (url.pathname.startsWith('/api/')) {
       if (request.method === 'GET' && url.pathname === '/api/version') return json({ release: RELEASE_VERSION });
-      if (request.method === 'GET' && url.pathname === '/api/appearance/aestryon') return aestryonWallpaper(url.searchParams.get('layout'));
+      if (request.method === 'GET' && url.pathname === '/api/appearance/aestryon') return aestryonWallpaper(url.searchParams.get('layout'), url.searchParams.get('slot') ?? '0');
       if (!env.DB) return json({ error: 'Хранилище не подключено' }, 503);
       if (request.method === 'GET' && url.pathname === '/api/session') {
         const user = await currentUser(request, env.DB);
