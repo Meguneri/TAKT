@@ -129,14 +129,16 @@ try {
     for (const [file, signature, counter] of [
       ['realtime-message-effects', '  return () => {\n    if (!desktopNativeSoundSupported())', 'sound'],
       ['realtime-sync', null, null],
-      ['native-notifications', "const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true, deliveryAllowed = () => true) => {", 'native'],
+      ['native-notifications', /const showNativeNotification = async \([^{}]*?\) => \{/, 'native'],
     ]) {
       await auditClientScript(page, file, script => {
         if (signature) {
-          const brace = signature.indexOf('{');
-          assert.ok(script.replaceAll('\r\n', '\n').includes(signature), 'Missing notification entry point in '+file);
-          script = script.replaceAll('\r\n', '\n').replace(signature,
-            signature.slice(0, brace + 1) + ' window.__feedNotificationAudit.' + counter + '++;' + signature.slice(brace + 1));
+          script = script.replaceAll('\r\n', '\n');
+          const entry = typeof signature === 'string' ? signature : script.match(signature)?.[0];
+          assert.ok(entry && script.includes(entry), 'Missing notification entry point in '+file);
+          const brace = entry.indexOf('{');
+          script = script.replace(entry,
+            entry.slice(0, brace + 1) + ' window.__feedNotificationAudit.' + counter + '++;' + entry.slice(brace + 1));
         }
         if (file === 'realtime-sync') {
           const marker = '  return {';
