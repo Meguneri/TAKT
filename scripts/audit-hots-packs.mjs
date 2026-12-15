@@ -292,6 +292,9 @@ try {
               const bubble = row.querySelector('.message-bubble');
               bubble.style.transition = 'none';
               const style = getComputedStyle(bubble);
+              const meta = getComputedStyle(row.querySelector('.message-meta'));
+              if (['aestryon','cosmos','kda-firestar'].includes(variant)
+                  && meta.backgroundColor === 'rgba(0, 0, 0, 0)') failures.push('unprotected timestamp on ' + variant);
               if (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)'
                   || style.borderTopColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none'
                   || !row.querySelector('.message-meta')?.offsetHeight) failures.push({variant, color, outgoing});

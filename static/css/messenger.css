@@ -3883,6 +3883,12 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 .shared-spoiler-frame.is-spoiler .shared-preview { filter:blur(24px); transform:scale(1.16); pointer-events:none; user-select:none; }
 html .message-row.is-single-emoji:not(.is-editing):not(.is-failed) .message-bubble { background:transparent; border-color:transparent; box-shadow:none; padding:6px 10px; }
 html .message-row.is-single-emoji:not(.is-editing) .message-body { font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; font-size:56px; line-height:1.2; text-align:center; padding:2px 0 6px; }
+/* Keep the time and envelope legible on artwork without framing the emoji. */
+html[data-theme]:is([data-theme-variant="aestryon"], [data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"], [data-personal-wallpaper]) .message-row.is-single-emoji:not(.is-editing, .is-failed) .message-meta {
+  width: fit-content; margin-inline: auto; padding: 2px 6px; border-radius: 999px;
+  color: var(--text); background: var(--surface-solid);
+  background: color-mix(in srgb, var(--surface-solid) 76%, transparent);
+}
 
 .settings-download-link { text-decoration: none; }
 
