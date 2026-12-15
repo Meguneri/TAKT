@@ -4913,7 +4913,7 @@ html[data-theme][data-theme-variant="aestryon"] {
   --soft-blue: color-mix(in srgb, var(--blue) 34%, var(--surface-solid));
   --line: color-mix(in srgb, var(--primary) 17%, transparent);
   --line-strong: color-mix(in srgb, var(--primary) 37%, transparent);
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 24%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface-solid) 64%, transparent);
   --glass-raised: color-mix(in srgb, var(--soft) 84%, transparent);
   --glass-control: color-mix(in srgb, var(--primary) 13%, transparent);
@@ -5218,6 +5218,10 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
 .app-shell > .glass-fog {
   position: absolute; inset: 0; grid-column: 1 / 3; grid-row: 1;
   pointer-events: none; background: var(--fog-tint);
+  /* Sample the same wallpaper as the conversation, with a much smaller
+     radius at the shared edge. No duplicate image or separate crop. */
+  -webkit-backdrop-filter: blur(3px) saturate(1.05);
+  backdrop-filter: blur(3px) saturate(1.05);
 }
 .app-shell.is-pinterest-open > .glass-fog { grid-column: 1; }
 html[data-theme].has-glass-fog {
@@ -5225,7 +5229,7 @@ html[data-theme].has-glass-fog {
   --glass-filter: blur(7px) saturate(1.09);
   --glass-floating-filter: var(--glass-filter);
   --glass-light: rgb(255 255 255 / .115);
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 40%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 34%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface-solid) 58%, transparent);
   --fog-tint: color-mix(in srgb, var(--text) 10%, transparent);
 }
@@ -5234,21 +5238,21 @@ html[data-theme="light"].has-glass-fog {
   --glass-light: color-mix(in srgb, var(--primary) 20%, transparent);
 }
 html[data-theme].has-glass-fog:is([data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"]) {
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 31%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 26%, transparent);
   --fog-tint: color-mix(in srgb, var(--primary) 7%, transparent);
 }
 html[data-theme].has-glass-fog[data-personal-wallpaper] {
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 60%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 54%, transparent);
 }
 html[data-theme].has-glass-fog[data-theme-variant="aestryon"] {
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 24%, transparent);
-  --fog-tint: color-mix(in srgb, var(--surface-solid) 11%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
+  --fog-tint: transparent;
 }
 html[data-theme].has-glass-fog .messenger-app :is(.app-shell, .chat-panel, .message-area) {
   background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 html.has-glass-fog .messenger-app :is(
-  .glass-fog, .pinned-message-bar, .pinterest-toolbar,
+  .pinned-message-bar, .pinterest-toolbar,
   .conversation-jump-bottom, .message-quick-actions button,
   .message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble,
   .theme-picker, .attachment-popover, .header-menu, .message-menu, .profile-popover,
@@ -5263,16 +5267,11 @@ html.has-glass-fog :is(.composer, .chat-header)::before {
   content: ''; pointer-events: none; position: absolute; inset: 0; z-index: -1;
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
 }
-html.has-glass-fog :is(.pinned-message-bar, .pinterest-toolbar, .empty-conversation, .message-quick-actions button) { position: relative; }
-/* A local wash follows the current point. Only this one decorative layer is
-   masked, and it can never paint beyond the hovered control. */
-html.has-glass-fog [data-glass-active]:not(.composer, .chat-header)::before,
-html.has-glass-fog :is(.composer, .chat-header)[data-glass-active]::after {
+html.has-glass-fog .message-bubble[data-glass-active]::before {
   content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
-  border-radius: inherit; background: var(--glass-light);
-  -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
-  --glass-falloff: radial-gradient(circle 180px at var(--glass-point), black, rgb(0 0 0 / .78) 27%, transparent);
-  -webkit-mask-image: var(--glass-falloff); mask-image: var(--glass-falloff);
+  border-radius: inherit;
+  background: radial-gradient(circle 180px at var(--glass-point), var(--glass-light),
+    color-mix(in srgb, var(--glass-light) 78%, transparent) 27%, transparent);
 }
 @media (min-width: 821px) {
   html[data-theme]:is([data-native-platform="macos"], [data-theme-variant="aestryon"], .has-glass-fog) {

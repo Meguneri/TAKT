@@ -24,7 +24,7 @@ html[data-theme][data-theme-variant="aestryon"] {
   --soft-blue: color-mix(in srgb, var(--blue) 34%, var(--surface-solid));
   --line: color-mix(in srgb, var(--primary) 17%, transparent);
   --line-strong: color-mix(in srgb, var(--primary) 37%, transparent);
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 24%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface-solid) 64%, transparent);
   --glass-raised: color-mix(in srgb, var(--soft) 84%, transparent);
   --glass-control: color-mix(in srgb, var(--primary) 13%, transparent);

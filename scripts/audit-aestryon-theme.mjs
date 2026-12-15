@@ -127,9 +127,53 @@ async function checkCenteredHint(page) {
 
 async function moveOverGlass(page, x, y) {
   await page.mouse.move(x, y);
-  await page.waitForFunction(() => document.querySelector('[data-glass-active]'),
-    null, {timeout: 3000});
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function greenScanline(page, clip) {
+  const png = await page.screenshot({clip, scale: 'css'});
+  return page.evaluate(async data => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const pixels = ctx.getImageData(0, 0, img.width, 1).data;
+    return Array.from({length: img.width}, (_, i) => pixels[i * 4 + 1]);
+  }, png.toString('base64'));
+}
+
+async function checkMessageLight(page, bubble) {
+  await settleAuditLayout(source => page.evaluate(source));
+  await bubble.scrollIntoViewIfNeeded();
+  const box = await bubble.boundingBox();
+  const x = Math.floor(box.x + 7), y = Math.floor(box.y + box.height / 2);
+  const pixel = async () => (await greenScanline(page, {x, y, width: 2, height: 2}))[0];
+  const base = await glassPaint(bubble);
+  const before = await pixel();
+  await moveOverGlass(page, x, y);
+  await settleAuditLayout(source => page.evaluate(source));
+  const light = await bubble.evaluate(el => {
+    const style = getComputedStyle(el, '::before');
+    return {visible: style.content !== 'none', filter: style.backdropFilter};
+  });
+  const lit = await pixel();
+  assert.ok(light.visible && lit > before + 3, 'Hover must visibly illuminate the message: ' + [before, lit]);
+  assert.equal(light.filter, 'none', 'Message highlight must not change the backdrop blur');
+  assert.equal((await glassPaint(bubble)).filter, base.filter);
+  await page.mouse.down();
+  const pressed = await pixel();
+  assert.ok(Math.abs(pressed - lit) <= 2, 'Pressing the highlighted bubble should not change its light: ' + [lit, pressed]);
+  assert.equal(await bubble.getAttribute('data-glass-active'), '');
+  // Release outside the bubble so a click menu cannot cover the next sample.
+  await page.mouse.move(300, 640);
+  await page.mouse.up();
+  await page.locator('.message-bubble[data-glass-active]').waitFor({state: 'detached'});
+  await settleAuditLayout(source => page.evaluate(source));
+  const after = await pixel();
+  assert.ok(Math.abs(before - after) <= 2, 'Moving away restores the original bubble: ' + [before, lit, after]);
 }
 
 async function checkGlassThemes(page) {
@@ -168,15 +212,10 @@ async function checkGlassThemes(page) {
     await page.mouse.move(x - 30, y);
     await moveOverGlass(page, x + 3, y + 3);
     const active = await sample();
-    assert.ok(rest.some((value, i) => Math.abs(value - active[i]) >= 4), theme + ' should respond to hover: ' + [rest, active]);
-    const pane = page.locator('.glass-fog[data-glass-active]');
-    const point = () => pane.evaluate(node => node.style.getPropertyValue('--glass-point'));
-    const position = await point();
-    assert.ok(position);
+    assert.deepEqual(active, rest, theme + ': navigation glass must stay still');
+    assert.equal(await page.locator('.glass-fog[data-glass-active]').count(), 0);
     for (const action of ['down', 'up']) {
       await page.mouse[action]();
-      assert.equal(await pane.count(), 1);
-      assert.equal(await point(), position, 'Press must keep the same highlight centre');
       assert.deepEqual(await sample(), active, theme + ' changed on mouse ' + action);
     }
     if (theme === 'cosmos') await page.evaluate(() => document.getElementById('cosmos-glass-sample').remove());
@@ -203,26 +242,17 @@ async function checkGlassThemes(page) {
   await page.locator('.glass-fog').waitFor({state: 'detached'});
 }
 
-async function checkPointerBlur(page) {
+async function checkSteadyGlass(page) {
   const hint = page.locator('.has-no-chat .empty-conversation');
   const art = page.locator('[data-aestryon-wallpaper]');
   const contrastAt = async (x, y) => {
     const clip = {x: Math.round(x) - 13, y: Math.round(y), width: 26, height: 2};
-    const png = await page.screenshot({clip, scale: 'css'});
-    return page.evaluate(async data => {
-      const img = new Image();
-      img.src = 'data:image/png;base64,' + data;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const pixels = ctx.getImageData(0, 0, img.width, 1).data;
-      const green = Array.from({length: img.width}, (_, i) => pixels[i * 4 + 1]);
-      return Math.max(...green) - Math.min(...green);
-    }, png.toString('base64'));
+    const green = await greenScanline(page, clip);
+    return Math.max(...green) - Math.min(...green);
   };
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await settleAuditLayout(source => page.evaluate(source));
+  await page.screenshot({path: resolve(fixture, 'macos-static-glass.png'), scale: 'css'});
   // Use decoded stripes so local contrast measures the actual backdrop blur.
   await art.evaluate(async el => {
     const canvas = document.createElement('canvas');
@@ -242,6 +272,14 @@ async function checkPointerBlur(page) {
   try {
     const list = await page.locator('.list-panel').boundingBox();
     const y = list.y + list.height - 155;
+    // Each rising edge must stay aligned to the same 44px grid through the
+    // sidebar and out into the uncovered artwork, even with the tint applied.
+    const line = await greenScanline(page, {x: 0, y: Math.round(y), width: 528, height: 2});
+    for (let x = 22; x < line.length; x += 44) {
+      if (Math.abs(x - list.x) < 12 || Math.abs(x - list.x - list.width) < 12) continue;
+      const mid = (line[x - 11] + line[x + 11]) / 2;
+      assert.ok(line[x - 3] < mid && line[x + 2] > mid, 'Wallpaper edge shifted at ' + x);
+    }
     const positions = [list.x - 26, list.x + 26];
     const sample = () => Promise.all(positions.map(x => contrastAt(x, y)));
     for (const section of ['chats', 'feeds']) {
@@ -256,34 +294,37 @@ async function checkPointerBlur(page) {
       const rest = await sample();
       await moveOverGlass(page, list.x + 3, y);
       const active = await sample();
-      assert.ok(active.every((value, i) => value < rest[i] - 12),
-        'The glass must soften both sides of the navigation seam in ' + section + ': ' + [rest, active]);
+      assert.deepEqual(active, rest, 'Hover changed the glass in ' + section);
+      assert.ok(rest.every(v => v > 100 && v < 164), 'Keep detail behind the translucent sidebar: ' + rest);
       await page.mouse.down();
-      assert.deepEqual(await sample(), active, 'Press must not reset the local blur');
+      assert.deepEqual(await sample(), rest, 'Press must not change sidebar glass');
       await page.mouse.up();
-      assert.deepEqual(await sample(), active, 'Releasing the button must not reset the local blur');
+      assert.deepEqual(await sample(), rest, 'Release must not change sidebar glass');
       await moveOverGlass(page, list.x + list.width - 22, y);
       const restored = await sample();
       assert.ok(restored.every((v, i) => Math.abs(v - rest[i]) <= 2), 'No trail may remain across the seam: ' + [rest, restored]);
     }
     await page.locator('.feed-card[data-feed-key="news"] .feed-subscribe-button').click();
     await page.locator('[data-feed-notice]').waitFor();
+    await settleAuditLayout(source => page.evaluate(source));
     const header = await page.locator('.chat-header').boundingBox();
     const hx = header.x + header.width / 2, hy = header.y + header.height / 2;
     await clean();
     const feedRest = await contrastAt(hx, hy);
     await moveOverGlass(page, hx, hy);
     const feedActive = await contrastAt(hx, hy);
-    assert.ok(feedActive < feedRest - 5, 'The opened news header should soften: ' + [feedRest, feedActive]);
+    assert.equal(feedActive, feedRest, 'Hover changed the news header');
     await page.keyboard.press('Escape');
     await page.locator('.rail-button[data-view="chats"]').click();
+    await hint.waitFor();
+    await settleAuditLayout(source => page.evaluate(source));
     const h = await hint.boundingBox();
     const x = h.x + h.width - 38, top = h.y + 9;
     await clean();
     const idle = await contrastAt(x, top);
     await moveOverGlass(page, x, top);
     const hovered = await contrastAt(x, top);
-    assert.ok(hovered < idle - 5, 'The centered invitation should soften: ' + [idle, hovered]);
+    assert.equal(hovered, idle, 'Hover changed the invitation');
     const outside = {x: h.x + h.width + 58, y: top};
     const untouched = await contrastAt(outside.x, outside.y);
     await page.mouse.move(outside.x, outside.y);
@@ -300,6 +341,8 @@ async function checkPointerBlur(page) {
     const mb = await menu.boundingBox();
     const hiddenContrast = await contrastAt(mb.x + mb.width / 2, mb.y + mb.height / 2);
     assert.ok(hiddenContrast > 85, 'A hidden message menu left a frosted square on the artwork: ' + hiddenContrast);
+    await checkMessageLight(page, row.locator('.message-bubble'));
+    await checkMessageLight(page, page.locator('.message-area .message-row:not(.outgoing) .message-bubble').last());
     await page.keyboard.press('Escape');
     await hint.waitFor();
     await page.emulateMedia({contrast: 'more'});
@@ -377,7 +420,7 @@ try {
       await page.setViewportSize({width: 1000, height: 620});
       await checkCenteredHint(page);
       await page.setViewportSize({width: 1470, height: 859});
-      await checkPointerBlur(page);
+      await checkSteadyGlass(page);
       await page.screenshot({path: resolve(fixture, 'macos-empty.png'), scale: 'css'});
       offline = true;
       await page.reload();
@@ -502,7 +545,8 @@ try {
         ctx.fillRect(0, 0, 1, 1);
         return {alpha: ctx.getImageData(0, 0, 1, 1).data[3], filter: getComputedStyle(el.parentElement, '::before').backdropFilter};
       });
-      assert.ok((await sidebarPaint()).alpha < 76, 'The Mac sidebar must let the wallpaper show through');
+      const {alpha} = await sidebarPaint();
+      assert.ok(alpha > 0 && alpha < 61, 'The Mac sidebar must let the wallpaper show through');
       await page.emulateMedia({contrast: 'more'});
       await page.waitForFunction(() => matchMedia('(prefers-contrast: more)').matches
         && getComputedStyle(document.querySelector('.app-shell'), '::before').backdropFilter === 'none');
