@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktRealtimeEventRouter = ({
-  app, packagedDesktop, packagedMac, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
+  app, packagedDesktop, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
   getPinnedMessages, getCommittedEventCursor, getCall, setLatestTabSender,
   conversationCache, conversationDirty, messagesById, pinnedMessageIds, remoteTypingByChat, deferredChatNotifications,
   notificationModeCursors, localComposerDrafts, composerSendLocks, notificationModeKey, applyChatNotificationMode,
@@ -183,12 +183,11 @@ window.TaktRealtimeEventRouter = ({
       if (candidate._playSound) shouldPlayIncomingSound = true;
     }
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
-    const windowsNativeNotification = packagedDesktop && !packagedMac;
     const useNativeSystemNotification = Boolean(
       incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
-      // Windows keeps foreground alerts for other conversations. The currently
+      // Desktop keeps foreground alerts for other conversations. The currently
       // visible conversation was excluded above, including catch-up batches.
-      && (windowsNativeNotification || !presenceSurfaceActive() || isPinterestActive())
+      && (packagedDesktop || !presenceSurfaceActive() || isPinterestActive())
     );
     if (hasEligibleNotification && !deferNotification) {
       // A visible open conversation needs no alert sound. Other chats and a
@@ -202,7 +201,8 @@ window.TaktRealtimeEventRouter = ({
         && messageAlertAllowed(incomingNotification, findCurrentChat)
         && !incomingConversationVisible(incomingNotification.chat_id);
       void showNativeNotification(incomingNotification.sender, messageSummaryText(incomingNotification), incomingNotification.avatar_url,
-        incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed)
+        incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed,
+        () => presenceSurfaceActive() && !isPinterestActive())
         .then((shown) => {
           if (!shown && shouldPlayIncomingSound && deliveryAllowed()) playIncomingRealtimeSound();
         })

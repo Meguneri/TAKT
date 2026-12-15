@@ -5,7 +5,9 @@ mod notification_delivery;
 #[cfg(target_os = "macos")]
 mod pinterest;
 use tauri::Manager;
-use tauri_plugin_notification::{NotificationExt, PermissionState};
+use tauri_plugin_notification::NotificationExt;
+#[cfg(not(target_os = "macos"))]
+use tauri_plugin_notification::PermissionState;
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -291,6 +293,7 @@ fn set_unread_badge(window: tauri::Window, count: u32) -> Result<(), String> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn permission_label(state: PermissionState) -> &'static str {
     if state == PermissionState::Granted {
         "granted"
@@ -304,6 +307,12 @@ fn permission_label(state: PermissionState) -> &'static str {
 #[tauri::command]
 async fn native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = app;
+            macos_notification::permission(false)
+        }
+        #[cfg(not(target_os = "macos"))]
         app.notification()
             .permission_state()
             .map(permission_label)
@@ -317,6 +326,12 @@ async fn native_notification_permission(app: tauri::AppHandle) -> Result<String,
 #[tauri::command]
 async fn request_native_notification_permission(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = app;
+            macos_notification::permission(true)
+        }
+        #[cfg(not(target_os = "macos"))]
         app.notification()
             .request_permission()
             .map(permission_label)

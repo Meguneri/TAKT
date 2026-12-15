@@ -55,6 +55,28 @@ function fixture({optedOut = true, permission = 'granted', canPost = true, confi
   return {context, api: context.api, calls, storage, remembered, token};
 }
 
+test('Mac requests once on first use and respects both system denial and app opt-out', async () => {
+  const mac = (permission, optedOut = false) => {
+    const h = fixture({permission, optedOut});
+    delete h.context.window.TaktFirebasePush;
+    h.context.document = {documentElement: {dataset: {nativePlatform: 'macos'}}};
+    return h;
+  };
+  const fresh = mac('default');
+  assert.equal(await fresh.api.sync(fresh.api.prompt()), true);
+  assert.equal(fresh.api.channel(), 'native');
+  assert.equal(await fresh.api.sync(fresh.api.prompt()), true);
+  assert.deepEqual(fresh.calls, ['native_notification_permission', 'request_native_notification_permission', 'native_notification_permission']);
+  const denied = mac('denied');
+  assert.equal(await denied.api.sync(false), false);
+  await assert.rejects(denied.api.sync(true), /macOS/);
+  assert.equal(denied.calls.includes('request_native_notification_permission'), false);
+  assert.equal(denied.api.enabled(), false);
+  const off = mac('granted', true);
+  assert.equal(await off.api.sync(off.api.prompt()), false);
+  assert.deepEqual(off.calls, []);
+});
+
 test('real Android registration path enables, disables and re-enables without changing the OS permission', async () => {
   const h = fixture();
   assert.equal(await h.api.sync(false), false); assert.deepEqual(h.calls, []);

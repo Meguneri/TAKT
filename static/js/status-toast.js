@@ -27,7 +27,7 @@ window.TaktStatusToast = ({
       const dock = rect && rect.width >= 216 && rect.left >= 0 && rect.right <= window.innerWidth + 1
         && !window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)').matches
         && getComputedStyle(list).visibility === 'visible';
-      toast.dataset.dock = dock ? 'list' : 'bottom';
+      toast.dataset.dock = dock ? 'list' : preferList ? 'auto' : 'bottom';
       if (dock) {
         toast.style.setProperty('--toast-left', `${rect.left + 12}px`);
         toast.style.setProperty('--toast-width', `${rect.width - 24}px`);
@@ -38,7 +38,7 @@ window.TaktStatusToast = ({
       app.style.removeProperty('--toast-slot');
       const active = composer?.closest('.chat-panel:not([inert]):not(.has-no-chat)');
       const bounds = active ? composer.getBoundingClientRect() : null;
-      const clearance = bounds?.height ? Math.max(0, window.innerHeight - bounds.top + 16) : 0;
+      const clearance = bounds?.height ? Math.max(0, window.innerHeight - bounds.top + 8) : 0;
       toast.style.setProperty('--toast-composer-clearance', `${clearance}px`);
     };
     syncClearance();

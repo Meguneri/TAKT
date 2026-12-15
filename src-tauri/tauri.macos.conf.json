@@ -10,6 +10,7 @@
       "center": true,
       "resizable": true,
       "fullscreen": false,
+      "backgroundThrottling": "disabled",
       "dragDropEnabled": false,
       "titleBarStyle": "Overlay",
       "hiddenTitle": true,

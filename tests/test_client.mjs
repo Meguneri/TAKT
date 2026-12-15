@@ -1912,8 +1912,8 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /rememberRegistration/);
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /notificationCandidates\.push\(\{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
-  assert.match(realtimeSource, /windowsNativeNotification \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
+  assert.match(realtimeSource, /packagedDesktop \|\| !presenceSurfaceActive\(\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed,\s*\(\) => presenceSurfaceActive\(\) && !isPinterestActive\(\)/);
   assert.match(nativeDeliverySource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
@@ -1921,7 +1921,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(androidPushService, /NotificationVisibilityPolicy\.shouldSuppress/);
   assert.doesNotMatch(androidPushService, /if \(appForeground && !forceShow\) return/);
   assert.match(clientSessionSource, /syncPushSubscription\(promptForNativeNotifications\)/);
-  assert.match(clientSessionSource, /nativeFcmSupported\(\) && nativeNotificationPromptNeeded\(\)/);
+  assert.match(clientSessionSource, /\(nativeFcmSupported\(\) \|\| macOS\) && nativeNotificationPromptNeeded\(\)/);
   assert.match(notificationIndicatorsSource, /setVisibleConversation\(String\(userId\), String\(chatId\), visible\)/);
   assert.match(clientLifecycleSource, /consumePendingChatId/);
   assert.match(clientLifecycleSource, /takt-open-chat/);
@@ -2604,7 +2604,7 @@ test('a slow history refresh never pauses the realtime message stream', async ()
   await handling;
 });
 
-test('Windows realtime keeps open conversations quiet and alerts other dialogs once', async () => {
+test('Desktop realtime keeps open conversations quiet and alerts other dialogs once', async () => {
   const sounds = [];
   const nativeSounds = [];
   const notifications = [];
@@ -2706,6 +2706,20 @@ test('Windows realtime keeps open conversations quiet and alerts other dialogs o
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(notifications.length, 5, 'Returning to the visible chat stays quiet');
 
+  context.activeChatId = 9;
+  const macSounds = nativeSounds.length;
+  await context.handle(message);
+  assert.equal(notifications.length, 6, 'Mac shows a visible alert for another chat in foreground');
+  assert.equal(notifications.at(-1)[6](), true);
+  surfaceActive = false;
+  context.activeChatId = 7;
+  await context.handle(message);
+  assert.equal(notifications.length, 7, 'A minimized Mac alerts even for the last selected conversation');
+  assert.equal(notifications.at(-1)[6](), false);
+  surfaceActive = true;
+  assert.equal(notifications.at(-1)[5](), false, 'Reading the chat before delivery cancels that alert');
+  assert.equal(nativeSounds.length, macSounds + 2, 'Only one sound per eligible message');
+
   context.packagedMac = false;
   context.activeChatId = 9;
   const before = nativeSounds.length;
@@ -2725,7 +2739,7 @@ test('native notification avatar loading has a deadline and cannot block the toa
   assert.match(notificationSource, /Promise\.race\(/);
   assert.match(notificationSource, /timeoutMs = 1200/);
   assert.match(nativeDeliverySource, /show_native_notification/);
-  assert.match(notificationSource, /packagedDesktop && !packagedMac[\s\S]*boundedNativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(notificationSource, /: packagedDesktop\s*\? await boundedNativeNotificationAvatar\(avatarUrl\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)\.catch/);
 });
 
@@ -3466,7 +3480,7 @@ test('message color setting updates every outgoing bubble and persists', () => {
   assert.match(appearanceSync, /setMessageColor\(remoteColor, \{ persist: true, sync: false \}\)/);
   assert.match(appearanceControls, /if \(normalized === 'auto'\) delete document\.documentElement\.dataset\.messageColor/);
   assert.match(settingsCommandsSource, /'set-message-color': \([^)]*\) => \{ setMessageColor\(target\.dataset\.messageColorChoice\)/);
-  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed\) \.message-bubble/);
+  assert.match(css, /html\[data-theme\]\[data-message-color\] \.message-row\.outgoing:not\(\.is-failed, \.is-single-emoji, \.is-hero-sticker\) \.message-bubble/);
   for (const value of values.slice(1)) {
     assert.match(css, new RegExp(`html\\[data-message-color="${value}"\\] \\{[^}]*--chosen-message-accent:`));
   }

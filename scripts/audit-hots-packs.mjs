@@ -269,6 +269,47 @@ try {
     await page.locator('[data-action="send"]').click();
     await page.waitForFunction(() => document.querySelector('.message-row.is-single-emoji .hots-emoji'));
     await page.waitForFunction(() => !document.querySelector('[data-message-input] img[data-takt-emoji]'));
+    // Custom outgoing colours must not put a box around a standalone emoji.
+    const emojiStyles = await page.evaluate(() => {
+      const root = document.documentElement;
+      const previous = {...root.dataset};
+      const sample = document.querySelector('.message-row.is-single-emoji .hots-emoji').closest('.message-row');
+      const holder = document.createElement('div');
+      holder.style.cssText = 'position:fixed;left:-2000px;visibility:hidden';
+      sample.parentNode.append(holder);
+      const failures = [];
+      try {
+        for (const variant of ['light', 'dark', 'aestryon', 'cosmos', 'graphite', 'kda-firestar']) {
+          root.dataset.theme = variant === 'light' ? 'light' : 'dark';
+          root.dataset.themeVariant = variant;
+          for (const color of ['auto','plum']) {
+            if (color === 'auto') delete root.dataset.messageColor;
+            else root.dataset.messageColor = color;
+            for (const outgoing of [false,true]) {
+              const row = sample.cloneNode(true);
+              row.classList.toggle('outgoing', outgoing);
+              holder.replaceChildren(row);
+              const bubble = row.querySelector('.message-bubble');
+              bubble.style.transition = 'none';
+              const style = getComputedStyle(bubble);
+              if (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+                  || style.borderTopColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none'
+                  || !row.querySelector('.message-meta')?.offsetHeight) failures.push({variant, color, outgoing});
+              row.classList.remove('is-single-emoji');
+              if (outgoing && color === 'plum' && !style.backgroundImage.includes('gradient')) failures.push('lost chosen colour');
+            }
+          }
+        }
+      } finally {
+        holder.remove();
+        for (const key of ['theme','themeVariant','messageColor']) {
+          if (previous[key] === undefined) delete root.dataset[key];
+          else root.dataset[key] = previous[key];
+        }
+      }
+      return failures;
+    });
+    assert.deepEqual(emojiStyles, [], 'Standalone emoji should be unboxed on both sides, text keeps its colour');
     await page.screenshot({path: resolve(output, `${name}-messages.png`)});
     // Messages must remain usable while the optional favorites request is slow.
     let releaseFavorites;

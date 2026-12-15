@@ -536,6 +536,8 @@ try {
         const rect = element.getBoundingClientRect();
         return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       });
+      assert.ok(await normalRow.evaluate((row, {x,y}) => row.contains(document.elementFromPoint(x,y)), point),
+        'The notification settings confirmation must leave the last message available for swipe reply');
       await touchSwipe(point, -80);
       await page.waitForFunction(() => !document.querySelector('[data-replying]').hidden);
       assert.equal(await input.evaluate(node=>node.value), draft, 'Ordinary swipe reply retains its existing draft.');

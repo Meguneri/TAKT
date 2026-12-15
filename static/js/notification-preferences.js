@@ -15,13 +15,13 @@ window.TaktNotificationPreferences = ({
     notificationDeviceState = state;
     notificationStatus.dataset.state = state;
     const copy = {
-      loading: [tr('Проверяем это устройство…', 'Checking this device…'), tr('Сверяем разрешение браузера и подписку Такта.', 'Checking browser permission and the Takt subscription.')],
+      loading: [tr('Проверяем это устройство…', 'Checking this device…'), tr('Проверяем разрешение на уведомления.', 'Checking notification permission.')],
       enabled: [tr('Включены на этом устройстве', 'Enabled on this device'), notificationDevice.channel === 'native'
-        ? tr('Приложение покажет системное уведомление, когда оно свёрнуто.', 'The app will show a system notification while it is minimized.')
+        ? tr('Уведомления приходят из других чатов и при свёрнутом окне. Для этого оставьте Такт запущенным.', 'Keep Takt running for alerts from other chats and while minimized.')
         : notificationDevice.channel === 'fcm'
           ? tr('FCM доставит сообщение, даже когда Android выгрузил приложение.', 'FCM can deliver messages after Android removes the app from memory.')
         : tr('Сообщения придут, даже когда вкладка Такта закрыта.', 'Messages can arrive even when the Takt tab is closed.')],
-      disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Браузер готов — включение займёт одно нажатие.', 'The browser is ready — enabling takes one click.')],
+      disabled: [tr('Выключены в Такте', 'Disabled in Takt'), tr('Нажмите «Включить», чтобы получать уведомления на этом устройстве.', 'Choose Enable to get notifications on this device.')],
       denied: [tr('Заблокированы системой', 'Blocked by the system'), tr('Разрешите уведомления в настройках приложения или сайта в системе.', 'Allow notifications in the system settings for this app or site.')],
       error: [tr('Не удалось проверить уведомления', 'Could not check notifications'), tr('Проверьте соединение и повторите проверку.', 'Check your connection and retry.')],
       unsupported: [tr('Не поддерживаются', 'Not supported'), tr('Этот браузер не умеет принимать фоновые push-уведомления.', 'This browser cannot receive background push notifications.')],
@@ -197,7 +197,7 @@ window.TaktNotificationPreferences = ({
       : currentPushSubscription().then((subscription) => requestNotificationJson('/api/push/test', {
         method: 'POST', body: JSON.stringify({ endpoint: subscription?.endpoint || '' }),
       }));
-    void requireNotificationTestDelivery(operation).then(() => showToast(tr('Тестовое уведомление и звук проверены', 'Test notification and sound checked'), { tone: 'success' }))
+    void requireNotificationTestDelivery(operation).then(() => showToast(tr('Тестовое уведомление отправлено', 'Test notification sent'), { tone: 'success' }))
       .catch((error) => showToast(error.message)).finally(() => { notificationTest.disabled = notificationDeviceState !== 'enabled'; });
   };
 

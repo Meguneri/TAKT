@@ -8,6 +8,26 @@ use std::{
 #[cfg(target_os = "macos")]
 const TAKT_BUNDLE_IDENTIFIER: &str = "chat.meguneri.takt";
 
+// The desktop notification plugin unconditionally returns Granted on macOS.
+// Query the application's actual Notification Center authorization instead.
+pub fn permission(interactive: bool) -> Result<String, String> {
+    unsafe extern "C" {
+        fn takt_notification_permission(interactive: i32) -> i32;
+    }
+    // SAFETY: the Objective-C bridge takes and returns only a scalar. Its
+    // completion blocks own their state even when the worker times out.
+    permission_label(unsafe { takt_notification_permission(i32::from(interactive)) })
+}
+
+fn permission_label(status: i32) -> Result<String, String> {
+    match status {
+        0 => Ok("default".into()),
+        1 => Ok("granted".into()),
+        2 => Ok("denied".into()),
+        _ => Err("Не удалось проверить разрешение на уведомления в macOS".into()),
+    }
+}
+
 /// mac-notification-sys otherwise asks AppleScript for an application literally
 /// named `use_default`, which opens macOS' "Choose Application" dialog. Bind the
 /// legacy notification center to the installed Takt bundle before first use.
@@ -111,6 +131,14 @@ pub fn show_with_sender_avatar(title: &str, body: &str, avatar: &Path) -> Result
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+
+    #[test]
+    fn permission_requires_a_positive_system_result() {
+        assert_eq!(super::permission_label(0).unwrap(), "default");
+        assert_eq!(super::permission_label(1).unwrap(), "granted");
+        assert_eq!(super::permission_label(2).unwrap(), "denied");
+        assert!(super::permission_label(-1).is_err());
+    }
 
     #[test]
     fn notification_delegate_can_present_while_takt_is_foreground() {

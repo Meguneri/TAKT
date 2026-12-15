@@ -5285,6 +5285,7 @@ dependencies = [
  "aes-gcm",
  "argon2",
  "base64 0.22.1",
+ "cc",
  "cookie_store",
  "getrandom 0.3.4",
  "mac-notification-sys",

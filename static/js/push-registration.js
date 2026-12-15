@@ -124,6 +124,10 @@ window.TaktPushRegistration = ({
     // is already granted. Disabling in Takt does not revoke that OS permission.
     const permission = await waitForNotification(invoke('native_notification_permission'));
     if (!interactive || permission === 'granted') return permission;
+    if (permission === 'denied' && globalThis.document?.documentElement?.dataset?.nativePlatform === 'macos') {
+      throw new Error(tr('Разрешите уведомления для Такта в системных настройках macOS → Уведомления.',
+        'Allow Takt in macOS System Settings → Notifications.'));
+    }
     return waitForNotification(invoke('request_native_notification_permission'), 60000);
   };
   const pushKeyMatches = (subscription, publicKey) => {

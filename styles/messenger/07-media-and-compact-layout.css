@@ -385,6 +385,13 @@ html .toast.is-dialog-toast[data-placement="bottom"] {
 html .toast[data-placement="bottom"] { --toast-offset: 6px; transform-origin: bottom center; }
 /* The list scrolls above its status slot. Opening it never resizes the timeline. */
 .list-panel .inbox-list { margin-bottom: var(--toast-slot, 0px); }
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  /* The list has no composer. Keep its final actions above the tab bar tappable. */
+  html .messenger-app:not(.chat-open) .toast[popover][data-dock="auto"] {
+    inset: calc(60px + var(--takt-native-safe-top, env(safe-area-inset-top, 0px))) 0 auto;
+    transform-origin: top center;
+  }
+}
 html .toast[popover][data-dock="list"] {
   inset: auto auto var(--toast-bottom) var(--toast-left); margin: 0;
   inline-size: min(var(--toast-width), 320px);

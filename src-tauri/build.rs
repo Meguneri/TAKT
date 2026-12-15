@@ -3,6 +3,16 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=TAKT_UPDATER_PUBLIC_KEY");
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    if target_os == "macos" {
+        println!("cargo:rerun-if-changed=src/macos_notification_permission.m");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
+        cc::Build::new()
+            .file("src/macos_notification_permission.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("takt_macos_permission");
+    }
     let release = std::env::var("PROFILE").is_ok_and(|profile| profile == "release");
     if release && matches!(target_os.as_str(), "windows" | "macos" | "linux") {
         let public_key = std::env::var("TAKT_UPDATER_PUBLIC_KEY").unwrap_or_default();

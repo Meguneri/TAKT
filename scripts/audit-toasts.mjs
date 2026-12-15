@@ -285,8 +285,57 @@ try {
   assert.deepEqual(avatarResult, { output: 'data:image/png', width: 192, height: 192 });
   report.scenarios.push({ name: 'windows-foreground', openChatQuiet: true, otherChatBanner: true, staleWebViewFocus: true,
     nativeErrorFallback: true, foregroundRetry: true, backgroundRetry: true, systemNotificationPreserved: true, draftPreserved: true, avatarResult });
-  await sender.close();
   await nativeContext.close();
+  // Real messages via the isolated demo server. Only the macOS bridge and
+  // foreground state are simulated, so we never change system preferences.
+  const mac = await browser.newContext({ viewport: {width: 1280, height: 800}, serviceWorkers: 'block',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15' });
+  await mac.request.post(base + 'api/auth/demo');
+  await mac.addInitScript(() => {
+    localStorage.setItem('takt.native-notifications', 'on');
+    window.macCalls = [];
+    window.macActive = true;
+    Object.defineProperty(document, 'hidden', {get: () => !window.macActive});
+    Object.defineProperty(document, 'hasFocus', {value: () => window.macActive});
+    window.__TAURI__ = {core:{invoke: async (command, args) => {
+      if (command === 'native_notification_permission') return 'granted';
+      if (['play_native_notification_sound', 'show_native_notification'].includes(command)) {
+        window.macCalls.push({command, args});
+        return true;
+      }
+      return null;
+    }}};
+  });
+  page = await mac.newPage();
+  page.on('pageerror', error => report.errors.push(`mac: ${error.message}`));
+  await page.goto(base);
+  for (const [mode,chat] of [['visible',1], ['other',3], ['minimized',3]]) {
+    await page.locator(`.view-card[data-chat-id="${chat}"]`).click();
+    await page.locator('[data-message-input]').fill('Черновик');
+    await page.evaluate(active => { window.macCalls = []; window.macActive = active; }, mode !== 'minimized');
+    const body = `Проверка уведомлений · ${mode} ${Date.now()}`;
+    const response = await sender.request.post(base + 'api/chats/1/messages', {
+      headers: { 'X-CSRF-Token': session.csrf_token }, data: { body, client_id: 'mac-' + mode + '-' + Date.now() },
+    });
+    assert.equal(response.status(), 201);
+    if (mode === 'visible') await page.locator('.message-row').filter({hasText:body}).waitFor();
+    else await page.waitForFunction(() => window.macCalls.length > 0);
+    const banner = page.locator('[data-toast].is-visible');
+    if (mode === 'other') {
+      await banner.filter({hasText:body}).waitFor();
+      assert.equal(await banner.getAttribute('data-dock'), 'list');
+      await page.screenshot({path:resolve(output, 'mac-other-chat.png')});
+      await banner.locator('[data-toast-dismiss]').click();
+    } else assert.equal(await banner.count(), 0);
+    const calls = await page.evaluate(() => window.macCalls);
+    assert.deepEqual(calls.map(c => c.command), mode === 'visible' ? [] :
+      [mode === 'other' ? 'play_native_notification_sound' : 'show_native_notification']);
+    if (mode === 'minimized') assert.equal(calls[0].args.body, body);
+    assert.equal(await page.locator('[data-message-input]').evaluate(node => node.value), 'Черновик');
+  }
+  report.scenarios.push({name:'macos', openChatQuiet:true, otherChatBanner:true, minimizedNative:true});
+  await mac.close();
+  await sender.close();
   assert.deepEqual(report.errors, []);
 } catch (error) {
   await page?.screenshot({ path: resolve(output, 'failure.png') }).catch(() => {});

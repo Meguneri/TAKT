@@ -185,7 +185,8 @@ window.TaktClientSession = ({
     else { renderNoActiveChat(); scheduleConversationWarm(state.chats); }
     void heartbeatPresence();
     if (nativeNotificationsSupported() || ('Notification' in window && Notification.permission === 'granted')) {
-      const promptForNativeNotifications = nativeFcmSupported() && nativeNotificationPromptNeeded();
+      const macOS = document.documentElement?.dataset?.nativePlatform === 'macos';
+      const promptForNativeNotifications = (nativeFcmSupported() || macOS) && nativeNotificationPromptNeeded();
       void runNotificationOperation(() => syncPushSubscription(promptForNativeNotifications))
         .catch((error) => { if (promptForNativeNotifications) showToast(error.message); });
     }

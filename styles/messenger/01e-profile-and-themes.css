@@ -662,8 +662,9 @@ html[data-theme="dark"][data-theme-variant="graphite"][data-message-color] {
   --chosen-message-border: color-mix(in srgb, var(--chosen-message-accent) 62%, #aeb8c7);
   --chosen-message-shadow: 0 8px 24px rgba(0,0,0,.3);
 }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-bubble { color: var(--chosen-message-foreground); border-color: var(--chosen-message-border); background: var(--chosen-message-background); box-shadow: var(--chosen-message-shadow); }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-meta { color: var(--chosen-message-meta); }
+/* Custom colours belong to text bubbles, never to standalone artwork. */
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed, .is-single-emoji, .is-hero-sticker) .message-bubble { color: var(--chosen-message-foreground); border-color: var(--chosen-message-border); background: var(--chosen-message-background); box-shadow: var(--chosen-message-shadow); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed, .is-single-emoji, .is-hero-sticker) .message-meta { color: var(--chosen-message-meta); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link { color: var(--chosen-message-link); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link:hover,
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link:focus-visible { color: var(--chosen-message-foreground); }
