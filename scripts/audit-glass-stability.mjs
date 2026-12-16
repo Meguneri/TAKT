@@ -1,3 +1,4 @@
+import {setAppearanceMedia} from './audit-appearance-media.mjs';
 // A moving conversation must not republish a window-sized blur mask.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
@@ -69,6 +70,7 @@ try {
   await context.route(url => ![base, 'null'].includes(url.origin), route => route.abort());
   assert.ok((await context.request.post(base + '/api/auth/demo')).ok());
   const page = await context.newPage(), errors = [];
+  await setAppearanceMedia(page, {reducedMotion:'no-preference'});
   page.setDefaultTimeout(7500);
   page.on('pageerror', e => errors.push(e.message));
   await page.route(base + '/', async route => {
