@@ -1,0 +1,77 @@
+name: Build unsigned Android APK for offline signing
+on:
+  push:
+    branches: [ci/android-194]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Meguneri/TAKT'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - name: Require the current development commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/Meguneri/TAKT/commits/development --jq .sha)" = "$GITHUB_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare Firebase messaging client resources
+        env:
+          CLIENT_CONFIG: ${{ secrets.TAKT_ANDROID_FIREBASE_CLIENT_194 }}
+        run: |
+          set -eu
+          test -n "$CLIENT_CONFIG"
+          umask 077
+          dest=src-tauri/gen/android/app/google-services.json
+          printf '%s' "$CLIENT_CONFIG" | base64 -d > "$dest"
+          jq -e '.client[0].client_info.android_client_info.package_name == "chat.meguneri.takt"' "$dest" >/dev/null
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d
+        with:
+          toolchain: 1.98.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - name: Prepare Android SDK and desktop regression dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          npm ci
+          python -m pip install -r requirements-dev.txt
+      - name: Run release checks
+        run: node scripts/check-release.mjs
+      - name: Build and verify universal unsigned package
+        env:
+          TAKT_NATIVE_ASSET_PROFILE: android
+        run: |
+          set -euo pipefail
+          chmod +x src-tauri/gen/android/gradlew
+          node_modules/.bin/tauri android build --apk --target aarch64 armv7 i686 x86_64 --ci
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          test "$(wc -c < "$apk")" -lt 157286400
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/package-info"
+          grep -F "package: name='chat.meguneri.takt'" "$RUNNER_TEMP/package-info" | grep -F "versionName='$version'"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -Fx "lib/$abi/libtakt_lib.so" "$RUNNER_TEMP/entries"
+          done
+          mkdir -p artifacts/unsigned
+          cp "$apk" "artifacts/unsigned/Takt-$version-android-universal-unsigned.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: takt-android-${{ github.sha }}
+          path: artifacts/unsigned/Takt-*-android-universal-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
