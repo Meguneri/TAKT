@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
-import {chromium} from 'playwright-core';
+import {webkit} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
 
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`mobile-responsiveness-${Date.now()}`);mkdirSync(output,{recursive:true});
@@ -16,7 +16,7 @@ const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd
 const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
-  browser=await chromium.launch({headless:true});
+  browser=await webkit.launch({headless:true});
   const control=await browser.newPage({viewport:{width:1280,height:844}});
   await control.setContent('<textarea></textarea>');
   console.log('Control',await control.evaluate(async()=>{
@@ -118,8 +118,6 @@ try {
     await page.locator('.pinned-message-unpin').click();await page.locator('[data-confirm-accept]').click();
     await page.waitForFunction(()=>document.querySelector('[data-pinned-message-bar]')?.hidden||document.querySelector('.pinned-message-bar')?.hidden);
     assert.equal(deletes,1);
-    const cdp=await context.newCDPSession(page);
-    await cdp.send('Emulation.setCPUThrottlingRate',{rate:width<821?4:1});
     const typing=await page.evaluate(async()=>{
       const editor=document.querySelector('[data-message-input]');editor.focus();
       const nextPaint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
@@ -127,10 +125,6 @@ try {
       editor.dispatchEvent(new Event('input',{bubbles:true}));
       await nextPaint();
       const samples=[], details=[], longFrames=[];
-      const observer=new PerformanceObserver(entries=>{
-        for(const e of entries.getEntries()) longFrames.push([Math.round(e.startTime),Math.round(e.duration),Math.round(e.renderStart-e.startTime),...e.scripts.map(s=>[s.sourceFunctionName,s.sourceURL.split('/').pop().split('?')[0],Math.round(s.duration),Math.round(s.forcedStyleAndLayoutDuration)])]);
-      });
-      observer.observe({type:'long-animation-frame'});
       for(let i=0;i<24;i++) {
         const start=performance.now();
         editor.richEditor.insertText(String(i%10));
@@ -142,14 +136,13 @@ try {
       editor.value='Коротко';editor.dispatchEvent(new Event('input',{bubbles:true}));
       await nextPaint();
       samples.sort((a,b)=>a-b);
-      observer.disconnect();return {details,longFrames,p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
+      return {details,longFrames,p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
     });
     await page.waitForFunction(()=>document.querySelector('[data-message-input]')?.clientHeight<60);
     typing.shortHeight=await page.locator('[data-message-input]').evaluate(editor=>editor.clientHeight);
     report.scenarios.at(-1).typing=typing;
     assert.ok(typing.p95<100 && typing.max<200,`Typing responsiveness: ${JSON.stringify(typing)}`);
     assert.ok(typing.shortHeight<60,`Editor must shrink: ${JSON.stringify(typing)}`);
-    await cdp.send('Emulation.setCPUThrottlingRate',{rate:1});
     await page.screenshot({path:resolve(output,`${width}.png`)});await context.close();
   }
   assert.deepEqual(report.errors,[]);

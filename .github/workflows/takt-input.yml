@@ -22,7 +22,7 @@ jobs:
           cache: pip
       - run: |
           npm ci
-          node_modules/.bin/playwright-core install chromium --only-shell
+          node_modules/.bin/playwright-core install webkit
           python -m pip install -r requirements-dev.txt
           npm run build
       - run: node scripts/audit-mobile-responsiveness.mjs
