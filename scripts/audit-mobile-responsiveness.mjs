@@ -113,17 +113,23 @@ try {
       editor.value='Проверка отзывчивости '.repeat(20);
       editor.dispatchEvent(new Event('input',{bubbles:true}));
       await nextPaint();
-      const samples=[];
+      const samples=[], details=[], longFrames=[];
+      const observer=new PerformanceObserver(entries=>{
+        for(const e of entries.getEntries()) longFrames.push([Math.round(e.startTime),Math.round(e.duration),Math.round(e.renderStart-e.startTime),...e.scripts.map(s=>[s.sourceFunctionName,s.sourceURL.split('/').pop().split('?')[0],Math.round(s.duration),Math.round(s.forcedStyleAndLayoutDuration)])]);
+      });
+      observer.observe({type:'long-animation-frame'});
       for(let i=0;i<24;i++) {
         const start=performance.now();
         editor.richEditor.insertText(String(i%10));
+        const entered=performance.now();
         await nextPaint();
+        details.push([Math.round(start),Math.round(entered-start),Math.round(performance.now()-start)]);
         samples.push(performance.now()-start);
       }
       editor.value='Коротко';editor.dispatchEvent(new Event('input',{bubbles:true}));
       await nextPaint();
       samples.sort((a,b)=>a-b);
-      return {p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
+      observer.disconnect();return {details,longFrames,p95:samples[Math.floor(samples.length*.95)],max:samples.at(-1)};
     });
     await page.waitForFunction(()=>document.querySelector('[data-message-input]')?.clientHeight<60);
     typing.shortHeight=await page.locator('[data-message-input]').evaluate(editor=>editor.clientHeight);
