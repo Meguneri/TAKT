@@ -53,29 +53,46 @@ test('mobile theme controls never start the hidden desktop panorama',async()=>{
   assert.equal(await context.load(),false);
 });
 
-test('desktop keeps one independently moving layer for faint stars across resizes',()=>{
-  const canvas={before(node){node.parentNode=this;layers.add(node);}};
-  const layers=new Set();
+test('desktop star cache moves in backing pixels without an oversized DOM canvas',()=>{
+  const blits=[];
   const context=vm.createContext({
-    cosmosStarfield:canvas,cosmosWidth:2560,cosmosHeight:1440,cosmosPixelRatio:.65,
+    cosmosStarfield:{before(){assert.fail('overscan must stay offscreen');}},
+    cosmosWidth:2560,cosmosHeight:1440,cosmosPixelRatio:.65,
     cosmosStars:[],cosmosStaticLayer:null,cosmosSceneDirty:true,cosmosPointerX:0,cosmosPointerY:0,
-    cosmosContext:{clearRect(){},setTransform(){},drawImage(){assert.fail('full sky copied onto animation frame');}},
-    drawCosmosLuminaries(){},document:{createElement:()=>({
-      style:{},getContext:()=>({setTransform(){}}),remove(){layers.delete(this);}
-    })}
+    cosmosContext:{clearRect(){},setTransform(){},drawImage(...args){blits.push(args);}},
+    drawCosmosLuminaries(){},document:{createElement:()=>({getContext:()=>({setTransform(){}})})}
   });
   const part=(from,to)=>source.slice(source.indexOf('  const '+from+' ='),source.indexOf('  const '+to+' ='));
   vm.runInContext(part('cacheCosmosStars','drawCosmosHalo')+part('drawCosmosStarfield','resizeCosmosStarfield')+
     'globalThis.cache=cacheCosmosStars;globalThis.draw=drawCosmosStarfield;',context);
   context.cache();
-  const first=context.cosmosStaticLayer;
   context.draw(0,{passiveX:0,passiveY:0,elapsed:0});
-  const initial=first.style.transform;
   context.draw(100,{passiveX:.5,passiveY:.5,elapsed:.1});
-  assert.notEqual(first.style.transform,initial);
+  assert.equal(blits[0][0],blits[1][0]);
+  assert.notEqual(blits[0][1],blits[1][1]);
+  assert.ok(blits.every(args=>args.length===3&&args.slice(1).every(Number.isInteger)));
+});
+
+test('slow compositor reuses the full filtered panorama and releases it on resize',()=>{
+  let removed=0,painted=0;
+  const ctx={filter:'none',drawImage(){painted++;}};
+  const layer={style:{},remove(){removed++;},getContext:()=>ctx};
+  const image={naturalWidth:6000,naturalHeight:3000,style:{},getBoundingClientRect:()=>({width:3208,height:1804}),before(){}};
+  const context=vm.createContext({cosmosPanorama:image,cosmosRetainedPanorama:null,cosmosPointerX:0,cosmosPointerY:0,
+    mobileLayoutPreference:{matches:false},window:{devicePixelRatio:1,getComputedStyle:()=>({filter:'brightness(.78)'})},
+    document:{createElement:()=>layer}});
+  vm.runInContext(source.slice(source.indexOf('  let panoramaCache ='),source.indexOf('  const drawCosmosStarfield ='))+
+    'globalThis.cache=cachePanorama;globalThis.clear=clearPanoramaCache;globalThis.move=renderCosmosPanorama;',context);
+  context.cache(); context.cache();
+  assert.equal(painted,1);
+  assert.equal(ctx.filter,'brightness(.78)');
+  assert.equal(layer.width,3208);
+  context.move({passiveX:1,passiveY:1});
+  assert.equal(layer.style.transform,image.style.transform);
+  context.clear();
+  assert.equal(removed,1);
+  assert.equal(image.style.opacity,'');
+  context.window.devicePixelRatio=2;
   context.cache();
-  assert.equal(layers.size,1);
-  assert.ok(layers.has(context.cosmosStaticLayer));
-  context.cosmosWidth=390;context.cache();
-  assert.equal(layers.size,0);
+  assert.equal(painted,1);
 });

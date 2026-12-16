@@ -4301,3 +4301,19 @@ test('retrying learned media dimensions sends one new report without repeating t
   assert.equal(reports[1].url, '/api/attachments/12/dimensions');
   reports[1].resolve({});
 });
+
+test('Cosmos leaves time for input after a missed frame and recovers at display speed', () => {
+  const h = cosmosHarness();
+  h.syncCosmosAnimation();
+  h.scheduleCosmosParallax(1, 1);
+  h.tick(1000);
+  const initial = h.panorama.style.transform;
+  h.tick(1070);
+  assert.equal(h.panorama.style.transform, initial);
+  h.tick(1110);
+  assert.notEqual(h.panorama.style.transform, initial);
+  for (let t = 1126; t <= 2200; t += 16) h.tick(t);
+  const recovered = h.panorama.style.transform;
+  h.tick(2214);
+  assert.notEqual(h.panorama.style.transform, recovered);
+});

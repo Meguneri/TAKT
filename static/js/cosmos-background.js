@@ -17,6 +17,9 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
   let cosmosHeight = 0;
   let cosmosPixelRatio = 1;
   let cosmosLastDrawTime = 0;
+  let cosmosPreviousFrame = 0;
+  let cosmosLastMotion = 0;
+  let cosmosSlowUntil = 0;
   const cosmosAnimationStartedAt = performance.now();
   let cosmosStars = [];
   let cosmosLuminaries = [];
@@ -290,7 +293,6 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     // allocate gradients and submit paths on every animation frame.
     const animatedCount = cosmosWidth <= 820 ? 36 : 72;
     const ordered = [...cosmosStars].sort((a, b) => b.radius - a.radius);
-    cosmosStaticLayer?.remove?.();
     const layer = document.createElement('canvas');
     layer.width = Math.ceil((cosmosWidth + 128) * cosmosPixelRatio);
     layer.height = Math.ceil((cosmosHeight + 128) * cosmosPixelRatio);
@@ -302,14 +304,6 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
         context.beginPath();
         context.arc(star.x * cosmosWidth + 64, star.y * cosmosHeight + 64, star.radius * (.7 + star.depth * .46), 0, Math.PI * 2);
         context.fill();
-      }
-      // Reuse the bitmap itself as a composited layer. This avoids copying
-      // almost two megapixels onto the twinkling canvas on each desktop frame.
-      if (cosmosWidth > 820 && cosmosStarfield.before) {
-        layer.className = 'cosmos-starfield cosmos-faint-stars';
-        layer.style.width = (layer.width / cosmosPixelRatio) + 'px';
-        layer.style.height = (layer.height / cosmosPixelRatio) + 'px';
-        cosmosStarfield.before(layer);
       }
       cosmosStaticLayer = layer;
     } else cosmosStaticLayer = null;
@@ -420,11 +414,49 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     return { elapsed, passiveX, passiveY };
   };
 
+  // On slow compositors the 6K photo's CSS colour filter can run on every
+  // frame. Cache the same cover crop and colour matrix at display resolution.
+  let panoramaCache = null;
+  const clearPanoramaCache = () => {
+    if (!panoramaCache) return;
+    panoramaCache.remove();
+    panoramaCache = null;
+    cosmosPanorama.style.opacity = '';
+  };
+  const cachePanorama = () => {
+    if (panoramaCache || !cosmosPanorama?.naturalWidth || !cosmosPanorama.before
+        || cosmosPanorama.style.visibility === 'hidden' || mobileLayoutPreference.matches) return;
+    const rect = cosmosPanorama.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.ceil(rect.width * dpr), height = Math.ceil(rect.height * dpr);
+    if (!width || !height || width * height > 9000000) return;
+    const layer = document.createElement('canvas');
+    layer.width = width;
+    layer.height = height;
+    const ctx = layer.getContext('2d', {alpha:false});
+    if (!ctx || !('filter' in ctx)) return;
+    const style = window.getComputedStyle(cosmosPanorama);
+    const scale = Math.max(width / cosmosPanorama.naturalWidth, height / cosmosPanorama.naturalHeight);
+    const w = cosmosPanorama.naturalWidth * scale, h = cosmosPanorama.naturalHeight * scale;
+    ctx.filter = style.filter;
+    ctx.drawImage(cosmosPanorama, (width - w) * .5, (height - h) * .51, w, h);
+    layer.className = 'cosmos-panorama is-ready';
+    layer.style.filter = 'none';
+    layer.style.objectFit = 'fill';
+    layer.style.transform = cosmosPanorama.style.transform;
+    cosmosPanorama.before(layer);
+    cosmosPanorama.style.opacity = '0';
+    panoramaCache = layer;
+  };
+
   const renderCosmosPanorama = ({ passiveX, passiveY }) => {
     const x = -(passiveX * 13 + cosmosPointerX * 7);
     const y = -(passiveY * 9 + cosmosPointerY * 5);
     if (cosmosPanorama) cosmosPanorama.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(1.08)`;
-    if (cosmosRetainedPanorama) cosmosRetainedPanorama.style.transform = cosmosPanorama.style.transform;
+    if (panoramaCache) panoramaCache.style.transform = cosmosPanorama.style.transform;
+    if (cosmosRetainedPanorama && cosmosRetainedPanorama.style.visibility === 'visible') {
+      cosmosRetainedPanorama.style.transform = cosmosPanorama.style.transform;
+    }
   };
 
   const drawCosmosStarfield = (timestamp = performance.now(), motion = cosmosMotionAt(timestamp)) => {
@@ -433,14 +465,13 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
     if (cosmosStaticLayer) {
-      const x = -64 - passiveX * 12 - cosmosPointerX * 14;
-      const y = -64 - passiveY * 9 - cosmosPointerY * 10;
-      if (cosmosStaticLayer.parentNode) {
-        cosmosStaticLayer.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
-      } else {
-        cosmosContext.drawImage(cosmosStaticLayer, x, y,
-          cosmosStaticLayer.width / cosmosPixelRatio, cosmosStaticLayer.height / cosmosPixelRatio);
-      }
+      // The cache already uses the destination pixel ratio. Blit at 1:1
+      // without filtering the entire bitmap or exposing overscan to layout.
+      const x = Math.round((-64 - passiveX * 12 - cosmosPointerX * 14) * cosmosPixelRatio);
+      const y = Math.round((-64 - passiveY * 9 - cosmosPointerY * 10) * cosmosPixelRatio);
+      cosmosContext.setTransform(1, 0, 0, 1, 0, 0);
+      cosmosContext.drawImage(cosmosStaticLayer, x, y);
+      cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     }
     for (const star of cosmosStars) {
       const driftX = (passiveX * 31 + cosmosPointerX * 34) * star.depth;
@@ -504,11 +535,24 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
   const renderCosmosParallax = (timestamp) => {
     cosmosParallaxFrame = 0;
     if (!shouldAnimateCosmos()) return;
-    const easing = .14;
+    // Slow software compositors can queue a full-screen repaint faster than
+    // they can present it. Leave room for input and recover at display rate.
+    const delta = timestamp - cosmosPreviousFrame;
+    if (cosmosPreviousFrame && delta > 50) {
+      cosmosSlowUntil = timestamp + 1000;
+      cachePanorama();
+    }
+    cosmosPreviousFrame = timestamp;
+    const elapsed = timestamp - cosmosLastMotion;
+    if (timestamp < cosmosSlowUntil && elapsed < 100) {
+      cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
+      return;
+    }
+    const easing = cosmosLastMotion ? 1 - Math.pow(.86, Math.min(6, elapsed / (1000 / 60))) : .14;
+    cosmosLastMotion = timestamp;
     cosmosPointerX += (cosmosTargetX - cosmosPointerX) * easing;
     cosmosPointerY += (cosmosTargetY - cosmosPointerY) * easing;
     const motion = cosmosMotionAt(timestamp);
-    // Keep the cheap compositor transform responsive at the display refresh rate.
     renderCosmosPanorama(motion);
     if (!cosmosLastDrawTime || timestamp - cosmosLastDrawTime >= 32) {
       cosmosLastDrawTime = timestamp;
@@ -537,12 +581,14 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
   };
 
   const syncCosmosAnimation = () => {
+    if (document.documentElement.dataset.themeVariant !== 'cosmos') clearPanoramaCache();
     // Keep a single static scene sized correctly even with reduced motion.
     resizeCosmosStarfield();
     if (shouldAnimateCosmos()) {
       if (!cosmosParallaxFrame) cosmosParallaxFrame = window.requestAnimationFrame(renderCosmosParallax);
       return;
     }
+    cosmosPreviousFrame = cosmosLastMotion = cosmosSlowUntil = 0;
     if (cosmosParallaxFrame) window.cancelAnimationFrame(cosmosParallaxFrame);
     cosmosParallaxFrame = 0;
   };
@@ -558,6 +604,7 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
   };
 
   const scheduleCosmosResize = () => {
+    clearPanoramaCache();
     if (cosmosResizeFrame) return;
     cosmosResizeFrame = window.requestAnimationFrame(() => {
       cosmosResizeFrame = 0;
