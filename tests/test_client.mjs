@@ -116,7 +116,8 @@ test('three separate header typing dots remain centered with a fixed in-chat ove
 test('sending keeps the Android composer enabled and preserves text typed during upload', () => {
   assert.match(composerControlsSource, /const disabled = contactBlocked \|\| readOnly \|\| !isReady\(\);/);
   assert.match(composerControlsSource, /if \(messageInput\.disabled !== disabled[\s\S]*?messageInput\.disabled = disabled;/);
-  assert.match(composerControlsSource, /sendButton\.disabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
+  assert.match(composerControlsSource, /const sendDisabled = [^;]*\|\| preparing \|\| Boolean\(pending\);/);
+  assert.match(composerControlsSource, /if \(sendButton\.disabled !== sendDisabled\) sendButton\.disabled = sendDisabled;/);
   assert.match(sendSource, /const sendingBody = messageInput\.value;/);
   assert.match(sendSource, /const remaining = composerTextAfterSend\(messageInput\.value, sendingBody\);/);
   const context = vm.createContext({ window: {} });
