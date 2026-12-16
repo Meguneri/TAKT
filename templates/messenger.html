@@ -155,10 +155,21 @@
           <div class="pinterest-toolbar-actions">
             <button type="button" data-action="pinterest-external">В браузере ↗</button>
             <button type="button" class="pinterest-share-button" data-action="pinterest-share">Пин в чат</button>
+            <button type="button" data-action="pinterest-close" title="Вернуться в Такт" aria-label="Закрыть Pinterest"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
           </div>
         </header>
         <div class="pinterest-surface" data-pinterest-surface>
-          <div class="pinterest-placeholder"><strong>Открываем Pinterest</strong><p>Картинки загружаются напрямую с сайта, без сжатия Тактом.</p><p data-pinterest-error role="alert"></p><button type="button" data-action="pinterest-open">Повторить</button></div>
+          <div class="pinterest-placeholder">
+            <strong>Поделиться пином</strong>
+            <p>Откройте Pinterest в браузере, где вы уже вошли в аккаунт. Скопируйте адрес пина и вставьте его сюда.</p>
+            <button type="button" data-action="pinterest-browser">Открыть Pinterest ↗</button>
+            <form data-pinterest-form>
+              <input type="url" required autocomplete="off" aria-label="Ссылка на пин" placeholder="https://www.pinterest.com/pin/…" data-pinterest-url>
+              <button type="submit">Выбрать чат</button>
+            </form>
+            <p data-pinterest-error role="alert"></p>
+            <button type="button" data-action="pinterest-embed">Открыть внутри Такта</button>
+          </div>
         </div>
       </section>
 

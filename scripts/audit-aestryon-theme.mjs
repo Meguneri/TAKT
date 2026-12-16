@@ -345,7 +345,9 @@ async function checkSteadyGlass(page) {
       const mid = (line[x - 11] + line[x + 11]) / 2;
       assert.ok(line[x - 3] < mid && line[x + 2] > mid, 'Wallpaper edge shifted at ' + x);
     }
-    const positions = [list.x - 26, list.x + 26];
+    // Centre both samples on stripe boundaries. The rail width varies by
+    // platform and can otherwise put the edge at the end of a 26px clip.
+    const positions = [list.x - 26, list.x + 26].map(x => Math.round(x / 22) * 22);
     const sample = () => Promise.all(positions.map(x => contrastAt(x, y)));
     for (const section of ['chats', 'feeds']) {
       await page.locator('.rail-button[data-view="' + section + '"]').click();
@@ -436,6 +438,8 @@ try {
   for (const mode of ['desktop', 'mobile']) {
     const mobile = mode === 'mobile';
     const context = await browser.newContext({serviceWorkers: 'block', reducedMotion: 'reduce',
+      // boot.js derives the native platform again before the first paint.
+      userAgent: mobile ? undefined : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
       viewport: mobile ? {width: 390, height: 844} : {width: 1470, height: 859},
       deviceScaleFactor: mobile ? 3 : 2, isMobile: mobile, hasTouch: mobile});
     await context.route(url => ![base, 'null'].includes(url.origin), route => route.abort());
@@ -635,7 +639,9 @@ try {
     await chooseColor('violet');
     const custom = await bubblePaint();
     await rotate();
-    assert.equal(await bubblePaint(), custom);
+    const tinted = await bubblePaint();
+    assert.notEqual(tinted, custom, 'Artwork tints the chosen hue');
+    assert.equal(await page.locator('html').getAttribute('data-message-color'), 'violet');
     const neutral = await page.locator('.rail-button.is-active').evaluate(el => {
       const ctx = document.createElement('canvas').getContext('2d');
       ctx.fillStyle = getComputedStyle(el).backgroundColor;
@@ -644,7 +650,7 @@ try {
     });
     assert.ok(Math.max(...neutral) - Math.min(...neutral) < 9, 'Monochrome art should keep controls neutral: ' + neutral);
     await chooseColor('auto');
-    assert.notEqual(await bubblePaint(), custom, 'Auto immediately restores the displayed artwork colour');
+    assert.notEqual(await bubblePaint(), tinted, 'Auto immediately restores the displayed artwork colour');
     await rotate();
     await page.screenshot({path: resolve(fixture, mode + '-original.png'), scale: 'css'});
     if (!mobile) {

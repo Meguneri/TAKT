@@ -53,8 +53,9 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
     // Mobile already moves the entire panel and preserves interactive back swipes.
     if (mobileLayoutPreference.matches) return;
     playMotion(messageArea, [
-      { opacity: .55, transform: 'translateY(6px)' },
-      { opacity: 1, transform: 'translateY(0)' },
+      // Group opacity breaks WebKit backdrop sampling until the animation ends.
+      { transform: 'translateY(6px)' },
+      { transform: 'translateY(0)' },
     ], { duration: motionValue('--motion-surface', 300) });
     playMotion(app.querySelector('.chat-profile-trigger'), [
       { opacity: .5, transform: 'translateY(3px)' },

@@ -39,7 +39,7 @@ window.TaktConversationRender = ({
     const chatId = Number(payload.chat.id);
     const {confirmed, combinedMessages} = projectMessages(chatId, payload.messages);
     const nearBottom = followsEnd();
-    const oldTop = messageArea.scrollTop;
+    const oldTop = preserveScroll && !nearBottom ? messageArea.scrollTop : 0;
     const anchor = preserveScroll && !nearBottom && !isLoadingEarlier() ? captureReadingAnchor() : null;
     const sameConversation = !force && getRenderedChatId() === Number(payload.chat.id);
     const previousLastId = getLastMessageId();
@@ -102,10 +102,12 @@ window.TaktConversationRender = ({
       releaseObservedMedia(messageArea);
       messageArea.replaceChildren();
       syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
+      const batch = document.createDocumentFragment();
       visibleMessages.forEach((message, index) => {
         const sourceIndex = windowState.visibleIndexes[index];
-        messageArea.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
+        batch.append(messageRow(message, payload.chat.kind, isMessageGroupStart(message, combinedMessages[sourceIndex - 1])));
       });
+      messageArea.append(batch);
     } else {
       messageArea.querySelectorAll('.conversation-window-spacer').forEach((spacer) => spacer.remove());
       messageArea.querySelector('.empty-conversation')?.remove();

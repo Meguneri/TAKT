@@ -68,7 +68,7 @@ window.TaktConversationViewport = ({
     const chatId = Number(getActiveChatId());
     setFollowsEnd(true);
     conversationHasLeftEnd = false;
-    conversationJumpBottom?.setAttribute('hidden', '');
+    if (conversationJumpBottom && !conversationJumpBottom.hidden) conversationJumpBottom.setAttribute('hidden', '');
     const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
     // Native smooth scrolling over hundreds of messages can take tens of
     // seconds. Keep nearby motion pleasant and make a distant jump immediate.
@@ -81,7 +81,8 @@ window.TaktConversationViewport = ({
     }
     const applyEndPosition = () => {
       if (!followsEnd() || Number(getActiveChatId()) !== chatId || Number(getRenderedChatId()) !== chatId) return;
-      messageArea.scrollTop = messageArea.scrollHeight;
+      const end = Math.max(0, messageArea.scrollHeight - messageArea.clientHeight);
+      if (messageArea.scrollTop !== end) messageArea.scrollTop = messageArea.scrollHeight;
     };
     applyEndPosition();
     // A virtualized jump can replace its estimated spacer with measured rows,
@@ -122,10 +123,19 @@ window.TaktConversationViewport = ({
   // the viewport resizes. Observe the rendered rows as well as the scrollport.
   const conversationResizeObserver = typeof ResizeObserver === 'function'
     ? new ResizeObserver(stabilizeConversationEnd) : null;
+  // Re-observing unchanged rows triggers an initial resize delivery and
+  // restarts end-position settling on every history refresh in WebKit.
+  let observed = new Set();
   const observeConversationGeometry = () => {
-    conversationResizeObserver?.disconnect();
-    conversationResizeObserver?.observe(messageArea);
-    for (const row of messageArea.children) conversationResizeObserver?.observe(row);
+    if (!conversationResizeObserver) return;
+    const next = new Set([messageArea, ...messageArea.children]);
+    for (const row of observed) {
+      if (!next.has(row)) conversationResizeObserver.unobserve(row);
+    }
+    for (const row of next) {
+      if (!observed.has(row)) conversationResizeObserver.observe(row);
+    }
+    observed = next;
   };
 
   const restoreStoredConversationViewport = (chatId) => {
@@ -143,6 +153,8 @@ window.TaktConversationViewport = ({
   };
 
   const clearConversationViewport = () => {
+    conversationResizeObserver?.disconnect();
+    observed.clear();
     lastStoredViewport = '';
     sessionStorage.removeItem(conversationViewportStorageKey);
   };

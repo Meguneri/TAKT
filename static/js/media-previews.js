@@ -326,7 +326,7 @@ window.TaktMediaPreviews = ({
   };
 
   const prepareOutboxPreviewFrames = async (item) => {
-    if (!isCurrentOutboxItem(item)) return;
+    if (globalThis.document?.hidden || !isCurrentOutboxItem(item)) return;
     const epoch = getMediaPreviewEpoch();
     const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
     // Decode the source the bubble will actually use. Detailed photos can

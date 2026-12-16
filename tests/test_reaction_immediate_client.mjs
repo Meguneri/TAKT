@@ -16,7 +16,7 @@ function harness(){
  const { registerOutboxOperation, removeOutboxOperation, applyOutboxOperations, withReactionState } =
    window.TaktOutboxMessages({ getState: () => serverState, outboxOperationsByChat });
  const { enqueueOutboxOperation } = window.TaktOutboxQueue({
-   ...globalThis, getState: () => serverState, registerOutboxOperation, removeOutboxOperation,
+   ...globalThis, isPaused: () => true, getState: () => serverState, registerOutboxOperation, removeOutboxOperation,
    listOutboxItems: (...args) => listOutboxItems(...args), putOutboxItem: (...args) => putOutboxItem(...args),
  });
  globalThis.api = { enqueueOutboxOperation, applyOutboxOperations, withReactionState };

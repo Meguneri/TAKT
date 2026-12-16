@@ -236,8 +236,8 @@
   .list-header[data-list-view="chats"] .list-header-actions { justify-self: end; gap: 6px; }
   .list-header[data-list-view="chats"] .icon-button { width: 40px; height: 40px; border-radius: 12px; }
 
-  .list-header[data-list-view="chats"] + .inbox-list { padding-top: 2px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card {
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) + .inbox-list { padding-top: 2px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card {
     min-height: 64px;
     gap: 9px;
     padding: 8px 9px;
@@ -247,16 +247,16 @@
     min-height: 44px;
     padding: 5px 10px;
   }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card + .view-card { margin-top: 2px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card .avatar { width: 38px; height: 38px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card + .view-card { margin-top: 2px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card .avatar { width: 38px; height: 38px; }
   .list-header[data-list-view="chats"] ~ .inbox-list .view-card.is-saved .avatar { width: 34px; height: 34px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-copy { gap: 2px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-heading strong { font-size: 14px; line-height: 1.25; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-heading time { font-size: 10px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-copy > span { font-size: 12px; line-height: 1.25; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-copy > .chat-card-status { font-size: 10px; line-height: 1.2; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-menu-button { right: 6px; width: 40px; height: 40px; }
-  .list-header[data-list-view="chats"] ~ .inbox-list .view-card-count { right: 8px; bottom: 7px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-copy { gap: 2px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-heading strong { font-size: 14px; line-height: 1.25; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-heading time { font-size: 10px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-copy > span { font-size: 12px; line-height: 1.25; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-copy > .chat-card-status { font-size: 10px; line-height: 1.2; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-menu-button { right: 6px; width: 40px; height: 40px; }
+  .list-header:is([data-list-view="chats"], [data-list-view="spaces"]) ~ .inbox-list .view-card-count { right: 8px; bottom: 7px; }
 }
 
 @media (max-width: 520px) {

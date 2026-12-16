@@ -303,7 +303,8 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     },
     ResizeObserver: resizeObserver ? class {
       constructor(callback) { this.callback = callback; this.targets = new Set(); observer = this; }
-      observe(target) { this.targets.add(target); }
+      observe(target) { assert.ok(!this.targets.has(target), 'unchanged rows must not restart observation'); this.targets.add(target); }
+      unobserve(target) { this.targets.delete(target); }
       disconnect() { this.targets.clear(); }
     } : undefined,
     motionPreference: { matches: reducedMotion },
@@ -1373,6 +1374,7 @@ test('reload remains at the exact end after chrome, draft and media layout settl
   const h = viewportHarness();
   h.scrollConversationToEnd();
   h.observeConversationGeometry();
+  h.observeConversationGeometry();
   h.flush();
   assert.equal(h.area.scrollTop, 1400);
   assert.ok(h.observed().has(h.area));
@@ -1766,10 +1768,10 @@ test('chat and inbox refreshes reuse decoded avatar elements', () => {
 
   const inboxSource = readFileSync(new URL('../static/js/inbox-list.js', import.meta.url), 'utf8');
   const listSource = readFileSync(new URL('../static/js/conversation-cards.js', import.meta.url), 'utf8');
+  assert.match(listSource, /const renderSpaces = \(\) => renderChats\(true\)/);
   for (const render of [
     inboxSource,
     listSource.slice(listSource.indexOf('  const renderChats ='), listSource.indexOf('  const renderSpaces =')),
-    listSource.slice(listSource.indexOf('  const renderSpaces ='), listSource.indexOf('  return { renderChats, renderSpaces }')),
   ]) {
     assert.match(render, /captureListAvatars\('\.(?:inbox|view)-card'\)/);
     assert.match(render, /reuseListAvatar\(retainedAvatars/);
@@ -3688,8 +3690,8 @@ test('the interface polish package keeps status and controls attached to their s
 
 test('phone chat list removes redundant headings and uses compact conversation rows', () => {
   assert.match(css, /\.list-header\[data-list-view="chats"\] > \.list-header-copy \{ display: none; \}/);
-  assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \{[\s\S]*?min-height: 64px;[\s\S]*?padding: 8px 9px;/);
-  assert.match(css, /\.list-header\[data-list-view="chats"\] ~ \.inbox-list \.view-card \.avatar \{ width: 38px; height: 38px; \}/);
+  assert.match(css, /\.list-header:is\(\[data-list-view="chats"\], \[data-list-view="spaces"\]\) ~ \.inbox-list \.view-card \{[\s\S]*?min-height: 64px;[\s\S]*?padding: 8px 9px;/);
+  assert.match(css, /\.list-header:is\(\[data-list-view="chats"\], \[data-list-view="spaces"\]\) ~ \.inbox-list \.view-card \.avatar \{ width: 38px; height: 38px; \}/);
 });
 
 test('conversation date dividers share the width of the longest visible label', () => {

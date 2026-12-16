@@ -22,8 +22,9 @@ window.database = openClientDatabase;
 test('large albums use bounded detached reads and survive a real IndexedDB reload without staging records', {timeout:120000}, async () => {
   const server = createServer((request, response) => { response.setHeader('content-type','text/html'); response.end('<!doctype html><title>Isolated attachment persistence</title>'); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  let browser;
   try {
+    browser = await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
     for (const mobile of [false,true]) {
       const context = await browser.newContext({isMobile:mobile,hasTouch:mobile,viewport:{width:mobile?390:1280,height:844}});
       const page = await context.newPage();
@@ -119,5 +120,5 @@ test('large albums use bounded detached reads and survive a real IndexedDB reloa
       assert.deepEqual(recovery,{unreadable:'INVALID_LOCAL_FILE',quota:'LOCAL_BLOB_STAGING_FAILED',size:3*1024*1024,afterQuota:3*1024*1024,count:0});
       await context.close();
     }
-  } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }
+  } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }
 });

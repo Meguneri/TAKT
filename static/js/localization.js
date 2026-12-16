@@ -8,6 +8,13 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
   const getLocale = () => currentLocale;
   const tr = (ru, en) => getLocale() === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['Поделиться пином', 'Share a pin'], ['Открыть Pinterest ↗', 'Open Pinterest ↗'],
+    ['Откройте Pinterest в браузере, где вы уже вошли в аккаунт. Скопируйте адрес пина и вставьте его сюда.', 'Open Pinterest in the browser where you are signed in. Copy the pin address and paste it here.'],
+    ['В браузере ↗', 'In browser ↗'], ['Пин в чат', 'Share pin'], ['Выбрать чат', 'Choose a chat'],
+    ['Ссылка на пин', 'Pin URL'], ['Открыть внутри Такта', 'Open in Takt'],
+    ['Вернуться в Такт', 'Return to Takt'], ['Закрыть Pinterest', 'Close Pinterest'],
+    ['Назад в Pinterest', 'Back in Pinterest'], ['Вперёд в Pinterest', 'Forward in Pinterest'],
+    ['Обновить Pinterest', 'Reload Pinterest'], ['Pinterest — изолированный раздел', 'Pinterest — isolated space'],
     ['Запись голосового сообщения', 'Voice recording'], ['Длительность записи', 'Recording duration'],
     ['Прослушать запись перед отправкой', 'Listen before sending'],
     ['Разобрать ситуацию', 'Analyze a situation'], ['Разобрать ситуацию с ИИ', 'Analyze a situation with AI'],

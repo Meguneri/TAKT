@@ -59,7 +59,7 @@ test('manual album retry preserves already confirmed photos',async()=>{
  const context=vm.createContext({cancelledUploadIds:new Set(),serverState:{current_user:{id:1}},
   listOutboxItems:async()=>[item],putOutboxItem:async()=>{},renderOutboxItem(){},window:{clearTimeout(){},setTimeout:()=>1}});
  const queueSource = readFileSync(new URL('../static/js/outbox-queue.js', import.meta.url), 'utf8');
- vm.runInContext(queueSource + 'globalThis.retry = window.TaktOutboxQueue({ ...globalThis, getState: () => serverState }).retryOutboxItem;', context);
+ vm.runInContext(queueSource + 'globalThis.retry = window.TaktOutboxQueue({ ...globalThis, isPaused: () => true, getState: () => serverState }).retryOutboxItem;', context);
  await context.retry('album-1');
  assert.deepEqual(item.attachments.map(attachment=>attachment.uploadState),['sent','queued']);
  assert.equal(item.attachments[0].uploadProgress,100);

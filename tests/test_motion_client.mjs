@@ -117,3 +117,9 @@ test('history arrival animates visible new messages after all geometry reads, re
   assert.match(h.played[0].keyframes[0].transform, /translateX\(3px\)/);
   assert.match(h.played[1].keyframes[0].transform, /translateX\(-3px\)/);
 });
+
+test('desktop entrance keeps the conversation backdrop at full opacity', () => {
+  const h = harness();
+  h.animateConversation();
+  assert.ok(h.played[0].keyframes.every(frame => (frame.opacity ?? 1) === 1));
+});

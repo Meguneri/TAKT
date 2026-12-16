@@ -95,7 +95,7 @@ window.TaktConversationList = ({
     list.removeAttribute('aria-busy');
     list.hidden = false;
     const feeds = getState()?.feeds || [];
-    const intro = make('p', 'feed-catalog-intro', tr('Новые публикации появляются автоматически.', 'New posts arrive automatically.'));
+    const intro = make('p', 'feed-catalog-intro', tr('Обновляются автоматически', 'Updated automatically'));
     const cards = feeds.map((feed) => {
       const subscribed = Boolean(feed.subscribed);
       const chat = subscribed ? getState()?.chats.find((item) => Number(item.id) === Number(feed.chat_id)) : null;
@@ -117,9 +117,11 @@ window.TaktConversationList = ({
         count.title = tr('Непрочитанные сообщения', 'Unread messages');
         header.append(count);
       }
-      const description = make('p', 'feed-card-description', feed.key === 'news'
+      const description = feed.key === 'news'
         ? tr('Главное из России и мира', 'News from Russia and around the world')
-        : tr('Мемы и смешные картинки', 'Memes and funny pictures'));
+        : tr('Мемы и смешные картинки', 'Memes and funny pictures');
+      header.title = description;
+      card.setAttribute('aria-description', description);
       const footer = make('div', 'feed-card-footer');
       const actionLabel = subscribed ? tr('Открыть', 'Open') : tr('Подписаться', 'Subscribe');
       const button = make('button', 'feed-subscribe-button');
@@ -133,7 +135,7 @@ window.TaktConversationList = ({
       button.disabled = feedSubscriptionsPending.has(`${getState()?.current_user?.id}:${feed.key}`);
       button.setAttribute('aria-busy', String(button.disabled));
       button.setAttribute('aria-label', `${actionLabel}: ${feed.title}`);
-      card.append(header, description, footer);
+      card.append(header, footer);
       if (subscribed) {
         const choice = make('label', 'feed-chat-visibility');
         choice.dataset.action = 'feed-chat-visibility';
@@ -191,7 +193,11 @@ window.TaktConversationList = ({
       const copy = make('div', 'call-card-copy');
       const result = call.status === 'declined' ? tr('Отклонён', 'Declined') : call.status === 'ended' ? tr('Завершён', 'Ended') : call.status === 'active' ? tr('Идёт сейчас', 'In progress') : tr('Ожидает ответа', 'Waiting for answer');
       copy.append(make('strong', '', call.title), make('span', '', `${call.mode === 'video' ? tr('Видео', 'Video') : tr('Аудио', 'Audio')} · ${result} · ${formatTime(call.created_at)}`));
-      const button = make('button', '', tr('Открыть чат', 'Open chat')); button.type = 'button'; button.dataset.chatId = call.chat_id;
+      const button = make('button', ''); button.type = 'button'; button.dataset.chatId = call.chat_id;
+      copy.title = [call.title, copy.lastChild.textContent].join(' · ');
+      button.title = tr('Открыть чат', 'Open chat');
+      button.setAttribute('aria-label', button.title + ' · ' + call.title);
+      button.innerHTML = iconMarkup('chat');
       card.append(avatar, copy, button); list.append(card);
     });
   };

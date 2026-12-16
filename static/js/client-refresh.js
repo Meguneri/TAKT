@@ -18,7 +18,7 @@ window.TaktClientRefresh = ({
       const sentReceipt = activeChat?.last_sent_message_id
         ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
         : null;
-      const receiptNeedsRefresh = Boolean(activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read'));
+      const receiptNeedsRefresh = Boolean(!activeChat?.saved && activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read'));
       if (!document.hidden && !pendingSendsByChat.has(navigation.activeChatId) && ((activeChat?.last_message_id || 0) !== navigation.lastMessageId || receiptNeedsRefresh)) {
         await openChat(navigation.activeChatId, true, app.classList.contains('chat-open'));
       }

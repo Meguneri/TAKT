@@ -13,6 +13,7 @@ window.TaktOutboxQueue = ({
   let outboxFlushPromise = null;
   let outboxFlushWake = null;
   let outboxRestoreToken = 0;
+  let immediateFlushPending = false;
   let outboxRetryTimer = 0;
   let outboxRetryAt = 0;
   let outboxFlushRequested = false;
@@ -23,18 +24,26 @@ window.TaktOutboxQueue = ({
   // After this threshold the retry control appears, but background retries continue.
   const TRANSIENT_ATTEMPT_LIMIT = 12;
   const scheduleOutboxFlush = (delay = 0) => {
-    const target = Date.now() + Math.max(0, delay);
+    // Start newly persisted sends before a hidden WebView can throttle timers.
+    // Backoff and cross-tab lock contention still use real deadlines.
+    if (delay <= 0) {
+      if (immediateFlushPending) return;
+      immediateFlushPending = true;
+      void Promise.resolve().then(() => { immediateFlushPending = false; runScheduledFlush(); });
+      return;
+    }
+    const target = Date.now() + delay;
     if (outboxRetryAt && target >= outboxRetryAt) return;
     window.clearTimeout(outboxRetryTimer); outboxRetryAt = target;
-    outboxRetryTimer = window.setTimeout(() => {
-      outboxRetryAt = 0;
-      if (outboxFlushPromise) { outboxFlushRequested = true; outboxFlushWake?.(); return; }
-      void flushOutbox().then(() => { outboxStorageErrorShown = false; }).catch(() => {
-        if (!outboxStorageErrorShown) showToast(tr('Очередь отправки временно недоступна. Сообщения сохранены; повторим попытку.', 'The outbox is temporarily unavailable. Saved messages will be retried.'));
-        outboxStorageErrorShown = true;
-        scheduleOutboxFlush(30000);
-      });
-    }, Math.max(0, delay));
+    outboxRetryTimer = window.setTimeout(() => { outboxRetryAt = 0; runScheduledFlush(); }, delay);
+  };
+  const runScheduledFlush = () => {
+    if (outboxFlushPromise) { outboxFlushRequested = true; outboxFlushWake?.(); return; }
+    void flushOutbox().then(() => { outboxStorageErrorShown = false; }).catch(() => {
+      if (!outboxStorageErrorShown) showToast(tr('Очередь отправки временно недоступна. Сообщения сохранены; повторим попытку.', 'The outbox is temporarily unavailable. Saved messages will be retried.'));
+      outboxStorageErrorShown = true;
+      scheduleOutboxFlush(30000);
+    });
   };
 
   const withOutboxLock = async (operation) => {
@@ -62,8 +71,9 @@ window.TaktOutboxQueue = ({
     if (isPaused() || !getState()?.current_user?.id || !canReachServer()) return null;
     const userId = Number(getState().current_user.id);
     const ownsSession = () => !isPaused() && Number(getState()?.current_user?.id) === userId;
+    let changed = false;
+    let listRefresh = null;
     outboxFlushPromise = withOutboxLock(async () => {
-      let changed = false;
       const blockedChats = new Set();
       const activeChats = new Map();
       const failures = [];
@@ -74,22 +84,9 @@ window.TaktOutboxQueue = ({
         if (!ownsSession()) return;
         if (item.type !== 'operation') renderOutboxItem(item);
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
-        let operationResponse;
+        let response;
         try {
-          const response = await sendOutboxItem(item);
-          if (!ownsSession()) return;
-          markComposerDraftSynced(item, response);
-          if (item.type !== 'operation') {
-            removeOutboxVisual(item);
-            applyConfirmedOutboxResponse(item, response);
-          }
-          await deleteOutboxItem(item, false);
-          if (!ownsSession()) return;
-          removeOutboxVisual(item);
-          removeOutboxOperation(item);
-          releaseOutboxPreview(item.clientId);
-          changed = true;
-          if (item.type === 'operation' && item.operation !== 'draft') operationResponse = response;
+          response = await sendOutboxItem(item);
         } catch (error) {
           if (!ownsSession()) return;
           if (error.cancelled) return;
@@ -117,13 +114,33 @@ window.TaktOutboxQueue = ({
           await putOutboxItem(item, false); if (item.type !== 'operation') renderOutboxItem(item);
           if (!retryable) blockedChats.add(item.chatId);
           if (retryable) scheduleOutboxFlush(waitMs);
+          return;
         } finally {
           const remaining = Math.max(0, (pendingSendsByChat.get(item.chatId) || 1) - 1);
           if (remaining) pendingSendsByChat.set(item.chatId, remaining); else pendingSendsByChat.delete(item.chatId);
         }
-        // Keep newer taps queued above the confirmed row. A rendering error
-        // here must never make the transport retry an acknowledged operation.
-        if (operationResponse) applyConfirmedOutboxResponse(item, operationResponse);
+        if (!ownsSession()) return;
+        // The server has accepted this ID. Neither rendering nor cleanup
+        // failures should write a new retry entry for it.
+        try {
+          markComposerDraftSynced(item, response);
+          if (item.type !== 'operation') {
+            removeOutboxVisual(item);
+            applyConfirmedOutboxResponse(item, response);
+          }
+        } catch (error) { console.warn('Outbox view will refresh from server', error); }
+        await deleteOutboxItem(item, false);
+        if (!ownsSession()) return;
+        changed = true;
+        removeOutboxVisual(item);
+        removeOutboxOperation(item);
+        releaseOutboxPreview(item.clientId);
+        // Keep newer taps queued above the confirmed row.
+        if (item.type === 'operation' && item.operation !== 'draft' && response) applyConfirmedOutboxResponse(item, response);
+        // A long upload in another conversation must not delay the chat list.
+        if (activeChats.size > 1 && item.type !== 'operation' && !listRefresh) {
+          listRefresh = loadState(true).catch(() => {}).finally(() => { listRefresh = null; });
+        }
       };
       // One ordered lane per chat. Two media uploads leave capacity for text in
       // other chats, including messages queued after this flush already began.
@@ -162,15 +179,19 @@ window.TaktOutboxQueue = ({
       if (failures.length) throw failures[0];
       if (changed && ownsSession()) {
         outboxChannel?.postMessage({ type: 'settled', userId, source: outboxTabId });
-        await loadState(true).catch(() => {});
-        const refreshChatId = Number(getChatId());
-        if (refreshChatId) await openChat(refreshChatId, true, app.classList.contains('chat-open')).catch(() => {});
       }
     }).finally(() => {
       outboxFlushPromise = null;
       if (outboxFlushRequested) { outboxFlushRequested = false; scheduleOutboxFlush(); }
     });
-    return outboxFlushPromise;
+    // Neither a slow state request nor a suspended history fetch owns the
+    // transport lock. A new send can start while this refresh is still pending.
+    await outboxFlushPromise;
+    if (!changed || !ownsSession()) return;
+    await loadState(true).catch(() => {});
+    if (!ownsSession()) return;
+    const refreshChatId = Number(getChatId());
+    if (refreshChatId) await openChat(refreshChatId, true, app.classList.contains('chat-open')).catch(() => {});
   }
 
   const restoreOutbox = async () => {

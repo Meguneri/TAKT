@@ -389,3 +389,11 @@ h1, h2, h3, p { margin-top: 0; }
 .message-author { min-width: 0; max-width: calc(100% - 2px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-author.is-mine { color: var(--message-author-mine); }
 .message-row > .message-bubble { grid-column: 2; }
+
+.pinterest-space.is-pin-launcher :is(.pinterest-navigation, [data-action="pinterest-external"], [data-action="pinterest-share"]) { display: none; }
+.pinterest-space.is-pin-launcher .pinterest-surface { display: grid; overflow: auto; padding: 18px; }
+.pinterest-space.is-pin-launcher .pinterest-placeholder { margin: auto; background: var(--surface-solid); border: 1px solid var(--line); border-radius: 20px; }
+.pinterest-placeholder form { display: flex; gap: 8px; margin-top: 20px; }
+.pinterest-placeholder input { min-width: 0; flex: 1; padding: 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--soft); color: var(--text); }
+.pinterest-placeholder [data-action="pinterest-browser"], .pinterest-toolbar-actions .pinterest-share-button { background: var(--text); color: var(--surface-solid); }
+.pinterest-toolbar-actions [data-action="pinterest-close"] { display: grid; place-items: center; padding: 7px; }

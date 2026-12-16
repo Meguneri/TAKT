@@ -9,7 +9,7 @@ const source = readFileSync(new URL('../static/js/messenger.js', import.meta.url
 const outboxSource = readFileSync(new URL('../static/js/outbox-storage.js', import.meta.url), 'utf8');
 const outboxSection = (start, end) => outboxSource.slice(outboxSource.indexOf(start), outboxSource.indexOf(end, outboxSource.indexOf(start)));
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send = null, reportedOnline = true, reachable = true} = {}) {
+function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send = null, refresh = async () => {}, confirm = () => {}, reportedOnline = true, reachable = true} = {}) {
   const stored = new Map(items.map(item => [item.clientId, structuredClone(item)]));
   const sent = [], scheduled = [], opened = [];
   const context = vm.createContext({
@@ -27,8 +27,8 @@ function boot(items, {mobile = false, now = Date.now(), sendFailure = null, send
     sendOutboxItem: async item => {sent.push(item.clientId); if (sendFailure) throw sendFailure; return send ? send(item) : {message: {id: 10}};},
     renderOutboxItem() {}, registerOutboxOperation() {}, removeOutboxOperation() {},
     removeOutboxVisual() {}, releaseOutboxPreview() {}, markComposerDraftSynced() {},
-    applyConfirmedOutboxResponse() {}, playSound() {}, outboxChannel: null,
-    loadState: async () => {}, openChat: async (...args) => opened.push(args),
+    applyConfirmedOutboxResponse: confirm, playSound() {}, outboxChannel: null,
+    loadState: refresh, openChat: async (...args) => opened.push(args),
     app: {classList: {contains: () => !mobile}}, recordOperationalMetric() {}, uploadErrorDimension: () => 'network', showToast() {},
   });
   vm.runInContext(`${workflowSection(clientRequestsSource, "  const retryAfterSeconds =", "  const requestJson =")}
@@ -243,4 +243,41 @@ test('a later message cannot overtake a delayed retry in the same chat after wak
   assert.deepEqual(h.sent,['other-chat']);
   const resumed=boot([...h.stored.values()],{now:6000});await resumed.flushOutbox();
   assert.deepEqual(resumed.sent,['first','second']);
+});
+
+test('closing the chat and throttling timers cannot hold a newly queued send behind a history refresh', async () => {
+  for (const type of ['attachment', 'album', 'text', 'media']) {
+    const gate = deferred();
+    const h = boot([item({clientId:'first'})], {refresh: () => gate.promise});
+    const running = h.flushOutbox();
+    await tick();
+    h.context.activeChatId = null;
+    h.stored.set('next', item({clientId:'next', type}));
+    h.scheduleOutboxFlush();
+    await tick();
+    try {
+      assert.deepEqual(h.sent, ['first','next']);
+      assert.equal(h.stored.size, 0);
+    } finally { gate.resolve(); await running; }
+    assert.deepEqual(h.opened, []);
+  }
+});
+
+test('a rendering failure after server acknowledgement cannot enqueue a duplicate upload', async () => {
+  const h = boot([item({type:'attachment'})], {confirm: () => { throw Error('detached view'); }});
+  h.context.activeChatId = null;
+  await h.flushOutbox();
+  assert.equal(h.stored.size, 0);
+  assert.equal(h.scheduled.length, 0);
+});
+
+test('an acknowledged message refreshes the list while a different chat is still uploading', async () => {
+  const gate = deferred();
+  let refreshes = 0;
+  const h = boot([item({clientId:'photo',type:'attachment'}),item({clientId:'slow',type:'album',chatId:8})],
+    {send: entry => entry.clientId==='slow' ? gate.promise : {}, refresh: async () => { refreshes++; }});
+  h.context.activeChatId = null;
+  const running = h.flushOutbox();
+  await tick();
+  try { assert.ok(refreshes > 0); } finally { gate.resolve({}); await running; }
 });

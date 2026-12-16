@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktMessageRows = ({
-  make, tr, iconMarkup, getLocale, getCurrentUser, setAvatar, formatTime, calendarDateKey,
+  make, tr, iconMarkup, getLocale, getCurrentUser, isSavedChat = () => false, setAvatar, formatTime, calendarDateKey,
   extractMessageLinks, firstMessageUrl, replyLinkPresentation, appendHotsText, hasHotsEmoji,
   compactMediaPreview, compactMessagePreviewText, messageAttachmentAlbum, messageAttachment, providerMedia,
   previewableAttachmentKind, isGeneratedAlbumBody, messageLinkPreview, attachmentUploadState, canReachServer,
@@ -162,6 +162,19 @@ window.TaktMessageRows = ({
   };
 
   const rowStateSignatures = new WeakMap();
+  const syncReceipt = (receipt, message) => {
+    const saved = isSavedChat(message.chat_id);
+    const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : saved ? 'saved' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
+    const receiptLabel = message.failed ? tr('Ошибка отправки', 'Send failed') : message.queued ? tr('В очереди', 'Queued') : message.pending ? tr('Отправляется', 'Sending') : saved ? tr('В избранном', 'Saved') : message.read_at ? tr('Прочитано', 'Read') : message.delivered_at ? tr('Доставлено, не прочитано', 'Delivered, unread') : tr('Отправлено', 'Sent');
+    if (receipt.dataset.status === receiptStatus && receipt.title === receiptLabel) return;
+    receipt.dataset.status = receiptStatus;
+    receipt.textContent = receiptStatus === 'failed' ? '!' : '';
+    if (receiptStatus === 'sent' || receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
+    if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
+    if (receiptStatus === 'saved') receipt.innerHTML = iconMarkup('star');
+    receipt.setAttribute('aria-label', receiptLabel); receipt.title = receiptLabel;
+  };
+
   const syncMessageRowState = (row, message, chatKind = 'direct', contentSignature) => {
     if (!row) return;
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
@@ -209,15 +222,7 @@ window.TaktMessageRows = ({
       if (label) label.textContent = messageUploadStatusLabel(message);
     }
     const receipt = row.querySelector('.message-receipt');
-    if (receipt && message.mine) {
-      const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
-      const receiptLabel = message.failed ? tr('Ошибка отправки', 'Send failed') : message.queued ? tr('В очереди', 'Queued') : message.pending ? tr('Отправляется', 'Sending') : message.read_at ? tr('Прочитано', 'Read') : message.delivered_at ? tr('Доставлено, не прочитано', 'Delivered, unread') : tr('Отправлено', 'Sent');
-      receipt.dataset.status = receiptStatus;
-      receipt.textContent = receiptStatus === 'failed' ? '!' : '';
-      if (receiptStatus === 'sent' || receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
-      if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
-      receipt.setAttribute('aria-label', receiptLabel); receipt.title = receiptLabel;
-    }
+    if (receipt && message.mine) syncReceipt(receipt, message);
   };
 
   const messageRow = (message, chatKind = 'direct', showIdentity = true, contentSignature = messageSignature(message)) => {
@@ -404,15 +409,8 @@ window.TaktMessageRows = ({
         const cancel = make('button', 'message-cancel-upload', tr('Отменить', 'Cancel'));
         cancel.type = 'button'; cancel.dataset.action = 'cancel-outbox'; meta.append(cancel);
       }
-      const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
-      const receiptLabel = message.failed ? tr('Ошибка отправки', 'Send failed') : message.queued ? tr('В очереди', 'Queued') : message.pending ? tr('Отправляется', 'Sending') : message.read_at ? tr('Прочитано', 'Read') : message.delivered_at ? tr('Доставлено, не прочитано', 'Delivered, unread') : tr('Отправлено', 'Sent');
       const receipt = make('span', 'message-receipt');
-      receipt.dataset.status = receiptStatus;
-      if (receiptStatus === 'failed') receipt.textContent = '!';
-      if (receiptStatus === 'sent' || receiptStatus === 'delivered') receipt.innerHTML = iconMarkup('mail');
-      if (receiptStatus === 'read') receipt.innerHTML = iconMarkup('mail-open');
-      receipt.setAttribute('aria-label', receiptLabel);
-      receipt.title = receiptLabel;
+      syncReceipt(receipt, message);
       meta.append(receipt);
     }
     bubble.append(meta);

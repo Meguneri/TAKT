@@ -211,6 +211,12 @@ window.TaktOutboxMessages = ({
     const next = { ...current, messages: messages.sort(compareMessagesChronologically) };
     rememberConversation(next);
     if (Number(getChatId()) === chatId && Number(getRenderedChatId()) === chatId) renderMessages(next, true);
+    // The outgoing animation may still be holding the old pending DOM. Force
+    // reconciliation even if the view is cached *after* this acknowledgement.
+    else {
+      discardConversationView(chatId);
+      conversationDirty.add(chatId);
+    }
     return true;
   };
 

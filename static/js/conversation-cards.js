@@ -25,20 +25,24 @@ window.TaktConversationCards = ({
     while (list.children.length > cards.length) list.lastElementChild.remove();
   };
 
-  const renderChats = () => {
+  const renderChats = (groupsOnly = false) => {
     const activeChatId = getActiveChatId();
     list.removeAttribute('aria-busy');
-    syncAttentionIndicator();
+    if (!groupsOnly) syncAttentionIndicator();
     list.hidden = false;
     const state = getState();
-    const chats = (state?.chats || []).filter(chatShownInChats);
+    const chats = (state?.chats || []).filter(groupsOnly
+      ? chat => chat.kind === 'group' && !chat.feed_key
+      : chatShownInChats);
     const locale = getLocale();
     const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')]
       .map((card) => [String(card.dataset.chatId), card]));
     let retainedAvatars;
     if (!chats.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('chat')}</span><strong>${tr('Пока нет чатов', 'No chats yet')}</strong><p>${tr('Нажмите кнопку нового чата сверху и найдите человека по логину.', 'Use the new chat button above to find someone by username.')}</p>`;
+      empty.innerHTML = groupsOnly
+        ? `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`
+        : `<span>${iconMarkup('chat')}</span><strong>${tr('Пока нет чатов', 'No chats yet')}</strong><p>${tr('Нажмите кнопку нового чата сверху и найдите человека по логину.', 'Use the new chat button above to find someone by username.')}</p>`;
       list.replaceChildren(empty);
       return;
     }
@@ -119,51 +123,7 @@ window.TaktConversationCards = ({
     placeCards(cards);
   };
 
-  const renderSpaces = () => {
-    const activeChatId = getActiveChatId();
-    list.removeAttribute('aria-busy');
-    list.hidden = false;
-    const state = getState();
-    const spaces = (state?.chats || []).filter(chat => chat.kind === 'group' && !chat.feed_key);
-    const locale = getLocale();
-    let retainedAvatars;
-    const existingCards = new Map([...list.querySelectorAll(':scope > .view-card[data-chat-id]')].map(card => [String(card.dataset.chatId), card]));
-    if (!spaces.length) {
-      const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('grid')}</span><strong>${tr('Пока нет групп', 'No groups yet')}</strong><p>${tr('Создайте группу — она появится здесь без отдельной сложной настройки.', 'Create a group and it will appear here without extra setup.')}</p>`;
-      list.replaceChildren(empty); return;
-    }
-    const cards = spaces.map((space) => {
-      const signature = JSON.stringify(['space', locale, state?.current_user?.id, space.title, space.accent, space.avatar,
-        space.member_count, ...previewSignature(space)]);
-      const existing = existingCards.get(String(space.id));
-      const className = `view-card${space.id === activeChatId ? ' is-active' : ''}`;
-      const active = Number(space.id) === Number(activeChatId);
-      if (existing && renderedCards.get(existing)?.signature === signature) {
-        if (existing.className !== className) existing.className = className;
-        updateCurrentCard(existing, active);
-        return existing;
-      }
-      const card = make('article', className);
-      renderedCards.set(card, { signature });
-      card.tabIndex = 0; card.dataset.chatId = space.id;
-      updateCurrentCard(card, active);
-      if (!retainedAvatars) retainedAvatars = captureListAvatars('.view-card');
-      const avatar = reuseListAvatar(retainedAvatars, space.id, `avatar avatar-${space.accent || 'blue'} is-group`, space.avatar, space.title);
-      const copy = make('div', 'view-card-copy');
-      const heading = make('div', 'view-card-heading');
-      const title = make('strong', '', space.title); title.title = space.title;
-      heading.append(title, make('time', '', `${space.member_count || 1}`));
-      copy.append(heading, chatCardMediaPreview(space, tr('Начните обсуждение', 'Start a discussion')));
-      const menu = make('button', 'view-card-menu-button');
-      menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = space.id;
-      menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
-      menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
-      menu.innerHTML = iconMarkup('more');
-      card.append(avatar, copy, menu); return card;
-    });
-    placeCards(cards);
-  };
+  const renderSpaces = () => renderChats(true);
 
   return { renderChats, renderSpaces };
 };

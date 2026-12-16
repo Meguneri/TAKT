@@ -75,7 +75,6 @@ window.TaktConversationLifecycle = ({
     navigation.renderedChatId = null;
     navigation.lastMessageId = 0;
     messagesById.clear();
-    syncPinnedMessages([]);
     clearReply();
     messageInput.value = '';
     app.querySelector('[data-hots-composer-preview]')?.remove?.();
@@ -88,7 +87,12 @@ window.TaktConversationLifecycle = ({
     chatPanel.setAttribute('aria-label', tr('Переписка', 'Conversation'));
     setChatPanelOpen(false);
     app.querySelector('[data-group-action]').hidden = true;
-    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${tr('Выберите чат', 'Select a chat')}</strong><p>${tr('Откройте переписку из списка или начните новую.', 'Open a conversation from the list or start a new one.')}</p></div>`;
+    // Keep the existing backdrop during background refreshes, including
+    // refreshes that settle immediately after a conversation closes.
+    const title = tr('Выберите чат', 'Select a chat');
+    const hint = messageArea.firstElementChild;
+    if (hint?.classList.contains('empty-conversation') && hint.querySelector('strong')?.textContent === title) return;
+    messageArea.innerHTML = `<div class="empty-conversation"><span>${iconMarkup('chat')}</span><strong>${title}</strong><p>${tr('Откройте переписку из списка или начните новую.', 'Open a conversation from the list or start a new one.')}</p></div>`;
   };
 
   const closeActiveConversation = (swipeOffset = 0) => {

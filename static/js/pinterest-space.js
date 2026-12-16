@@ -13,6 +13,8 @@ window.TaktPinterestSpace = ({
   const pinterestShareList = app.querySelector('[data-pinterest-share-list]');
   const pinterestStatus = app.querySelector('[data-pinterest-status]');
   const pinterestError = app.querySelector('[data-pinterest-error]');
+  const pinInput = app.querySelector('[data-pinterest-url]');
+  let embedded = false;
   let pinterestUserId = null;
   let pinterestGeneration = null;
   let pendingShare = null;
@@ -34,9 +36,9 @@ window.TaktPinterestSpace = ({
   const syncPinterestSurface = () => {
     if (!packagedMac || !pinterestReady) return;
     if (pinterestActive && !ownsPinterestSession()) { closePinterestSpace(); return; }
-    const visible = pinterestActive && !document.querySelector('dialog[open]') && profilePopover.hidden;
+    const visible = pinterestActive && embedded && !document.querySelector('dialog[open]') && profilePopover.hidden;
     const rect = visible ? pinterestRect() : null;
-    const action = visible ? 'show' : pinterestActive ? 'hide' : 'leave';
+    const action = visible ? 'show' : pinterestActive && embedded ? 'hide' : 'leave';
     // Temporary modal hiding and leaving the section have different native
     // lifecycles, even though both have no surface rectangle.
     const key = JSON.stringify({action, rect});
@@ -52,13 +54,15 @@ window.TaktPinterestSpace = ({
   };
   const closePinterestSpace = () => {
     pinterestActive = false;
+    embedded = false;
+    pinInput.value = '';
     pinterestSpace.hidden = true;
     shell.classList.remove('is-pinterest-open');
     pinterestEntry.classList.remove('is-active');
     syncNavigationSemantics();
     syncPinterestSurface();
   };
-  const openPinterestSpace = async (target) => {
+  const openPinterestSpace = () => {
     if (!packagedMac || !getState()?.current_user) return;
     pinterestUserId = getUserId();
     pinterestGeneration = getSessionGeneration();
@@ -68,6 +72,15 @@ window.TaktPinterestSpace = ({
     pinterestEntry.classList.add('is-active');
     syncNavigationSemantics();
     pinterestError.textContent = '';
+    embedded = false;
+    pinterestSpace.classList.add('is-pin-launcher');
+    pinterestStatus.textContent = 'pinterest.com';
+    syncPinterestSurface();
+  };
+  const openEmbedded = async (target) => {
+    if (!pinterestActive || !ownsPinterestSession()) return;
+    embedded = true;
+    pinterestSpace.classList.remove('is-pin-launcher');
     pinterestStatus.textContent = pinterestReady ? 'pinterest.com' : tr('Загрузка…', 'Loading…');
     target.disabled = true;
     try {
@@ -75,14 +88,19 @@ window.TaktPinterestSpace = ({
       pinterestReady = true;
       pinterestSurfaceKey = '';
       syncPinterestSurface();
-    } catch (error) { pinterestError.textContent = String(error); pinterestStatus.textContent = tr('Не удалось открыть', 'Could not open'); }
+    } catch (error) {
+      if (pinterestActive && embedded && ownsPinterestSession()) {
+        openPinterestSpace();
+        pinterestError.textContent = String(error);
+      }
+    }
     finally { target.disabled = false; }
   };
   const pinterestPinUrl = (value) => {
     try {
       const url = new URL(String(value));
-      if (url.protocol !== 'https:' || url.hostname !== 'www.pinterest.com' || url.username || url.password || !/^\/pin\/\d{1,40}\/$/.test(url.pathname)) return '';
-      return `https://www.pinterest.com${url.pathname}`;
+      if (url.protocol !== 'https:' || !/^(?:[a-z]{2}|www)\.pinterest\.com$/.test(url.hostname) || url.port || url.username || url.password || !/^\/pin\/\d{1,40}\/?$/.test(url.pathname)) return '';
+      return `https://www.pinterest.com/pin/${url.pathname.split('/')[2]}/`;
     } catch { return ''; }
   };
   const pinterestDraftText = (body, url) => `${body}${body && !body.endsWith('\n') ? '\n' : ''}${url}`;
@@ -91,8 +109,9 @@ window.TaktPinterestSpace = ({
     if (!url || !packagedMac || !pinterestActive || !ownsPinterestSession()) return;
     const share = { url, generation: pinterestGeneration, userId: pinterestUserId };
     pendingShare = share;
+    const fromEmbedded = embedded;
     closePinterestSpace();
-    await pinterestSurfaceQueue;
+    if (fromEmbedded) await pinterestSurfaceQueue;
     if (pendingShare !== share || !ownsPinterestSession(share)) return;
     const buttons = [];
     for (const chat of getState().chats || []) {
@@ -139,7 +158,16 @@ window.TaktPinterestSpace = ({
   const toolbarActions = new Set(['pinterest-back', 'pinterest-forward', 'pinterest-reload', 'pinterest-external', 'pinterest-share']);
   const handlePinterestAction = (action, target) => {
     if (!packagedMac) return false;
-    if (action === 'pinterest-open') { void openPinterestSpace(target); return true; }
+    if (action === 'pinterest-close' || (action === 'pinterest-open' && pinterestActive)) {
+      closePinterestSpace(); pinterestEntry.focus(); return true;
+    }
+    if (action === 'pinterest-open') { openPinterestSpace(); return true; }
+    if (action === 'pinterest-embed') { void openEmbedded(target); return true; }
+    if (action === 'pinterest-browser') {
+      void window.__TAURI__.core.invoke('open_external_url', { url: 'https://www.pinterest.com/' })
+        .catch(error => { pinterestError.textContent = String(error); });
+      return true;
+    }
     if (action === 'close-pinterest-share') { closePinterestShare(); return true; }
     if (!toolbarActions.has(action)) return false;
     target.disabled = true;
@@ -150,11 +178,31 @@ window.TaktPinterestSpace = ({
 
   const bindPinterestSpace = () => {
     if (pinterestEntry) pinterestEntry.hidden = !packagedMac;
-    if (!packagedMac || !window.__TAURI__?.event?.listen) return;
+    if (!packagedMac) return;
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !pinterestActive || document.querySelector('dialog[open]') || !profilePopover.hidden) return;
+      event.preventDefault();
+      closePinterestSpace();
+      pinterestEntry.focus();
+    }, true);
+    app.querySelector('[data-pinterest-form]').addEventListener('submit', event => {
+      event.preventDefault();
+      const url = pinterestPinUrl(pinInput.value);
+      if (!url) {
+        pinterestError.textContent = tr('Скопируйте полный адрес пина из адресной строки браузера.', 'Copy the full pin URL from the browser address bar.');
+        return;
+      }
+      void openPinterestShare(url).catch(error => showToast(String(error)));
+    });
     pinterestShareDialog.addEventListener('close', () => { if (!pinterestShareDialog.open) pendingShare = null; });
-    void window.__TAURI__.event.listen('pinterest-share', event => { void openPinterestShare(event.payload).catch(error => showToast(String(error))); })
+    // Pasting a link and leaving the launcher need no native event stream.
+    if (!window.__TAURI__?.event?.listen) {
+      app.querySelector('[data-action="pinterest-embed"]').disabled = true;
+      return;
+    }
+    void window.__TAURI__.event.listen('pinterest-share', event => { if (embedded) void openPinterestShare(event.payload).catch(error => showToast(String(error))); })
       .catch(error => { pinterestError.textContent = String(error); });
-    void window.__TAURI__.event.listen('pinterest-load', event => { if (pinterestActive) pinterestStatus.textContent = event.payload ? 'pinterest.com' : tr('Загрузка…', 'Loading…'); }).catch(() => {});
+    void window.__TAURI__.event.listen('pinterest-load', event => { if (pinterestActive && embedded) pinterestStatus.textContent = event.payload ? 'pinterest.com' : tr('Загрузка…', 'Loading…'); }).catch(() => {});
     void window.__TAURI__.event.listen('pinterest-error', event => { pinterestStatus.textContent = String(event.payload); }).catch(() => {});
     let resizeFrame = 0;
     const scheduleSurfaceResize = () => {

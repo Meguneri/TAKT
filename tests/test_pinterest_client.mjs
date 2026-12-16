@@ -10,6 +10,7 @@ const functions = source.slice(source.indexOf('  const pinterestPinUrl ='), sour
 const policy = vm.runInNewContext(`${functions}; ({pinterestPinUrl, pinterestDraftText})`, {URL});
 
 test('Pinterest handoff only accepts canonical pin links, stripping tracking', () => {
+  assert.equal(policy.pinterestPinUrl('https://ru.pinterest.com/pin/123?utm=abc'), 'https://www.pinterest.com/pin/123/');
   assert.equal(policy.pinterestPinUrl('https://www.pinterest.com/pin/123/?secret=hidden#tracking'), 'https://www.pinterest.com/pin/123/');
   for (const url of ['https://www.pinterest.com/login/', 'https://pinterest.com.evil.test/pin/123/', 'tauri://localhost/', 'javascript:alert(1)', 'https://user:pass@www.pinterest.com/pin/123/', 'https://www.pinterest.com/pin/abc/', 'http://www.pinterest.com/pin/123/']) assert.equal(policy.pinterestPinUrl(url), '');
 });
@@ -92,7 +93,7 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   const calls = [];
   let modal = false;
   let releaseShow;
-  const context = {packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestUserId:7,
+  const context = {embedded:true, pinInput:{}, packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestUserId:7,
     syncNavigationSemantics() {}, ownsPinterestSession: () => true, shell: {classList:{remove(){}}},
     serverState:{current_user:{id:7}}, currentView:'chats', pinterestSurfaceKey:'', pinterestSurfaceQueue:Promise.resolve(),
     pinterestRect:()=>({x:88,y:58,width:800,height:700}), document:{querySelector:()=>modal ? {} : null},
@@ -109,14 +110,14 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   releaseShow(); await context.pinterestSurfaceQueue;
   assert.deepEqual(calls, ['show','leave'], 'Late native show must be followed by leave');
   assert.equal(context.pinterestSpace.hidden, true);
-  context.pinterestActive=true; modal=true;
+  context.pinterestActive=true; context.embedded=true; modal=true;
   functions.syncPinterestSurface(); await context.pinterestSurfaceQueue;
   assert.equal(calls.at(-1),'hide');
   functions.closePinterestSpace(); await context.pinterestSurfaceQueue;
   assert.equal(calls.at(-1),'leave', 'Null rect is not enough to deduplicate hide and leave');
-  calls.length=0; modal=false; context.pinterestActive=true;
+  calls.length=0; modal=false; context.pinterestActive=true; context.embedded=true;
   functions.syncPinterestSurface(); await context.pinterestSurfaceQueue;
-  functions.closePinterestSpace(); context.pinterestActive=true; functions.syncPinterestSurface();
+  functions.closePinterestSpace(); context.pinterestActive=true; context.embedded=true; functions.syncPinterestSurface();
   await context.pinterestSurfaceQueue;
   assert.deepEqual(calls,['show','leave','show'], 'Quick reopening must not discard closing the previous auth windows');
   assert.match(read('src-tauri/src/pinterest_windows.rs'), /Visibility::Suspended => window.hide\(\)/);
@@ -166,4 +167,62 @@ test('Actual draft handoff preserves text and only schedules draft persistence',
       assert.ok(!calls.includes('draft'));
     }
   }
+});
+
+test('Pinterest launcher opens no webview until requested and can exit during native startup', async () => {
+  const calls = [];
+  let release;
+  const node = () => ({classList:{add(){},remove(){}},focus(){},hidden:true,
+    getBoundingClientRect:()=>({x:0,y:58,width:860,height:700})});
+  const nodes = new Map();
+  const app = {querySelector(selector) {
+    if (!nodes.has(selector)) nodes.set(selector,node());
+    return nodes.get(selector);
+  }};
+  const window = {__TAURI__:{core:{invoke:async (command,args) => {
+    calls.push([command,args.action || args.url]);
+    if (command === 'pinterest_open') await new Promise(resolve => { release = resolve; });
+  }}}};
+  vm.runInNewContext(source,{window,innerWidth:1000,innerHeight:800,document:{querySelector:()=>null}});
+  const space = window.TaktPinterestSpace({app, packagedMac:true, profilePopover:node(), pinterestEntry:node(),
+    getState:()=>({current_user:{id:3}}), getSessionGeneration:()=>1, syncNavigationSemantics(){}, tr:ru=>ru});
+  const click = action => space.handlePinterestAction('pinterest-'+action,node());
+  click('open');
+  assert.equal(space.isPinterestActive(),true);
+  assert.deepEqual(calls,[]);
+  click('browser');
+  assert.deepEqual(calls,[['open_external_url','https://www.pinterest.com/']]);
+  click('embed');
+  click('close');
+  assert.equal(space.isPinterestActive(),false);
+  release();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.at(-1),['pinterest_control','leave']);
+  assert.equal(calls.some(([,action]) => action === 'show'),false);
+});
+
+test('Mac launcher accepts pasted pins and Escape without native event support', async () => {
+  const handlers = {};
+  const element = {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    classList: { add() {}, remove() {} }, focus() {}, replaceChildren() {},
+  };
+  const window = {};
+  vm.runInNewContext(source, { window, document: { ...element, querySelector: () => null }, URL });
+  let opened = false;
+  const space = window.TaktPinterestSpace({
+    app: { querySelector: () => element }, packagedMac: true, pinterestEntry: element,
+    profilePopover: { hidden: true }, getState: () => ({current_user:{id:7}, chats:[]}),
+    getSessionGeneration: () => 1, syncNavigationSemantics() {}, make: () => ({}),
+    openAppDialog() { opened = true; }, tr: text => text, showToast: assert.fail,
+  });
+  space.bindPinterestSpace();
+  space.handlePinterestAction('pinterest-open');
+  handlers.keydown({ key:'Escape', preventDefault() {} });
+  assert.equal(space.isPinterestActive(), false);
+  space.handlePinterestAction('pinterest-open');
+  element.value = 'https://www.pinterest.com/pin/123/';
+  handlers.submit({preventDefault() {}});
+  await Promise.resolve();
+  assert.ok(opened);
 });
