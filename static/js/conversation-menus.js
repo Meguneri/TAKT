@@ -93,12 +93,17 @@ window.TaktConversationMenus = ({
     },
     reset() { nativeReplySelection = null; },
   };
+  let selectedRow = null;
   document.addEventListener('selectionchange', () => {
     const range = window.getSelection?.();
     const element = range?.anchorNode?.nodeType === 1 ? range.anchorNode : range?.anchorNode?.parentElement;
     const row = range && !range.isCollapsed ? element?.closest('.message-body')?.closest('.message-row') : null;
-    messageArea.querySelectorAll('.is-text-selected').forEach(item => {if (item !== row) item.classList.remove('is-text-selected');});
-    row?.classList.add('is-text-selected');
+    // The caret changes on every keystroke. Avoid traversing the timeline,
+    // and clear the previous highlight even when its chat has been cached.
+    if (row === selectedRow) return;
+    selectedRow?.classList.remove('is-text-selected');
+    selectedRow = row;
+    selectedRow?.classList.add('is-text-selected');
   });
   app.addEventListener('pointerdown', event => {
     const trigger = event.target.closest?.('[data-action="message-menu"]');
