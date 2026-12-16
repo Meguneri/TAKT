@@ -1,4 +1,4 @@
-name: Check typing on macOS
+name: Check typing on Linux
 on:
   push:
     branches: [ci/takt-input-194]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   typing:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -22,7 +22,6 @@ jobs:
           cache: pip
       - run: |
           npm ci
-          node_modules/.bin/playwright-core install chromium --only-shell
           python -m pip install -r requirements-dev.txt
           npm run build
       - run: node scripts/audit-mobile-responsiveness.mjs
