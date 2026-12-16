@@ -279,6 +279,8 @@ selectionTest('a delayed mobile selection menu is invalidated by reset, owner or
         if(change==='reset')TaktTextFormatting.reset();
         else if(change==='owner')window.ownerKey+=':new';
         else document.querySelector('textarea').value='Другой удалённый черновик';
+        // A queued notification for the original selection can arrive late.
+        document.dispatchEvent(new Event('selectionchange'));
       },change);
       await page.clock.runFor(200);
       assert.equal(await page.locator('[data-text-format-context]:visible').count(),0,change);

@@ -100,7 +100,7 @@
   const restoreRange = range => { range.input.focus({preventScroll:true}); range.input.setSelectionRange(range.start,range.end); };
   const closeMenu = (restoreFocus=false) => {
     const context=activeContext;if(!context)return false;activeContext=null;
-    context.range.controller.suppressAuto=true;window.clearTimeout(context.range.controller.selectionTimer);window.clearTimeout(context.hoverTimer);
+    context.range.controller.suppressAuto=true;context.range.controller.pendingSelection=null;window.clearTimeout(context.range.controller.selectionTimer);window.clearTimeout(context.hoverTimer);
     try { context.menu.hidePopover?.(); } catch {}
     context.menu.remove();
     if(restoreFocus&&valid(context.range))restoreRange(context.range);
@@ -253,11 +253,20 @@
       document.execCommand?.(kind);onChange();
     };
     const scheduleSelection=()=>{
+      // A late selectionchange still belongs to the original gesture. It
+      // must not adopt a replacement draft or a different conversation.
+      if (controller.pendingSelection && !valid(controller.pendingSelection)) {
+        controller.pendingSelection = null;
+        controller.suppressAuto = true;
+      }
       window.clearTimeout(controller.selectionTimer);
       if(controller.suppressAuto||!touchSelection()||nativeAndroid())return;
-      const scheduledEpoch=bindingEpoch,scheduledOwner=owner(),scheduledValue=input.value;
+      if (!activeContext && !selected(input)) { controller.pendingSelection = null; return; }
+      controller.pendingSelection = capture(controller);
       controller.selectionTimer=window.setTimeout(()=>{
-        if(controller.suppressAuto||bindingEpoch!==scheduledEpoch||owner()!==scheduledOwner||input.value!==scheduledValue)return;
+        const pending = controller.pendingSelection;
+        controller.pendingSelection = null;
+        if(controller.suppressAuto || !valid(pending)) { controller.suppressAuto = true; return; }
         if(document.activeElement!==input||!selected(input)){if(activeContext?.range.input===input)closeMenu();return;}
         if(activeContext?.range.input===input){activeContext.range=capture(controller);positionMenu(activeContext);return;}
         openContext(controller,{compact:true});
@@ -265,13 +274,13 @@
     };
     Object.assign(controller,{apply,chooseLink,edit,scheduleSelection,refresh:()=>{if(activeContext?.range.input===input&&!valid(activeContext.range))closeMenu();}});
     input.addEventListener('input',controller.refresh);input.addEventListener('select',scheduleSelection);
-    input.addEventListener('pointerdown',()=>{controller.suppressAuto=false;});
-    input.addEventListener('pointerup',()=>{controller.suppressAuto=false;scheduleSelection();});
+    input.addEventListener('pointerdown',()=>{controller.pendingSelection=null;controller.suppressAuto=false;});
+    input.addEventListener('pointerup',()=>{controller.pendingSelection=null;controller.suppressAuto=false;scheduleSelection();});
     input.addEventListener('compositionstart',()=>{controller.composing=true;closeMenu();});input.addEventListener('compositionend',()=>{controller.composing=false;});
     input.addEventListener('contextmenu',event=>{if(nativeAndroid()||!selected(input))return;event.preventDefault();event.stopPropagation();openContext(controller,{point:event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:null});});
     input.addEventListener('keydown',event=>{
       if(event.isComposing||controller.composing)return;
-      controller.suppressAuto=false;
+      controller.pendingSelection=null;controller.suppressAuto=false;
       if((event.shiftKey&&event.key==='F10')||event.key==='ContextMenu'){
         if(selected(input)){event.preventDefault();event.stopImmediatePropagation();openContext(controller);}return;
       }
@@ -284,6 +293,6 @@
   window.TaktTextFormatting={parse,plain,render,renderParsed,transform,bind,safeLink,closeMenu,
     nativeSelectionAvailable(){const input=document.activeElement;if(!selected(input)||(input.isRich&&!input.contains(window.getSelection?.()?.anchorNode))){nativeSelection=null;return false;}nativeSelection=capture(bindings.get(input));return true;},
     applyNativeSelection(kind){const range=nativeSelection;if(!Object.hasOwn(labels,kind)||!valid(range)||document.activeElement!==range.input||!selected(range.input))return false;nativeSelection=null;const current={...range,start:range.input.selectionStart,end:range.input.selectionEnd};return kind==='link'?range.controller.chooseLink(current):range.controller.apply(kind,'',current);},
-    reset(){bindingEpoch++;nativeSelection=null;const controller=bindings.get(document.activeElement);if(controller){controller.suppressAuto=true;window.clearTimeout(controller.selectionTimer);}closeMenu();for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}
+    reset(){bindingEpoch++;nativeSelection=null;const controller=bindings.get(document.activeElement);if(controller){controller.suppressAuto=true;controller.pendingSelection=null;window.clearTimeout(controller.selectionTimer);}closeMenu();for(const dialog of openDialogs){dialog.dataset.cancelFocus='true';dialog.close();}}
   };
 })();
