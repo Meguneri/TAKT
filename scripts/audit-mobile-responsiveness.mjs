@@ -16,7 +16,20 @@ const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd
 const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
-  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true,args:['--disable-gpu']});
+  browser=await chromium.launch({headless:true});
+  const control=await browser.newPage({viewport:{width:1280,height:844}});
+  await control.setContent('<textarea></textarea>');
+  console.log('Control',await control.evaluate(async()=>{
+    const input=document.querySelector('textarea');input.focus();
+    const samples=[];
+    for(let i=0;i<24;i++){
+      const start=performance.now();input.value+='a';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      samples.push(Math.round(performance.now()-start));
+    }
+    return samples.sort((a,b)=>a-b).slice(-3);
+  }));
+  await control.close();
   for(const [width,platform] of [[1280,null],[1280,'macos']]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
