@@ -126,6 +126,21 @@ window.TaktRealtimeEventRouter = ({
       if (event.kind === 'chat' && ['message-pinned', 'message-unpinned'].includes(event.payload?.action)) {
         const chatId = Number(event.chat_id);
         const messageId = Number(event.payload?.message_id);
+        // An unpin carries the entire delta. Do not fetch history and state
+        // again while the user is already typing after closing the dialog.
+        const cached = conversationCache.get(chatId);
+        if (event.payload.action === 'message-unpinned' && messageId > 0
+            && chatId === Number(getChatId()) && chatId === Number(getRenderedChatId())
+            && !conversationDirty.has(chatId) && Array.isArray(cached?.pinned_messages)) {
+          const pins = getPinnedMessages();
+          const keep = message => Number(message.id) !== messageId;
+          if (pins.some(message => !keep(message))) syncPinnedMessages(pins.filter(keep));
+          if (cached.pinned_messages.some(message => !keep(message))) {
+            cached.pinned_messages = cached.pinned_messages.filter(keep);
+            if (!cached.focus_message_id) void persistConversationSnapshot(cached).catch(() => {});
+          }
+          continue;
+        }
         conversationDirty.add(chatId);
         if (chatId === Number(getChatId()) && messageId) {
           if (event.payload.action === 'message-unpinned') {

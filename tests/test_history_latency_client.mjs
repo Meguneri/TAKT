@@ -111,3 +111,23 @@ test('ordered history pages replace overlapping messages without sorting and old
   assert.equal(normalized.messages[2], replacement);
   assert.ok(comparisons > 0);
 });
+
+test('typing pauses a whole background warm batch and resumes on idle',async()=>{
+  let input, timer, now=5000, finish;
+  const calls=[];
+  const window={matchMedia:()=>({matches:false}),clearTimeout(){},setTimeout(fn){timer=fn;return 1;}};
+  vm.runInNewContext(cacheSource,{window,navigator:{},AbortController,document:{hidden:true},Date:{now:()=>now}});
+  const cache=window.TaktConversationCache({
+    chatPanel:{addEventListener(type,fn){if(type==='input')input=fn;}},
+    getState:()=>({current_user:{id:5},chats:[{id:2},{id:3}]}),
+    getActiveChatId:()=>1,getForegroundRequests:()=>0,mobileLayoutPreference:{matches:false},
+    conversationCache:new Map(),conversationCacheLimit:12,conversationDirty:new Set(),
+    requestJson:url=>new Promise(resolve=>{calls.push(url);finish=resolve;})
+  });
+  cache.scheduleConversationWarm();timer();
+  input({target:{matches:()=>true}});
+  finish(null);await new Promise(setImmediate);
+  assert.equal(calls.length,1);
+  timer();assert.equal(calls.length,1);
+  now+=5000;timer();assert.equal(calls.length,2);
+});

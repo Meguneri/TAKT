@@ -88,3 +88,29 @@ test('slow history cannot delay state updates, and each refresh lane coalesces b
   assert.equal(histories.length,2,'Background refresh must preserve deferred history behavior');
   assert.equal(states.length,3);states[2]();await hidden;
 });
+
+test('unpin updates a rendered snapshot without reloading history and preserves other events',async()=>{
+  const window={};
+  vm.runInNewContext(readFileSync(new URL('../static/js/realtime-event-router.js',import.meta.url),'utf8'),{window});
+  let pins=[{id:7},{id:8}];
+  const cached={pinned_messages:pins,messages:[]},refreshes=[],persisted=[];
+  const dirty=new Set();
+  const router=window.TaktRealtimeEventRouter({
+    getState:()=>({chats:[{id:1}]}),getChatId:()=>1,getRenderedChatId:()=>1,
+    conversationCache:new Map([[1,cached]]),conversationDirty:dirty,
+    getPinnedMessages:()=>pins,syncPinnedMessages:next=>{pins=next;},
+    persistConversationSnapshot:async snapshot=>persisted.push(snapshot),
+    scheduleRealtimeRefresh:(...args)=>refreshes.push(args)
+  });
+  const unpin={kind:'chat',chat_id:1,payload:{action:'message-unpinned',message_id:7}};
+  await router([unpin]);
+  assert.deepEqual(pins,[{id:8}]);
+  assert.deepEqual(cached.pinned_messages,pins);
+  assert.equal(persisted.length,1);
+  assert.deepEqual(refreshes.pop(),[false,false]);
+  assert.equal(dirty.size,0);
+  await router([unpin,{kind:'chat',chat_id:1,payload:{action:'title-changed'}}]);
+  assert.deepEqual(refreshes.pop(),[true,true]);
+  assert.ok(dirty.has(1));
+  assert.equal(persisted.length,1);
+});

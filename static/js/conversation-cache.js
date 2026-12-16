@@ -4,7 +4,7 @@
 window.TaktConversationCache = ({
   getState, getActiveChatId, getRenderedChatId, setRenderedChatId, followsEnd, setFollowsEnd, getForegroundRequests,
   conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart,
-  messageArea, mobileLayoutPreference, captureInlineMessageDraft, captureConversationViewport, releaseObservedMedia,
+  messageArea, chatPanel, mobileLayoutPreference, captureInlineMessageDraft, captureConversationViewport, releaseObservedMedia,
   observeFullMedia, scheduleConversationViewportCapture, syncConversationJumpBottom,
   persistConversationSnapshot, requestJson, mergePendingMessagePreviews, mergeHistoryPage,
 }) => {
@@ -13,6 +13,12 @@ window.TaktConversationCache = ({
   const conversationWarmRequests = new Map();
   const conversationWarmControllers = new Map();
   let conversationWarmTimer = 0;
+  let warmGeneration = 0;
+  let lastInputAt = -Infinity;
+  chatPanel?.addEventListener?.('input', event => {
+    if (event.target.matches?.('[data-message-input]')) lastInputAt = Date.now();
+  });
+  const composing = () => Date.now() - lastInputAt < 1500;
 
   const discardConversationView = (chatId) => {
     const view = conversationViewCache.get(Number(chatId));
@@ -171,7 +177,10 @@ window.TaktConversationCache = ({
       if (chatId !== activeChatId && (!conversationCache.has(chatId) || conversationDirty.has(chatId))) candidates.push(chatId);
       if (candidates.length === conversationCacheLimit) break;
     }
+    const generation = warmGeneration;
     for (const chatId of candidates) {
+      if (generation !== warmGeneration) return;
+      if (composing()) { scheduleConversationWarm(); return; }
       if (getForegroundRequests() > 0) return;
       await warmConversation(chatId);
     }
@@ -181,6 +190,7 @@ window.TaktConversationCache = ({
     window.clearTimeout(conversationWarmTimer);
     conversationWarmTimer = window.setTimeout(() => {
       conversationWarmTimer = 0;
+      if (composing()) { scheduleConversationWarm(); return; }
       if (!document.hidden && Number(getRenderedChatId()) === Number(getActiveChatId())) {
         const bounds = messageArea.getBoundingClientRect();
         const pendingVisibleMedia = [...messageArea.querySelectorAll('.message-media img')].some((image) => {
@@ -195,6 +205,7 @@ window.TaktConversationCache = ({
   };
 
   const suspendConversationWarm = () => {
+    warmGeneration++;
     window.clearTimeout(conversationWarmTimer);
     conversationWarmTimer = 0;
     conversationWarmControllers.forEach((controller) => controller.abort());
