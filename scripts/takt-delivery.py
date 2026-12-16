@@ -42,18 +42,20 @@ def api(path, token, redirect=False):
         conn.close()
 
 
-def ticket(run_id, commit, version, token):
+def ticket(run_id, commit, version, token, platform='macos'):
+    require(platform in ('android', 'macos'), 'Invalid platform')
+    branch, event = ('ci/android-194', 'push') if platform == 'android' else ('development', 'workflow_dispatch')
     require(re.fullmatch('[1-9][0-9]*', run_id) and re.fullmatch('[a-f0-9]{40}', commit)
             and re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', version), 'Invalid release identifiers')
     endpoint = '/actions/runs/' + run_id
     run = api(endpoint, token)
     require(run['repository']['full_name'] == REPO and str(run['id']) == run_id
-            and run['head_branch'] == 'development' and run['head_sha'] == commit
-            and run['path'] == '.github/workflows/build-macos.yml'
-            and run['event'] == 'workflow_dispatch' and run['status'] == 'completed'
+            and run['head_branch'] == branch and run['head_sha'] == commit
+            and run['path'] == f'.github/workflows/build-{platform}.yml'
+            and run['event'] == event and run['status'] == 'completed'
             and run['conclusion'] == 'success', 'Run is not an approved source for staging')
     items = api(endpoint + '/artifacts?per_page=100', token)
-    matches = [a for a in items['artifacts'] if a['name'] == 'takt-macos-' + commit]
+    matches = [a for a in items['artifacts'] if a['name'] == f'takt-{platform}-' + commit]
     require(items['total_count'] <= 100 and len(matches) == 1 and not matches[0]['expired'],
             'No unique active Actions archive for this commit')
     item = matches[0]
@@ -61,7 +63,7 @@ def ticket(run_id, commit, version, token):
             re.fullmatch('sha256:[0-9a-f]{64}', item.get('digest') or ''), 'Missing digest or invalid size')
     url = api('/actions/artifacts/%d/zip' % item['id'], token, True)
     return dict(url=url, size=item['size_in_bytes'], digest=item['digest'], runId=run_id,
-                commit=commit, version=version)
+                commit=commit, version=version, platform=platform)
 
 
 # Pin the disposable fixture, never accept an arbitrary run as a probe.
@@ -107,14 +109,17 @@ def download(info, target):
 
 
 def review(info, archive, folder):
+    android = info['platform'] == 'android'
     names = ['Takt-' + info['version'] + '-macos-arm64.' + ext for ext in ('dmg', 'app.zip', 'app.tar.gz')]
+    if android:
+        names = ['Takt-' + info['version'] + '-android-universal-unsigned.apk']
     files = []
     with zipfile.ZipFile(archive) as z:
         require(sorted(z.namelist()) == sorted(names), 'Unexpected package names or count')
         for name in names:
             entry = z.getinfo(name)
             require(stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
-                    and 0 < entry.file_size <= LIMIT, 'Invalid archive entry')
+                    and 0 < entry.file_size <= (150 * 1024**2 if android else LIMIT), 'Invalid archive entry')
             digest = hashlib.sha256()
             with z.open(entry) as src, (folder / name).open('xb') as out:
                 while True:
@@ -124,9 +129,17 @@ def review(info, archive, folder):
                     digest.update(block)
                     out.write(block)
                 require(out.tell() == entry.file_size, 'Unexpected file size')
+            if android:
+                with zipfile.ZipFile(folder / name) as apk:
+                    entries = apk.namelist()
+                    require(len(entries) == len(set(entries)), 'Duplicate APK entries')
+                    expected = ['AndroidManifest.xml'] + [f'lib/{abi}/libtakt_lib.so'
+                        for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64')]
+                    require(all(key in entries and apk.getinfo(key).file_size > 0 for key in expected),
+                            'Incomplete universal APK')
             files.append(dict(name=name, size=entry.file_size, sha256=digest.hexdigest()))
     manifest = dict(schema=1, repository=REPO, commit=info['commit'], runId=info['runId'],
-                    platform='macos', version=info['version'], files=files)
+                    platform=info['platform'], version=info['version'], files=files)
     raw = (json.dumps(manifest, indent=2) + '\n').encode()
     (folder / 'review.json').write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
@@ -158,7 +171,7 @@ def remote(info):
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not (st.st_mode & 0o077),
             'Check staging folder permissions')
     require(shutil.disk_usage(STAGING).free > 2 * 1024**3, 'Low disk space')
-    dest = STAGING / ('macos-' + info['runId'])
+    dest = STAGING / (info['platform'] + '-' + info['runId'])
     require(not dest.exists() and not dest.is_symlink(), 'Review folder already exists')
     with tempfile.TemporaryDirectory(dir=STAGING) as tmp:
         archive = Path(tmp) / 'artifact.zip'
@@ -180,9 +193,10 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--probe', action='store_true')
     modes.add_argument('--macos', nargs=3, metavar=('RUN_ID','COMMIT','VERSION'))
+    modes.add_argument('--android', nargs=3, metavar=('RUN_ID','COMMIT','VERSION'))
     args = parser.parse_args()
     info = None
-    if args.macos or args.probe:
+    if args.macos or args.android or args.probe:
         token = ''
         if shutil.which('gh'):
             result = subprocess.run(['gh','auth','token','--hostname','github.com'],
@@ -191,7 +205,12 @@ def main():
                 token = result.stdout.strip()
         if not token:
             raise ValueError('Run gh auth login on the Mac before transferring a release.')
-        info = probe_ticket(token) if args.probe else ticket(*args.macos, token)
+        if args.probe:
+            info = probe_ticket(token)
+        elif args.android:
+            info = ticket(*args.android, token, 'android')
+        else:
+            info = ticket(*args.macos, token)
     else:
         print('Mac GitHub CLI:', 'installed' if shutil.which('gh') else 'not installed', flush=True)
     source = Path(__file__).read_text().split('# LOCAL ENTRY POINT')[0]
