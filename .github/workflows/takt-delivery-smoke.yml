@@ -1,0 +1,17 @@
+name: Test delivery to review staging
+on:
+  push:
+    branches: [ci/takt-delivery-smoke-194]
+    paths: [.github/workflows/takt-delivery-smoke.yml]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: printf 'Takt delivery probe %s\n' "$GITHUB_SHA" > probe.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: takt-delivery-probe-${{ github.sha }}
+          path: probe.txt
+          retention-days: 3
