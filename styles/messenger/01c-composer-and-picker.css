@@ -9,6 +9,8 @@
 .composer-spelling-overlay > div { box-sizing: border-box; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
 .composer-spelling-overlay .spelling-mistake { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .composer-spelling-overlay .spelling-punctuation { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #4a91e8; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+/* Isolate caret repainting from the conversation while editing. */
+.composer [data-rich-editor]:focus { contain: layout paint; will-change: transform; }
 .composer :is(textarea, [data-rich-editor]) { text-underline-offset: 3px; }
 .composer textarea::spelling-error, .takt-rich-editor::spelling-error { text-decoration-line: underline; text-decoration-style: solid; text-decoration-color: #d86075; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .takt-rich-editor { position: relative; box-sizing: border-box; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; -webkit-user-select: text; user-select: text; cursor: text; }

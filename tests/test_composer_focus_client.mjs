@@ -78,18 +78,22 @@ test('typing leaves the rich editor editability alone until the active chat actu
   const composerRow = { classList: classes };
   const composerCharacterCount = { hidden: true, textContent: '', classList: classes };
   const chat = { id: 1 };
-  const { syncComposerState } = window.TaktComposerControls({
-    app: { querySelector: () => null }, composerRow, composerCharacterCount, messageInput,
+  let queries = 0;
+  const { syncComposerState, messageTextLength } = window.TaktComposerControls({
+    app: { querySelector: () => { queries++; return null; } }, composerRow, composerCharacterCount, messageInput,
     sendButton: { addEventListener() {}, setAttribute() {} }, getReply: () => null,
     getChatId: () => 1, getState: () => ({ current_user: { id: 7 }, chats: [chat] }),
     isReady: () => true, tr: (_ru, en) => en, messageTextLimit: 12000, composerDraftAttachments: () => [],
     composerSendLocks: new Set(), composerKey: () => '7:1', localComposerDrafts: new Map(),
   });
   syncComposerState();
+  const initialQueries = queries;
+  assert.equal(messageTextLength('а🌟я'), 3);
   for (const text of ['a', 'ab', 'abc']) {
     messageInput.value = text;
     syncComposerState();
   }
+  assert.equal(queries, initialQueries, 'Typing must not scan the message history for controls');
   assert.equal(disabledWrites, 1);
   assert.equal(placeholderWrites, 1);
   assert.equal(inputWrites, 1, 'Typing within the limit must not rewrite validity for every character');
