@@ -76,3 +76,34 @@ def test_remote_source(monkeypatch):
     monkeypatch.setattr(delivery.subprocess,'run',ssh)
     monkeypatch.setattr(delivery.sys,'argv',['takt-delivery.py'])
     delivery.main()
+
+
+@pytest.mark.parametrize('case', ['ok', 'wrong_content', 'unexpected_file', 'expired'])
+def test_probe(monkeypatch, tmp_path, case):
+    monkeypatch.setattr(delivery, 'STAGING', tmp_path / 'unused')
+    monkeypatch.setattr(delivery.os, 'umask', lambda mask: None)
+    def api(path, token, redirect=False):
+        assert token == 'local'
+        if redirect:
+            return 'https://test.blob.core.windows.net/download'
+        return dict(expired=case == 'expired', digest=delivery.PROBE_DIGEST,
+                    size_in_bytes=195, name='takt-delivery-probe-' + delivery.PROBE_SHA)
+    def download(info, archive):
+        assert 'local' not in str(info)
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('probe.txt', 'Takt delivery probe ' +
+                       (sha if case == 'wrong_content' else delivery.PROBE_SHA) + '\n')
+            if case == 'unexpected_file':
+                z.writestr('extra', 'no')
+        paths.append(archive)
+    paths = []
+    monkeypatch.setattr(delivery, 'api', api)
+    monkeypatch.setattr(delivery, 'download', download)
+    if case == 'ok':
+        delivery.remote(delivery.probe_ticket('local'))
+        assert paths
+    else:
+        with pytest.raises(ValueError):
+            delivery.remote(delivery.probe_ticket('local'))
+    assert not any(p.exists() for p in paths)
+    assert not delivery.STAGING.exists()

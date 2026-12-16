@@ -64,6 +64,20 @@ def ticket(run_id, commit, version, token):
                 commit=commit, version=version)
 
 
+# Pin the disposable fixture, never accept an arbitrary run as a probe.
+PROBE_SHA = 'bacc49e9bfadff16d0c202db9382ef2c70bcddd6'
+PROBE_DIGEST = 'sha256:718abf6aada67ac567e4f2926875b9e1edf46e24c4f8b641348239e14be5929d'
+
+
+def probe_ticket(token):
+    path = '/actions/artifacts/16984132767'
+    item = api(path, token)
+    require(not item['expired'] and item['digest'] == PROBE_DIGEST
+            and item['name'] == 'takt-delivery-probe-' + PROBE_SHA
+            and item['size_in_bytes'] == 195, 'Missing or expired test archive')
+    return dict(probe=True, url=api(path + '/zip', token, True), size=195, digest=PROBE_DIGEST)
+
+
 def download(info, target):
     url = urlsplit(info['url'])
     require(url.scheme == 'https' and url.hostname and url.port in (None, 443)
@@ -128,6 +142,17 @@ def remote(info):
         require(status == 200, 'GitHub connectivity HTTP %d' % status)
         print('VPS -> GitHub API: OK. Free MiB:', shutil.disk_usage('/var/lib').free // 1024**2)
         return
+    if info.get('probe'):
+        expected = ('Takt delivery probe ' + PROBE_SHA + '\n').encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / 'probe.zip'
+            download(info, archive)
+            with zipfile.ZipFile(archive) as z:
+                require(z.namelist() == ['probe.txt']
+                        and z.getinfo('probe.txt').file_size == len(expected)
+                        and z.read('probe.txt') == expected, 'Unexpected test payload')
+        print('GitHub Actions -> VPS OK. SHA256 OK. Temporary archive removed.')
+        return
     STAGING.mkdir(mode=0o700, exist_ok=True)
     st = STAGING.lstat()
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not (st.st_mode & 0o077),
@@ -152,10 +177,12 @@ def main():
     if __file__ == '<stdin>':
         return remote(None)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--macos', nargs=3, metavar=('RUN_ID','COMMIT','VERSION'))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--probe', action='store_true')
+    modes.add_argument('--macos', nargs=3, metavar=('RUN_ID','COMMIT','VERSION'))
     args = parser.parse_args()
     info = None
-    if args.macos:
+    if args.macos or args.probe:
         token = ''
         if shutil.which('gh'):
             result = subprocess.run(['gh','auth','token','--hostname','github.com'],
@@ -164,7 +191,7 @@ def main():
                 token = result.stdout.strip()
         if not token:
             raise ValueError('Run gh auth login on the Mac before transferring a release.')
-        info = ticket(*args.macos, token)
+        info = probe_ticket(token) if args.probe else ticket(*args.macos, token)
     else:
         print('Mac GitHub CLI:', 'installed' if shutil.which('gh') else 'not installed', flush=True)
     source = Path(__file__).read_text().split('# LOCAL ENTRY POINT')[0]
