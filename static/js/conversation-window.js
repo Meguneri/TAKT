@@ -162,10 +162,13 @@ window.TaktConversationWindow = ({
     }
     const fullStart = atStart ? 0 : atEnd ? state.messages.length - conversationRenderLimit
       : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - conversationRenderLimit));
+    // A selected message or active editor can remain mounted outside the
+    // normal window. Landing there is a jump even with a valid anchor.
+    const distantAnchor = anchor && (index < state.start || index >= state.end);
     // On a recently slow device, spread the same overscan over three paints.
     // Never split normal anchored scrolling or change the final buffer size.
     const paints = state.slowRenderUntil > Date.now() ? 3 : 2;
-    const limit = jumped ? Math.ceil(conversationRenderLimit / paints) : conversationRenderLimit;
+    const limit = jumped || distantAnchor ? Math.ceil(conversationRenderLimit / paints) : conversationRenderLimit;
     // Put the estimated first visible row near the top of the smaller window.
     // It must be inside both ranges so the second frame can restore the anchor.
     const lastStart = fullStart + conversationRenderLimit - limit;

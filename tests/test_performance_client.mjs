@@ -358,6 +358,21 @@ for (const limit of [36, 48, 72]) test('long jumps fill the ' + limit + '-row bu
   activeChat = 8;
   while (frames.length) frames.shift()();
   assert.equal(renders.length,duringExpansion);
+
+  // A protected editor is still visible when we jump far beyond the buffer.
+  activeChat = 7;
+  state.start = 0;
+  state.end = limit;
+  state.visibleIndexes = [...Array(limit).keys(), 499];
+  area.querySelectorAll = () => state.visibleIndexes.map(row);
+  area.scrollTop = 49910;
+  scheduleConversationWindow();
+  frames.shift()();
+  assert.equal(state.end, 500);
+  assert.equal(state.end - state.start, limit / 3);
+  while (frames.length) frames.shift()();
+  assert.deepEqual(renders.at(-1), [500 - limit, 500]);
+  assert.equal(area.scrollTop, 49910);
 });
 
 test('the floating date follows the current conversation without a full DOM search on each frame', () => {
