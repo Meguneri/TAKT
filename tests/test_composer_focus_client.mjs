@@ -62,11 +62,13 @@ test('typing leaves the rich editor editability alone until the active chat actu
   const window = {};
   vm.runInNewContext(controls, { window });
   const values = new Map();
+  let inputWrites = 0;
   let disabled = false, disabledWrites = 0, placeholder = '', placeholderWrites = 0;
   const messageInput = {
     value: '', isRich: true,
     hasAttribute: key => values.has(key),
-    setAttribute: (key, value) => values.set(key, value),
+    getAttribute: key => values.get(key),
+    setAttribute(key, value) { inputWrites++; values.set(key, value); },
     get disabled() { return disabled; },
     set disabled(value) { disabledWrites++; disabled = value; values.set('aria-disabled', String(value)); },
     get placeholder() { return placeholder; },
@@ -90,6 +92,13 @@ test('typing leaves the rich editor editability alone until the active chat actu
   }
   assert.equal(disabledWrites, 1);
   assert.equal(placeholderWrites, 1);
+  assert.equal(inputWrites, 1, 'Typing within the limit must not rewrite validity for every character');
+  messageInput.value = 'a'.repeat(12001);
+  syncComposerState();
+  assert.equal(values.get('aria-invalid'), 'true');
+  messageInput.value = 'abc';
+  syncComposerState();
+  assert.equal(values.get('aria-invalid'), 'false');
   chat.read_only = true;
   syncComposerState();
   assert.equal(disabled, true);

@@ -20,7 +20,8 @@ window.TaktComposerControls = ({
     if (composerCharacterCount.textContent !== text) composerCharacterCount.textContent = text;
     composerCharacterCount.classList.toggle('is-over-limit', count > messageTextLimit);
     composerRow.classList.toggle('has-character-count', visible);
-    messageInput.setAttribute('aria-invalid', String(count > messageTextLimit));
+    const invalid = String(count > messageTextLimit);
+    if (messageInput.getAttribute?.('aria-invalid') !== invalid) messageInput.setAttribute('aria-invalid', invalid);
     return count;
   };
 
@@ -35,9 +36,10 @@ window.TaktComposerControls = ({
     app.querySelector('.composer')?.classList?.toggle('is-read-only', readOnly);
     const feedNotice = app.querySelector('[data-feed-notice]');
     if (feedNotice) {
-      feedNotice.hidden = !readOnly;
-      feedNotice.textContent = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
+      if (feedNotice.hidden !== !readOnly) feedNotice.hidden = !readOnly;
+      const notice = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
         : tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
+      if (feedNotice.textContent !== notice) feedNotice.textContent = notice;
     }
     composerRow.classList.toggle('has-content', hasContent);
     composerRow.classList.toggle('is-blocked', contactBlocked);
@@ -55,9 +57,10 @@ window.TaktComposerControls = ({
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
     if (messageInput.placeholder !== placeholder) messageInput.placeholder = placeholder;
-    sendButton.disabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
-    sendButton.setAttribute('aria-disabled', String(sendButton.disabled));
-    sendButton.setAttribute('aria-busy', String(preparing));
+    const sendDisabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
+    if (sendButton.disabled !== sendDisabled) sendButton.disabled = sendDisabled;
+    if (sendButton.getAttribute?.('aria-disabled') !== String(sendDisabled)) sendButton.setAttribute('aria-disabled', String(sendDisabled));
+    if (sendButton.getAttribute?.('aria-busy') !== String(preparing)) sendButton.setAttribute('aria-busy', String(preparing));
     app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
     app.querySelector('.emoji-button')?.toggleAttribute('disabled', messageInput.disabled);
   };

@@ -30,7 +30,7 @@
         return [next];
       });
     };
-    const clearMarks = () => { ranges = []; richVisibleRanges = []; rendered = null; mirror.replaceChildren(); overlay.hidden = true; };
+    const clearMarks = () => { ranges = []; richVisibleRanges = []; rendered = null; if (mirror.firstChild) mirror.replaceChildren(); if (!overlay.hidden) overlay.hidden = true; };
     const richLayout = (origin) => {
       const fragment = document.createDocumentFragment();
       let visible = 0;
@@ -64,7 +64,7 @@
       mirror.replaceChildren(fragment); overlay.hidden = !visible;
     };
     const layout = () => {
-      if (overlay.hidden && !input.isRich) return;
+      if (overlay.hidden && (!input.isRich || !richVisibleRanges.length)) return;
       const style = getComputedStyle(input), rect = input.getBoundingClientRect(), parent = input.parentElement.getBoundingClientRect();
       if (input.isRich) {
         Object.assign(overlay.style, { left: `${rect.left - parent.left - input.parentElement.clientLeft + input.clientLeft}px`, top: `${rect.top - parent.top - input.parentElement.clientTop + input.clientTop}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px` });

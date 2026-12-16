@@ -138,6 +138,13 @@ const fenceFor = (text, minimum) => {
   return '`'.repeat(count);
 };
 function serialize(doc) {
+  // Plain paragraphs need no per-character map. Both the textarea and
+  // ProseMirror count UTF-16 units, with one opening paragraph token.
+  const paragraph = doc.childCount === 1 && doc.firstChild;
+  const text = paragraph?.childCount === 1 && paragraph.firstChild;
+  if (paragraph?.type?.name === 'paragraph' && text?.isText && !text.marks.length && !/[\\[\]*_~|`>]/.test(text.text)) {
+    return {wire:text.text, plain:text.text, direct:true};
+  }
   let wire = '', plain = '';
   const positions = new Map();
   const at = pos => {
@@ -269,7 +276,9 @@ function upgrade(textarea) {
   });
   const data = () => snapshot || (snapshot = serialize(view.state.doc));
   const point = (value, key = 'raw', bias = 1) => {
-    const entries = data().entries; value = Math.max(0, Number(value) || 0);
+    value = Math.max(0, Number(value) || 0);
+    if (data().direct) return 1 + Math.min(data().wire.length, bias > 0 ? Math.round(value) : Math.ceil(value - 0.5));
+    const entries = data().entries;
     let best = entries[0], distance = Infinity;
     for (const entry of entries) {
       const next = key === 'raw' && value >= entry.rawMin && value <= entry.raw ? 0 : Math.min(Math.abs(entry[key] - value), key === 'raw' ? Math.abs(entry.rawMin - value) : Infinity);
@@ -277,12 +286,15 @@ function upgrade(textarea) {
     }
     return best?.pos ?? 1;
   };
-  const offset = (pos, key = 'raw', end = false) => data().positions.get(pos)?.[key === 'raw' && end ? 'rawMin' : key] ?? data().entries.reduce((last, entry) => entry.pos <= pos ? entry[key] : last, 0);
+  const offset = (pos, key = 'raw', end = false) => data().direct ? Math.max(0, Math.min(pos - 1, data().wire.length)) : data().positions.get(pos)?.[key === 'raw' && end ? 'rawMin' : key] ?? data().entries.reduce((last, entry) => entry.pos <= pos ? entry[key] : last, 0);
   const setSelection = (start, end = start, direction = 'none') => {
     const from = point(start, 'raw', 1), to = point(end, 'raw', -1);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, direction === 'backward' ? to : from, direction === 'backward' ? from : to)).setMeta('addToHistory', false));
   };
-  const syncEmpty = () => {host.dataset.empty = String(!view.state.doc.textContent && !view.state.doc.firstChild?.firstChild);};
+  const syncEmpty = () => {
+    const empty = String(!view.state.doc.firstChild?.firstChild && !view.state.doc.textContent);
+    if (host.dataset.empty !== empty) host.dataset.empty = empty;
+  };
   const replacePlain = (text, start = host.selectionStart, end = host.selectionEnd, mode = 'end') => {
     if (disabled || readOnly) return false;
     const from = point(start, 'raw', 1), to = point(end, 'raw', -1);
