@@ -159,3 +159,15 @@ test('release code is validated before signing access and every action is pinned
     assert.doesNotMatch(workflow, /--target "\$\{\{ inputs.ref/);
   }
 });
+
+test('Android review build requires development, Firebase client data and the full release gate without signing credentials', () => {
+  const workflow = read('../.github/workflows/build-android.yml');
+  assert.match(workflow, /commits\/development --jq .sha\)" = "\$GITHUB_SHA"/);
+  assert.match(workflow, /contents: read/);
+  assert.deepEqual([...workflow.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['TAKT_ANDROID_FIREBASE_CLIENT_194']);
+  assert.doesNotMatch(workflow, /KEYSTORE|KEY_PASSWORD|SSH_KEY|release-signing/);
+  assert.match(workflow, /node scripts\/check-release\.mjs[\s\S]+tauri android build --apk/);
+  assert.match(workflow, /arm64-v8a armeabi-v7a x86 x86_64/);
+  assert.match(workflow, /app-universal-release-unsigned\.apk/);
+  for (const [, action] of workflow.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
+});

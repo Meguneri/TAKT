@@ -420,14 +420,19 @@ test('feed composer is read-only and ordinary Android input stays enabled during
   const context = vm.createContext({
     serverState: { current_user: { id: 1 }, chats: [{ id: 7, kind: 'group', feed_key: 'news' }, { id: 8, kind: 'direct' }] },
     activeChatId: 7, cachedStartupPending: false, cachedStartupLocalReady: true, messageInput: { value: 'text' }, composerSpelling: { sync() {} },
-    composerDraftAttachments: () => [], syncComposerCharacterCount: () => 4, messageTextLimit: 12000,
+    composerDraftAttachments: () => [], composerCharacterCount: {hidden:true, textContent:'', classList:{toggle(){}}}, messageTextLimit: 12000,
     composerRow: { classList: { toggle() {} } }, composerSendLocks: new Set(['1:8']),
     composerKey: (id) => `1:${id}`, localComposerDrafts: new Map(),
-    sendButton: { setAttribute(key, value) { attributes[key] = value; } }, tr: (ru) => ru,
+    sendButton: { addEventListener() {}, setAttribute(key, value) { attributes[key] = value; } }, tr: (ru) => ru,
     app: { querySelector: (selector) => selector === '.composer' ? composer : selector === '[data-feed-notice]' ? notice : { toggleAttribute() {} } },
   });
-  vm.runInContext(`const getState = () => serverState, getChatId = () => activeChatId, getReply = () => null, isReady = () => cachedStartupLocalReady;
-    ${section('  const syncComposerState =', '  const focusComposer =', composerControls)}globalThis.sync = syncComposerState;`, context);
+  context.window = {};
+  vm.runInContext(composerControls, context);
+  context.messageInput.setAttribute = (key, value) => { attributes[key] = value; };
+  context.sync = context.window.TaktComposerControls({
+    ...context, getState: () => context.serverState, getChatId: () => context.activeChatId,
+    getReply: () => null, isReady: () => context.cachedStartupLocalReady,
+  }).syncComposerState;
   context.sync();
   assert.equal(context.messageInput.disabled, true);
   assert.equal(context.sendButton.disabled, true);

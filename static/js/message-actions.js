@@ -56,7 +56,7 @@ window.TaktMessageActions = ({
       const payload = await requestJson(mutation.url, { method: mutation.method });
       if (generation !== getSessionGeneration()) return;
       const cached = conversationCache.get(chatId);
-      if (cached) rememberConversation({ ...cached, pinned_messages: payload.pinned_messages || [] }, { persist: false });
+      if (cached) rememberConversation({ ...cached, pinned_messages: payload.pinned_messages || [] }, { persist: !pinned });
       if (Number(getChatId()) === chatId) syncPinnedMessages(payload.pinned_messages || []);
       showToast(pinned ? tr('Сообщение закреплено', 'Message pinned') : tr('Сообщение откреплено', 'Message unpinned'));
     } catch (error) { if (generation === getSessionGeneration()) showToast(error.message); }

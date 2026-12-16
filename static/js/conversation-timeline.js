@@ -82,7 +82,7 @@ window.TaktConversationTimeline = ({
     followsEnd, setFollowsEnd: (value) => { navigation.conversationFollowsEnd = value; },
     getForegroundRequests: () => navigation.foregroundHistoryRequests,
     conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart,
-    messageArea, mobileLayoutPreference, captureInlineMessageDraft: drafts.captureInlineMessageDraft,
+    messageArea, chatPanel, mobileLayoutPreference, captureInlineMessageDraft: drafts.captureInlineMessageDraft,
     captureConversationViewport, releaseObservedMedia, observeFullMedia,
     scheduleConversationViewportCapture, syncConversationJumpBottom,
     persistConversationSnapshot, requestJson, mergePendingMessagePreviews, mergeHistoryPage,
