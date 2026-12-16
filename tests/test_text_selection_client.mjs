@@ -268,15 +268,19 @@ selectionTest('a delayed mobile selection menu is invalidated by reset, owner or
   const browser=sharedBrowser;
   try {
     const {context,page,input}=await fixture(browser,{mobile:true});
+    // Keep driver latency outside the 140ms menu delay on busy CI hosts.
+    const now = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({time:now});
+    await page.clock.pauseAt(new Date(now.getTime()+60000));
     for(const change of ['reset','owner','remote']) {
       await input.fill('начало СЛОВО конец');await select(input,7,12);
-      await page.waitForTimeout(30);
+      await page.clock.runFor(30);
       await page.evaluate(change=>{
         if(change==='reset')TaktTextFormatting.reset();
         else if(change==='owner')window.ownerKey+=':new';
         else document.querySelector('textarea').value='Другой удалённый черновик';
       },change);
-      await page.waitForTimeout(200);
+      await page.clock.runFor(200);
       assert.equal(await page.locator('[data-text-format-context]:visible').count(),0,change);
     }
     await context.close();

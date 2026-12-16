@@ -36,7 +36,9 @@ test('list width is resizable, bounded, remembered and absent from mobile; histo
       const original=await width();
       const drag=async delta=>{const box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+100);await page.mouse.down();await page.mouse.move(box.x+box.width/2+delta,box.y+100,{steps:8});await page.mouse.up();await page.waitForTimeout(60);};
       await drag(140);assert.ok(Math.abs(await width()-original-140)<=2);
-      const enlarged=await width();await mount();assert.equal(await width(),enlarged,'Remember width after reopening');
+      const enlarged=await width();
+      assert.equal(await page.evaluate(()=>Number(localStorage.getItem('takt.chat-list-width.v1'))),enlarged,'Save width on release');
+      await mount();await expectWidth(enlarged);
       await handle.focus();await page.keyboard.press('ArrowLeft');await expectWidth(enlarged-16);
       await page.keyboard.press('End');await expectWidth(Number(await handle.getAttribute('aria-valuemax')));
       const maximum=await width();await drag(900);assert.equal(await width(),maximum,'Cannot cover the conversation');
@@ -46,14 +48,18 @@ test('list width is resizable, bounded, remembered and absent from mobile; histo
       const box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+100);await page.mouse.down();await page.mouse.move(box.x+100,box.y+100);await page.keyboard.press('Escape');await page.mouse.up();await expectWidth(minimum);
       await handle.dblclick();await expectWidth(original);
       await drag(140);await expectWidth(enlarged);
-      await page.setViewportSize({width:900,height:800});await page.waitForTimeout(80);
+      await page.setViewportSize({width:900,height:800});
+      await page.waitForFunction(()=>document.querySelector('.chat-panel').getBoundingClientRect().width>=399,null,{timeout:4000});
       assert.ok(await page.locator('.chat-panel').evaluate(n=>n.getBoundingClientRect().width)>=399);
       const geometry=await page.evaluate(()=>{const n=document.querySelector('.inbox-list');n.scrollTop=500;return {x:n.scrollWidth-n.clientWidth,y:n.scrollTop,overflow:getComputedStyle(n).overflowX,body:document.documentElement.scrollWidth-innerWidth};});
       assert.ok(geometry.x<=1&&geometry.body<=1,JSON.stringify(geometry));assert.equal(geometry.overflow,'hidden');assert.ok(geometry.y>0);
       assert.equal(await page.locator('textarea').inputValue(),'Черновик сохранён');
       assert.equal(await page.locator('.message-area p').textContent(),'История сохранена');
       if(platform!=='macos') {
-        await page.setViewportSize({width:390,height:844});await page.waitForTimeout(80);assert.equal(await handle.isVisible(),false);
+        await page.setViewportSize({width:390,height:844});
+        await handle.waitFor({state:'hidden',timeout:4000});
+        await page.waitForFunction(()=>document.querySelector('.list-panel').getBoundingClientRect().width>=380,null,{timeout:4000});
+        assert.equal(await handle.isVisible(),false);
         assert.ok(await width()>=380,'Mobile keeps its full-width list');
         await page.setViewportSize({width:1280,height:800});await expectWidth(enlarged);
       }

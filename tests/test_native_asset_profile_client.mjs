@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 import {nativeStaticAssetFilter} from '../scripts/native-asset-profile.mjs';
 
 test('Android packaging excludes every desktop KDA file and preserves mobile portraits and other assets',()=>{
+  mkdirSync(resolve('.build-temp'),{recursive:true});
   const root=mkdtempSync(resolve('.build-temp','asset-profile-')),source=resolve(root,'source');
   mkdirSync(resolve(source,'images'),{recursive:true});mkdirSync(resolve(source,'js'));
   const catalog=JSON.parse(readFileSync(new URL('../static/images/kda-desktop-sources.json',import.meta.url),'utf8'));
