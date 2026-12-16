@@ -209,6 +209,13 @@ test('release runs fresh client regressions exactly once before preparing the na
   assert.doesNotMatch(read('../scripts/check-client-regressions.mjs'), /process\.exit\(/, 'await the server process on failure');
 });
 
+test('host Rust tests use the prepared Android frontend in a clean checkout', () => {
+  const gate = read('../scripts/check-release.mjs');
+  assert.match(read('../scripts/build-android-release.sh'), /export TAKT_NATIVE_ASSET_PROFILE=android/);
+  assert.match(gate, /TAKT_NATIVE_ASSET_PROFILE === 'android'[\s\S]*nativeOptions.env.TAURI_CONFIG[\s\S]*tauri\.android\.conf\.json[\s\S]*spawnSync\('cargo'/);
+  assert.equal(JSON.parse(read('../src-tauri/tauri.android.conf.json')).build.frontendDist, '../native-client-dist-android');
+});
+
 test('the release receipt certifies serialized native regressions before protected signing', () => {
   const gate = read('../scripts/check-release.mjs');
   const android = read('../scripts/build-android-release.ps1');

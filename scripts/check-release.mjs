@@ -128,6 +128,10 @@ const nativeOptions = {
   env: { ...process.env, RUST_TEST_THREADS: '1' },
   stdio: 'inherit',
 };
+// Host cargo test does not load Tauri's Android overlay automatically.
+if (process.env.TAKT_NATIVE_ASSET_PROFILE === 'android') {
+  nativeOptions.env.TAURI_CONFIG = readFileSync(resolve(root, 'src-tauri/tauri.android.conf.json'), 'utf8');
+}
 let native = spawnSync('cargo', nativeArgs, nativeOptions);
 if (native.error?.code === 'ENOENT') {
   const rustup = spawnSync('rustup', ['which', 'cargo'], { cwd: root, encoding: 'utf8' });
