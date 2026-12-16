@@ -24,6 +24,12 @@
 .app-shell { animation: app-enter var(--motion-panel) var(--ease-out); }
 .inbox-list, .message-area, .people-results, .dialog-shell { overscroll-behavior: contain; scrollbar-gutter: stable; }
 .inbox-list { scrollbar-gutter: stable both-edges; }
+/* Native thin scrollbars can reserve 11px on macOS, on both sides.
+   Let the themed WebKit scrollbar set a predictable gutter instead. */
+@supports selector(::-webkit-scrollbar) {
+  .inbox-list { scrollbar-width: auto; scrollbar-color: auto; }
+  .inbox-list::-webkit-scrollbar { width: 8px; }
+}
 @media (min-width: 821px) and (min-height: 521px) {
   /* Overlay scrollbars on macOS reserve no gutter, so keep a real inset. */
   .inbox-list { padding-inline: 8px; }

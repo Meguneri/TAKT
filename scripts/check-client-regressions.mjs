@@ -38,6 +38,9 @@ if (useVerifiedReleaseReceipt()) {
     });
   } catch (error) {
     // Let the parent await its other checks. Keep the failing test in the CI log.
+    // CI can truncate a large TAP dump before later failures appear.
+    const failures = error.stdout?.match(/^\s*(?:not ok |✖ ).+$/gm);
+    if (failures?.length) writeSync(2, failures.join('\n') + '\n');
     writeSync(2, error.stdout || '');
     writeSync(2, error.stderr || '');
     throw new Error('Client regression checks failed: ' + (error.signal || error.code || error.message));
