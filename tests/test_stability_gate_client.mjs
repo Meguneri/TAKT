@@ -161,7 +161,7 @@ test('every supported release wrapper runs the shared gate and native tests', ()
     const script = read(path);
     const gate = script.includes('Initialize-TaktReleaseGate') ? read('../scripts/native-release.ps1') : script;
     assert.match(gate, /check-release\.mjs/, `${path} must run the browser-backed release gate`);
-    if (path.endsWith('build-macos.sh')) {
+    if (path.endsWith('build-macos.sh') || path.endsWith('build-android-release.sh')) {
       const gate = read('../scripts/check-release.mjs');
       assert.match(gate, /nativeArgs\s*=\s*\[\s*'test'[\s\S]*?Cargo\.toml[\s\S]*?'--locked'[\s\S]*?'--test-threads=1'/);
       assert.match(gate, /spawnSync\('cargo', nativeArgs/);

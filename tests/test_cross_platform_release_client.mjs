@@ -209,3 +209,21 @@ test('all four independent Chromium groups gate each package at the verified SHA
   assert.match(check,/process.env.TAKT_FUNCTIONAL_SHA === cleanReleaseCommit\(true\)/);
   assert.match(check,/verifiedFunctional \? browserJobs.filter\(isTimingAudit\) : browserJobs/);
 });
+
+test('Android prepares the right profile once, sharing only a verified clean release run', () => {
+  const builder = read('../scripts/build-android-release.sh');
+  assert.match(builder, /TAKT_NATIVE_ASSET_PROFILE=android[\s\S]*check-release\.mjs --receipt-if-clean[\s\S]*TAKT_VERIFIED_RELEASE_RECEIPT[\s\S]*tauri" android build/);
+  assert.doesNotMatch(builder, /cargo test/);
+  assert.match(builder, /CARGO_TARGET_DIR must be outside/);
+  assert.match(builder, /cmp -s/);
+  assert.match(builder, /zipalign.*-c -P 16/);
+  assert.match(read('../src-tauri/gen/android/gradle.properties'),/^org.gradle.caching=true$/m);
+});
+
+test('macOS preflights media tools before tests and allows a two-file VPS build', () => {
+  const builder = read('../scripts/build-macos.sh');
+  assert.match(builder,/command -v ffmpeg[\s\S]*check-release\.mjs/);
+  assert.match(builder,/TAKT_MACOS_APP_ZIP:-\$\{TAKT_UNSIGNED_RELEASE:-0\}/);
+  assert.match(builder,/codesign --verify --deep --strict/);
+  assert.match(builder,/hdiutil verify/);
+});

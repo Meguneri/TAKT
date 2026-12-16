@@ -86,6 +86,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
 
+command -v ffmpeg >/dev/null || { echo 'Install FFmpeg before release checks.' >&2; exit 1; }
 if ! command -v sips >/dev/null 2>&1; then
   echo "macOS icon tools are unavailable. Install the Xcode Command Line Tools." >&2
   exit 1
@@ -163,7 +164,7 @@ updater_signature_output="$updater_output.sig"
 cp "$dmg_path" "$dmg_output"
 cp "$updater_path" "$updater_output"
 if [ "${TAKT_UNSIGNED_RELEASE:-}" != 1 ]; then cp "$updater_signature_path" "$updater_signature_output"; fi
-if [ "${TAKT_MACOS_APP_ZIP:-}" = 1 ] || [ "${TAKT_UNSIGNED_RELEASE:-}" = 1 ]; then
+if [ "${TAKT_MACOS_APP_ZIP:-${TAKT_UNSIGNED_RELEASE:-0}}" = 1 ]; then
   ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_output"
   shasum -a 256 "$zip_output"
   printf 'Archive: %s\n' "$zip_output"
