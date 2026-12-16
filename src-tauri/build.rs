@@ -27,7 +27,15 @@ fn main() {
             panic!("TAKT_UPDATER_PUBLIC_KEY must contain the Base64-encoded Minisign public key");
         }
     }
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+    // The proc macro writes include_bytes! inputs during rustc. Cargo then
+    // sees them as newer than the compilation start on the next ABI build.
+    let attributes = tauri_build::Attributes::new();
+    let attributes = if target_os == "android" {
+        attributes.codegen(tauri_build::CodegenContext::new())
+    } else {
+        attributes
+    };
+    tauri_build::try_build(attributes.app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "set_unread_badge",
             "native_notification_permission",

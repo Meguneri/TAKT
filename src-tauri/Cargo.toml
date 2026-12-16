@@ -10,7 +10,7 @@ name = "takt_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = ["codegen"] }
 base64 = "0.22"
 
 [dependencies]

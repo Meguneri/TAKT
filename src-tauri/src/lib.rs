@@ -558,6 +558,15 @@ pub fn run() {
             #[cfg(desktop)]
             desktop_update::desktop_update_install,
         ])
-        .run(tauri::generate_context!())
+        .run({
+            #[cfg(target_os = "android")]
+            {
+                tauri::tauri_build_context!()
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                tauri::generate_context!()
+            }
+        })
         .expect("failed to run Takt");
 }

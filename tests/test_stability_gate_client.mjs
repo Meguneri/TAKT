@@ -439,3 +439,12 @@ test('package publisher verifies hashes and stages files inside the persistent c
   assert.match(publish, /mv -f/);
   assert.match(publish, /docker exec[\s\S]*sha256sum/);
 });
+
+test('Android generates embedded assets before rustc records input timestamps', () => {
+  const builder = read('../src-tauri/build.rs');
+  const app = read('../src-tauri/src/lib.rs');
+  assert.match(read('../src-tauri/Cargo.toml'), /tauri-build = .*"codegen"/);
+  assert.match(builder, /if target_os == "android"[\s\S]*?\.codegen\(tauri_build::CodegenContext::new\(\)\)/);
+  assert.match(app, /#\[cfg\(target_os = "android"\)\]\s*{\s*tauri::tauri_build_context!\(\)/);
+  assert.match(app, /#\[cfg\(not\(target_os = "android"\)\)\]\s*{\s*tauri::generate_context!\(\)/);
+});
