@@ -49,17 +49,26 @@ try {
     assert.equal(await dialog.locator('progress').getAttribute('value'),'42');
     await page.evaluate(()=>window.__updateAudit.emit({status:'verifying'}));assert.equal(await apply.isDisabled(),true);
     await page.evaluate(()=>window.__updateAudit.emit({status:'installing',apk_ready:true}));assert.equal(await apply.isDisabled(),true);
+    // A ready package is applied directly from the banner with a single tap.
+    await dialog.locator('[data-action="close-native-update"]').click();
+    await page.evaluate(()=>window.__updateAudit.emit({status:'ready',apk_ready:true}));
+    await page.locator('[data-update-banner] button:visible').first().click();
+    await page.waitForFunction(()=>window.__updateAudit.state.status==='installing');
+    assert.deepEqual(await actions(),['download','install']);
+    assert.equal(await dialog.isVisible(),false);
+    await page.evaluate(()=>{window.__updateAudit.emit({status:'available'});});
+    await page.locator('[data-action="native-update"]:visible').first().click();
     // Cancelling OS confirmation keeps the same verified APK available.
     await page.evaluate(()=>window.__updateAudit.emit({status:'ready',error:'cancelled',apk_ready:true}));
     assert.match(await dialog.locator('[data-native-update-status]').textContent(),/повторная загрузка не нужна/);
-    await apply.click();assert.deepEqual(await actions(),['download','install']);
+    await apply.click();assert.deepEqual(await actions(),['download','install','install']);
     await page.evaluate(()=>window.__updateAudit.emit({status:'ready',error:'interrupted',apk_ready:true}));
     assert.equal(await apply.getAttribute('data-update-action'),'install');
     // Returning to foreground must leave cancellation/recovery an explicit tap.
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    assert.deepEqual(await actions(),['download','install']);
+    assert.deepEqual(await actions(),['download','install','install']);
     await page.evaluate(()=>window.__updateAudit.emit({status:'error',error:'storage',apk_ready:true}));
-    await apply.click();assert.deepEqual(await actions(),['download','install','install']);
+    await apply.click();assert.deepEqual(await actions(),['download','install','install','install']);
     await page.evaluate(()=>window.__updateAudit.emit({status:'error',error:'network',apk_ready:false}));
     await apply.click();assert.equal(await page.evaluate(()=>window.__updateAudit.calls.at(-1)),'download');
     await page.evaluate(()=>window.__updateAudit.emit({status:'permission',apk_ready:true,error:''}));

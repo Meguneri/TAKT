@@ -392,7 +392,7 @@ test('desktop release wrappers require signed updater artifacts', () => {
   const config = JSON.parse(read('../src-tauri/tauri.conf.json'));
   assert.equal(config.bundle.createUpdaterArtifacts, true);
   assert.equal(config.plugins.updater.pubkey, '');
-  assert.equal(config.plugins.updater.windows.installMode, 'passive');
+  assert.equal(config.plugins.updater.windows.installMode, 'quiet');
   assert.match(rust, /option_env!\("TAKT_UPDATER_PUBLIC_KEY"\)/);
   assert.match(buildRs, /release desktop builds require TAKT_UPDATER_PUBLIC_KEY/);
   assert.match(buildRs, /Base64-encoded Minisign public key/);

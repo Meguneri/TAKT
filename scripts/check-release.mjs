@@ -87,6 +87,7 @@ run('Compact mobile composer with the software keyboard', 'audit-compact-compose
 // Leaving it until the last batch keeps the other browsers idle at the end.
 run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
 run('Chat card reuse and safe unpin on mobile and desktop', 'audit-mobile-responsiveness.mjs');
+run('Confirm sends on the server while the chat stays closed', 'audit-background-send.mjs', { attempts: 2 });
 run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
 run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
 run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });

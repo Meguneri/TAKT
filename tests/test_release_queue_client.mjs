@@ -13,7 +13,7 @@ test('release parallelism is bounded by both CPUs and free memory', () => {
   assert.equal(releaseConcurrency(32, 64 * GiB), 4);
 });
 test('CPU and latency budgets are isolated from the functional browser pool', () => {
-  for (const name of ['performance', 'cosmos-resolution', 'mobile-responsiveness', 'sync']) {
+  for (const name of ['performance', 'cosmos-resolution', 'mobile-responsiveness', 'sync', 'reading-focus']) {
     assert.ok(isTimingAudit(['test', 'audit-' + name + '.mjs']));
   }
   assert.equal(isTimingAudit(['test', 'audit-media-albums.mjs']), false);

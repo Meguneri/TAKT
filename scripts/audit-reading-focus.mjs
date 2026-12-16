@@ -16,28 +16,37 @@ const initial=JSON.parse(seeded.stdout);
 const log=openSync(resolve(output,'server.log'),'w');const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd:root,env,stdio:['pipe',log,log],windowsHide:true});closeSync(log);
 const report={baseline,scenarios:[],errors:[]};let browser,page;
 async function checkReplyHighlight(row, motion) {
-  // The travelling rim reaches full opacity at 18% of its 1400ms lifetime.
-  await row.page().waitForTimeout(260);
-  const style = await row.locator('.message-bubble').evaluate(bubble => {
+  const style = await row.locator('.message-bubble').evaluate(async bubble => {
+    // The highlight can start a frame after scrolling. Sample its visible
+    // phase in the browser, before the eventual 1400 ms fade-out.
+    const start = performance.now();
     const s = getComputedStyle(bubble, '::after');
+    while (performance.now() - start < 950) {
+      if (bubble.closest('.is-reply-focus') && s.content === '""' && Number(s.opacity) > .8) break;
+      await new Promise(requestAnimationFrame);
+    }
     return {
-      content:s.content, outline:s.outlineStyle, width:parseFloat(s.outlineWidth), color:s.outlineColor,
-      shadow:s.boxShadow, opacity:Number(s.opacity), pointer:s.pointerEvents, animation:s.animationName,
-      mask:s.maskComposite, gradient:s.backgroundImage.includes('linear-gradient'), rim:parseFloat(s.paddingTop),
+      focused: Boolean(bubble.closest('.is-reply-focus')),
+      content: s.content, outline: s.outlineStyle, width: parseFloat(s.outlineWidth),
+      color: s.outlineColor, shadow: s.boxShadow, opacity: Number(s.opacity),
+      pointer: s.pointerEvents, animation: s.animationName, gradient: s.backgroundImage,
+      padding: parseFloat(s.paddingTop), mask: s.maskComposite, layers: s.maskImage,
     };
   });
+  assert.ok(style.focused, 'The requested row must be highlighted');
   assert.equal(style.content, '""');
-  assert.ok(style.opacity > .8);
   assert.equal(style.pointer, 'none');
+  assert.ok(style.opacity > .8, JSON.stringify(style));
   if (motion === 'reduce') {
     assert.equal(style.animation, 'none');
     assert.equal(style.outline, 'solid');
     assert.ok(style.width >= 2);
   } else {
     assert.equal(style.animation, 'reply-focus');
-    assert.equal(style.gradient, true);
-    assert.ok(style.mask.split(',').every(layer => layer.trim() === 'exclude'));
-    assert.ok(style.rim >= 2);
+    assert.match(style.gradient, /linear-gradient/);
+    assert.equal(style.layers.match(/linear-gradient/g)?.length, 2);
+    assert.ok(style.mask.split(', ').every(layer => layer === 'exclude'));
+    assert.ok(style.padding >= 2);
   }
   return style;
 }
@@ -79,8 +88,7 @@ try{
    for(const theme of ['light','dark','graphite','cosmos','kda-firestar']){
     await page.locator(`[data-mobile-theme-choice="${theme}"]`).evaluate(button=>button.click());
     const quote=page.locator(`.message-row[data-message-id="${reply.message.id}"] [data-reply-id]`);await quote.scrollIntoViewIfNeeded();await quote.click();
-    const target=page.locator(`.message-row.is-reply-focus[data-message-id="${source.id}"]`);
-    await target.waitFor();
+    const target=page.locator(`.message-row[data-message-id="${source.id}"]`);
     const style=await checkReplyHighlight(target,motion);
     await page.screenshot({path:resolve(output,`${width}-${theme}-${motion}.png`)});
     report.scenarios.push({width,theme,motion,kind:'reply-highlight',style});
@@ -90,7 +98,7 @@ try{
   await page.locator(`.message-row[data-message-id="${oldReply.message.id}"] [data-reply-id]`).scrollIntoViewIfNeeded();await page.locator(`.message-row[data-message-id="${oldReply.message.id}"] [data-reply-id]`).click();
   await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"]`)?.classList.contains('is-reply-focus'),initial.firstMessageId);
   const remotelyFocused=page.locator(`.message-row[data-message-id="${initial.firstMessageId}"]`);
-  await checkReplyHighlight(remotelyFocused, 'no-preference');
+  await checkReplyHighlight(remotelyFocused,'no-preference');
   report.scenarios.push({width,kind:'remote-reply-source',passed:true});await context.close();
  }
  await owner.close();await sender.close();assert.deepEqual(report.errors,[]);
