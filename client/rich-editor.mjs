@@ -242,6 +242,16 @@ function upgrade(textarea) {
     state: EditorState.create({schema, doc: fromWire(initialValue), plugins}),
     editable: () => !disabled && !readOnly,
     attributes: {'data-rich-editor': '', class: host.className, role: 'textbox', 'aria-multiline': 'true', spellcheck: String(textarea.spellcheck)},
+    handleScrollToSelection({state}) {
+      // The composer scrolls independently of the timeline. Appending text
+      // only needs its bottom edge, not caret geometry in every ancestor.
+      if (!host.hasAttribute('data-message-input') || !state.selection.empty
+          || state.selection.head !== state.doc.content.size - 1
+          || host.scrollWidth > host.clientWidth) return false;
+      const end = host.scrollHeight - host.clientHeight;
+      if (end > 0 && Math.abs(host.scrollTop - end) > 1) host.scrollTop = end;
+      return true;
+    },
     dispatchTransaction(tr) {
       const before = view.state; view.updateState(before.apply(tr));
       if (tr.docChanged) {snapshot = undefined; syncEmpty(); notify();}

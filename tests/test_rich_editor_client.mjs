@@ -225,3 +225,21 @@ test('real keyboard editing shows formatting immediately and mobile Enter retain
     } finally {await context.close();}
   }
 });
+
+test('typing at the end of a long mobile composer reveals the caret without moving the page', async()=>{
+  const {context,page}=await fixture({mobile:true});
+  try {
+    const result=await page.evaluate(()=>{
+      editor.dataset.messageInput='';
+      Object.assign(editor.style,{height:'120px',overflowY:'auto'});
+      editor.focus();
+      editor.value='Проверка отзывчивости '.repeat(60);
+      editor.scrollTop=0;
+      const before=scrollY;
+      editor.richEditor.insertText('1');
+      return {overflow:editor.scrollHeight>editor.clientHeight, gap:editor.scrollHeight-editor.clientHeight-editor.scrollTop,
+        moved:before!==scrollY, caret:editor.selectionStart===editor.value.length};
+    });
+    assert.ok(result.overflow && result.caret && !result.moved && Math.abs(result.gap)<=1,JSON.stringify(result));
+  } finally {await context.close();}
+});
