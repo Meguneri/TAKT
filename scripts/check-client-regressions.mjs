@@ -33,8 +33,8 @@ if (useVerifiedReleaseReceipt()) {
     .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => 'tests/' + name);
   if (!tests.length) throw new Error('No client regression tests found.');
   try {
-    // Measure cold startup and animation frames without competing browsers.
-    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs']);
+    // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
+    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_dispute_ui_client.mjs']);
     const deadline = Date.now() + 300000;
     const run = async (files, concurrency) => {
       if (!files.length) return;
