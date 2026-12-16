@@ -26,6 +26,9 @@ try{
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').click();const input=page.locator('[data-message-input][data-rich-editor]');await page.locator(`.message-row[data-message-id="${source.id}"]`).waitFor();
     assert.deepEqual(await input.evaluate(node=>({tag:node.tagName,rich:node.isRich,editable:node.isContentEditable})),{tag:'DIV',rich:true,editable:true});
     await input.fill('До Форматирование После');await input.focus();
+    // Begin a real touch gesture after replacing the draft. Late selection events
+    // from the previous draft are intentionally ignored by the editor.
+    if(name==='phone') await input.tap();
     const composerBefore=await page.locator('.composer').boundingBox();
     assert.equal(await page.locator('.text-formatting-toggle').count(),0);
     await input.evaluate(node=>{node.setSelectionRange(3,17);node.dispatchEvent(new Event('select',{bubbles:true}));});
