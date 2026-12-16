@@ -89,6 +89,11 @@ jobs:
         run: |
           npm ci
           python -m pip install -r requirements-dev.txt
+          python -m pip install imageio-ffmpeg==0.6.0
+          mkdir -p "$RUNNER_TEMP/takt-video"
+          ln -s "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/takt-video/ffmpeg"
+          "$RUNNER_TEMP/takt-video/ffmpeg" -version
+          echo "$RUNNER_TEMP/takt-video" >> "$GITHUB_PATH"
           node_modules/.bin/playwright-core install webkit
       - name: Build without release secrets
         env:

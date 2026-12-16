@@ -21,7 +21,8 @@ for (const args of [
   ['-f', 'lavfi', '-i', 'testsrc2=size=480x854:rate=24', '-t', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', portrait],
 ]) {
   const generated = spawnSync('ffmpeg', ['-v', 'error', ...args], { encoding: 'utf8', windowsHide: true });
-  assert.equal(generated.status, 0, generated.stderr);
+  if (generated.error) throw generated.error;
+  assert.equal(generated.status, 0, generated.stderr || 'ffmpeg terminated by ' + generated.signal);
 }
 const socket = createServer();
 await new Promise(done => socket.listen(0, '127.0.0.1', done));

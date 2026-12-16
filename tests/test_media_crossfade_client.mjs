@@ -16,8 +16,8 @@ const figure=document.querySelector('figure'),button=figure.querySelector('butto
 window.previewNotifications=0;
 const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>{window.previewNotifications++;figure.classList.remove('is-loading');});
 baseImage.crossOrigin='anonymous';button.append(baseImage);
-window.frames=[];let seen=false;
-const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)frames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
+window.sampledFrames=[];let seen=false;
+const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)window.sampledFrames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
 for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:45000},async()=>{
   let displayRequests=0;const svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#17bfc8"/></svg>';
   const server=createServer((req,res)=>{
@@ -32,12 +32,12 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
     for(const width of [390,1280]){
       displayRequests=0;const page=await browser.newPage({viewport:{width,height:800}});
       await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.addScriptTag({content:script});
-      await page.waitForTimeout(1200);const frames=await page.evaluate(()=>window.frames);
+      await page.waitForTimeout(1200);const frames=await page.evaluate(()=>window.sampledFrames);
       const output=`output/ui-audit/crossfade-${Date.now()}-${width}`;mkdirSync(output,{recursive:true});
       await page.screenshot({path:output+'/frame.png'});writeFileSync(output+'/report.json',JSON.stringify({width,frames:frames.length,gaps:frames.filter(v=>!v).length,displayRequests}));
       assert.ok(frames.length>20);assert.equal(frames.filter(v=>!v).length,0,`Displayed photo vanished at ${width}px`);
       assert.deepEqual(await page.evaluate(()=>({loading:document.querySelector('figure').classList.contains('is-loading'),notifications:window.previewNotifications})),{loading:false,notifications:1});
       await page.close();
     }
-  }finally{await browser?.close();await new Promise(done=>server.close(done));}
+  }finally{await browser?.close();await new Promise(done=>{server.close(done);server.closeAllConnections();});}
 });
