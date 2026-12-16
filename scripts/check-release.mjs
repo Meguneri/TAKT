@@ -99,7 +99,15 @@ run('In-app update actions, cached retries and no browser handoff', 'audit-app-u
 run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
 run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
 run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
-run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
+// Only Android CI measures Cosmos in a dedicated job, before SDK installation.
+const cosmosCommit = process.env.TAKT_COSMOS_SHA;
+if (cosmosCommit && process.env.GITHUB_ACTIONS === 'true'
+    && process.env.GITHUB_WORKFLOW_REF === 'Meguneri/TAKT/.github/workflows/build-android.yml@refs/heads/ci/android-194'
+    && cosmosCommit === process.env.GITHUB_SHA && cosmosCommit === cleanReleaseCommit(true)) {
+  console.log('Cosmos passed on the independent runner for ' + cosmosCommit);
+} else {
+  run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
+}
 run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
 run('Stable wallpaper and glass during scrolling and sending in every theme', 'audit-glass-stability.mjs');
 run('Resizable chat list on desktop and compact mobile layout', 'audit-list-panel-resize.mjs');

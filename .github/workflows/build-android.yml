@@ -5,7 +5,34 @@ on:
 permissions:
   contents: read
 jobs:
+  cosmos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.audit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          npm ci
+          python -m pip install -r requirements-dev.txt
+          npm run build
+      - id: audit
+        run: |
+          set -euo pipefail
+          node scripts/audit-cosmos-resolution.mjs
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   build:
+    needs: cosmos
     if: github.repository == 'Meguneri/TAKT'
     runs-on: ubuntu-24.04
     timeout-minutes: 100
@@ -48,6 +75,8 @@ jobs:
           npm ci
           python -m pip install -r requirements-dev.txt
       - name: Run release checks
+        env:
+          TAKT_COSMOS_SHA: ${{ needs.cosmos.outputs.sha }}
         run: node scripts/check-release.mjs
       - name: Build and verify universal unsigned package
         env:

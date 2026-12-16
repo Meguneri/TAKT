@@ -186,3 +186,12 @@ test('Mac packaging depends on full responsiveness checks for the same SHA and r
   assert.match(audit, /Emulation.setCPUThrottlingRate',\{rate:4\}/);
   assert.match(audit, /typing.p95<100 && typing.max<200/);
 });
+
+test('Android packaging requires the full Cosmos audit on an independent runner for this checkout', () => {
+  const [cosmos, build] = read('../.github/workflows/build-android.yml').split('\n  build:\n');
+  assert.match(cosmos, /node scripts\/audit-cosmos-resolution\.mjs\s+echo "sha=\$\(git rev-parse HEAD\)" >> "\$GITHUB_OUTPUT"/);
+  assert.match(build, /needs: cosmos[\s\S]*TAKT_COSMOS_SHA: \$\{\{ needs.cosmos.outputs.sha \}\}/);
+  const gate = read('../scripts/check-release.mjs');
+  assert.match(gate, /cosmosCommit === process.env.GITHUB_SHA && cosmosCommit === cleanReleaseCommit\(true\)[\s\S]*else \{\s+run\(.*audit-cosmos-resolution.mjs/);
+  assert.match(read('../scripts/audit-cosmos-resolution.mjs'), /assert.ok\(p95<120/);
+});
