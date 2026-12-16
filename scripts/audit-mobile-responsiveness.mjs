@@ -16,7 +16,7 @@ const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd
 const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
-  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true,args:['--disable-gpu']});
   for(const [width,platform] of [[390,null],[1280,null],[1280,'macos']]) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
