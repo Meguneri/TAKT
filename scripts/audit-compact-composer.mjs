@@ -22,6 +22,9 @@ try {
     const native=platform==='android';
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await (await context.request.post(base+'/api/auth/demo')).json();
+    // All viewports share this temporary demo account. Clear the previous
+    // attachment caption before the initial state can hydrate the editor.
+    assert.ok((await context.request.delete(base+'/api/chats/1/draft',{headers:{'X-CSRF-Token':auth.csrf_token}})).ok());
     assert.ok((await context.request.put(base+'/api/messages/1/pin',{headers:{'X-CSRF-Token':auth.csrf_token}})).ok());
     page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
     await page.route('**/api/state',async route=>{
@@ -65,8 +68,6 @@ try {
     // an empty bar with a populated one, or even pass with two absent bars.
     const pinned=page.locator('.pinned-message-bar[data-message-id="1"]');
     await pinned.waitFor({state:'visible',timeout:5000});
-    // The test account can restore the previous viewport's last attachment draft.
-    await editor.fill('');
     await settleAuditLayout(source => page.evaluate(source));
     const normal=await measure();
     assert.equal(normal.editor.text,0);
