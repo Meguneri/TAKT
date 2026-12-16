@@ -1,4 +1,4 @@
-import {runReleaseAudits} from './release-audit-queue.mjs';
+import {runReleaseAudits, isTimingAudit} from './release-audit-queue.mjs';
 import {isReleaseTreeClean} from './release-version.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -14,6 +14,70 @@ if (process.env.TAKT_RELEASE_SKIP_BROWSER_GATE) {
 // The shared gate must always exercise the complete browser scenario.
 delete process.env.TAKT_AUDIT_AVATARS_ONLY;
 delete process.env.TAKT_AUDIT_CONTROLS_ONLY;
+
+const browserJobs = [];
+const run = (label, script, {attempts = 1} = {}) => browserJobs.push([label, script, {attempts}]);
+run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
+// Start the long, multi-viewport sticker flow with the short navigation checks.
+// Leaving it until the last batch keeps the other browsers idle at the end.
+run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
+run('Chat card reuse and safe unpin on mobile and desktop', 'audit-mobile-responsiveness.mjs');
+run('Confirm sends on the server while the chat stays closed', 'audit-background-send.mjs', { attempts: 2 });
+run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
+run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
+run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
+run('Incoming messages preserve reading position and reply sources stay visible across themes', 'audit-reading-focus.mjs');
+run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
+run('Android notification enable, FCM registration and per-chat mute audit', 'audit-native-notifications.mjs', { attempts: 2 });
+run('Notification tone preview, selection and restart on desktop and mobile', 'audit-notification-tones.mjs');
+run('In-app update actions, cached retries and no browser handoff', 'audit-app-updates.mjs', { attempts: 2 });
+run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
+run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
+run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
+// Only Android CI measures Cosmos in a dedicated job, before SDK installation.
+const cosmosCommit = process.env.TAKT_COSMOS_SHA;
+if (cosmosCommit && process.env.GITHUB_ACTIONS === 'true'
+    && process.env.GITHUB_WORKFLOW_REF === 'Meguneri/TAKT/.github/workflows/build-android.yml@refs/heads/ci/android-194'
+    && cosmosCommit === process.env.GITHUB_SHA && cosmosCommit === cleanReleaseCommit(true)) {
+  console.log('Cosmos passed on the independent runner for ' + cosmosCommit);
+} else {
+  run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
+}
+run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
+run('Stable wallpaper and glass during scrolling and sending in every theme', 'audit-glass-stability.mjs');
+run('Resizable chat list on desktop and compact mobile layout', 'audit-list-panel-resize.mjs');
+run('Cached startup and contact avatar reuse', 'audit-cached-startup.mjs');
+run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
+run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
+run('Personal wallpaper upload, saved themes and reset on desktop/mobile', 'audit-custom-appearance.mjs');
+run('Concurrent appearance choices and rejected stale-client resets', 'audit-appearance-multiwindow.mjs');
+run('Device-local appearance and native desktop KDA recovery', 'audit-device-appearance.mjs');
+run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
+run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
+run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });
+run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs', { attempts: 2 });
+run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
+run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
+run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
+run('Unified media captions without changing photo size on desktop and mobile', 'audit-media-captions.mjs');
+run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
+run('Raster formats, compatible image views and unchanged original downloads', 'audit-image-formats.mjs');
+run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
+run('Contact profile overlay, preserved chat geometry and bounded previews', 'audit-peer-profile.mjs');
+run('Formatting, excerpt replies, explicit drop quality and continuous outgoing previews', 'audit-composer-design.mjs');
+run('Rich clipboard preserves exact blank lines, marks, links and undo', 'audit-paste-spacing.mjs');
+run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
+run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
+run('Spotify track cards, safe metadata and recovery after network failure', 'audit-spotify.mjs');
+
+// A matrix worker only runs browser tests. It cannot issue a build receipt.
+if (process.argv[2] === '--functional-shard') {
+  const part = Number(process.argv[3]);
+  if (![0,1,2,3].includes(part) || process.env.TAKT_RELEASE_RECEIPT) throw new Error('Invalid audit shard');
+  const assigned = browserJobs.filter(job => !isTimingAudit(job)).filter((_, index) => index % 4 === part);
+  await runReleaseAudits(root, assigned);
+  process.exit(0);
+}
 
 // Do not spend a full gate on a receipt we already know we cannot issue.
 // The ordinary local check without a receipt still works on edited sources.
@@ -80,63 +144,15 @@ if (native.error || native.status !== 0) {
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
 console.log('Native tests passed in ' + Math.round((performance.now() - nativeStart) / 1000) + 's.');
-const browserJobs = [];
-const run = (label, script, {attempts = 1} = {}) => browserJobs.push([label, script, {attempts}]);
-run('Compact mobile composer with the software keyboard', 'audit-compact-composer.mjs');
-// Start the long, multi-viewport sticker flow with the short navigation checks.
-// Leaving it until the last batch keeps the other browsers idle at the end.
-run('HoTS game emoji and bundled hero stickers on desktop and mobile', 'audit-hots-packs.mjs');
-run('Chat card reuse and safe unpin on mobile and desktop', 'audit-mobile-responsiveness.mjs');
-run('Confirm sends on the server while the chat stays closed', 'audit-background-send.mjs', { attempts: 2 });
-run('Immediate read receipts before the send response on desktop and mobile', 'audit-immediate-receipts.mjs');
-run('Cross-device delivery and overnight synchronization audit', 'audit-sync.mjs', { attempts: 2 });
-run('Reply source navigation preserves the application frame', 'audit-conversation-frame.mjs', { attempts: 2 });
-run('Incoming messages preserve reading position and reply sources stay visible across themes', 'audit-reading-focus.mjs');
-run('Android frame isolation without disabling desktop embeds', 'audit-native-frame-policy.mjs');
-run('Android notification enable, FCM registration and per-chat mute audit', 'audit-native-notifications.mjs', { attempts: 2 });
-run('Notification tone preview, selection and restart on desktop and mobile', 'audit-notification-tones.mjs');
-run('In-app update actions, cached retries and no browser handoff', 'audit-app-updates.mjs', { attempts: 2 });
-run('Feed placement, quiet unread indicators and personal mute controls', 'audit-feeds.mjs', { attempts: 2 });
-run('P0 browser delivery, avatar and resource audit', 'audit-performance.mjs', { attempts: 2 });
-run('Responsive, theme and 200 percent text audit', 'audit-responsive-release.mjs', { attempts: 2 });
-// Only Android CI measures Cosmos in a dedicated job, before SDK installation.
-const cosmosCommit = process.env.TAKT_COSMOS_SHA;
-if (cosmosCommit && process.env.GITHUB_ACTIONS === 'true'
-    && process.env.GITHUB_WORKFLOW_REF === 'Meguneri/TAKT/.github/workflows/build-android.yml@refs/heads/ci/android-194'
-    && cosmosCommit === process.env.GITHUB_SHA && cosmosCommit === cleanReleaseCommit(true)) {
-  console.log('Cosmos passed on the independent runner for ' + cosmosCommit);
-} else {
-  run('Desktop Cosmos resolution, HiDPI preload and mobile background isolation', 'audit-cosmos-resolution.mjs');
-}
-run('Aestryon wallpaper resolution and source controls', 'audit-aestryon-theme.mjs');
-run('Stable wallpaper and glass during scrolling and sending in every theme', 'audit-glass-stability.mjs');
-run('Resizable chat list on desktop and compact mobile layout', 'audit-list-panel-resize.mjs');
-run('Cached startup and contact avatar reuse', 'audit-cached-startup.mjs');
-run('Appearance survives restart and an interrupted preference save', 'audit-appearance-restart.mjs');
-run('KDA FIRESTAR palette, saved colors and compact settings', 'audit-kda-firestar.mjs');
-run('Personal wallpaper upload, saved themes and reset on desktop/mobile', 'audit-custom-appearance.mjs');
-run('Concurrent appearance choices and rejected stale-client resets', 'audit-appearance-multiwindow.mjs');
-run('Device-local appearance and native desktop KDA recovery', 'audit-device-appearance.mjs');
-run('In-chat typing indicator and settled-turn audit', 'audit-typing.mjs', { attempts: 2 });
-run('Motion, offline queue and connection recovery audit', 'audit-motion.mjs', { attempts: 2 });
-run('Connection status line and authentic mark audit', 'audit-connection.mjs', { attempts: 2 });
-run('Mobile swipe feedback and immediate reopening audit', 'audit-swipe-reopen.mjs', { attempts: 2 });
-run('Status card placement, modal and dismissal audit', 'audit-toasts.mjs', { attempts: 2 });
-run('Video playback, compact shared media and summary source navigation audit', 'audit-video-player.mjs', { attempts: 2 });
-run('Complete adaptive photo albums on mobile and desktop', 'audit-media-albums.mjs');
-run('Unified media captions without changing photo size on desktop and mobile', 'audit-media-captions.mjs');
-run('Temporary preview failure recovery without original downloads', 'audit-media-preview-loading.mjs');
-run('Raster formats, compatible image views and unchanged original downloads', 'audit-image-formats.mjs');
-run('Profile media access and continuous shared media scrolling', 'audit-shared-media.mjs');
-run('Contact profile overlay, preserved chat geometry and bounded previews', 'audit-peer-profile.mjs');
-run('Formatting, excerpt replies, explicit drop quality and continuous outgoing previews', 'audit-composer-design.mjs');
-run('Rich clipboard preserves exact blank lines, marks, links and undo', 'audit-paste-spacing.mjs');
-run('Painted outgoing media stays visible across server acknowledgement', 'audit-media-handoff.mjs');
-run('Inline message edit keyboard, persistence and conflict recovery', 'audit-mobile-edit-drafts.mjs');
-run('Spotify track cards, safe metadata and recovery after network failure', 'audit-spotify.mjs');
-
 const browserStart = performance.now();
-await runReleaseAudits(root, browserJobs);
+// Only these workflows require all four successful shards for this exact
+// checkout. Local runs and unrecognised CI always run the full queue.
+const verifiedFunctional = process.env.GITHUB_ACTIONS === 'true'
+  && ['Meguneri/TAKT/.github/workflows/build-macos.yml@refs/heads/development',
+      'Meguneri/TAKT/.github/workflows/build-android.yml@refs/heads/ci/android-194'].includes(process.env.GITHUB_WORKFLOW_REF)
+  && process.env.TAKT_FUNCTIONAL_SHA && process.env.TAKT_FUNCTIONAL_SHA === process.env.GITHUB_SHA
+  && process.env.TAKT_FUNCTIONAL_SHA === cleanReleaseCommit(true);
+await runReleaseAudits(root, verifiedFunctional ? browserJobs.filter(isTimingAudit) : browserJobs);
 console.log('Browser audits passed in ' + Math.round((performance.now() - browserStart) / 1000) + 's.');
 
 if (receiptPath) {

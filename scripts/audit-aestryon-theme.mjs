@@ -209,6 +209,11 @@ async function checkGlassThemes(page) {
       patch.style.top = (y - 110) + 'px';
       document.querySelector('.app-shell').before(patch);
     }, {x, y});
+    // Palette transitions on <html> sit outside settleAuditLayout's body root.
+    await page.waitForFunction(() => !document.documentElement.classList.contains('theme-transitioning'));
+    await page.evaluate(() => Promise.all(document.documentElement.getAnimations()
+      .filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
+    await settleAuditLayout(source => page.evaluate(source));
     const rest = await sample();
     await page.mouse.move(x - 30, y);
     await moveOverGlass(page, x + 3, y + 3);

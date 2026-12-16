@@ -152,7 +152,7 @@ test('release code is validated before signing access and every action is pinned
     const workflow = read(`../.github/workflows/build-${platform}.yml`);
     assert.match(workflow, /if: github.ref == 'refs\/heads\/development'/);
     assert.match(workflow, /git merge-base --is-ancestor "\$REQUESTED_SHA" HEAD/);
-    assert.match(workflow, /needs: validate/);
+    assert.match(workflow, platform === 'macos' ? /needs: \[validate, browser\]/ : /needs: validate/);
     assert.doesNotMatch(workflow, /environment: release-signing|secrets\./);
     assert.match(workflow, /ref: \$\{\{ needs.validate.outputs.sha \}\}/);
     for (const [, action] of workflow.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
@@ -176,7 +176,7 @@ test('Mac packaging depends on full responsiveness checks for the same SHA and r
   const workflow = read('../.github/workflows/build-macos.yml');
   const [validation, packaging] = workflow.split('\n  macos:\n');
   assert.match(validation, /runs-on: ubuntu-24.04[\s\S]*npm run build[\s\S]*node scripts\/audit-mobile-responsiveness.mjs[\s\S]*>> "\$GITHUB_OUTPUT"/);
-  assert.match(packaging, /needs: validate[\s\S]*TAKT_RESPONSIVENESS_SHA: \$\{\{ needs.validate.outputs.responsiveness \}\}/);
+  assert.match(packaging, /needs: \[validate, browser\][\s\S]*TAKT_RESPONSIVENESS_SHA: \$\{\{ needs.validate.outputs.responsiveness \}\}/);
   const audit = read('../scripts/audit-mobile-responsiveness.mjs');
   assert.match(audit, /\[1280,null\],\[1280,'macos'\]/);
   assert.match(audit, /\[390,null\]/);
@@ -190,8 +190,22 @@ test('Mac packaging depends on full responsiveness checks for the same SHA and r
 test('Android packaging requires the full Cosmos audit on an independent runner for this checkout', () => {
   const [cosmos, build] = read('../.github/workflows/build-android.yml').split('\n  build:\n');
   assert.match(cosmos, /node scripts\/audit-cosmos-resolution\.mjs\s+echo "sha=\$\(git rev-parse HEAD\)" >> "\$GITHUB_OUTPUT"/);
-  assert.match(build, /needs: cosmos[\s\S]*TAKT_COSMOS_SHA: \$\{\{ needs.cosmos.outputs.sha \}\}/);
+  assert.match(build, /needs: \[cosmos, browser\][\s\S]*TAKT_COSMOS_SHA: \$\{\{ needs.cosmos.outputs.sha \}\}/);
   const gate = read('../scripts/check-release.mjs');
   assert.match(gate, /cosmosCommit === process.env.GITHUB_SHA && cosmosCommit === cleanReleaseCommit\(true\)[\s\S]*else \{\s+run\(.*audit-cosmos-resolution.mjs/);
   assert.match(read('../scripts/audit-cosmos-resolution.mjs'), /assert.ok\(p95<120/);
+});
+
+test('all four independent Chromium groups gate each package at the verified SHA', () => {
+  for (const [platform, dependency] of [['android','cosmos'],['macos','validate']]) {
+    const workflow = read('../.github/workflows/build-' + platform + '.yml');
+    assert.ok(workflow.includes('needs: [' + dependency + ', browser]'));
+    assert.ok(workflow.includes('part: [0, 1, 2, 3]'));
+    assert.ok(workflow.includes('node scripts/check-release.mjs --functional-shard ${{ matrix.part }}'));
+    assert.ok(workflow.includes('TAKT_FUNCTIONAL_SHA: ${{ needs.' + dependency + '.outputs.sha }}'));
+  }
+  const check = read('../scripts/check-release.mjs');
+  assert.match(check,/browserJobs.filter\(job => !isTimingAudit\(job\)\).filter\(\(_, index\) => index % 4 === part\)/);
+  assert.match(check,/process.env.TAKT_FUNCTIONAL_SHA === cleanReleaseCommit\(true\)/);
+  assert.match(check,/verifiedFunctional \? browserJobs.filter\(isTimingAudit\) : browserJobs/);
 });
