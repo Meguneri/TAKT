@@ -85,6 +85,23 @@ function visiblePalette(page) {
   });
 }
 
+// Hosted Macs can inherit Reduce Transparency. Drive all three settings
+// together so a motion change cannot reset the transparency test fixture.
+const mediaSessions = new WeakMap();
+async function setAppearanceMedia(page, overrides) {
+  if (!mediaSessions.has(page)) {
+    mediaSessions.set(page, {session: await page.context().newCDPSession(page),
+      prefs: {reducedMotion:'reduce', contrast:'no-preference', transparency:'no-preference'}});
+  }
+  const {session, prefs} = mediaSessions.get(page);
+  Object.assign(prefs, overrides);
+  await session.send('Emulation.setEmulatedMedia', {features: [
+    {name:'prefers-reduced-motion', value:prefs.reducedMotion},
+    {name:'prefers-contrast', value:prefs.contrast},
+    {name:'prefers-reduced-transparency', value:prefs.transparency},
+  ]});
+}
+
 async function glassPaint(locator) {
   // Closing a chat can replace the invitation while its transition settles.
   // Only retry a detached node. A connected node with wrong paint must fail.
@@ -177,7 +194,7 @@ async function checkMessageLight(page, bubble) {
 }
 
 async function checkGlassThemes(page) {
-  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await setAppearanceMedia(page, {reducedMotion: 'no-preference'});
   const checkGlass = async theme => {
     // The theme class can settle before Chromium removes the transition
     // snapshot. Until then pointer events can still target the root element.
@@ -238,7 +255,7 @@ async function checkGlassThemes(page) {
     }, theme);
     await checkGlass(theme);
   }
-  await page.emulateMedia({reducedMotion: 'reduce'});
+  await setAppearanceMedia(page, {reducedMotion: 'reduce'});
   await page.locator('.glass-fog').waitFor({state: 'detached'});
 }
 
@@ -314,7 +331,7 @@ async function checkSteadyGlass(page) {
     const green = await greenScanline(page, clip);
     return Math.max(...green) - Math.min(...green);
   };
-  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await setAppearanceMedia(page, {reducedMotion: 'no-preference'});
   await settleAuditLayout(source => page.evaluate(source));
   await page.screenshot({path: resolve(fixture, 'macos-static-glass.png'), scale: 'css'});
   await checkGlassContrast(page, art);
@@ -412,10 +429,10 @@ async function checkSteadyGlass(page) {
     await checkMessageLight(page, page.locator('.message-area .message-row:not(.outgoing) .message-bubble').last());
     await page.keyboard.press('Escape');
     await hint.waitFor();
-    await page.emulateMedia({contrast: 'more'});
+    await setAppearanceMedia(page, {contrast: 'more'});
     await page.locator('.glass-fog').waitFor({state: 'detached'});
   } finally {
-    await page.emulateMedia({reducedMotion: 'reduce', contrast: 'no-preference'});
+    await setAppearanceMedia(page, {reducedMotion: 'reduce', contrast: 'no-preference'});
     await art.evaluate(async el => {
       const img = el.querySelector('img');
       img.src = img.dataset.original;
@@ -453,6 +470,7 @@ try {
       window.open = url => { window.auditOpenedSource = url; };
     });
     const page = await context.newPage();
+    await setAppearanceMedia(page, {});
     if (!mobile) await page.route(`${base}/`, async route => {
       const response = await route.fetch();
       const body = (await response.text()).replace('<html ', '<html data-app-shell="native" data-native-platform="macos" ');
@@ -501,6 +519,12 @@ try {
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
       await checkSource(emptySource, sourcePage);
       assert.deepEqual(manualRequests, ['1']);
+      await setAppearanceMedia(page, {transparency:'reduce'});
+      await page.waitForFunction(() => matchMedia('(prefers-reduced-transparency: reduce)').matches);
+      const opaqueHint = await glassPaint(page.locator('.has-no-chat .empty-conversation'));
+      assert.equal(opaqueHint.fill[3], 255);
+      assert.equal(opaqueHint.filter, 'none');
+      await setAppearanceMedia(page, {transparency:'no-preference'});
       await checkCenteredHint(page);
       await page.setViewportSize({width: 1000, height: 620});
       await checkCenteredHint(page);
@@ -523,7 +547,7 @@ try {
       const hover = await glassPaint(chat);
       assert.notDeepEqual(hover.fill, rest.fill);
       assert.notDeepEqual(hover.edge, rest.edge);
-      await page.emulateMedia({reducedMotion: 'no-preference'});
+      await setAppearanceMedia(page, {reducedMotion: 'no-preference'});
       await chat.click();
       await page.locator('.view-card.is-active[data-chat-id="1"]').waitFor();
       await settleAuditLayout(source => page.evaluate(source));
@@ -533,7 +557,7 @@ try {
       assert.equal(await canDrag(), true, 'The title bar should accept window drags');
       await moveOverGlass(page, dragPoint.x, dragPoint.y);
       assert.equal(await canDrag(), true, 'Hovering the glass must preserve the native drag target');
-      await page.emulateMedia({reducedMotion: 'reduce'});
+      await setAppearanceMedia(page, {reducedMotion: 'reduce'});
       await page.mouse.move(900, 110);
       const opened = await glassPaint(chat);
       assert.ok(rest.fill[3] < hover.fill[3] && hover.fill[3] < opened.fill[3] && opened.fill[3] < 230,
@@ -662,14 +686,14 @@ try {
       });
       const {alpha} = await sidebarPaint();
       assert.ok(alpha > 0 && alpha < 61, 'The Mac sidebar must let the wallpaper show through');
-      await page.emulateMedia({contrast: 'more'});
+      await setAppearanceMedia(page, {contrast: 'more'});
       await page.waitForFunction(() => matchMedia('(prefers-contrast: more)').matches
         && getComputedStyle(document.querySelector('.app-shell'), '::before').backdropFilter === 'none');
       assert.deepEqual(await sidebarPaint(), {alpha: 255, filter: 'none'});
       const accessibleCard = await glassPaint(savedCard);
       assert.equal(accessibleCard.fill[3], 255);
       assert.equal(accessibleCard.filter, 'none');
-      await page.emulateMedia({contrast: 'no-preference'});
+      await setAppearanceMedia(page, {contrast: 'no-preference'});
       await checkGlassThemes(page);
       const kda = () => page.locator('html').getAttribute('data-desktop-wallpaper');
       const oldKda = await kda();
@@ -687,7 +711,7 @@ try {
       await page.locator('[data-action="mobile-back"]').click();
       await chat.waitFor({state: 'visible'});
       assert.equal(await page.locator('.view-card.is-active').count(), 0);
-      await page.emulateMedia({reducedMotion: 'no-preference'});
+      await setAppearanceMedia(page, {reducedMotion: 'no-preference'});
       assert.equal(await page.locator('.glass-fog').count(), 0);
       assert.equal(await page.locator('html.has-glass-fog').count(), 0);
       assert.deepEqual(await glassPaint(chat), await glassPaint(savedCard), 'Touch navigation should restore the resting card');
