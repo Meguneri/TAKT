@@ -28,10 +28,10 @@ test('theme card, artwork tint, actions and narrow call rows', async () => {
     for (const width of [1280,390]) {
       const page = await browser.newPage({viewport:{width,height:800}});
       await page.addStyleTag({content:read('static/css/messenger.css')});
-      await page.addStyleTag({content:'* { transition: none !important; } .message-quick-actions { position: static; opacity: 1; pointer-events: auto; }'});
+      await page.addStyleTag({content:'* { transition: none !important; } .test-history { position: fixed; inset: 100px auto auto 100px; width: 500px; height: 200px; z-index: 20; }'});
       await page.evaluate(() => {
         document.body.innerHTML = `<div class="chat-panel has-no-chat"><div class="message-area"><div class="empty-conversation"><span></span><strong>Выберите чат</strong><p>Откройте переписку</p></div></div></div>
-        <div class="message-row outgoing"><div class="message-bubble"><span class="message-receipt" data-status="read"></span><div class="message-quick-actions"><button class="message-menu-trigger">...</button></div></div></div>
+        <div class="message-area test-history"><div class="message-row outgoing"><div class="message-bubble">Test<span class="message-receipt" data-status="read"></span><div class="message-quick-actions"><button class="message-menu-trigger">...</button></div></div></div></div>
         <article class="call-card" style="width:240px"><div class="avatar avatar-blue" data-avatar-state="fallback">A</div><div class="call-card-copy"><strong>ОченьДлинноеИмяБезПробеловДляПроверки</strong><span>Аудио · Завершён · 20:48</span></div><button aria-label="Открыть чат"><svg class="ui-icon"></svg></button></article>`;
       });
       const paint = (theme, color) => page.evaluate(([theme,color]) => {
@@ -56,9 +56,12 @@ test('theme card, artwork tint, actions and narrow call rows', async () => {
           const next = await paint(theme,'#85a764');
           for (const index of [1,2,3,4,5]) assert.notEqual(result[index],next[index]);
           assert.match(next[4],/linear-gradient/);
+          // Touch layouts use the long-press menu instead of hover controls.
+          if (width < 820) continue;
+          await page.locator('.message-bubble').hover();
           const menu = page.locator('.message-menu-trigger');
           await menu.hover();
-          assert.ok(await menu.evaluate(button=>button.matches(':hover')));
+          await page.waitForSelector('.message-menu-trigger:hover', {timeout:3000});
           const hovered = await paint(theme,'#85a764');
           assert.notEqual(hovered[3],next[3], 'Hover should remain visible');
           assert.notEqual((await paint(theme,'#4286ac'))[3],hovered[3], 'Hover should track the artwork');
