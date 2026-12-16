@@ -33,9 +33,19 @@ if (useVerifiedReleaseReceipt()) {
     .filter(name => /^test_.*client\.mjs$/.test(name)).sort().map(name => 'tests/' + name);
   if (!tests.length) throw new Error('No client regression tests found.');
   try {
-    await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=4', '--test-timeout=180000', ...tests], {
-      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300000, killSignal: 'SIGKILL', windowsHide: true,
-    });
+    // Measure cold startup and animation frames without competing browsers.
+    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs']);
+    const deadline = Date.now() + 300000;
+    const run = async (files, concurrency) => {
+      if (!files.length) return;
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) throw new Error('Client regression deadline reached');
+      await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=' + concurrency, '--test-timeout=180000', ...files], {
+        cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout, killSignal: 'SIGKILL', windowsHide: true,
+      });
+    };
+    await run(tests.filter(file => timings.has(file)), 1);
+    await run(tests.filter(file => !timings.has(file)), 4);
   } catch (error) {
     // Let the parent await its other checks. Keep the failing test in the CI log.
     // CI can truncate a large TAP dump before later failures appear.
