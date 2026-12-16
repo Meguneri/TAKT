@@ -46,12 +46,21 @@ window.TaktConversationWindow = ({
     return size;
   };
 
+  // Opening the mobile chat scales the panel. Client rects include that
+  // transform, while scrollTop and virtual spacer heights use layout pixels.
+  const panelScale = () => {
+    const panel = messageArea.closest?.('.chat-panel');
+    if (!panel || typeof DOMMatrixReadOnly !== 'function') return 1;
+    const transform = getComputedStyle(panel).transform;
+    return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m22 || 1 : 1;
+  };
+
   const captureReadingAnchor = () => {
     const area = messageArea.getBoundingClientRect();
     for (const row of messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom > area.top + 1 && rect.top < area.bottom) {
-        return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: rect.top - area.top };
+        return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: (rect.top - area.top) / panelScale() };
       }
     }
     return null;
@@ -65,7 +74,7 @@ window.TaktConversationWindow = ({
     // Use the current position, not an old scrollTop: browser clamping or a
     // concurrent layout adjustment may already have moved the scrollport.
     messageArea.scrollTop = row
-      ? messageArea.scrollTop + row.getBoundingClientRect().top - messageArea.getBoundingClientRect().top - anchor.offset
+      ? messageArea.scrollTop + (row.getBoundingClientRect().top - messageArea.getBoundingClientRect().top) / panelScale() - anchor.offset
       : fallbackTop;
   };
 
@@ -75,12 +84,14 @@ window.TaktConversationWindow = ({
     const width = messageArea.clientWidth;
     if (state.width !== width) { state.heights.clear(); state.width = width; }
     const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained)')];
+    const scale = panelScale();
     const rects = rows.map((row) => row.getBoundingClientRect());
     const indexes = mountedIndexes(state);
     const blocks = heightBlocks.get(state);
     rows.forEach((row, index) => {
       const consecutive = rows[index + 1] && indexes.get(rows[index + 1].dataset.messageId) === indexes.get(row.dataset.messageId) + 1;
-      const height = Math.max(1, (consecutive ? rects[index + 1].top : rects[index].bottom + 4) - rects[index].top);
+      const span = (consecutive ? rects[index + 1].top : rects[index].bottom) - rects[index].top;
+      const height = Math.max(1, span / scale + (consecutive ? 0 : 4));
       const id = row.dataset.messageId;
       if (state.heights.get(id) === height) return;
       state.heights.set(id, height);

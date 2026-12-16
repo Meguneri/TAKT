@@ -131,3 +131,23 @@ test('typing pauses a whole background warm batch and resumes on idle',async()=>
   timer();assert.equal(calls.length,1);
   now+=5000;timer();assert.equal(calls.length,2);
 });
+
+test('reading offset stays in scroll coordinates while the mobile panel scales and spacers shrink',()=>{
+  let scale=.992, top=6808, position=6778;
+  const panel={};
+  const row={dataset:{messageId:'96'},getBoundingClientRect:()=>({top:80+(position-top)*scale,bottom:80+(position+75-top)*scale})};
+  const area={get scrollTop(){return top;},set scrollTop(value){top=value;},closest:()=>panel,
+    getBoundingClientRect:()=>({top:80,bottom:880}),querySelectorAll:()=>[row],querySelector:()=>row};
+  const window={};
+  vm.runInNewContext(readFileSync(new URL('../static/js/conversation-window.js',import.meta.url),'utf8'),{
+    window, CSS:{escape:String}, getComputedStyle:()=>({transform:'matrix('+scale+',0,0,'+scale+',0,0)'}),
+    DOMMatrixReadOnly:class {constructor(){this.m22=scale;}}
+  });
+  const api=window.TaktConversationWindow({messageArea:area});
+  const anchor=api.captureReadingAnchor();
+  position-=850;scale=.995;
+  api.restoreReadingAnchor(anchor,top);
+  assert.ok(Math.abs(top-5958)<.001);
+  scale=1;
+  assert.ok(Math.abs(row.getBoundingClientRect().top-50)<.001);
+});
