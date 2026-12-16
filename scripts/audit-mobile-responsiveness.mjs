@@ -4,7 +4,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
-import {chromium} from 'playwright-core';
+import {chromium,webkit} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
 
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`mobile-responsiveness-${Date.now()}`);mkdirSync(output,{recursive:true});
@@ -16,7 +16,6 @@ const server=spawn(resolveAuditPython(root),['scripts/run-audit-server.py'],{cwd
 const report={scenarios:[],errors:[]};let browser,page;
 try {
   let ready=false;for(let i=0;i<100;i++){assert.equal(server.exitCode,null);try{if((await fetch(base+'/api/version')).ok){ready=true;break;}}catch{}await new Promise(done=>setTimeout(done,100));}assert.ok(ready);
-  browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   // CI runs the CPU-throttled mobile scenario on Linux before this job.
   // Repeat both desktop layouts on macOS. Local and unmatched builds run all three.
   const validated = process.env.TAKT_RESPONSIVENESS_SHA;
@@ -24,9 +23,13 @@ try {
     && process.env.GITHUB_JOB === 'macos' && process.env.GITHUB_REPOSITORY === 'Meguneri/TAKT'
     && process.env.GITHUB_REF === 'refs/heads/development' && /^[a-f0-9]{40}$/.test(validated || '')
     && validated === process.env.GITHUB_SHA && validated === execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  // The Apple app embeds WebKit. Chromium/CDP still covers all three layouts
+  // in the required Linux job, including the 4x mobile CPU slowdown.
+  browser = mobileVerified ? await webkit.launch({headless:true})
+    : await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   const scenarios = [[1280,null],[1280,'macos']];
   if (!mobileVerified) scenarios.unshift([390,null]);
-  else console.log('Mobile CPU x4 passed in the required validate job for', validated);
+  else console.log('Repeating desktop scenarios in WebKit after full Chromium validation of', validated);
   for(const [width,platform] of scenarios) {
     const context=await browser.newContext({viewport:{width,height:844},reducedMotion:'reduce',isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     const auth=await(await context.request.post(base+'/api/auth/demo')).json();
@@ -115,8 +118,8 @@ try {
     await page.locator('.pinned-message-unpin').click();await page.locator('[data-confirm-accept]').click();
     await page.waitForFunction(()=>document.querySelector('[data-pinned-message-bar]')?.hidden||document.querySelector('.pinned-message-bar')?.hidden);
     assert.equal(deletes,1);
-    const cdp=await context.newCDPSession(page);
-    await cdp.send('Emulation.setCPUThrottlingRate',{rate:width<821?4:1});
+    const cdp=width<821 ? await context.newCDPSession(page) : null;
+    if(cdp) await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
     const typing=await page.evaluate(async()=>{
       const editor=document.querySelector('[data-message-input]');editor.focus();
       const nextPaint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
@@ -140,7 +143,7 @@ try {
     report.scenarios.at(-1).typing=typing;
     assert.ok(typing.p95<100 && typing.max<200,`Typing responsiveness: ${JSON.stringify(typing)}`);
     assert.ok(typing.shortHeight<60,`Editor must shrink: ${JSON.stringify(typing)}`);
-    await cdp.send('Emulation.setCPUThrottlingRate',{rate:1});
+    if(cdp) await cdp.send('Emulation.setCPUThrottlingRate',{rate:1});
     await page.screenshot({path:resolve(output,`${width}.png`)});await context.close();
   }
   assert.deepEqual(report.errors,[]);

@@ -89,6 +89,7 @@ jobs:
         run: |
           npm ci
           python -m pip install -r requirements-dev.txt
+          node_modules/.bin/playwright-core install webkit
       - name: Build without release secrets
         env:
           TAKT_UNSIGNED_RELEASE: '1'

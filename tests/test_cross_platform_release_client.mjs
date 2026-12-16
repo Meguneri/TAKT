@@ -180,5 +180,9 @@ test('Mac packaging depends on full responsiveness checks for the same SHA and r
   const audit = read('../scripts/audit-mobile-responsiveness.mjs');
   assert.match(audit, /\[1280,null\],\[1280,'macos'\]/);
   assert.match(audit, /\[390,null\]/);
+  assert.match(packaging, /playwright-core install webkit/);
+  assert.match(audit, /mobileVerified \? await webkit.launch/);
+  assert.match(audit, /width<821 \? await context.newCDPSession/);
+  assert.match(audit, /Emulation.setCPUThrottlingRate',\{rate:4\}/);
   assert.match(audit, /typing.p95<100 && typing.max<200/);
 });
