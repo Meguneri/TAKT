@@ -171,3 +171,14 @@ test('Android review build requires development, Firebase client data and the fu
   assert.match(workflow, /app-universal-release-unsigned\.apk/);
   for (const [, action] of workflow.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
 });
+
+test('Mac packaging depends on full responsiveness checks for the same SHA and repeats both desktop layouts', () => {
+  const workflow = read('../.github/workflows/build-macos.yml');
+  const [validation, packaging] = workflow.split('\n  macos:\n');
+  assert.match(validation, /runs-on: ubuntu-24.04[\s\S]*npm run build[\s\S]*node scripts\/audit-mobile-responsiveness.mjs[\s\S]*>> "\$GITHUB_OUTPUT"/);
+  assert.match(packaging, /needs: validate[\s\S]*TAKT_RESPONSIVENESS_SHA: \$\{\{ needs.validate.outputs.responsiveness \}\}/);
+  const audit = read('../scripts/audit-mobile-responsiveness.mjs');
+  assert.match(audit, /\[1280,null\],\[1280,'macos'\]/);
+  assert.match(audit, /\[390,null\]/);
+  assert.match(audit, /typing.p95<100 && typing.max<200/);
+});
