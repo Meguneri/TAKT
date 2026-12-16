@@ -26,17 +26,18 @@ def require(condition, message):
 
 
 def api(path, token, redirect=False):
+    if not redirect:
+        return json.loads(subprocess.check_output(
+            ['gh', 'api', '--hostname', 'github.com', 'repos/' + REPO + path], timeout=30))
     conn = http.client.HTTPSConnection('api.github.com', timeout=30)
     try:
         conn.request('GET', '/repos/' + REPO + path, headers={
             'User-Agent': 'Takt-release-review', 'Authorization': 'Bearer ' + token,
             'Accept': 'application/vnd.github+json'})
         response = conn.getresponse()
-        require(response.status == (302 if redirect else 200),
+        require(response.status == 302,
                 'GitHub API HTTP %d' % response.status)
-        if redirect:
-            return response.getheader('Location')
-        return json.loads(response.read(4 * 1024**2))
+        return response.getheader('Location')
     finally:
         conn.close()
 
