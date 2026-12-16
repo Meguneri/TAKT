@@ -76,7 +76,7 @@ try{
   assert.ok(before.top>0,'The reading probe must be inside loaded history');
   const incoming=await send(`Новое входящее ${width}`);await page.waitForFunction(id=>document.querySelector(`.view-card[data-chat-id="1"]`)?.textContent.includes('Новое входящее'),incoming.id);await page.waitForTimeout(400);
   const after=await page.evaluate(id=>{const area=document.querySelector('.message-area'),row=area.querySelector(`[data-message-id="${id}"]`);return {offset:row?.getBoundingClientRect().top-area.getBoundingClientRect().top,top:area.scrollTop,jump:!document.querySelector('[data-conversation-jump-bottom]').hidden,unread:document.querySelector('.view-card[data-chat-id="1"]')?.textContent};},before.id);
-  report.scenarios.push({width,kind:'incoming-while-reading',before,after});
+  console.log("Reading:",JSON.stringify({width,before,after}));report.scenarios.push({width,kind:'incoming-while-reading',before,after});
   assert.ok(Math.abs(after.offset-before.offset)<2,'Incoming message must preserve the exact reading anchor');assert.equal(after.jump,true);
   await page.locator('[data-action="jump-to-bottom"]').click();await page.waitForTimeout(220);const followed=await send(`Сообщение у конца ${width}`);
   await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"]`),followed.id);await page.waitForTimeout(200);
