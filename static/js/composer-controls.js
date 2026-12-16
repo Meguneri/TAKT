@@ -6,7 +6,13 @@ window.TaktComposerControls = ({
   messageTextLimit, mobileLayoutPreference, tr, make, getChatId, getState, getReply, isReady,
   composerDraftAttachments, composerSendLocks, composerKey, localComposerDrafts, hasHotsEmoji, messageBodyElement,
 }) => {
+  // These controls share the lifetime of the composer, including chat switches.
+  const composer = app.querySelector('.composer');
+  const feedNotice = app.querySelector('[data-feed-notice]');
+  const attachButton = app.querySelector('.attach-button');
+  const emojiButton = app.querySelector('.emoji-button');
   const messageTextLength = (value) => {
+    if (typeof value === 'string' && !/[\uD800-\uDBFF]/.test(value)) return value.length;
     let count = 0;
     for (const _ of String(value || '')) count++;
     return count;
@@ -33,8 +39,7 @@ window.TaktComposerControls = ({
     const chat = state?.chats?.find((item) => Number(item.id) === Number(chatId));
     const contactBlocked = Boolean(chat?.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me));
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
-    app.querySelector('.composer')?.classList?.toggle('is-read-only', readOnly);
-    const feedNotice = app.querySelector('[data-feed-notice]');
+    composer?.classList?.toggle('is-read-only', readOnly);
     if (feedNotice) {
       if (feedNotice.hidden !== !readOnly) feedNotice.hidden = !readOnly;
       const notice = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
@@ -61,8 +66,8 @@ window.TaktComposerControls = ({
     if (sendButton.disabled !== sendDisabled) sendButton.disabled = sendDisabled;
     if (sendButton.getAttribute?.('aria-disabled') !== String(sendDisabled)) sendButton.setAttribute('aria-disabled', String(sendDisabled));
     if (sendButton.getAttribute?.('aria-busy') !== String(preparing)) sendButton.setAttribute('aria-busy', String(preparing));
-    app.querySelector('.attach-button')?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
-    app.querySelector('.emoji-button')?.toggleAttribute('disabled', messageInput.disabled);
+    attachButton?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
+    emojiButton?.toggleAttribute('disabled', messageInput.disabled);
   };
 
   const focusComposer = ({ force = false, immediate = false } = {}) => {

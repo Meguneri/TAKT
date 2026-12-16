@@ -15,7 +15,7 @@
     let appliedRevision = -1;
     let rendered;
     const remap = (marks, before, after) => {
-      if (before === after) return marks;
+      if (!marks.length || before === after) return marks;
       let left = 0, oldRight = before.length, newRight = after.length;
       while (left < oldRight && left < newRight && before[left] === after[left]) left++;
       while (oldRight > left && newRight > left && before[oldRight - 1] === after[newRight - 1]) { oldRight--; newRight--; }
@@ -78,6 +78,7 @@
       mirror.style.transform = `translate(${-input.scrollLeft}px, ${-input.scrollTop}px)`;
     };
     const scheduleLayout = () => {
+      if (overlay.hidden && (!input.isRich || !richVisibleRanges.length)) return;
       cancelAnimationFrame(layoutFrame);
       layoutFrame = requestAnimationFrame(layout);
     };

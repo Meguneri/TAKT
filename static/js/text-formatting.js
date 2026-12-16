@@ -260,8 +260,8 @@
         controller.suppressAuto = true;
       }
       window.clearTimeout(controller.selectionTimer);
-      if(controller.suppressAuto||!touchSelection()||nativeAndroid())return;
       if (!activeContext && !selected(input)) { controller.pendingSelection = null; return; }
+      if(controller.suppressAuto||!touchSelection()||nativeAndroid())return;
       controller.pendingSelection = capture(controller);
       controller.selectionTimer=window.setTimeout(()=>{
         const pending = controller.pendingSelection;
