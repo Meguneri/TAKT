@@ -20,6 +20,14 @@ test('native reply follows the live message selection and rejects stale owner, c
         getState:()=>serverState,getActiveChatId:()=>activeChatId,
       });
       window.selectMessage=(whole=false)=>{const body=document.querySelector('.message-body'),range=document.createRange();range.setStart(body.querySelector('strong').firstChild,0);range.setEnd(whole?body.lastChild:body.querySelector('strong').firstChild,whole?body.lastChild.length:5);getSelection().removeAllRanges();getSelection().addRange(range);};`});
+    assert.equal(await page.evaluate(()=>{
+      const row=document.querySelector('.message-row');
+      const change=()=>document.dispatchEvent(new Event('selectionchange'));
+      selectMessage();change();
+      if(!row.classList.contains('is-text-selected'))return false;
+      row.remove();getSelection().removeAllRanges();change();app.append(row);
+      return !row.classList.contains('is-text-selected');
+    }),true,'Reopening a cached row must not restore a collapsed selection');
     const result=await page.evaluate(()=>{
       selectMessage();const available=TaktMessageSelection.nativeSelectionAvailable();
       selectMessage(true);const applied=TaktMessageSelection.applyNativeReply();
