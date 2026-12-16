@@ -37,7 +37,15 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
         const details=await page.locator('.view-card').first().evaluate(card=>{
           const time=card.querySelector('time').getBoundingClientRect(),badge=card.querySelector('.view-card-count').getBoundingClientRect(),menu=card.querySelector('button').getBoundingClientRect();
           const overlaps=(a,b)=>Math.min(a.right,b.right)>Math.max(a.left,b.left)&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top);
-          const rgba=color=>{const c=document.createElement('canvas').getContext('2d');c.fillStyle=color;c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data].slice(0,3);};
+          // Read the CSS channels directly. GPU canvas readback can return
+          // transparent black during context loss on a busy headless Mac.
+          const rgba=color=>{
+            const srgb=color.startsWith('color(srgb ');
+            if (!srgb && !/^rgba?\(/.test(color)) throw Error('Unsupported contrast colour: '+color);
+            const channels=color.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi).slice(0,3).map(Number);
+            if (channels.length!==3) throw Error('Invalid contrast colour: '+color);
+            return channels.map(value=>Math.round(value*(srgb?255:1)));
+          };
           const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
