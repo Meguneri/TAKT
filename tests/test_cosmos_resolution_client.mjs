@@ -52,3 +52,30 @@ test('mobile theme controls never start the hidden desktop panorama',async()=>{
   vm.runInContext(`${source.slice(from,until)}globalThis.load=loadCosmosPanorama;`,context);
   assert.equal(await context.load(),false);
 });
+
+test('desktop keeps one independently moving layer for faint stars across resizes',()=>{
+  const canvas={before(node){node.parentNode=this;layers.add(node);}};
+  const layers=new Set();
+  const context=vm.createContext({
+    cosmosStarfield:canvas,cosmosWidth:2560,cosmosHeight:1440,cosmosPixelRatio:.65,
+    cosmosStars:[],cosmosStaticLayer:null,cosmosSceneDirty:true,cosmosPointerX:0,cosmosPointerY:0,
+    cosmosContext:{clearRect(){},setTransform(){},drawImage(){assert.fail('full sky copied onto animation frame');}},
+    drawCosmosLuminaries(){},document:{createElement:()=>({
+      style:{},getContext:()=>({setTransform(){}}),remove(){layers.delete(this);}
+    })}
+  });
+  const part=(from,to)=>source.slice(source.indexOf('  const '+from+' ='),source.indexOf('  const '+to+' ='));
+  vm.runInContext(part('cacheCosmosStars','drawCosmosHalo')+part('drawCosmosStarfield','resizeCosmosStarfield')+
+    'globalThis.cache=cacheCosmosStars;globalThis.draw=drawCosmosStarfield;',context);
+  context.cache();
+  const first=context.cosmosStaticLayer;
+  context.draw(0,{passiveX:0,passiveY:0,elapsed:0});
+  const initial=first.style.transform;
+  context.draw(100,{passiveX:.5,passiveY:.5,elapsed:.1});
+  assert.notEqual(first.style.transform,initial);
+  context.cache();
+  assert.equal(layers.size,1);
+  assert.ok(layers.has(context.cosmosStaticLayer));
+  context.cosmosWidth=390;context.cache();
+  assert.equal(layers.size,0);
+});

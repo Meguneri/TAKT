@@ -290,6 +290,7 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     // allocate gradients and submit paths on every animation frame.
     const animatedCount = cosmosWidth <= 820 ? 36 : 72;
     const ordered = [...cosmosStars].sort((a, b) => b.radius - a.radius);
+    cosmosStaticLayer?.remove?.();
     const layer = document.createElement('canvas');
     layer.width = Math.ceil((cosmosWidth + 128) * cosmosPixelRatio);
     layer.height = Math.ceil((cosmosHeight + 128) * cosmosPixelRatio);
@@ -301,6 +302,14 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
         context.beginPath();
         context.arc(star.x * cosmosWidth + 64, star.y * cosmosHeight + 64, star.radius * (.7 + star.depth * .46), 0, Math.PI * 2);
         context.fill();
+      }
+      // Reuse the bitmap itself as a composited layer. This avoids copying
+      // almost two megapixels onto the twinkling canvas on each desktop frame.
+      if (cosmosWidth > 820 && cosmosStarfield.before) {
+        layer.className = 'cosmos-starfield cosmos-faint-stars';
+        layer.style.width = (layer.width / cosmosPixelRatio) + 'px';
+        layer.style.height = (layer.height / cosmosPixelRatio) + 'px';
+        cosmosStarfield.before(layer);
       }
       cosmosStaticLayer = layer;
     } else cosmosStaticLayer = null;
@@ -423,9 +432,16 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
     const { elapsed, passiveX, passiveY } = motion;
     cosmosContext.setTransform(cosmosPixelRatio, 0, 0, cosmosPixelRatio, 0, 0);
     cosmosContext.clearRect(0, 0, cosmosWidth, cosmosHeight);
-    if (cosmosStaticLayer) cosmosContext.drawImage(cosmosStaticLayer,
-      -64 - passiveX * 12 - cosmosPointerX * 14, -64 - passiveY * 9 - cosmosPointerY * 10,
-      cosmosStaticLayer.width / cosmosPixelRatio, cosmosStaticLayer.height / cosmosPixelRatio);
+    if (cosmosStaticLayer) {
+      const x = -64 - passiveX * 12 - cosmosPointerX * 14;
+      const y = -64 - passiveY * 9 - cosmosPointerY * 10;
+      if (cosmosStaticLayer.parentNode) {
+        cosmosStaticLayer.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
+      } else {
+        cosmosContext.drawImage(cosmosStaticLayer, x, y,
+          cosmosStaticLayer.width / cosmosPixelRatio, cosmosStaticLayer.height / cosmosPixelRatio);
+      }
+    }
     for (const star of cosmosStars) {
       const driftX = (passiveX * 31 + cosmosPointerX * 34) * star.depth;
       const driftY = (passiveY * 23 + cosmosPointerY * 25) * star.depth;
