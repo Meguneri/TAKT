@@ -5375,6 +5375,13 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
   -webkit-backdrop-filter: blur(3px) saturate(1.05);
   backdrop-filter: blur(3px) saturate(1.05);
 }
+/* When slow compositing has already triggered the panorama cache, keep
+   the translucent sidebar without re-blurring its whole height each frame. */
+html[data-theme-variant="cosmos"]:not([data-personal-wallpaper]) .cosmos-parallax:has(> canvas.cosmos-panorama) ~ .messenger-app .app-shell > .glass-fog {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--surface-solid) 12%, var(--fog-tint));
+}
 .app-shell.is-pinterest-open > .glass-fog { grid-column: 1; }
 html[data-theme].has-glass-fog {
   --sidebar-filter: none; --glass-tile-filter: none;
