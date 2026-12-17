@@ -41,7 +41,16 @@ let page;
 const readyVideo = page => page.waitForFunction(() => {
   const video = document.querySelector('[data-media-viewer-video]');
   return video && !video.hidden && video.readyState >= 2;
-}, null, { timeout: 120000 });
+}, null, { timeout: 120000 }).catch(async error => {
+  const state = await page.evaluate(() => {
+    const video = document.querySelector('[data-media-viewer-video]');
+    return video && {hidden:video.hidden, ready:video.readyState, network:video.networkState,
+      paused:video.paused, error:video.error?.message, code:video.error?.code,
+      source:video.currentSrc.split(':')[0], h264:video.canPlayType('video/mp4; codecs="avc1.42C028"'),
+      notice:document.querySelector('[data-viewer-video-notice]')?.textContent};
+  }).catch(() => null);
+  throw new Error(`Video frame unavailable: ${JSON.stringify(state)}. ${error.message}`, {cause:error});
+});
 const openVideoSetting = async (page, setting, label) => {
   const control = page.locator('[data-viewer-video-' + setting + ']');
   const bounds = await control.boundingBox();
@@ -208,7 +217,7 @@ try {
     await new Promise(done => setTimeout(done, 100));
   }
   assert.ok(ready, 'Isolated video server must be ready before testing playback');
-  browser = await chromium.launch({ executablePath: resolveAuditBrowser(), headless: true });
+  browser = await chromium.launch({ executablePath: process.env.TAKT_VIDEO_BROWSER || resolveAuditBrowser(), headless: true });
   const setup = await browser.newContext();
   const auth = await (await setup.request.post(`${base}/api/auth/demo`)).json();
   const upload = async (path, name, mimeType, fields = {}) => {

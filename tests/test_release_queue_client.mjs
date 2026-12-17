@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runAuditQueue, releaseConcurrency, isTimingAudit} from '../scripts/release-audit-queue.mjs';
+import {videoFirst, runAuditQueue, releaseConcurrency, isTimingAudit} from '../scripts/release-audit-queue.mjs';
 test('release parallelism is bounded by both CPUs and free memory', () => {
   const GiB = 2 ** 30;
   assert.equal(releaseConcurrency(2, 16 * GiB), 1);
@@ -37,4 +37,12 @@ test('release queue runs every audit at most twice concurrently and awaits failu
  let otherFinished=false;
  await assert.rejects(runAuditQueue([1,2,3],async value=>{if(value===1){await new Promise(r=>setTimeout(r,5));throw Error('failed');}await new Promise(r=>setTimeout(r,20));otherFinished=true;}),/failed/);
  assert.equal(otherFinished,true);
+});
+
+test('dedicated MP4 browser prioritizes playback without dropping checks or retries', async () => {
+  const jobs = [['first','first.mjs'], ['timed','audit-performance.mjs'],
+    ['video','audit-video-player.mjs',{attempts:2}], ['last','last.mjs']];
+  const seen = [];
+  await runAuditQueue(videoFirst(jobs), async job => {seen.push(job);}, 1, isTimingAudit);
+  assert.deepEqual(seen, [jobs[1], jobs[2], jobs[0], jobs[3]]);
 });

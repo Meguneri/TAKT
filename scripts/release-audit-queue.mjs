@@ -38,7 +38,15 @@ export async function runAuditQueue(jobs, execute, concurrency=2, exclusive=()=>
   if(failure) throw failure;
 }
 
+// Run the decoder-dependent check first in the functional pool on machines
+// with a dedicated MP4 browser. Keep the timing group and all retries intact.
+export const videoFirst = jobs => [
+  ...jobs.filter(job => job[1] === 'audit-video-player.mjs'),
+  ...jobs.filter(job => job[1] !== 'audit-video-player.mjs'),
+];
+
 export async function runReleaseAudits(root,jobs) {
+ if (process.env.TAKT_VIDEO_BROWSER) jobs = videoFirst(jobs);
  const output=resolve(root,'.build-temp',`release-audits-${Date.now()}`);mkdirSync(output,{recursive:true});
  const concurrency = releaseConcurrency();
  console.log('Browser audits: ' + jobs.length + ' total, ' + jobs.filter(isTimingAudit).length + ' isolated, up to ' + concurrency + ' functional audits in parallel.');
