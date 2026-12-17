@@ -99,7 +99,21 @@ async function checkTaktPacks({page, name, composer, favoriteFromPicker}) {
     const art = section.locator('[data-emoji-value] img.takt-emoji');
     sizes[group] = await art.count();
     assert.equal(sizes[group], 12, `Missing ${group} artwork`);
-    await art.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+    await art.evaluateAll(async (images, label) => {
+      await Promise.all(images.map(async image => {
+        try {
+          if (!image.complete) await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('load timeout')), 8000);
+            image.addEventListener('load', () => { clearTimeout(timer); resolve(); }, {once:true});
+            image.addEventListener('error', () => { clearTimeout(timer); reject(new Error('load failed')); }, {once:true});
+          });
+          await image.decode();
+          if (!image.isConnected || !image.naturalWidth || !image.naturalHeight) throw new Error('missing visible pixels');
+        } catch (error) {
+          throw new Error(`${label}: ${image.alt} ${image.currentSrc || image.src} (connected=${image.isConnected}, width=${image.naturalWidth}): ${error.message}`);
+        }
+      }));
+    }, `${name}/${group}`);
     assert.ok(await results.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     assert.ok(await section.locator('[data-emoji-value]').evaluateAll(buttons => buttons.every(button => {
       const rect = button.getBoundingClientRect();

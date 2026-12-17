@@ -67,3 +67,22 @@ test('mobile emoji picker scrolls its emoji list beyond the first row', async ()
     assert.ok(after > 100, `Emoji rows must scroll on a phone, got ${after}px`);
   } finally { await browser.close(); }
 });
+
+test('jumping to a Takt pack starts all selected tiles without loading unrelated artwork', () => {
+  const tiles = Array.from({length:12}, () => ({loading:'lazy'}));
+  const other = {loading:'lazy'};
+  const section = (id, images) => ({
+    dataset:{emojiSection:id}, getBoundingClientRect:()=>({top:200}),
+    querySelectorAll: selector => selector === 'img.takt-emoji' ? images : [],
+  });
+  const mediaResults = {scrollTop:0, getBoundingClientRect:()=>({top:10}),
+    querySelectorAll:()=>[section('pixel',[other]),section('ghost',tiles)]};
+  const context = vm.createContext({mediaResults, mediaSearch:{value:''}, mediaSearchTimer:0,
+    emojiGroup:'pixel', syncCategorySelection() {}});
+  vm.runInContext(source.slice(source.indexOf('  const handleMediaPickerClick ='),source.indexOf('  const handleMediaPickerKey ='))+
+    'globalThis.click=handleMediaPickerClick;',context);
+  context.click({target:{closest: selector=>selector==='[data-emoji-group]' ? {dataset:{emojiGroup:'ghost'}} : null}});
+  assert.equal(mediaResults.scrollTop,190);
+  assert.ok(tiles.every(image=>image.loading==='eager'));
+  assert.equal(other.loading,'lazy');
+});

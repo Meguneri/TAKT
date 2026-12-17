@@ -603,8 +603,13 @@ window.TaktMediaPicker = ({
       syncCategorySelection();
       const section = [...mediaResults.querySelectorAll('[data-emoji-section]')]
         .find((item) => item.dataset.emojiSection === emojiGroup);
-      if (section) mediaResults.scrollTop = section.getBoundingClientRect().top
-        - mediaResults.getBoundingClientRect().top + mediaResults.scrollTop;
+      if (section) {
+        // A category jump can precede the browser's lazy-load visibility pass.
+        // Start just this pack, including tiles below the fold on small screens.
+        for (const image of section.querySelectorAll('img.takt-emoji')) image.loading = 'eager';
+        mediaResults.scrollTop = section.getBoundingClientRect().top
+          - mediaResults.getBoundingClientRect().top + mediaResults.scrollTop;
+      }
     }
     const emojiOption = event.target.closest('[data-emoji-value]');
     if (emojiOption) insertEmoji(emojiOption.dataset.emojiValue);
