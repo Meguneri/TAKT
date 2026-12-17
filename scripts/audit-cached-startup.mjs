@@ -74,17 +74,42 @@ try {
     const composer = page.locator('[data-message-input]');
     const input = await composer.count() ? composer : page.locator('.composer [data-message-input]');
     const draft = `Saved local draft ${name}`;
-    await input.fill(draft);
+    // The debounce only starts persistence. Wait for this authenticated
+    // write to finish before measuring requests made during the reload.
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/chats/1/draft'
+        && response.request().method() === 'PUT' && response.request().postDataJSON()?.body === draft,
+        {timeout:8000}),
+      input.fill(draft),
+    ]);
+    assert.ok(saved.ok(), 'Initial draft must be acknowledged before reload');
     await page.waitForFunction(() => localStorage.getItem('takt.startup.account.v1') !== null);
-    await page.waitForTimeout(800); // the actual 500 ms draft debounce
     let releaseSession;
     const sessionGate = new Promise(done => { releaseSession = done; });
     let waiting = true;
     let avatarRequests = 0;
     const premature = [];
+    // A reload can deliver the outgoing authenticated document's final requests
+    // after interception starts. Tag them only in that document. The next
+    // document gets a fresh window and must still issue zero private requests.
+    const outgoingPresenceId = await page.evaluate(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (typeof input !== 'string' || !input.startsWith('/api/')) return send(input, init);
+        const headers = new Headers(init?.headers);
+        headers.set('X-Audit-Outgoing', init?.keepalive ? 'keepalive' : 'fetch');
+        return send(input, {...init, headers});
+      };
+      return sessionStorage.getItem('takt.presence.id');
+    });
+    const outgoing = [];
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url());
-      if (waiting && url.pathname === '/api/session') { await sessionGate; }
+      const request = route.request();
+      const origin = request.headers()['x-audit-outgoing'];
+      if (waiting && origin) {
+        outgoing.push({path:url.pathname, method:request.method(), body:request.postData(), origin});
+      } else if (waiting && url.pathname === '/api/session') { await sessionGate; }
       else if (waiting && url.pathname === '/api/users/2/avatar' && ++avatarRequests > 1) { await sessionGate; }
       else if (waiting && (url.pathname.includes('/messages') || route.request().method() !== 'GET')) premature.push(url.pathname);
       await route.continue().catch(() => {});
@@ -112,6 +137,16 @@ try {
     await page.locator('.composer [data-action="send"]').click();
     await page.locator('.message-row:visible').getByText(queued, { exact: true }).waitFor();
     assert.deepEqual(premature, []);
+    for (const {path, method, body, origin} of outgoing) {
+      if (method === 'GET') continue;
+      assert.equal(origin, 'keepalive');
+      assert.equal(method, 'POST');
+      if (path === '/api/chats/1/typing') assert.deepEqual(JSON.parse(body), {typing:false});
+      else {
+        assert.equal(path, '/api/presence');
+        assert.deepEqual(JSON.parse(body), {active:false, presence_id:outgoingPresenceId});
+      }
+    }
     waiting = false; releaseSession();
     await page.waitForFunction(text => [...document.querySelectorAll('.message-row[data-message-id]')].some(row => Number(row.dataset.messageId)>0 && row.textContent.includes(text)), queued, { timeout:15000 });
     // A rejected session must clear the activation marker and hide cached chats.
@@ -120,7 +155,7 @@ try {
     await page.reload({ waitUntil:'domcontentloaded' });
     await page.locator('[data-auth-dialog][open]').waitFor({ timeout:5000 });
     assert.equal(await page.evaluate(() => localStorage.getItem('takt.startup.account.v1')), null);
-    report.scenarios.push({ name, cachedMs, cachedHistory:true, sharedContactAvatar:true, portraitRecoveryRequests:attempts, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
+    report.scenarios.push({ name, cachedMs, outgoingRequests:outgoing.map(item => item.path), cachedHistory:true, sharedContactAvatar:true, portraitRecoveryRequests:attempts, localDraft:true, queuedBeforeVerification:true, deliveredAfterVerification:true, revokedSessionLocksCache:true });
     await context.close();
   }
   assert.deepEqual(report.errors, []);

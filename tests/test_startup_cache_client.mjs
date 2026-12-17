@@ -190,3 +190,18 @@ test('cached cold startup opens the local list and finishes its boot screen with
   assert.ok(calls.includes('ready')); assert.ok(calls.includes('history')); assert.ok(calls.includes('drafts'));
   assert.equal(context.cachedStartupPending, true); assert.equal(context.outboxSessionPaused, true);
 });
+
+test('unverified cached sessions cannot send typing or presence, including pagehide keepalives', async () => {
+  const {context} = lateResponseHarness();
+  context.cachedStartupPending = true;
+  const sent = [];
+  context.fetch = async url => { sent.push(url); throw new Error('unexpected network call'); };
+  for (const active of [true, false]) {
+    for (const [url, body] of [['/api/chats/1/typing', {typing:active}], ['/api/presence', {active, presence_id:'device'}]]) {
+      await assert.rejects(context.request(url, {
+        method:'POST', body:JSON.stringify(body), keepalive:!active,
+      }), {code:'SESSION_PENDING'});
+    }
+  }
+  assert.deepEqual(sent, []);
+});

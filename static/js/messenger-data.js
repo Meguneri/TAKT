@@ -36,6 +36,7 @@ window.TaktMessengerData = (runtime) => {
   } = window.TaktMessageDelivery({
     app, tr, getLocale, formatSize, make, iconMarkup, showToast, messageInput, messageArea, chatPanel, mobileLayoutPreference,
     getState, getActiveChatId, getRenderedChatId, getUserId, getSessionGeneration, deviceId, deviceLabel,
+    startupCache: runtime.shell.startupCache,
     isPaused: () => session.outboxSessionPaused, isLocalReady: () => session.cachedStartupLocalReady,
     getReplyTarget: () => ui.replyTarget, getRecordingEpoch: () => ui.recordingOwnerEpoch, conversationCache, conversationDirty,
     openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,

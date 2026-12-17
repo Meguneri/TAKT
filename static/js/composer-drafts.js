@@ -5,7 +5,7 @@ window.TaktComposerDrafts = ({
   app, tr, showToast, messageInput, messageTextLength, messageTextLimit, conversationCache, composerSendLocks,
   localComposerDrafts, composerAttachmentDrafts, draftSyncChains, openComposerDatabase, writeComposerRecord,
   waitForClientOperation, indexedRequest, composerStorageErrorCopy, attachmentStorageUnavailable,
-  composerDraftAttachments, showReplyTarget, clearReply, enqueueOutboxOperation, isLocalReady, getState, getChatId,
+  composerDraftAttachments, showReplyTarget, clearReply, enqueueOutboxOperation, startupCache, isLocalReady, getState, getChatId,
   getReplyTarget, getCommittedCursor, releaseComposerAttachment, renderComposerAttachments, finishComposerTransfer,
 }) => {
   let composerHydratedUserId = null;
@@ -161,6 +161,8 @@ window.TaktComposerDrafts = ({
       const drafts = (getState().drafts || []).filter((draft) => Number(draft.chat_id) !== item.chatId);
       if (item.method !== 'DELETE') drafts.push({ chat_id: item.chatId, body: current.body, reply: current.reply, updated_at: new Date(current.updatedAt).toISOString() });
       getState().drafts = drafts;
+      // Clean drafts are restored from the startup snapshot before the next /state.
+      void startupCache?.save(getState()).catch(() => {});
     }
     localComposerDrafts.set(key, synced); writeComposerJournal(synced);
     void writeComposerRecord(synced).catch(showComposerSaveError);

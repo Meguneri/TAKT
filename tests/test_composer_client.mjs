@@ -156,7 +156,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     ${sendSource}
     const storage = window.TaktComposerStorage({ ...globalThis, openClientDatabase: (...args) => openClientDatabase(...args) });
     const live = { ...globalThis, ...storage, getState: () => serverState, getChatId: () => activeChatId,
-      getReplyTarget: () => replyTarget, isLocalReady: () => cachedStartupLocalReady,
+      startupCache: {save: async state => {globalThis.savedDrafts = JSON.stringify(state.drafts);}}, getReplyTarget: () => replyTarget, isLocalReady: () => cachedStartupLocalReady,
       getCommittedCursor: () => globalThis.stateCommittedEventCursor,
       indexedRequest: (...args) => indexedRequest(...args), prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
       getCompressUploads: () => compressUploads, renderOutboxItem: (...args) => renderOutboxItem(...args),
@@ -506,6 +506,7 @@ test('late server acknowledgement cannot mark a newer local draft clean', async 
   context.messageInput.value = 'new text'; context.api.captureLocalComposer();
   context.api.markComposerDraftSynced(old);
   assert.equal(context.localComposerDrafts.get('1:7').dirty, true);
+  assert.equal(context.savedDrafts, undefined);
   context.serverState.drafts = [{ chat_id: 7, body: 'stale server text' }];
   context.api.applyDraft(7); assert.equal(context.messageInput.value, 'new text');
 });
@@ -800,4 +801,15 @@ test('outgoing row renders after composer clears and collapses, while new typing
   await context.api.sendMessage();
   assert.equal(rendered.at(-1).body, ' новый черновик');
   assert.equal(context.messageInput.value, ' новый черновик');
+});
+
+test('acknowledged edits and clears update the cold-start draft snapshot', async () => {
+  const {context} = harness();
+  for (const body of ['saved before reload', '']) {
+    context.messageInput.value = body;
+    await context.api.persistDraft();
+    context.api.markComposerDraftSynced({...context.lastDraftOperation, userId:1});
+    const saved = JSON.parse(context.savedDrafts);
+    assert.deepEqual(saved.filter(d => d.chat_id === 7).map(d => d.body), body ? [body] : []);
+  }
 });

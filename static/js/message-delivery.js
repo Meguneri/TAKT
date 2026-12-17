@@ -5,7 +5,7 @@
 window.TaktMessageDelivery = ({
   app, tr, getLocale, formatSize, make, iconMarkup, showToast, messageInput, messageArea, chatPanel, mobileLayoutPreference,
   getState, getActiveChatId, getRenderedChatId, getUserId, getSessionGeneration, deviceId, deviceLabel,
-  isPaused, isLocalReady, getReplyTarget, getRecordingEpoch, conversationCache, conversationDirty,
+  startupCache, isPaused, isLocalReady, getReplyTarget, getRecordingEpoch, conversationCache, conversationDirty,
   openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,
   getUploadCredentials, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   releaseObservedMedia, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
@@ -106,7 +106,7 @@ window.TaktMessageDelivery = ({
     localComposerDrafts, composerAttachmentDrafts, draftSyncChains, openComposerDatabase, writeComposerRecord,
     waitForClientOperation, indexedRequest, composerStorageErrorCopy, attachmentStorageUnavailable,
     composerDraftAttachments, showReplyTarget, clearReply, enqueueOutboxOperation,
-    isLocalReady, getState, getChatId: getActiveChatId,
+    startupCache, isLocalReady, getState, getChatId: getActiveChatId,
     getReplyTarget, getCommittedCursor,
     releaseComposerAttachment: (attachment) => releaseComposerAttachment(attachment),
     renderComposerAttachments: (chatId) => renderComposerAttachments(chatId),
