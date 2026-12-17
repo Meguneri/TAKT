@@ -73,14 +73,18 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
 
   const retainCosmosDuringResize = async () => {
     if (!cosmosPanorama?.currentSrc || typeof Image !== 'function' || cosmosRetainedPanorama) return;
-    const frame = () => {
-      // Starting from a clone with src/srcset would briefly request the small
-      // fallback even when the eager preload chose a larger candidate.
-      const image = new Image(); image.className = cosmosPanorama.className; image.alt = ''; image.decoding = 'async';
-      image.dataset.cosmosRetained = ''; image.style.cssText = cosmosPanorama.style.cssText; image.style.visibility = 'hidden';
-      return image;
-    };
-    let retained = frame(); retained.src = cosmosPanorama.currentSrc; cosmosRetainedPanorama = retained;
+    // Keep a single decoded fallback for the lifetime of the panorama.
+    // Replacing it after each resize can fetch the 6K candidate twice when
+    // the browser cannot reuse its HTTP cache. Only the main image adapts.
+    const retained = new Image();
+    retained.className = cosmosPanorama.className;
+    retained.alt = '';
+    retained.decoding = 'async';
+    retained.dataset.cosmosRetained = '';
+    retained.style.cssText = cosmosPanorama.style.cssText;
+    retained.style.visibility = 'hidden';
+    retained.src = cosmosPanorama.currentSrc;
+    cosmosRetainedPanorama = retained;
     cosmosPanorama.before(retained);
     try { await retained.decode(); } catch { retained.remove(); cosmosRetainedPanorama = null; return; }
     let revision = 0;
@@ -96,13 +100,6 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
         try { await cosmosPanorama.decode(); } catch { return; }
         if (token !== revision) return;
         cosmosPanorama.style.visibility = ''; retained.style.visibility = 'hidden';
-        if (retained.src !== cosmosPanorama.currentSrc) {
-          const updated = frame(); updated.src = cosmosPanorama.currentSrc;
-          try { await updated.decode(); } catch { return; }
-          if (token !== revision) return;
-          updated.style.transform = cosmosPanorama.style.transform;
-          retained.replaceWith(updated); retained = updated; cosmosRetainedPanorama = updated;
-        }
       }));
     }, {passive: true});
   };

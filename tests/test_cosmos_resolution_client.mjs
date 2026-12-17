@@ -118,3 +118,30 @@ test('startup reuses the loaded panorama and retains a frame only for responsive
     assert.deepEqual(requests,responsive?['/fast.jpg']:[]);
   }
 });
+
+test('repeated window resizes never reload the selected 6K source into the backup image',async()=>{
+  const requests=[],frames=[];
+  let resize,backup;
+  const panorama={currentSrc:'/fast.jpg',complete:true,naturalWidth:2560,style:{},
+    before(image){backup=image;},decode:async()=>{}};
+  class Image {
+    constructor(){this.style={};this.dataset={};this.complete=true;this.naturalWidth=2560;}
+    replaceWith(image){backup=image;}
+    set src(url){requests.push(url);}
+    async decode(){}
+  }
+  const context=vm.createContext({Image,cosmosPanorama:panorama,mobileLayoutPreference:{matches:false},
+    window:{addEventListener(type,fn){if(type==='resize')resize=fn;},requestAnimationFrame(fn){frames.push(fn);}}});
+  vm.runInContext(source.slice(source.indexOf('  let cosmosRetainedPanorama ='),source.indexOf('  const makeCosmosRandom ='))+
+    'globalThis.retain=retainCosmosDuringResize;',context);
+  await context.retain();
+  for(const src of ['/detail.webp','/full.jpg','/detail.webp']){
+    panorama.currentSrc=src;
+    resize();
+    assert.equal(backup.style.visibility,'visible');
+    while(frames.length) await frames.shift()();
+    assert.equal(backup.style.visibility,'hidden');
+    assert.equal(panorama.style.visibility,'');
+    assert.deepEqual(requests,['/fast.jpg']);
+  }
+});
