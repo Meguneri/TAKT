@@ -68,7 +68,28 @@ try{
         };requestAnimationFrame(sample);
       },caption);
       const confirmed=page.waitForResponse(response=>response.url().endsWith('/api/chats/1/attachments')&&response.request().method()==='POST'&&response.request().postData()?.includes(`name="position"\r\n\r\n${count-1}`));
-      await page.locator('.send-button').click();
+      // A local POST can complete before the first non-transparent animation
+      // frame. Keep the real upload pending until one frame is sampled. Do not
+      // wait for a valid width or decoded image: the first bad frame must fail.
+      let startUpload;
+      const sampled = new Promise(resolve => { startUpload = resolve; });
+      const holdUpload = async route => {
+        if (route.request().method() === 'POST') await sampled;
+        await route.continue().catch(() => {});
+      };
+      const uploadUrl = base + '/api/chats/1/attachments';
+      await page.route(uploadUrl, holdUpload);
+      try {
+        await page.locator('.send-button').click();
+        await page.waitForFunction(() => window.__handoffFrames.some(frame => frame.id?.startsWith('pending-')),
+          null, {timeout: 8000});
+      } catch (error) {
+        confirmed.catch(() => {});
+        throw new Error(`${name}, ${count} photos, caption=${withCaption}: no pending frame before upload. ${error.message}`);
+      } finally {
+        startUpload();
+        await page.unroute(uploadUrl, holdUpload);
+      }
       const response=await confirmed;assert.equal(response.status(),201);const message=(await response.json()).message;
       await page.locator(`.message-row[data-message-id="${message.id}"]`).waitFor();
       await page.waitForTimeout(450);
@@ -88,10 +109,14 @@ try{
       const samples=await page.evaluate(()=>{window.__handoffRunning=false;return window.__handoffFrames;});
       const gaps=samples.filter(frame=>frame.frames.length!==count||!frame.frames.every(Boolean));
       const pending=samples.filter(frame=>frame.id?.startsWith('pending-'));
-      report.scenarios.push({name,count,longName,withCaption,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],paintedFrames,pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
+      report.scenarios.push({name,count,longName,withCaption,samples:samples.length,gaps:gaps.length,firstGap:gaps[0],paintedFrames,pendingFrames:pending.length,pendingPreviewMaxWidth:Math.max(...pending.flatMap(frame=>frame.widths))});
       assert.ok(samples.length>20,'Sample the real optimistic and confirmed rows');
       assert.equal(gaps.length,0,JSON.stringify(report.scenarios.at(-1)));
-      assert.ok(pending.length&&pending.every(frame=>frame.widths.every(width=>width>0&&width<=1280)),'Pending bubbles decode bounded prepared previews, preserving full originals for the viewer');
+      assert.ok(pending.length, 'Expected a sampled pending bubble');
+      for (const frame of pending) {
+        assert.ok(frame.widths.length === count && frame.widths.every(width=>width>0&&width<=1280),
+          `${name}, ${count} photos, caption=${withCaption}: pending preview widths ${JSON.stringify(frame.widths)} must be 1..1280px`);
+      }
       assert.equal(await page.locator(`.message-row[data-message-id="${message.id}"] img.attachment-preview-retained`).count(),0);
     }
     await context.close();console.log('Passed',name);
