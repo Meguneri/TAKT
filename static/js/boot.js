@@ -66,7 +66,8 @@
       const image = document.querySelector?.('[data-cosmos-panorama]');
       if (!image) return false;
       image.fetchPriority = 'high';
-      if (image.dataset.cosmosSrcset) {
+      if (image.dataset.cosmosSrcset && (image.getAttribute('sizes') !== image.dataset.cosmosSizes
+          || image.getAttribute('srcset') !== image.dataset.cosmosSrcset)) {
         image.sizes = image.dataset.cosmosSizes;
         image.srcset = image.dataset.cosmosSrcset;
       }

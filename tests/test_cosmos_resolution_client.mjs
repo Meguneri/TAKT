@@ -96,3 +96,25 @@ test('slow compositor reuses the full filtered panorama and releases it on resiz
   context.cache();
   assert.equal(painted,1);
 });
+
+test('startup reuses the loaded panorama and retains a frame only for responsive sources',async()=>{
+  for (const responsive of [false,true]) {
+    const dataset={cosmosSrc:'/fast.jpg'};
+    if(responsive) Object.assign(dataset,{cosmosSrcset:candidates,cosmosSizes:sizes});
+    const attrs={src:dataset.cosmosSrc,srcset:dataset.cosmosSrcset,sizes:dataset.cosmosSizes};
+    const requests=[];
+    const panorama={dataset,complete:true,naturalWidth:2560,currentSrc:'/fast.jpg',
+      getAttribute:name=>attrs[name],decode:async()=>{},classList:{add(){}},style:{},before(){},
+      set sizes(value){requests.push(value);},set srcset(value){requests.push(value);},set src(value){requests.push(value);}};
+    class Image {
+      constructor(){this.style={};this.dataset={};}
+      set src(url){requests.push(url);}
+      async decode(){}
+    }
+    const context=vm.createContext({Image,window:{addEventListener(){}},cosmosPanorama:panorama,mobileLayoutPreference:{matches:false}});
+    const from=source.indexOf('  let cosmosRetainedPanorama ='),until=source.indexOf('  const makeCosmosRandom =',from);
+    vm.runInContext(source.slice(from,until)+'globalThis.load=loadCosmosPanorama;',context);
+    assert.equal(await context.load(),true);
+    assert.deepEqual(requests,responsive?['/fast.jpg']:[]);
+  }
+});

@@ -47,16 +47,21 @@ window.TaktCosmosBackground = ({ mediaViewer, motionPreference, mobileLayoutPref
       cosmosPanorama.fetchPriority = 'high';
       // Match the eager preload and choose one image before starting the request.
       // Sizes include the existing overscan, cover crop and parallax scale.
-      if (cosmosPanorama.dataset.cosmosSrcset) {
+      const retry = cosmosPanorama.complete && !cosmosPanorama.naturalWidth;
+      if (cosmosPanorama.dataset.cosmosSrcset && (retry
+          || cosmosPanorama.getAttribute('sizes') !== cosmosPanorama.dataset.cosmosSizes
+          || cosmosPanorama.getAttribute('srcset') !== cosmosPanorama.dataset.cosmosSrcset)) {
         cosmosPanorama.sizes = cosmosPanorama.dataset.cosmosSizes;
         cosmosPanorama.srcset = cosmosPanorama.dataset.cosmosSrcset;
       }
-      if (!cosmosPanorama.getAttribute('src') || (cosmosPanorama.complete && !cosmosPanorama.naturalWidth)) cosmosPanorama.src = cosmosPanorama.dataset.cosmosSrc;
+      if (!cosmosPanorama.getAttribute('src') || retry) cosmosPanorama.src = cosmosPanorama.dataset.cosmosSrc;
       const loaded = await waitForCosmosImage(cosmosPanorama);
       if (!loaded) return false;
       try { await cosmosPanorama.decode?.(); } catch { /* load already confirmed usable pixels */ }
       cosmosPanorama.classList.add('is-ready');
-      void retainCosmosDuringResize();
+      // A fixed source cannot change on resize. A second Image would issue
+      // another request when the WebView does not cache the first response.
+      if (cosmosPanorama.dataset.cosmosSrcset) void retainCosmosDuringResize();
       return true;
     })();
     cosmosPanoramaPromise = attempt;
