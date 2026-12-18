@@ -111,19 +111,16 @@ window.TaktNativeNotifications = ({
     }
   };
   const showNativeNotification = async (title, body, avatarUrl = '', chatId = 0, withSound = true,
-    deliveryAllowed = () => true, conversationSurfaceActive = () => false) => {
+    deliveryAllowed = () => true) => {
     const installed = nativeUpdateState()?.installed_version;
     if (nativeFcmSupported() && (!installed || /^0\.8\.[0-4]$/.test(installed))) return false;
     const invoke = nativeNotificationInvoke();
     if (typeof invoke !== 'function' || nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
     const permission = await nativeNotificationPermission(false);
     if (permission !== 'granted' || nativeNotificationsOptedOut() || !deliveryAllowed()) return false;
-    // macOS may suppress foreground banners. Use the in-app status slot for
-    // other chats, keeping the manual test and hidden windows on the OS path.
-    const useInAppBanner = () => packagedMac && Number(chatId) > 0 && conversationSurfaceActive();
     // A slow or unavailable avatar endpoint must never hold the notification
     // itself. The original request remains cached for the next notification.
-    const avatar = useInAppBanner() ? '' : packagedDesktop
+    const avatar = packagedDesktop
       ? await boundedNativeNotificationAvatar(avatarUrl)
       : await nativeNotificationAvatar(avatarUrl).catch(() => '');
     // Settings or the active account can change while permission/portrait I/O
@@ -135,11 +132,6 @@ window.TaktNativeNotifications = ({
       (character) => /[\ud800-\udfff]/u.test(character) ? '\ufffd' : character).slice(0, limit).join('');
     const notificationTitle = notificationText(title, tr('Такт', 'Takt'), 120);
     const notificationBody = notificationText(body, tr('Новое сообщение', 'New message'), 500);
-    if (useInAppBanner()) {
-      showToast(`${notificationTitle}: ${notificationBody}`);
-      if (withSound && getSoundsEnabled()) await playNativeNotificationSound();
-      return true;
-    }
     const showVisibleFallback = () => {
       if (deliveryAllowed() && !nativeNotificationsOptedOut() && packagedDesktop && !packagedMac && !document.hidden) {
         showToast(`${notificationTitle}: ${notificationBody}`);

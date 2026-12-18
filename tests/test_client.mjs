@@ -1916,7 +1916,7 @@ test('packaged apps use native notification permission and FCM delivery outside 
   assert.match(notificationSource, /FCM доставит сообщение/);
   assert.match(realtimeSource, /notificationCandidates\.push\(\{ \.\.\.\(event\.payload \|\| \{\}\), chat_id: Number\(event\.chat_id \|\| 0\),/);
   assert.match(realtimeSource, /packagedDesktop \|\| !presenceSurfaceActive\(\)/);
-  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed,\s*\(\) => presenceSurfaceActive\(\) && !isPinterestActive\(\)/);
+  assert.match(realtimeSource, /showNativeNotification\(incomingNotification\.sender, messageSummaryText\(incomingNotification\), incomingNotification\.avatar_url,[\s\S]*incomingNotification\.chat_id, shouldPlayIncomingSound, deliveryAllowed\)/);
   assert.match(nativeDeliverySource, /nativeNotificationAvatar\(avatarUrl\)/);
   assert.match(nativeLib, /notification\.icon\(Path::new\(&path\), IconCrop::Circular/);
   assert.doesNotMatch(nativeLib, /notification\.image_path\(/);
@@ -2699,29 +2699,30 @@ test('Desktop realtime keeps open conversations quiet and alerts other dialogs o
 
   notificationResult = true;
   context.packagedMac = true;
+  let pulses = 0;
+  context.animateBrandMessage = () => { pulses++; };
+  const macSounds = nativeSounds.length;
   context.activeChatId = 7;
   context.pinterestActive = true;
   await context.handle(message);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 5, 'Pinterest still alerts for the hidden conversation');
+  assert.equal(notifications.length, 4, 'Active Mac stays quiet on Pinterest');
   context.pinterestActive = false;
   await context.handle(message);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(notifications.length, 5, 'Returning to the visible chat stays quiet');
-
   context.activeChatId = 9;
-  const macSounds = nativeSounds.length;
   await context.handle(message);
-  assert.equal(notifications.length, 6, 'Mac shows a visible alert for another chat in foreground');
-  assert.equal(notifications.at(-1)[6](), true);
+  assert.equal(notifications.length, 4, 'No foreground system or in-app alerts on Mac');
+  assert.equal(nativeSounds.length, macSounds);
+  assert.equal(pulses, 0);
   surfaceActive = false;
   context.activeChatId = 7;
   await context.handle(message);
-  assert.equal(notifications.length, 7, 'A minimized Mac alerts even for the last selected conversation');
-  assert.equal(notifications.at(-1)[6](), false);
+  assert.equal(notifications.length, 5, 'A minimized Mac alerts even for the last selected conversation');
+  assert.equal(notifications.at(-1)[5](), true);
+  context.activeChatId = 9;
   surfaceActive = true;
-  assert.equal(notifications.at(-1)[5](), false, 'Reading the chat before delivery cancels that alert');
-  assert.equal(nativeSounds.length, macSounds + 2, 'Only one sound per eligible message');
+  assert.equal(notifications.at(-1)[5](), false, 'Refocusing another chat during delivery silences the pending alert');
+  assert.equal(nativeSounds.length, macSounds + 1, 'Only the background message made a sound');
 
   context.packagedMac = false;
   context.activeChatId = 9;
@@ -2742,7 +2743,7 @@ test('native notification avatar loading has a deadline and cannot block the toa
   assert.match(notificationSource, /Promise\.race\(/);
   assert.match(notificationSource, /timeoutMs = 1200/);
   assert.match(nativeDeliverySource, /show_native_notification/);
-  assert.match(notificationSource, /: packagedDesktop\s*\? await boundedNativeNotificationAvatar\(avatarUrl\)/);
+  assert.match(notificationSource, /const avatar = packagedDesktop\s*\? await boundedNativeNotificationAvatar\(avatarUrl\)/);
   assert.match(notificationSource, /nativeNotificationAvatar\(avatarUrl\)\.catch/);
 });
 

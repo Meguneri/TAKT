@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktRealtimeEventRouter = ({
-  app, packagedDesktop, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
+  app, packagedDesktop, packagedMac, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
   getPinnedMessages, getCommittedEventCursor, getCall, setLatestTabSender,
   conversationCache, conversationDirty, messagesById, pinnedMessageIds, remoteTypingByChat, deferredChatNotifications,
   notificationModeCursors, localComposerDrafts, composerSendLocks, notificationModeKey, applyChatNotificationMode,
@@ -198,13 +198,17 @@ window.TaktRealtimeEventRouter = ({
       if (candidate._playSound) shouldPlayIncomingSound = true;
     }
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
+    // State refresh updates the Dock badge independently of alert delivery.
+    // Keep deferred batches intact until the final delivery decision.
+    const badgeOnly = () => packagedMac && presenceSurfaceActive();
+    const silent = hasEligibleNotification && badgeOnly();
     const useNativeSystemNotification = Boolean(
-      incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
-      // Desktop keeps foreground alerts for other conversations. The currently
+      !silent && incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
+      // Windows keeps foreground alerts for other conversations. The currently
       // visible conversation was excluded above, including catch-up batches.
       && (packagedDesktop || !presenceSurfaceActive() || isPinterestActive())
     );
-    if (hasEligibleNotification && !deferNotification) {
+    if (!silent && hasEligibleNotification && !deferNotification) {
       // A visible open conversation needs no alert sound. Other chats and a
       // minimized app keep their existing audio path and one sound per batch.
       if (shouldPlayIncomingSound && !useNativeSystemNotification) playIncomingRealtimeSound();
@@ -212,12 +216,11 @@ window.TaktRealtimeEventRouter = ({
     }
     if (useNativeSystemNotification && !deferNotification) {
       const notificationUserId = Number(serverState.current_user?.id);
-      const deliveryAllowed = () => Number(getState()?.current_user?.id) === notificationUserId
+      const deliveryAllowed = () => !badgeOnly() && Number(getState()?.current_user?.id) === notificationUserId
         && messageAlertAllowed(incomingNotification, findCurrentChat)
         && !incomingConversationVisible(incomingNotification.chat_id);
       void showNativeNotification(incomingNotification.sender, messageSummaryText(incomingNotification), incomingNotification.avatar_url,
-        incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed,
-        () => presenceSurfaceActive() && !isPinterestActive())
+        incomingNotification.chat_id, shouldPlayIncomingSound, deliveryAllowed)
         .then((shown) => {
           if (!shown && shouldPlayIncomingSound && deliveryAllowed()) playIncomingRealtimeSound();
         })

@@ -66,7 +66,7 @@ test('download status appears inside the fullscreen player and normal status kee
   assert.equal(h.toast.parentElement, dialog);
   assert.equal(h.toast.dataset.placement, 'top');
 });
-test('Mac shows one in-app alert or one OS request, never waits indefinitely for the portrait', async () => {
+test('Mac uses only OS delivery for background messages and explicit tests', async () => {
   const calls = [], banners = [];
   let visible = true, allowed = true, optOut = false, permission = 'granted', sound = true;
   const context = vm.createContext({
@@ -81,14 +81,13 @@ test('Mac shows one in-app alert or one OS request, never waits indefinitely for
     nativeNotificationsOptedOut: () => optOut, nativeNotificationPermission: async () => permission,
     waitForNotification: p => p, showToast: text => banners.push(text), tr: text => text,
   });
-  const send = () => showNativeNotification('Анна','Привет','/slow-avatar',7,true,() => allowed,() => visible);
-  assert.equal(await send(), true);
-  assert.deepEqual(banners, ['Анна: Привет']);
-  assert.deepEqual(calls.map(c => c[0]), ['play_native_notification_sound']);
+  const send = () => showNativeNotification('Анна','Привет','/slow-avatar',7,true,() => allowed && !visible);
+  assert.equal(await send(), false);
+  assert.deepEqual(banners, []);
+  assert.deepEqual(calls, []);
+  assert.equal(await showNativeNotification('Такт','Тест'), true);
+  assert.equal(calls[0][0], 'show_native_notification');
   sound = false;
-  await send();
-  assert.equal(banners.length, 2);
-  assert.equal(calls.length, 1);
   visible = false;
   assert.equal(await send(), true);
   assert.equal(calls[1][0], 'show_native_notification');
@@ -106,7 +105,7 @@ test('Mac shows one in-app alert or one OS request, never waits indefinitely for
   permission = 'denied';
   assert.equal(await send(), false);
   assert.equal(calls.length, 2);
-  assert.equal(banners.length, 2);
+  assert.deepEqual(banners, []);
 });
 test('native notifications receive the current sound preference without changing title, body or avatar',async()=>{
  const calls=[];const context=vm.createContext({soundsEnabled:false,packagedDesktop:true,packagedMac:false,nativeUpdateState:()=>({installed_version:'0.8.54'}),nativeFcmSupported:()=>false,nativeNotificationInvoke:()=>async(...args)=>calls.push(args),nativeNotificationsOptedOut:()=>false,nativeNotificationPermission:async()=>'granted',nativeNotificationAvatar:async()=> 'avatar',waitForNotification:p=>p,tr:ru=>ru,window:{setTimeout,clearTimeout}});
