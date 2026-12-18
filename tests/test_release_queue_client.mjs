@@ -46,3 +46,17 @@ test('dedicated MP4 browser prioritizes playback without dropping checks or retr
   await runAuditQueue(videoFirst(jobs), async job => {seen.push(job);}, 1, isTimingAudit);
   assert.deepEqual(seen, [jobs[1], jobs[2], jobs[0], jobs[3]]);
 });
+
+test('media checks follow video before unrelated functional checks', () => {
+  const jobs = ['first','audit-media-albums','audit-video-player','audit-media-handoff','last'].map(s=>[s,s+'.mjs']);
+  assert.deepEqual(videoFirst(jobs),[jobs[2],jobs[1],jobs[3],jobs[0],jobs[4]]);
+});
+
+test('retry browser setup closure once, never assertion failures or page crashes', async () => {
+  const {retryBrowserSetup} = await import('../scripts/release-audit-queue.mjs');
+  const message='browserContext.newPage: Target page, context or browser has been closed';
+  assert.equal(retryBrowserSetup(message,1),true);
+  assert.equal(retryBrowserSetup(message,2),false);
+  assert.equal(retryBrowserSetup('AssertionError: oversize\n'+message,1),false);
+  assert.equal(retryBrowserSetup('page.goto: Target page, context or browser has been closed',1),false);
+});

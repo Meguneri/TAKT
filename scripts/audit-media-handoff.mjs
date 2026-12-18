@@ -54,16 +54,20 @@ try{
         const sample=()=>{
           const row=[...document.querySelectorAll('.message-area .message-row')].find(node=>node.dataset.messageBody?.startsWith(caption));
           const buttons=[...row?.querySelectorAll('.message-media-open')||[]];
-          const frames=buttons.map(button=>[...button.querySelectorAll('img')].some(image=>{
+          // During a swap the first img may still be loading behind a retained preview.
+          // Measure every painted layer and reject even one oversized visible image.
+          const visible=buttons.map(button=>[...button.querySelectorAll('img')].filter(image=>{
             if(!image.isConnected||!image.complete||!image.naturalWidth||image.hidden)return false;
             const r=image.getBoundingClientRect();if(r.width<1||r.height<1)return false;
             for(let node=image;node&&node!==document.body;node=node.parentElement){const style=getComputedStyle(node);if(style.display==='none'||style.visibility==='hidden'||Number(style.opacity)<.02)return false;}
             const figure=image.closest('figure');const cover=figure&&getComputedStyle(figure,'::after');return !cover||Number(cover.opacity)<.98;
           }));
+          const frames=visible.map(images=>images.length>0);
+          const widths=visible.map(images=>Math.max(0,...images.map(image=>image.naturalWidth)));
           // A fully transparent entrance-animation frame paints no bubble.
           // Once the bubble paints, its first frame must already contain pixels.
           if(row&&Number(getComputedStyle(row).opacity)>.02)seen=true;
-          if(seen)window.__handoffFrames.push({id:row?.dataset.messageId,frames,widths:buttons.map(button=>button.querySelector('img')?.naturalWidth||0),sizes:buttons.map(button=>{const rect=button.getBoundingClientRect();return[rect.width,rect.height];}),opacity:row&&getComputedStyle(row).opacity,images:buttons.map(button=>[...button.querySelectorAll('img')].map(image=>({opacity:getComputedStyle(image).opacity,cover:getComputedStyle(image.closest('figure'),'::after').opacity,classes:image.closest('figure').className})))});
+          if(seen)window.__handoffFrames.push({id:row?.dataset.messageId,frames,widths,sizes:buttons.map(button=>{const rect=button.getBoundingClientRect();return[rect.width,rect.height];}),opacity:row&&getComputedStyle(row).opacity,images:buttons.map(button=>[...button.querySelectorAll('img')].map(image=>({opacity:getComputedStyle(image).opacity,cover:getComputedStyle(image.closest('figure'),'::after').opacity,classes:image.closest('figure').className})))});
           if(window.__handoffRunning)requestAnimationFrame(sample);
         };requestAnimationFrame(sample);
       },caption);

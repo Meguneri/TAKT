@@ -40,10 +40,16 @@ export async function runAuditQueue(jobs, execute, concurrency=2, exclusive=()=>
 
 // Run the decoder-dependent check first in the functional pool on machines
 // with a dedicated MP4 browser. Keep the timing group and all retries intact.
+const mediaChecks = new Set(['audit-media-albums.mjs','audit-media-handoff.mjs']);
 export const videoFirst = jobs => [
   ...jobs.filter(job => job[1] === 'audit-video-player.mjs'),
-  ...jobs.filter(job => job[1] !== 'audit-video-player.mjs'),
+  ...jobs.filter(job => mediaChecks.has(job[1])),
+  ...jobs.filter(job => job[1] !== 'audit-video-player.mjs' && !mediaChecks.has(job[1])),
 ];
+
+export function retryBrowserSetup(log, attempt) {
+  return attempt === 1 && log.trimStart().startsWith('browserContext.newPage: Target page, context or browser has been closed');
+}
 
 export async function runReleaseAudits(root,jobs) {
  if (process.env.TAKT_VIDEO_BROWSER) jobs = videoFirst(jobs);
@@ -51,17 +57,20 @@ export async function runReleaseAudits(root,jobs) {
  const concurrency = releaseConcurrency();
  console.log('Browser audits: ' + jobs.length + ' total, ' + jobs.filter(isTimingAudit).length + ' isolated, up to ' + concurrency + ' functional audits in parallel.');
  await runAuditQueue(jobs,async([label,script,{attempts=1}={}])=>{
-  for(let attempt=1;attempt<=attempts;attempt++) {
+  let limit=attempts;
+  for(let attempt=1;attempt<=limit;attempt++) {
    const path=resolve(output,`${script}-${attempt}.log`),fd=openSync(path,'w');
-   console.log(`Starting: ${label} (${attempt}/${attempts})`);
+   console.log(`Starting: ${label} (${attempt}/${limit})`);
    const started=Date.now();
    const status=await new Promise(resolveResult=>{
     const child=spawn(process.execPath,[resolve(root,'scripts',script)],{cwd:root,env:process.env,stdio:['ignore',fd,fd],timeout:15*60*1000,killSignal:'SIGKILL',windowsHide:true});
     child.on('error',()=>resolveResult(-1));child.on('close',code=>resolveResult(code));
    }).finally(()=>closeSync(fd));
    if(status===0) {console.log(`Passed: ${label} (${Math.round((Date.now()-started)/1000)}s)`);return;}
-   console.error(readFileSync(path,'utf8').slice(-8000));
-   if(attempt===attempts) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
+   const log=readFileSync(path,'utf8');
+   console.error(log.slice(-8000));
+   if(limit===1 && status===1 && retryBrowserSetup(log,attempt)) limit=2;
+   if(attempt===limit) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
    console.warn(`Retrying ${label} from a fresh fixture.`);
   }
  },concurrency,isTimingAudit);
