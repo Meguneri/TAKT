@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process';
 import {mkdirSync,openSync,closeSync,readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {localAuditKey,openProgress} from './release-progress.mjs';
+import {basename,resolve} from 'node:path';
 import {availableParallelism, freemem} from 'node:os';
 
 // Each functional audit owns its server, database and browser profile.
@@ -51,28 +52,38 @@ export function retryBrowserSetup(log, attempt) {
   return attempt === 1 && log.trimStart().startsWith('browserContext.newPage: Target page, context or browser has been closed');
 }
 
-export async function runReleaseAudits(root,jobs) {
+export async function runReleaseAudits(root,jobs,commit) {
  if (process.env.TAKT_VIDEO_BROWSER) jobs = videoFirst(jobs);
  const output=resolve(root,'.build-temp',`release-audits-${Date.now()}`);mkdirSync(output,{recursive:true});
+ const key=localAuditKey(root,jobs,commit);
+ const progress=openProgress(root,key);
  const concurrency = releaseConcurrency();
  console.log('Browser audits: ' + jobs.length + ' total, ' + jobs.filter(isTimingAudit).length + ' isolated, up to ' + concurrency + ' functional audits in parallel.');
  await runAuditQueue(jobs,async([label,script,{attempts=1}={}])=>{
-  let limit=attempts;
-  for(let attempt=1;attempt<=limit;attempt++) {
+  // Always remeasure timing and validate the (possibly temporary) video decoder.
+  const reusable=progress && !timingAudits.has(script) && script!=='audit-video-player.mjs';
+  if(reusable && progress.has(script)) {
+    console.log('Resumed: '+label);
+    return;
+  }
+  for(let attempt=1;attempt<=attempts;attempt++) {
    const path=resolve(output,`${script}-${attempt}.log`),fd=openSync(path,'w');
-   console.log(`Starting: ${label} (${attempt}/${limit})`);
+   console.log(`Starting: ${label} (${attempt}/${attempts})`);
    const started=Date.now();
    const status=await new Promise(resolveResult=>{
     const child=spawn(process.execPath,[resolve(root,'scripts',script)],{cwd:root,env:process.env,stdio:['ignore',fd,fd],timeout:15*60*1000,killSignal:'SIGKILL',windowsHide:true});
     child.on('error',()=>resolveResult(-1));child.on('close',code=>resolveResult(code));
    }).finally(()=>closeSync(fd));
-   if(status===0) {console.log(`Passed: ${label} (${Math.round((Date.now()-started)/1000)}s)`);return;}
+   if(status===0) {
+    if(reusable) progress.pass(script,basename(output),attempt,path);
+    console.log(`Passed: ${label} (${Math.round((Date.now()-started)/1000)}s)`);return;}
    const log=readFileSync(path,'utf8');
    console.error(log.slice(-8000));
-   if(limit===1 && status===1 && retryBrowserSetup(log,attempt)) limit=2;
-   if(attempt===limit) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
+   if(attempts===1 && status===1 && retryBrowserSetup(log,attempt)) attempts=2;
+   if(attempt===attempts) throw new Error(`Release audit failed: ${label}. Log: ${path}`);
    console.warn(`Retrying ${label} from a fresh fixture.`);
   }
  },concurrency,isTimingAudit);
+ progress?.finish();
  console.log(`Browser audit logs: ${output}`);
 }

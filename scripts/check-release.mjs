@@ -148,15 +148,16 @@ if (native.error || native.status !== 0) {
   throw new Error(`Release gate stopped at "Native Rust regressions"${detail}.`);
 }
 console.log('Native tests passed in ' + Math.round((performance.now() - nativeStart) / 1000) + 's.');
+if (receiptCommit && cleanReleaseCommit() !== receiptCommit) throw new Error('Release commit changed before browser checks.');
 const browserStart = performance.now();
 // Only these workflows require all four successful shards for this exact
-// checkout. Local runs and unrecognised CI always run the full queue.
+// checkout. Local releases can resume an interrupted queue on the same clean commit.
 const verifiedFunctional = process.env.GITHUB_ACTIONS === 'true'
   && ['Meguneri/TAKT/.github/workflows/build-macos.yml@refs/heads/development',
       'Meguneri/TAKT/.github/workflows/build-android.yml@refs/heads/ci/android-194'].includes(process.env.GITHUB_WORKFLOW_REF)
   && process.env.TAKT_FUNCTIONAL_SHA && process.env.TAKT_FUNCTIONAL_SHA === process.env.GITHUB_SHA
   && process.env.TAKT_FUNCTIONAL_SHA === cleanReleaseCommit(true);
-await runReleaseAudits(root, verifiedFunctional ? browserJobs.filter(isTimingAudit) : browserJobs);
+await runReleaseAudits(root, verifiedFunctional ? browserJobs.filter(isTimingAudit) : browserJobs, receiptCommit);
 console.log('Browser audits passed in ' + Math.round((performance.now() - browserStart) / 1000) + 's.');
 
 if (receiptPath) {
