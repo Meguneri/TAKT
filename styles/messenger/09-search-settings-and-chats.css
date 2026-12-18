@@ -188,12 +188,16 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
 }
 @keyframes peer-profile-enter { from { transform: translateX(calc(100% + 24px)); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
-/* Reactions sit on the chat background, separate from the message surface. */
-.message-footer { align-items: flex-start; min-height: 0; padding: 3px 0 0; }
 .message-reaction:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .message-reaction { display: inline-flex; align-items: center; justify-content: center; gap: 4px; transition: background-color 160ms ease, box-shadow 160ms ease; }
-.reaction-emoji { font-size: 22px; line-height: 1.1; }
+.reaction-emoji { font-size: 16px; line-height: 1; }
+.message-reaction.is-single { padding-inline: 0; }
+.message-row.incoming .message-reaction.is-single {
+  --reaction-fill: color-mix(in srgb, var(--primary) 75%, var(--surface-solid));
+  --reaction-selected-fill: var(--primary);
+}
+.message-reaction.is-single :is(.reaction-faces, .reaction-count) { display: none; }
 .reaction-faces { display: inline-flex; padding-inline-start: 3px; }
 .reaction-face { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-inline-start: -3px; overflow: hidden; border: 1px solid var(--surface-solid); border-radius: 50%; background: var(--soft-blue); font-size: 9px; }
 .reaction-face img, .reaction-person-avatar img { width: 100%; height: 100%; object-fit: cover; }

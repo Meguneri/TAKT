@@ -201,18 +201,21 @@ try {
         const box = node => node.getBoundingClientRect().toJSON();
         const reaction = row.querySelector('.message-reaction');
         const pseudo = getComputedStyle(reaction, '::before');
-        const visibleTop = reaction.getBoundingClientRect().top + (pseudo.content !== 'none' ? parseFloat(pseudo.top) || 0 : 0);
-        return { visualReactionGap: visibleTop - row.querySelector('.message-bubble').getBoundingClientRect().bottom,
+        const bubble = box(row.querySelector('.message-bubble'));
+        const inset = pseudo.content !== 'none' ? parseFloat(pseudo.bottom) || 0 : 0;
+        const buttons = [...row.querySelectorAll('.message-reaction')];
+        return { bubble, outgoing: row.classList.contains('outgoing'),
+          overlap: Math.max(...buttons.map(b=>box(b).bottom)) - inset - bubble.top,
           stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
           reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), background: getComputedStyle(node).backgroundColor, shadow: getComputedStyle(node).boxShadow, overflow: node.scrollWidth > node.clientWidth + 1 })),
           image: row.querySelector('.message-media-open') ? box(row.querySelector('.message-media-open')) : null, pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
       });
       assert.equal(geometry.reactions.length, emojis.length);
-      assert.ok(geometry.visualReactionGap >= 0 && geometry.visualReactionGap <= 5, `Compact visible reaction gap: ${geometry.visualReactionGap}`);
+      assert.ok(geometry.overlap >= 5 && geometry.overlap <= 9, JSON.stringify(geometry));
       assert.equal(geometry.pageOverflow, false);
       for (const reaction of geometry.reactions) {
         assert.equal(reaction.overflow, false, `${name}/${label}: clipped reaction ${JSON.stringify(geometry)}`);
-        assert.ok(reaction.left >= geometry.stack.left && reaction.right <= geometry.stack.right + 1, `${name}/${label}: reaction outside bubble`);
+        assert.ok(reaction.left >= geometry.stack.left - 12 && reaction.right <= geometry.stack.right + 12, `${name}/${label}: reaction outside bubble`);
         const overlap = Math.min(reaction.right, geometry.meta.right) - Math.max(reaction.left, geometry.meta.left) > 1
           && Math.min(reaction.bottom, geometry.meta.bottom) - Math.max(reaction.top, geometry.meta.top) > 1;
         assert.equal(overlap, false, `${name}/${label}: reaction overlaps time/status`);
@@ -222,7 +225,9 @@ try {
           assert.equal(reaction.shadow, 'none', 'Touch target must not paint an outer shadow');
         }
       }
-      assert.ok(geometry.meta.bottom <= geometry.reactions[0].top + 1, 'Reactions sit below the message time/status');
+      const edge = geometry.outgoing ? 'left' : 'right';
+      assert.ok(geometry.reactions.some(r=>Math.abs(r[edge]-geometry.bubble[edge])<=12), 'Reaction hugs the top corner');
+      assert.ok(geometry.reactions.every(r=>r.top < geometry.bubble.top && r.bottom <= geometry.meta.top+1), 'Reactions sit above the time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
       await row.screenshot({ path: resolve(output, `${name}-${label}.png`) });
       if (label === 'text') {

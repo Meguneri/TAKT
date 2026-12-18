@@ -208,7 +208,12 @@ try {
             area.scrollTop=area.scrollHeight;
             const reaction=last.querySelector('.message-reaction');
             const control=reaction?.getBoundingClientRect();
-            const bottom=control ? control.bottom-parseFloat(getComputedStyle(reaction,'::before').bottom) : last.querySelector('.message-bubble').getBoundingClientRect().bottom;
+            const bubble=last.querySelector('.message-bubble').getBoundingClientRect();
+            const bottom=bubble.bottom;
+            if (reactionEnabled && (!control || control.top >= bubble.top || control.bottom <= bubble.top
+                || Math.abs(control.right - bubble.right) > 12 || control.right > innerWidth)) {
+              throw new Error('Incoming reaction must hug the upper right bubble corner');
+            }
             const composer=document.querySelector('.composer').getBoundingClientRect();
             const typing=document.querySelector('.chat-composing-status').getBoundingClientRect();
             return {gap:composer.top-bottom,typingGap:typing.top-bottom,touchHeight:control?.height,touchBottom:control?.bottom,composerTop:composer.top};

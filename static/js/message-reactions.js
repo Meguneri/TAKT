@@ -16,6 +16,7 @@ window.TaktMessageReactions = ({ app, messageArea, messagesById, make, tr, setAv
       const button = old || make('button', 'message-reaction');
       const retainedFaces = new Map([...button.querySelectorAll('.reaction-face')].map(face => [face.dataset.avatarExpectedUserId, face]));
       button.classList.toggle('is-mine', Boolean(reaction.mine));
+      button.classList.toggle('is-single', Number(reaction.count) === 1);
       button.replaceChildren(make('span', 'reaction-emoji', reaction.emoji));
       button.title = '';
       button.dataset.reactionSignature = signature;

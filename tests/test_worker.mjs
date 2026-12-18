@@ -1469,11 +1469,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.earlier-messages/);
   assert.match(css, /inline-size: 100%/);
   assert.match(css, /\.message-row\.has-media \.message-media-open > :where\(img, video\) \{\s*position: absolute;/);
-  assert.match(css, /\.message-footer \{[^}]+min-height: 34px;[^}]+padding: 3px 7px 5px;/);
+  assert.match(css, /\.message-footer \{[^}]+order: -1;[^}]+contain: inline-size;/);
   assert.match(css, /\.message-reactions \{[^}]+padding: 0/);
   assert.match(css, /\.message-reactions \{[^}]+border: 0;[^}]+background: transparent;[^}]+box-shadow: none/);
-  assert.match(css, /\.message-reaction \{[^}]+min-height: 28px/);
-  assert.match(css, /\.message-reaction \{[^}]+border: 1px solid color-mix\(in srgb, var\(--text\) 28%, transparent\)/);
+  assert.match(css, /\.message-reaction \{[^}]+min-height: 30px/);
+  assert.match(css, /\.message-reaction \{[^}]+border: 2px solid var\(--surface-solid\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
   const phoneRhythm=css.match(/\/\* Phone conversations use[\s\S]*?\n\}/)?.[0];
