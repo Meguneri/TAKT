@@ -123,3 +123,40 @@ def test_identical_legacy_appearance_retry_is_read_only(tmp_path):
     with sqlite3.connect(app.config['DATABASE']) as db:
         assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE json_extract(payload, '$.appearance') IS NOT NULL").fetchone()[0] == 1
 
+
+
+def test_aurora_is_a_first_class_theme_without_changing_kda_or_message_color(tmp_path):
+    app = make_test_app(tmp_path)
+    desktop, phone = app.test_client(), app.test_client()
+    headers = auth_headers(demo_login(desktop))
+    demo_login(phone)
+    old = desktop.patch('/api/preferences/appearance', headers=headers,
+                        json={'theme': 'kda-firestar', 'message_color': 'plum'}).json['appearance']
+    response = desktop.patch('/api/preferences/appearance', headers=headers, json={
+        'theme': 'aurora', 'fields': ['theme'], 'message_color': 'auto', 'expected_updated_at': old['updated_at']})
+    assert response.status_code == 200
+    saved = phone.get('/api/state').json['appearance']
+    assert (saved['theme'], saved['message_color']) == ('aurora', 'plum')
+    assert desktop.patch('/api/preferences/appearance', headers=headers, json={
+        'theme': 'kda-firestar', 'fields': ['theme'], 'message_color': 'auto', 'expected_updated_at': saved['updated_at']}).status_code == 200
+
+
+def test_worker_aurora_migration_keeps_settings_and_existing_copies():
+    root = Path(__file__).resolve().parents[1]
+    with sqlite3.connect(':memory:') as db:
+        db.executescript("""PRAGMA foreign_keys = ON;
+            CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT);
+            CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2);
+            CREATE TABLE user_appearance_settings(user_id INTEGER PRIMARY KEY,theme TEXT,message_color TEXT,updated_at TEXT);
+            INSERT INTO user_appearance_settings VALUES (1,'aestryon','plum','then'),(2,'kda-firestar','auto','now');
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, chat_id INTEGER, forwarded_from_id INTEGER, deleted_at TEXT);
+            INSERT INTO messages VALUES (25,2,3,NULL),(26,2,3,NULL),(27,2,3,'old');""")
+        db.executescript((root/'drizzle/0043_aurora_saved.sql').read_text(encoding='utf-8'))
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 43
+        assert db.execute('SELECT * FROM user_appearance_settings ORDER BY user_id').fetchall() == [
+            (1, 'aestryon', 'plum', 'then'), (2, 'kda-firestar', 'auto', 'now')]
+        db.execute("UPDATE user_appearance_settings SET theme='aurora' WHERE user_id=1")
+        assert db.execute('SELECT COUNT(*) FROM messages').fetchone()[0] == 3
+        plan = db.execute('EXPLAIN QUERY PLAN SELECT id FROM messages WHERE chat_id=2 AND forwarded_from_id=3 AND deleted_at IS NULL').fetchall()
+        assert 'idx_messages_saved_source' in str(plan)
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()

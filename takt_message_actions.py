@@ -39,28 +39,20 @@ def register_message_actions(
         if status == "later" and remind_at is None:
             return jsonify({"error": "Выберите корректное время напоминания"}), 400
         connection = get_db()
-        current_item = connection.execute(
-            "SELECT id, chat_id, note FROM inbox_items WHERE id = ? AND user_id = ?",
-            (item_id, user_id),
-        ).fetchone()
-        if not current_item:
-            return jsonify({"error": "Элемент входящих не найден"}), 404
         note = str(payload.get("note", "")).strip()[:500]
         if status == "active":
-            active_item = connection.execute(
-                "SELECT id, note FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' AND id != ? LIMIT 1",
-                (user_id, int(current_item["chat_id"]), item_id),
-            ).fetchone()
-            if active_item:
-                merged_note = note or str(current_item["note"] or "") or str(active_item["note"] or "")
-                connection.execute("UPDATE inbox_items SET note = ? WHERE id = ?", (merged_note, int(active_item["id"])))
-                connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE id = ?", (item_id,))
-                connection.commit()
-                return jsonify({"ok": True, "id": int(active_item["id"]), "status": "active", "remind_at": None})
-        cursor = connection.execute(
-            "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
-            (status, note, remind_at, item_id, user_id),
-        )
+            # Older clients send an empty note on Restore. Preserve the note
+            # and the source instead of folding them into an unrelated alert.
+            cursor = connection.execute(
+                """UPDATE inbox_items SET kind = CASE WHEN status='active' THEN kind ELSE 'reminder' END,
+                          status='active', note=COALESCE(NULLIF(?, ''), note), remind_at=NULL
+                   WHERE id=? AND user_id=?""", (note, item_id, user_id),
+            )
+        else:
+            cursor = connection.execute(
+                "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
+                (status, note, remind_at, item_id, user_id),
+            )
         connection.commit()
         if not cursor.rowcount:
             return jsonify({"error": "Элемент входящих не найден"}), 404
@@ -130,6 +122,56 @@ def register_message_actions(
             "pinned_messages": pinned_messages_for_chat(connection, chat_id, user_id),
         })
 
+    # Resolve the private copy on demand. Never include a saved flag or a
+    # private message ID in a shared chat event, search result or push.
+    # An edited private copy is a personal note. Never erase it from the source menu.
+    def saved_copies(connection, user_id, message_id):
+        return connection.execute(
+            """SELECT copy.id, copy.chat_id FROM chats saved
+               JOIN chat_members member ON member.chat_id=saved.id AND member.user_id=saved.saved_owner_id
+               JOIN messages copy ON copy.chat_id=saved.id AND copy.sender_id=saved.saved_owner_id
+               WHERE saved.saved_owner_id=? AND member.removed_at IS NULL AND member.trashed_at IS NULL
+                 AND copy.forwarded_from_id=? AND copy.deleted_at IS NULL AND copy.edited_at IS NULL
+               ORDER BY copy.id DESC""", (user_id, message_id),
+        )
+
+    @app.get("/api/messages/<int:message_id>/saved")
+    @login_required
+    def saved_message_status(message_id: int) -> Response:
+        row = saved_copies(get_db(), int(current_user_id()), message_id).fetchone()
+        response = jsonify({"copy_id": row["id"] if row else None})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    def soft_delete_message(connection, chat_id, message_id, deleted_at):
+        connection.execute("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?", (deleted_at, message_id))
+        connection.execute("DELETE FROM chat_pinned_messages WHERE message_id = ?", (message_id,))
+        connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+        connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
+        emit_chat_event(connection, chat_id, "chat", {"action": "message-deleted", "message_id": message_id})
+
+    @app.delete("/api/messages/<int:message_id>/saved")
+    @login_required
+    @csrf_required
+    def unsave_message(message_id: int) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        connection.execute("BEGIN IMMEDIATE")
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        copies = saved_copies(connection, user_id, message_id).fetchall()
+        # A delayed remove must never undo a subsequent save on another device.
+        if copies and copies[0]["id"] != request.args.get("copy_id", type=int):
+            connection.rollback()
+            return jsonify({"error": "Избранное изменилось. Откройте меню ещё раз.", "copy_id": copies[0]["id"]}), 409
+        # Old versions allowed repeated saves. Only clear those private copies
+        # on an explicit removal, never while migrating or reading.
+        now = utc_now()
+        for copy in copies:
+            soft_delete_message(connection, int(copy["chat_id"]), int(copy["id"]), now)
+        connection.commit()
+        return jsonify({"copy_id": None})
+
     @app.delete("/api/messages/<int:message_id>")
     @login_required
     @csrf_required
@@ -139,11 +181,7 @@ def register_message_actions(
         if not current or int(current["sender_id"]) != user_id:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if not current["deleted_at"]:
-            connection.execute("UPDATE messages SET body = '', transcript = '', deleted_at = ?, edited_at = NULL WHERE id = ?", (utc_now(), message_id))
-            connection.execute("DELETE FROM chat_pinned_messages WHERE message_id = ?", (message_id,))
-            connection.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
-            connection.execute("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id = ?", (message_id,))
-            emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-deleted", "message_id": message_id})
+            soft_delete_message(connection, int(current["chat_id"]), message_id, utc_now())
             connection.commit()
         return jsonify({"ok": True, "id": message_id})
 
@@ -206,7 +244,7 @@ def register_message_actions(
             return blocked
         payload = request.get_json(silent=True) or {}
         emoji = str(payload.get("emoji", ""))
-        if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏"}:
+        if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎯", "🙌", "🤝", "🗑️"}:
             return jsonify({"error": "Эта реакция недоступна"}), 400
         existing = connection.execute(
             "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
@@ -216,8 +254,12 @@ def register_message_actions(
         if existing and not desired:
             connection.execute("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user_id, emoji))
         elif not existing and desired:
-            connection.execute("INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)", (message_id, user_id, emoji, datetime.now(UTC).isoformat(timespec='microseconds')))
-            enqueue_reaction_notification(connection, app.config, message_id, user_id, emoji)
+            inserted = connection.execute(
+                "INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)",
+                (message_id, user_id, emoji, datetime.now(UTC).isoformat(timespec='microseconds')),
+            )
+            if inserted.rowcount:
+                enqueue_reaction_notification(connection, app.config, message_id, user_id, emoji)
         emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id})
         connection.commit()
         start_push_queue(app.config, wake=True)
@@ -237,14 +279,16 @@ def register_message_actions(
         if not remind_at:
             return jsonify({"error": "Выберите корректное время напоминания"}), 400
         note = str(payload.get("note", "")).strip()[:500]
+        connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute(
-            "SELECT id FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' LIMIT 1",
-            (user_id, int(message["chat_id"])),
+            """SELECT id FROM inbox_items WHERE user_id=? AND chat_id=? AND message_id=?
+               AND status IN ('active','later') ORDER BY id DESC LIMIT 1""",
+            (user_id, int(message["chat_id"]), message_id),
         ).fetchone()
         if existing:
             connection.execute(
-                "UPDATE inbox_items SET message_id = ?, status = 'later', remind_at = ?, note = ? WHERE id = ?",
-                (message_id, remind_at, note, int(existing["id"])),
+                "UPDATE inbox_items SET status = 'later', remind_at = ?, note = ? WHERE id = ?",
+                (remind_at, note, int(existing["id"])),
             )
             item_id, status_code = int(existing["id"]), 200
         else:

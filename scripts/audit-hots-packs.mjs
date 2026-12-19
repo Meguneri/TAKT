@@ -293,7 +293,7 @@ try {
       sample.parentNode.append(holder);
       const failures = [];
       try {
-        for (const variant of ['light', 'dark', 'aestryon', 'cosmos', 'graphite', 'kda-firestar']) {
+        for (const variant of ['light', 'dark', 'aestryon', 'cosmos', 'graphite', 'kda-firestar', 'aurora']) {
           root.dataset.theme = variant === 'light' ? 'light' : 'dark';
           root.dataset.themeVariant = variant;
           for (const color of ['auto','plum']) {
@@ -307,7 +307,7 @@ try {
               bubble.style.transition = 'none';
               const style = getComputedStyle(bubble);
               const meta = getComputedStyle(row.querySelector('.message-meta'));
-              if (['aestryon','cosmos','kda-firestar'].includes(variant)
+              if (['aestryon','cosmos','kda-firestar','aurora'].includes(variant)
                   && meta.backgroundColor === 'rgba(0, 0, 0, 0)') failures.push('unprotected timestamp on ' + variant);
               if (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)'
                   || style.borderTopColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none'

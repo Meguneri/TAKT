@@ -215,7 +215,10 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
-    transition-duration: .01ms !important;
+    /* A positive duration on every element animates 'all' by default,
+       including the height and margin of the Windows title bar. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
   }

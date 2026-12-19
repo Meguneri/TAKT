@@ -17,24 +17,26 @@ window.TaktConversationPresence = ({
     if (chat.kind === 'group') {
       const online = Number(chat.online_count || 0);
       const members = Number(chat.member_count || 0);
-      return online > 0
-        ? online + ' ' + tr('в сети', 'online') + ' · ' + members + ' ' + tr('участников', 'members')
-        : members + ' ' + tr('участников', 'members');
+      const last = members % 10;
+      const noun = members % 100 >= 11 && members % 100 <= 14 ? 'участников'
+        : last === 1 ? 'участник' : last >= 2 && last <= 4 ? 'участника' : 'участников';
+      const size = members + ' ' + tr(noun, members === 1 ? 'member' : 'members');
+      return online > 0 ? online + ' ' + tr('в сети', 'online') + ' · ' + size : size;
     }
     if (chat.online) return tr('в сети', 'online');
     if (!chat.last_seen) return tr('не в сети', 'offline');
     const seen = new Date(chat.last_seen);
     if (Number.isNaN(seen.getTime())) return tr('не в сети', 'offline');
     const elapsed = Date.now() - seen.getTime();
-    if (elapsed < 90000) return tr('был(а) в сети только что', 'last seen just now');
-    if (elapsed < 3600000) return tr('был(а) в сети', 'last seen') + ' ' + Math.max(1, Math.round(elapsed / 60000)) + ' ' + tr('мин назад', 'min ago');
+    if (elapsed < 90000) return tr('в сети только что', 'last seen just now');
+    if (elapsed < 3600000) return tr('в сети', 'last seen') + ' ' + Math.max(1, Math.floor(elapsed / 60000)) + ' ' + tr('мин назад', 'min ago');
     const today = new Date(); today.setHours(0, 0, 0, 0);
     if (seen < today) {
       const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
       const day = seen >= yesterday ? tr('вчера', 'yesterday') : formatPresenceDay(seen, seen.getFullYear() !== today.getFullYear());
-      return `${tr('был(а) в сети', 'last seen')} ${day} ${tr('в', 'at')} ${formatTime(chat.last_seen)}`;
+      return `${tr('в сети', 'last seen')} ${day} ${tr('в', 'at')} ${formatTime(chat.last_seen)}`;
     }
-    return tr('был(а) в сети', 'last seen') + ' ' + formatTime(chat.last_seen);
+    return tr('в сети сегодня в', 'last seen today at') + ' ' + formatTime(chat.last_seen);
   };
 
   const presenceDates = new Map();

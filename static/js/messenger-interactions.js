@@ -120,7 +120,7 @@ window.TaktMessengerInteractions = ({
       if (filter) setInboxFilter(filter.dataset.filter);
       const actionTarget = event.target.closest('[data-action]');
       const chatCard = event.target.closest('.inbox-card[data-chat-id], .view-card[data-chat-id], button[data-chat-id]');
-      if (chatCard && !actionTarget) {
+      if (chatCard && !actionTarget && !event.target.closest('details')) {
         closeSearch();
         void openCard(chatCard);
       }

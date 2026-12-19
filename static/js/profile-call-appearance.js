@@ -16,17 +16,23 @@
 
   // The same profile drawer is reused for all contacts. Render once, on first
   // open, and leave the theme gradient visible if canvas is unavailable.
-  function updateCover() {
+  let painting = false;
+  async function updateCover() {
     cover.dataset.cover = choice.value;
-    if (choice.value !== 'aurora' || !dialog.open || cover.querySelector('canvas')) return;
+    if (choice.value !== 'aurora' || !dialog.open || painting || cover.querySelector('canvas')) return;
+    if (!globalThis.TaktAurora) {
+      void globalThis.TaktLoadAurora?.().then(scene => { if (scene) updateCover(); });
+      return;
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 864;
     canvas.height = 300;
     try {
-      if (globalThis.TaktAurora?.paintStill(canvas)) cover.append(canvas);
+      painting = true;
+      if (await globalThis.TaktAurora.paintStill(canvas)) cover.append(canvas);
     } catch (error) {
       console.warn('Aurora profile cover unavailable', error);
-    }
+    } finally { painting = false; }
   }
   function updateWaves() {
     avatar.classList.toggle('with-light-waves', waves.checked);

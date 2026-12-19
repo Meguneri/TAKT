@@ -5,13 +5,22 @@
   const safeLink = value => { try { const url=new URL(value); return !url.username&&!url.password&&['https:','http:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
   const parse = (value, depth=0) => {
     const text=String(value||''), result=[]; let plain='', index=0, closingIndex=0;
+    // Most chat messages have no formatting. Keep each plain run intact,
+    // especially when previewing the same text in the sidebar and the chat.
+    if(!text)return result;
+    const links=text.includes('](');
+    if(depth>=6||(!links&&!/[\\*`]|__|~~|\|\||(?:^|\n)> /.test(text)))return [{type:'text',text}];
+    const tokenStart=links?/[\\*`\[~|_:>hm]/gi:/[\\*`~|_:>hm]/gi;
     const closings=[],linkTargets=new Map();
-    for(let i=0;i<text.length;i++){if(text[i]==='\\'){i++;continue;}if(text[i]===']')closings.push(i);}
-    for(const match of text.matchAll(/\]\(([^\s)]+)\)/g))linkTargets.set(match.index,{end:match.index+match[0].length,url:safeLink(match[1])});
+    if(links)for(let i=0;i<text.length;i++){if(text[i]==='\\'){i++;continue;}if(text[i]===']')closings.push(i);}
+    if(links)for(const match of text.matchAll(/\]\(([^\s)]+)\)/g))linkTargets.set(match.index,{end:match.index+match[0].length,url:safeLink(match[1])});
     const flush=()=>{if(plain){result.push({type:'text',text:plain});plain='';}};
     while(index<text.length){
-      if(depth>=6){plain+=text.slice(index);break;}
-      const rest=text.slice(index), emoji=rest.match(/^:(?:hots|takt)_[a-z]+_[a-z]+:/), url=rest.match(/^(?:https?:\/\/|mailto:)[^\s<>]+/i);
+      tokenStart.lastIndex=index;
+      const next=tokenStart.exec(text);
+      if(!next){plain+=text.slice(index);break;}
+      if(next.index>index){plain+=text.slice(index,next.index);index=next.index;}
+      const rest=text.slice(index), emoji=rest[0]===':'&&rest.match(/^:(?:hots|takt)_[a-z]+_[a-z]+:/), url=/[hm]/i.test(rest[0])&&rest.match(/^(?:https?:\/\/|mailto:)[^\s<>]+/i);
       if(rest[0]==='\\'&&/[\[\]\\*_~|`>]/.test(rest[1]||'')){plain+=rest[1];index+=2;continue;}
       if(emoji||url){const token=(emoji||url)[0];plain+=token;index+=token.length;continue;}
       if(rest.startsWith('***')){const end=text.indexOf('***',index+3);if(end>index+3){flush();result.push({type:'bold',children:[{type:'italic',children:parse(text.slice(index+3,end),depth+1)}]});index=end+3;continue;}}

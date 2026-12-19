@@ -20,22 +20,63 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     let autohideTimer = 0;
     const stopAutohide = () => window.clearTimeout(autohideTimer);
 
+    let dragging = false, target = null;
+    const syncTimeline = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const currentTime = target ?? (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+      if (!dragging) progress.value = duration > 0 ? String(Math.round(currentTime / duration * 1000)) : '0';
+      progress.disabled = !(duration > 0);
+      progress.style.setProperty('--video-progress', `${duration > 0 ? currentTime / duration * 100 : 0}%`);
+      const currentLabel = formatPlaybackTime(currentTime);
+      const totalLabel = formatPlaybackTime(duration);
+      if (time.textContent !== currentLabel || total.textContent !== totalLabel) {
+        progress.setAttribute('aria-valuetext', `${currentLabel} / ${totalLabel}`);
+        if (time.textContent !== currentLabel) time.textContent = currentLabel;
+        if (total.textContent !== totalLabel) total.textContent = totalLabel;
+      }
+    };
+    const syncBuffer = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const ranges = video.buffered;
+      let buffered = 0;
+      for (let index = 0; index < ranges.length; index++) {
+        if (ranges.start(index) <= video.currentTime + .25) buffered = Math.max(buffered, ranges.end(index));
+      }
+      progress.style.setProperty('--video-buffered', `${duration > 0 ? Math.min(100, buffered / duration * 100) : 0}%`);
+    };
+    // A drag can emit hundreds of input events. Move the handle and its
+    // clock immediately but ask the playing decoder for just the final seek.
+    const finishSeek = commit => {
+      if (!dragging) return;
+      const seconds = target;
+      dragging = false;
+      target = null;
+      if (commit && seconds !== null && Number.isFinite(video.duration)) video.currentTime = Math.min(seconds, video.duration);
+      syncTimeline();
+    };
+    const cancelSeek = () => finishSeek(false);
+    const bindTimeline = () => {
+      progress.addEventListener('pointerdown', event => {
+        if (event.isPrimary !== false && !(event.button > 0) && !progress.disabled) dragging = true;
+      });
+      progress.addEventListener('input', () => {
+        if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+        const seconds = Number(progress.value) / 1000 * video.duration;
+        if (dragging) target = seconds;
+        else video.currentTime = seconds; // keyboard and assistive input
+        syncTimeline();
+      });
+      for (const event of ['pointerup', 'change', 'lostpointercapture']) {
+        progress.addEventListener(event, () => finishSeek(true));
+      }
+      progress.addEventListener('pointercancel', cancelSeek);
+      progress.addEventListener('blur', cancelSeek);
+    };
     const sync = () => {
       if (video.hidden) return;
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-      progress.value = duration > 0 ? String(Math.round((currentTime / duration) * 1000)) : '0';
-      progress.disabled = !(duration > 0);
-      progress.style.setProperty('--video-progress', `${duration > 0 ? currentTime / duration * 100 : 0}%`);
-      let buffered = 0;
-      for (let index = 0; index < video.buffered.length; index += 1) {
-        if (video.buffered.start(index) <= currentTime + .25) buffered = Math.max(buffered, video.buffered.end(index));
-      }
-      progress.style.setProperty('--video-buffered', `${duration > 0 ? Math.min(100, buffered / duration * 100) : 0}%`);
-      const timeLabel = `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)}`;
-      progress.setAttribute('aria-valuetext', timeLabel);
-      time.textContent = formatPlaybackTime(currentTime);
-      total.textContent = formatPlaybackTime(duration);
+      syncTimeline();
+      syncBuffer();
       const paused = video.paused;
       const muted = video.muted || video.volume === 0;
       if (volume) {
@@ -67,15 +108,15 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       stopAutohide();
       viewer.classList.remove('video-controls-hidden');
       const fullscreen = viewer.dataset?.videoFullscreen === 'true';
-      if (persistent || video.paused || !viewer.open || (!fullscreen && stage.classList.contains('is-loading'))
+      if (persistent || dragging || video.paused || !viewer.open || (!fullscreen && stage.classList.contains('is-loading'))
         || panel.querySelector(focusSelector) || panel.dataset.selecting) return;
       autohideTimer = window.setTimeout(() => {
-        if (viewer.open && !video.paused && !panel.querySelector(focusSelector)
+        if (viewer.open && !video.paused && !dragging && !panel.querySelector(focusSelector)
           && !panel.dataset.selecting) viewer.classList.add('video-controls-hidden');
       }, fullscreen ? 1700 : 2200);
     };
 
-    return { sync, show, stopAutohide };
+    return { sync, show, stopAutohide, bindTimeline, cancelSeek, syncTimeline, syncBuffer };
   };
 
   const waitForVideoPlayback = async (source, signal, onPreparing) => {
@@ -343,7 +384,15 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       qualities = qualities.filter(quality => available.some(option => option.id === quality.id)).map(quality => {
         const option = available.find(candidate => candidate.id === quality.id);
         const height = quality.height || Number(option.height);
-        return { ...quality, height, label: height > 0 ? `${height}p` : quality.label };
+        const updated = { ...quality, height, ready: option.state === 'ready', label: height > 0 ? `${height}p` : quality.label };
+        if (quality.id === 'original' && option.timeline === '4x3') {
+          const url = new URL(item.originalUrl || item.url, location.href);
+          url.searchParams.delete('playback');
+          url.searchParams.delete('playback_ready');
+          url.searchParams.set('preview', 'timeline');
+          updated.timeline = url.href;
+        }
+        return updated;
       });
       index = qualities.findIndex(quality => quality.id === selectedId);
       if (index < 0) { index = 0; void select('original'); }

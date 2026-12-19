@@ -170,7 +170,7 @@ def register_conversation_reads(
                 (user_id, chat_id, read_through, read_at),
             )
             connection.execute(
-                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)",
+                "UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND kind <> 'reminder' AND (message_id IS NULL OR message_id <= ?)",
                 (user_id, chat_id, read_through),
             )
             if read_through > int(previous_read["last_read_message_id"] if previous_read else 0):

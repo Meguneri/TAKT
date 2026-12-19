@@ -21,7 +21,7 @@ window.TaktInboxActions = ({
 
   const closeReadInboxItems = (chatId, readThrough) => {
     for (const item of getState()?.inbox || []) {
-      if (item.chat_id === chatId && item.status === 'active' && Number(item.message_id || 0) <= readThrough) item.status = 'done';
+      if (item.chat_id === chatId && item.status === 'active' && item.kind !== 'reminder' && Number(item.message_id || 0) <= readThrough) item.status = 'done';
     }
     syncAttentionIndicator();
   };
@@ -38,13 +38,13 @@ window.TaktInboxActions = ({
 
   const reminderFromOption = (option) => {
     const now = new Date();
-    const label = option.querySelector('strong')?.textContent || tr('позже', 'later');
     if (option.dataset.laterNextSession === 'true') {
-      return { label, remindAt: `next-session:${now.toISOString()}` };
+      return `next-session:${now.toISOString()}`;
     }
     const target = new Date(now);
     if (option.dataset.laterMinutes) {
-      target.setMinutes(target.getMinutes() + Number(option.dataset.laterMinutes));
+      // A relative delay stays thirty minutes even across a clock change.
+      target.setTime(now.getTime() + Number(option.dataset.laterMinutes) * 60000);
     } else if (option.dataset.laterTime === 'evening') {
       target.setHours(19, 0, 0, 0);
       if (target <= now) target.setDate(target.getDate() + 1);
@@ -54,7 +54,7 @@ window.TaktInboxActions = ({
     } else {
       return null;
     }
-    return { label, remindAt: target.toISOString() };
+    return target.toISOString();
   };
 
   const updateInbox = (itemId, status, note = '', remindAt = '') => requestJson(`/api/inbox/${itemId}`, {
@@ -74,6 +74,11 @@ window.TaktInboxActions = ({
     if (!pendingInboxId && !pendingLaterMessageId) { showToast(tr('Для этого сообщения напоминание уже не нужно', 'This message no longer needs a reminder')); return; }
     const item = matchingInbox?.id === pendingInboxId ? matchingInbox : items.find((candidate) => candidate.id === pendingInboxId);
     app.querySelector('[data-later-note]').value = item?.note || '';
+    // Show calendar dates even when the next evening falls on another day.
+    for (const option of laterDialog.querySelectorAll('[data-later-option]')) {
+      const time = option.querySelector('small');
+      if (time) time.textContent = formatReminder(reminderFromOption(option));
+    }
     reminderOwner = getSessionGeneration();
     openAppDialog(laterDialog);
   };
@@ -83,7 +88,13 @@ window.TaktInboxActions = ({
     const id = Number(card?.dataset.inboxId || getState()?.inbox.find((item) => item.chat_id === getChatId())?.id);
     if (!id) { showToast(tr('Всё уже разобрано', 'Everything is already handled')); return; }
     card?.classList.add('is-resolving');
-    try { await updateInbox(id, 'done'); await loadState(true); showToast(tr('Отмечено как готовое', 'Marked as done')); }
+    try {
+      await updateInbox(id, 'done');
+      await loadState(true);
+      showToast(card?.dataset.status === 'later'
+        ? tr('Напоминание отменено', 'Reminder cancelled')
+        : tr('Убрано из входящих. Сообщение осталось в чате.', 'Dismissed from Inbox. The message is still in the chat.'));
+    }
     catch (error) { card?.classList.remove('is-resolving'); showToast(error.message); }
   };
 
@@ -109,10 +120,12 @@ window.TaktInboxActions = ({
     if (!reminder) { showToast(tr('Не удалось определить время напоминания', 'Could not determine the reminder time')); return; }
     laterDialog.close();
     const operation = pendingInboxId
-      ? updateInbox(pendingInboxId, 'later', note, reminder.remindAt)
-      : requestJson(`/api/messages/${pendingLaterMessageId}/later`, { method: 'POST', body: JSON.stringify({ note, remind_at: reminder.remindAt }) });
+      ? updateInbox(pendingInboxId, 'later', note, reminder)
+      : requestJson(`/api/messages/${pendingLaterMessageId}/later`, { method: 'POST', body: JSON.stringify({ note, remind_at: reminder }) });
     void operation
-      .then(() => loadState(true)).then(() => showToast(`${tr('Вернём во входящие', 'Back to Inbox')}: ${reminder.label}`)).catch((error) => showToast(error.message));
+      .then(() => loadState(true))
+      .then(() => showToast(`${tr('Напоминание', 'Reminder')} · ${formatReminder(reminder)}`))
+      .catch((error) => showToast(error.message));
     pendingInboxId = null; pendingLaterMessageId = null;
   };
 

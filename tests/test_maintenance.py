@@ -187,7 +187,7 @@ def test_existing_sqlite_is_snapshotted_and_migrated_transactionally(tmp_path):
     connection = sqlite3.connect(database)
     assert connection.execute(
         "SELECT name FROM schema_migrations WHERE version = ?", (DATABASE_SCHEMA_VERSION,)
-        ).fetchone()[0] == "0042_aestryon_theme"
+    ).fetchone()[0] == "0044_inbox_reminders"
     connection.close()
 
 
@@ -207,7 +207,7 @@ def test_vps_appearance_and_album_migrations_survive_upgrade_and_restart(tmp_pat
         db.execute("PRAGMA user_version=41")
     make_app(tmp_path)
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 42
+        assert db.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert db.execute("SELECT * FROM user_appearance_settings").fetchone() == (1, "kda-firestar", "rose", "before")
         db.execute("UPDATE user_appearance_settings SET theme='aestryon'")
     application = make_app(tmp_path)

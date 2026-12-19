@@ -57,6 +57,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       val visibleChatId = pushPreferences.getLong(KEY_VISIBLE_CHAT_ID, 0L).takeIf { it > 0 }
       if (NotificationVisibilityPolicy.shouldSuppress(
           appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
+          quietForeground = pushPreferences.getBoolean(KEY_QUIET_FOREGROUND, false),
         )) return
       if (data["type"] == "reaction") showReactionNotification(data) else showNotification(data)
     }
@@ -302,6 +303,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_REGISTRATION_KEY = "registration_key"
     const val KEY_FULL_SYNC_REQUIRED = "full_sync_required"
+    const val KEY_QUIET_FOREGROUND = "quiet_foreground"
     const val KEY_VISIBLE_USER_ID = "visible_user_id"
     const val KEY_VISIBLE_CHAT_ID = "visible_chat_id"
     private const val PREFERENCES = "takt_native_push"

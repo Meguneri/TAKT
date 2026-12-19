@@ -24,6 +24,17 @@ class NativePushBridge(private val context: Context) {
   fun setNotificationTone(id: String): Boolean = runCatching { NotificationTone.select(context, id) }.getOrDefault(false)
 
   @JavascriptInterface
+  fun getQuietForeground(): Boolean = TaktFirebaseMessagingService.preferences(context)
+    .getBoolean(TaktFirebaseMessagingService.KEY_QUIET_FOREGROUND, false)
+
+  @JavascriptInterface
+  fun setQuietForeground(enabled: Boolean): Boolean = runCatching {
+    TaktFirebaseMessagingService.preferences(context).edit()
+      .putBoolean(TaktFirebaseMessagingService.KEY_QUIET_FOREGROUND, enabled).apply()
+    true
+  }.getOrDefault(false)
+
+  @JavascriptInterface
   fun previewSystemNotificationTone(): Boolean = try {
     tonePreview?.stop()
     val uri = NotificationTone.soundUri(context, "system")

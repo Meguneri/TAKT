@@ -125,3 +125,54 @@ test('Windows inset follows the visible viewport and leaves browser, Android and
     }
   } finally {await browser.close();}
 });
+
+test('Aurora and KDA share one Windows header with unobstructed controls', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({reducedMotion:'reduce'});
+  const body = pageHtml.slice(pageHtml.indexOf('<body>'), pageHtml.lastIndexOf('</body>'))
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'');
+  await page.setContent(`<html data-app-shell="native" data-native-platform="windows" data-theme="dark">
+    <style>${css}</style>${body}</body></html>`);
+  await page.locator('.messenger-app').evaluate(el => el.classList.remove('is-booting'));
+  for (const theme of ['aurora', 'kda-firestar']) {
+    // Force the previous layout, then read the next one in the very same
+    // frame. The reduced-motion override must not animate layout properties.
+    await page.setViewportSize({width:1440, height:780});
+    const firstFrame=await page.evaluate(theme=>{
+      const top=()=>document.querySelector('.app-shell').getBoundingClientRect().top;
+      const root=document.documentElement;
+      root.dataset.themeVariant='graphite';
+      const classic=top();
+      root.dataset.themeVariant=theme;
+      return {classic,integrated:top(),ongoing:document.querySelector('.messenger-app').getAnimations().map(a=>a.transitionProperty)};
+    },theme);
+    assert.ok(firstFrame.classic>=34 && firstFrame.integrated===0,theme+' '+JSON.stringify(firstFrame));
+    for (const width of [1440, 1081, 940, 821]) {
+      await page.setViewportSize({width, height:780});
+      for (const empty of [true, false]) {
+        await page.locator('.chat-panel').evaluate((el, empty) => el.classList.toggle('has-no-chat', empty),empty);
+        const layout = await page.evaluate(empty => {
+          const rect = sel => document.querySelector(sel).getBoundingClientRect();
+          const controls = rect('.windows-window-controls');
+          const drag = rect(empty ? '.windows-empty-drag' : '.chat-header');
+          const previous = rect(empty ? '.art-corner' : '.chat-actions');
+          const clickable = [...document.querySelectorAll('[data-window-control]')].every(button => {
+            const {x,y,width,height} = button.getBoundingClientRect();
+            return width >= 40 && height >= 32 && button.contains(document.elementFromPoint(x+width/2, y+height/2));
+          });
+          // Tauri drag works only on an actual hit, not on a header obscured by a profile button.
+          let room = 0, widest = 0;
+          for (let x=Math.ceil(drag.left); x<controls.left && widest < 48; x++) {
+            const target = document.elementFromPoint(x, drag.top + drag.height / 2);
+            room = target?.hasAttribute('data-tauri-drag-region') ? room + 1 : 0;
+            widest = Math.max(widest, room);
+          }
+          return {top:rect('.app-shell').top, right:controls.right, clear:previous.right <= controls.left,
+            clickable, draggable:widest >= 48 && drag.y === 0 && drag.height >= 32};
+        }, empty);
+        assert.deepEqual(layout,{top:0,right:width,clear:true,clickable:true,draggable:true},[theme,width,empty].join('/'));
+      }
+    }
+  }
+});

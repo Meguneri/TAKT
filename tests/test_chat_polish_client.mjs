@@ -76,7 +76,7 @@ test('Groups reuse chat cards, including unread counts and avatar nodes, and exc
   const window = {};
   vm.runInNewContext(read('static/js/conversation-cards.js'), {window});
   const make = (tag, className='', textContent='') => ({tag, className, textContent, dataset:{}, children:[],
-    setAttribute(){},hasAttribute(){return false;},append(...nodes){this.children.push(...nodes);}});
+    setAttribute(key,value){this[key]=value;},hasAttribute(){return false;},append(...nodes){this.children.push(...nodes);}});
   const list = {children:[], removeAttribute(){}, querySelectorAll(){return this.children;},
     insertBefore(node){this.children.push(node);}};
   const group = {kind:'group',id:1,title:'Team',member_count:3,unread_count:7};
@@ -92,7 +92,12 @@ test('Groups reuse chat cards, including unread counts and avatar nodes, and exc
   assert.equal(list.children.length,1);
   assert.equal(list.children[0],original);
   assert.equal(original.children[0],avatar);
-  assert.equal(original.children[1].children[0].children[2].textContent,'7');
+  const unread=original.children[1].children[0].children[2];
+  assert.equal(unread.textContent,'');
+  assert.equal(unread.children.length,7);
+  assert.equal(unread.role,'img');
+  assert.equal(unread['aria-label'],'Непрочитанных сообщений: 7');
+  assert.equal(unread.title,unread['aria-label']);
   assert.equal(original.children[1].children[2].textContent,'3 участника');
 });
 

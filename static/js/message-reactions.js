@@ -48,6 +48,15 @@ window.TaktMessageReactions = ({ app, messageArea, messagesById, make, tr, setAv
     const rect = button.getBoundingClientRect();
     if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return;
     const ghost = button.cloneNode(true);
+    // The exiting copy leaves the incoming/outgoing row. Preserve both
+    // the circle's colour and its offset within the touch target.
+    if (button.classList.contains('is-single')) {
+      const style = getComputedStyle(button);
+      for (const token of ['--reaction-fill', '--badge-inset']) {
+        const value = style.getPropertyValue(token);
+        if (value) ghost.style.setProperty(token, value);
+      }
+    }
     ghost.removeAttribute('data-message-reaction'); ghost.removeAttribute('data-message-id');
     ghost.setAttribute('aria-hidden', 'true'); ghost.tabIndex = -1;
     Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: '0', pointerEvents: 'none', zIndex: '20', animation: 'none' });

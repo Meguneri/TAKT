@@ -89,7 +89,7 @@ export function createConversationReads({
             last_read_message_id = MAX(chat_read_state.last_read_message_id, excluded.last_read_message_id),
             updated_at = excluded.updated_at
         `).bind(user.id, chatId, readThrough, readAt),
-        db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND (message_id IS NULL OR message_id <= ?)")
+        db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE user_id = ? AND chat_id = ? AND status = 'active' AND kind <> 'reminder' AND (message_id IS NULL OR message_id <= ?)")
           .bind(user.id, chatId, readThrough),
         ...readEvents,
       ]);

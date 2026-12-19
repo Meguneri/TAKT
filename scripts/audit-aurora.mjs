@@ -52,6 +52,79 @@ function sampleFrame(selector = 'canvas.aurora-wallpaper') {
   return new Set(new Uint32Array(pixels.buffer)).size > 40 ? String.fromCharCode(...pixels) : '';
 }
 
+// Use the actual menu, transport and outbox. Do not seed a saved flag in the
+// DOM. A second device has to see the same private copy after a fresh read.
+async function exerciseShortcuts(context, mobile, message, editor) {
+  const id = await message.evaluate(node => Number(node.closest('.message-row').dataset.messageId));
+  const menu = page.locator('[data-message-menu]');
+  const save = menu.locator('[data-action="menu-save"]:enabled');
+  const activate = button => mobile ? button.tap() : button.click();
+  const openMenu = async () => {
+    if (mobile) await message.tap(); else await message.click({button:'right'});
+    await menu.waitFor();
+    await save.waitFor();
+  };
+  const status = async () => {
+    const response = await context.request.get(base + '/api/messages/' + id + '/saved');
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()['cache-control'], /no-store/);
+    return (await response.json()).copy_id;
+  };
+  const write = async (control, suffix, method) => {
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/messages/' + id + '/' + suffix
+      && response.request().method() === method);
+    await activate(control);
+    const response = await saved;
+    assert.ok(response.ok(), suffix + ' returned ' + response.status());
+    await menu.waitFor({state:'hidden'});
+  };
+  const draft = 'Вернуться к черновику';
+  await activate(editor);
+  await page.keyboard.insertText(draft);
+  await editor.blur();
+  await openMenu();
+  assert.equal(await save.textContent(), 'Добавить в избранное');
+  await write(save, 'forward', 'POST');
+  const first = await status();
+  assert.ok(first > 0 && id !== first);
+  await openMenu();
+  assert.equal(await save.textContent(), 'Удалить из избранного');
+  await write(save, 'saved', 'DELETE');
+  assert.equal(await status(), null);
+  assert.equal(await editor.evaluate(node => node.value), draft);
+  await openMenu();
+  assert.equal(await save.textContent(), 'Добавить в избранное');
+  const options = menu.locator('[data-message-reaction]');
+  const choices = await options.evaluateAll(nodes => nodes.map(node=>node.dataset.messageReaction));
+  assert.deepEqual(choices,['👍','❤️','😂','😮','🙏','🔥','🎯','🙌','🤝','🗑️']);
+  const original = await message.innerText();
+  const badge = page.locator('.message-row[data-message-id="' + id + '"] .message-reaction.is-single.is-mine');
+  for (const [index,emoji] of choices.entries()) {
+    if (index) await openMenu();
+    const option = options.nth(index);
+    assert.equal(await option.getAttribute('aria-pressed'), 'false');
+    await write(option, 'reactions', 'PUT');
+    await badge.waitFor();
+    assert.equal(await badge.getAttribute('data-message-reaction'), emoji);
+    const box = await badge.boundingBox();
+    // A fractionally scrolled message can have subpixel bounding-box rounding.
+    const diameter = mobile ? 44 : 28;
+    assert.ok(Math.abs(box.width - diameter) < .01 && Math.abs(box.height - diameter) < .01, JSON.stringify(box));
+    if (index%2) {
+      await openMenu();
+      assert.equal(await option.getAttribute('aria-pressed'), 'true');
+      await write(option, 'reactions', 'PUT');
+    } else await write(badge, 'reactions', 'PUT');
+    await badge.waitFor({state:'detached'});
+    assert.equal(await message.innerText(), original);
+  }
+  assert.equal(await editor.evaluate(node => node.value), draft);
+  await activate(editor);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await editor.blur();
+}
+
 async function auditDevice(name, width, height) {
   const mobile = width < 821;
   const context = await browser.newContext({
@@ -131,8 +204,11 @@ async function auditDevice(name, width, height) {
       : await page.locator('body').evaluate(node => getComputedStyle(node).backgroundImage);
     assert.match(image, mobile ? /wallpaper-akali\.png/ : /kda-desktop-akali\.jpg/);
   };
+  const sceneRequests = [];
+  page.on('request', req => { if (new URL(req.url()).pathname.endsWith('/aurora-scene.js')) sceneRequests.push(req.url()); });
   await page.goto(base);
   await card.waitFor();
+  assert.equal(sceneRequests.length, 0, 'Other themes must not load the renderer');
   await open();
   await page.locator('[data-appearance-scope]').selectOption('device');
   await theme('kda-firestar');
@@ -143,6 +219,8 @@ async function auditDevice(name, width, height) {
   assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(), false);
   await close();
   await canvas.waitFor();
+  await page.locator('canvas.aurora-wallpaper[data-painted]').waitFor();
+  assert.ok(sceneRequests.length, 'Load the scene only on demand');
   await card.click();
   const message = page.locator('.message-row .message-body').last();
   await message.waitFor();
@@ -173,6 +251,7 @@ async function auditDevice(name, width, height) {
   await page.locator('[data-message-menu]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('[data-message-menu]').waitFor({state:'hidden'});
+  await exerciseShortcuts(context, mobile, message, editor);
   await openProfile();
   assert.ok(await cosmos.isVisible(), 'The current profile cover must remain the default');
   assert.match(await cosmos.getAttribute('src'), /cosmos-real-sky-fast\.jpg/);
@@ -253,8 +332,26 @@ async function auditDevice(name, width, height) {
   await select.selectOption('akali');
   await close();
   await checkAkali();
+  await open();
+  await theme('aurora');
+  await close();
+  await canvas.waitFor();
+  assert.equal(await canvas.count(), 1);
+  await open();
+  assert.equal(await page.locator('[data-wallpaper-settings]').isVisible(), false, 'KDA controls belong with KDA');
+  assert.equal(await page.locator('[data-profile-call-appearance]').isVisible(), true);
+  assert.equal(await select.inputValue(), 'akali', 'the theme must not change the KDA wallpaper');
+  await close();
+  await page.reload();
+  await canvas.waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme-variant'), 'aurora');
+  await open();
+  await theme('kda-firestar');
+  await close();
+  await canvas.waitFor({state:'detached'});
+  await checkAkali();
   assert.equal(accountWrites, 0);
-  report.scenarios.push({name, profiles, liveFrame:true, reducedMotion:true, chatInput:true, messageMenu:true, themeRestored:true, akaliRestored:true, profileCovers:true, callWaves:true, accountWrites});
+  report.scenarios.push({name, profiles, liveFrame:true, reducedMotion:true, chatInput:true, messageMenu:true, savedToggle:true, reactionToggle:true, themeRestored:true, akaliRestored:true, profileCovers:true, callWaves:true, accountWrites});
   await context.close();
 }
 

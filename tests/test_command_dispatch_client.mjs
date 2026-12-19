@@ -170,3 +170,51 @@ test('action dispatch keeps reply commands disabled and delegates calls, player 
     ['pinterest', 'tile'], ['reply', 'source', 'press'],
   ]);
 });
+
+test('the chat menu toggles unread state and reads only through the message initially shown', async () => {
+  const chat={id:7,kind:'group',last_message_id:41,unread_count:34};
+  const session={startupViewGeneration:1,serverState:{current_user:{id:11},chats:[chat]}};
+  const element=()=>({hidden:false,dataset:{},focus(){}});
+  const children=new Map();
+  const chatCardMenu={style:{},getBoundingClientRect:()=>({width:265,height:238}),
+    querySelector(key){if(!children.has(key))children.set(key,element());return children.get(key);}};
+  const tr=ru=>ru;
+  const {openChatCardMenu}=load('conversation-menus','TaktConversationMenus',{document:{addEventListener(){}},window:{innerWidth:390,innerHeight:810}})({
+    app:{querySelectorAll:()=>[],addEventListener(){}},chatCardMenu,tr,onChatMenu(){},getState:()=>session.serverState,showPopover(){},
+  });
+  const open=()=>openChatCardMenu({dataset:{chatId:'7'}},{x:30,y:70});
+  open();
+  const read=chatCardMenu.querySelector('[data-action="mark-chat-read"]');
+  const unread=chatCardMenu.querySelector('[data-action="mark-chat-unread"]');
+  const count=chatCardMenu.querySelector('[data-card-unread]');
+  assert.match(count.textContent,/34/);
+  assert.equal(read.hidden,false);assert.equal(unread.hidden,true);
+  const manual=new Set([7]),log=[];
+  let finish;
+  const commands=load('conversation-commands','TaktConversationCommands')({
+    session,tr,manuallyUnreadChats:manual,getMenuChatId:()=>7,closeChatCardMenu(){},
+    getView:()=>'spaces',renderChats:groups=>log.push(['render',groups]),
+    requestJson:url=>new Promise(resolve=>{ log.push(url); finish=resolve; }),
+    acknowledgeConversationRead:(...args)=>log.push(args),showToast(){},
+  });
+  chat.last_message_id=42;
+  const receipt=commands['mark-chat-read'](read);
+  assert.match(log[0],/messages\?read=1&through=41&limit=1&ack=1$/);
+  assert.equal(manual.has(7),true);
+  finish();await receipt;
+  assert.equal(manual.has(7),false);
+  assert.deepEqual(log[1],[7,41,11]);
+  assert.deepEqual(log[2],['render',true]);
+  assert.equal(chat.unread_count,34,'acknowledgement, not the menu, must decide what is still unread');
+  manual.add(7);
+  open();
+  const switched=commands['mark-chat-read'](read);
+  session.startupViewGeneration++;
+  finish();await switched;
+  assert.equal(log.length,4);
+  assert.equal(manual.has(7),true);
+  chat.unread_count=0;
+  open();
+  assert.equal(count.hidden,true);assert.equal(count.textContent,'');
+  assert.equal(read.hidden,true);assert.equal(unread.hidden,false);
+});

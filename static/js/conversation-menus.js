@@ -5,7 +5,7 @@ window.TaktConversationMenus = ({
   app, messageArea, messageInput, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
   getState, getActiveChatId, onChatMenu, onMessageMenu, showPopover, hidePopover, showReplyTarget,
   scheduleDraftSave, hasSelectedTextWithin, isEditableOwnMessage, syncFavoriteMessageMenu, mobileLayoutPreference,
-  clearMobileMessageSelection, dismissMobileKeyboard, tr, canSaveMessage,
+  clearMobileMessageSelection, dismissMobileKeyboard, tr, canSaveMessage, syncSavedAction,
 }) => {
   const positionPopover = (popover, anchor) => {
     const rect = anchor.getBoundingClientRect();
@@ -36,6 +36,18 @@ window.TaktConversationMenus = ({
     onChatMenu(chatId);
     const chat = getState()?.chats.find((item) => Number(item.id) === chatId);
     if (chat?.saved) return;
+    const unread = chatCardMenu.querySelector('[data-card-unread]');
+    if (unread) {
+      unread.hidden = !(chat?.unread_count > 0);
+      unread.textContent = unread.hidden ? '' : `${tr('Непрочитанных сообщений', 'Unread messages')}: ${chat.unread_count}`;
+    }
+    const markRead = chatCardMenu.querySelector('[data-action="mark-chat-read"]');
+    const markUnread = chatCardMenu.querySelector('[data-action="mark-chat-unread"]');
+    if (markRead && markUnread) {
+      markUnread.hidden = chat?.unread_count > 0;
+      markRead.hidden = !markUnread.hidden || !chat.last_message_id;
+      markRead.dataset.readThrough = markRead.hidden ? '' : String(chat.last_message_id);
+    }
     const profileAction = chatCardMenu.querySelector('[data-card-profile-action]');
     if (profileAction) profileAction.hidden = chat?.kind !== 'direct' || !chat.peer_user_id;
     const trigger = target?.matches?.('.view-card-menu-button') ? target : null;
@@ -121,10 +133,20 @@ window.TaktConversationMenus = ({
     menuReplySelection = selectedReplyFragment(message);
     const chat = getState()?.chats?.find((item) => Number(item.id) === Number(getActiveChatId()));
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
+    for (const choice of messageMenu.querySelectorAll('[data-message-reaction]')) {
+      const emoji = choice.dataset.messageReaction;
+      const mine = Boolean(message.reactions?.some(reaction => reaction.emoji === emoji && reaction.mine));
+      choice.setAttribute('aria-pressed', String(mine));
+      choice.title = (mine ? tr('Снять реакцию', 'Remove reaction') : tr('Поставить реакцию', 'React with')) + ' ' + emoji;
+      choice.setAttribute('aria-label', choice.title);
+    }
     const replyAction = messageMenu.querySelector('[data-action="menu-reply"]');
     if (replyAction) replyAction.hidden = readOnly;
     const saveAction = messageMenu.querySelector('[data-action="menu-save"]');
-    if (saveAction) saveAction.hidden = !canSaveMessage(message);
+    if (saveAction) {
+      saveAction.hidden = !canSaveMessage(message);
+      if (!saveAction.hidden) void syncSavedAction(message, saveAction);
+    }
     messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
     messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
@@ -153,6 +175,7 @@ window.TaktConversationMenus = ({
         : Math.max(8, coordinates.y - height);
       messageMenu.style.left = `${left}px`; messageMenu.style.top = `${top}px`;
     } else positionPopover(messageMenu, target);
+    messageMenu.scrollTop = 0;
   };
 
   const closeMessageMenu = () => {

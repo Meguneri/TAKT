@@ -2207,6 +2207,8 @@ def test_group_important_filter_and_message_replies(tmp_path):
     assert mentioned.status_code == 201
     important = next(item for item in alexey.get("/api/state").get_json()["inbox"] if item["chat_id"] == chat_id)
     assert important["body"] == "@alexey, посмотри, пожалуйста"
+    assert important["chat_kind"] == "group"
+    assert important["sender"] == anton_state["current_user"]["display_name"]
     alexey.patch(f"/api/inbox/{important['id']}", headers=auth_headers(alexey_token), json={"status": "done"})
 
     replied = anton.post(
@@ -2299,6 +2301,89 @@ def test_inbox_status_is_private_to_current_user(tmp_path):
     assert restored.status_code == 200
     after_restore = client.get("/api/state").get_json()["inbox"]
     assert len([item for item in after_restore if item["chat_id"] == 1 and item["status"] == "active"]) == 1
+
+
+def test_upgrade_retains_overdue_reminders_and_one_ordinary_card_per_chat(tmp_path):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    demo_login(client)
+    with sqlite3.connect(app.config["DATABASE"]) as db:
+        db.executescript("""
+            DROP INDEX idx_inbox_one_active_chat;
+            CREATE UNIQUE INDEX idx_inbox_one_active_chat ON inbox_items(user_id,chat_id) WHERE status='active';
+            INSERT INTO inbox_items(user_id,chat_id,message_id,kind,status,note,remind_at,created_at)
+            SELECT 1,1,id,'reply','later','memo ' || id,'2025-01-01','2025-01-01'
+            FROM messages WHERE chat_id=1 ORDER BY id LIMIT 2;
+            DELETE FROM schema_migrations WHERE version >= 43;
+            PRAGMA user_version=42;
+        """)
+    app_module.init_database(app)
+
+    def check_cards():
+        rows = [item for item in client.get('/api/state').get_json()['inbox']
+                if item['chat_id'] == 1 and item['status'] == 'active']
+        assert len(rows) == 3
+        assert sum(item['kind'] == 'reply' for item in rows) == 1
+        notes = [item['note'] for item in rows if item['kind'] == 'reminder']
+        assert len(set(notes)) == 2 and all(note.startswith('memo ') for note in notes)
+
+    check_cards()
+    app_module.init_database(app)
+    other = app.test_client()
+    token = other.post('/api/auth/login', json={'username':'anton','password':'demo12345'}).get_json()['csrf_token']
+    for body in ('Первое сообщение', 'Новое сообщение'):
+        sent = other.post('/api/chats/1/messages', headers=auth_headers(token), json={'body': body})
+        assert sent.status_code == 201
+        check_cards()
+    with sqlite3.connect(app.config['DATABASE']) as db:
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+
+@pytest.mark.parametrize("trigger", ["clock", "next-session", "manual"])
+def test_two_reminders_in_one_chat_keep_their_own_message_and_note(tmp_path, trigger):
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    headers = auth_headers(token)
+    now = datetime.now(UTC)
+    when = {
+        "clock": (now - timedelta(minutes=1)).isoformat(),
+        "next-session": "next-session:" + now.isoformat(),
+        "manual": (now + timedelta(minutes=30)).isoformat(),
+    }[trigger]
+    # The same two reminders can be overdue while the phone was offline.
+    data = client.get("/api/chats/1/messages?read=1", headers=read_headers(client)).get_json()
+    messages = [m["id"] for m in data["messages"] if not m.get("deleted")][-2:]
+    assert len(messages) == 2
+    ids = []
+    for i, message_id in enumerate(messages):
+        response = client.post(f"/api/messages/{message_id}/later", headers=headers,
+                               json={"remind_at": when, "note": f"Пометка {i}"})
+        assert response.status_code in (200, 201)
+        ids.append(response.get_json()["id"])
+    assert ids[0] != ids[1]
+    if trigger == "next-session":
+        assert client.get("/api/session").status_code == 200
+    elif trigger == "manual":
+        for item_id in ids:
+            result = client.patch(f"/api/inbox/{item_id}", headers=headers, json={"status": "active"})
+            assert result.get_json()["id"] == item_id
+
+    def reminders():
+        state = client.get("/api/state")
+        assert state.status_code == 200
+        return {item["id"]: (item["message_id"], item["note"], item["status"], item["remind_at"])
+                for item in state.get_json()["inbox"] if item["id"] in ids}
+
+    expected = {item_id: (messages[i], f"Пометка {i}", "active", None) for i, item_id in enumerate(ids)}
+    assert reminders() == expected
+    # Reading unrelated chat traffic may consume the normal chat alert, but
+    # must not dismiss the other reminder or silently drop either private note.
+    client.get("/api/chats/1/messages?read=1", headers=read_headers(client))
+    assert reminders() == expected
+    client.patch(f"/api/inbox/{ids[0]}", headers=headers, json={"status": "done"})
+    assert reminders() == {ids[1]: expected[ids[1]]}
 
 
 def test_due_and_next_session_reminders_return_to_active_inbox(tmp_path):
@@ -3006,7 +3091,7 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "theme-gradient-transition" in appearance_script
     assert "document.startViewTransition" in appearance_script
     assert "root.classList.add('theme-transitioning')" in appearance_script
-    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']" in appearance_script
+    assert "const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light']" in appearance_script
     assert "setThemePickerOpen" in script
     assert "'set-theme': (target) =>" in client_script("settings-commands")
     assert "'set-message-color': (target) =>" in client_script("settings-commands")
@@ -3168,7 +3253,8 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     phone_start = css.index("/* Phone conversations use")
     phone_rhythm = css[phone_start:css.index("\n}", phone_start) + 2]
     assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in phone_rhythm
-    assert ".message-row.outgoing .message-quick-actions" not in css.replace(phone_rhythm, "")
+    # Both phone and desktop put the menu on the inner edge of the sent bubble.
+    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in css.replace(phone_rhythm, "")
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
     assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in client_script("messenger-interactions")
@@ -3698,3 +3784,18 @@ def test_read_sync_never_holds_sqlite_write_lock_during_fcm_io(tmp_path, monkeyp
         worker.join(5)
     assert not worker.is_alive()
     assert errors == []
+
+
+def test_quick_reactions_are_reversible_including_the_bin_emoji(tmp_path):
+    client = make_test_app(tmp_path).test_client()
+    headers = auth_headers(demo_login(client))
+    path = "/api/messages/1/reactions"
+    for emoji in ["👍", "❤️", "😂", "😮", "🙏", "🔥", "🎯", "🙌", "🤝", "🗑️", "😢"]:
+        added = client.put(path, headers=headers, json={"emoji": emoji, "active": True})
+        assert added.status_code == 200, emoji
+        assert added.json["message"]["reactions"][0]["emoji"] == emoji
+        assert added.json["message"]["reactions"][0]["mine"]
+        removed = client.put(path, headers=headers, json={"emoji": emoji, "active": False})
+        assert removed.json["message"]["reactions"] == []
+        assert not removed.json["message"]["deleted"]
+    assert client.put(path, headers=headers, json={"emoji": "not-a-reaction"}).status_code == 400

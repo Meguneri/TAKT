@@ -10,6 +10,48 @@ window.TaktMessageForwarding = ({
   const forwardList = app.querySelector('[data-forward-list]');
   let forwardMessage = null;
   const saving = new Set();
+  // A single menu and a single viewer button are reused across conversations.
+  // Bind the visible action to the copy the user actually saw, not to an
+  // unscoped "toggle" that could undo another device's more recent save.
+  const controls = new Map();
+  const copyIds = new Map();
+  const saveKey = message => `${getSessionGeneration()}:${message.id}`;
+  const paint = (button, {key, iconOnly}, pending) => {
+    const saved = Boolean(copyIds.get(key));
+    const label = saved ? tr('Удалить из избранного', 'Remove from Saved Messages')
+      : tr('Добавить в избранное', 'Add to Saved Messages');
+    if (iconOnly) {
+      button.title = label;
+      button.classList.toggle('is-saved', saved);
+      button.setAttribute('aria-pressed', String(saved));
+    } else button.textContent = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-busy', String(pending));
+    button.disabled = pending;
+  };
+  const remember = (key, id) => {
+    copyIds.delete(key);
+    copyIds.set(key, Number.isSafeInteger(id) && id > 0 ? id : null);
+    if (copyIds.size > 128) copyIds.delete(copyIds.keys().next().value);
+  };
+  const syncSavedAction = async (message, button, iconOnly = false) => {
+    const key = saveKey(message);
+    const binding = {key, iconOnly};
+    controls.set(button, binding);
+    paint(button, binding, true);
+    if (saving.has(key)) return;
+    // Resolve privately on opening the action, never per row while scrolling.
+    try {
+      const result = await requestJson(`/api/messages/${message.id}/saved`, {method:'GET', cache:'no-store'});
+      if (controls.get(button) !== binding || saveKey(message) !== key || saving.has(key)) return;
+      remember(key, result.copy_id);
+    } catch {
+      // An offline write will show the normal connection hint. An unknown
+      // bookmark can only request an idempotent add, never a blind delete.
+      if (controls.get(button) !== binding || saveKey(message) !== key || saving.has(key)) return;
+    }
+    paint(button, binding, false);
+  };
 
   const forwardCopy = (sourceId, chatId) => requestJson(`/api/messages/${sourceId}/forward`, {
     method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
@@ -27,22 +69,49 @@ window.TaktMessageForwarding = ({
     const chatId = savedDestination(message);
     if (!chatId) return;
     const generation = getSessionGeneration();
-    const key = `${generation}:${message.id}`;
+    const key = saveKey(message);
     if (saving.has(key)) return;
+    const copyId = copyIds.get(key);
     saving.add(key);
+    for (const [button, binding] of controls) {
+      if (binding.key !== key) continue;
+      controls.set(button, {...binding});
+      paint(button, binding, true);
+    }
     try {
-      await forwardCopy(message.id, chatId);
+      const result = copyId
+        ? await requestJson(`/api/messages/${message.id}/saved?copy_id=${copyId}`, {method:'DELETE'})
+        : await forwardCopy(message.id, chatId);
       if (generation !== getSessionGeneration()) return;
+      remember(key, copyId ? null : result?.message?.id);
       // Refresh only Saved on its next open. Keep the current draft, list and reading position intact.
       conversationDirty.add(Number(chatId));
-      showToast(tr('Сохранено в «Избранное»', 'Added to Saved Messages'), {tone: 'saved', placement: source ? 'bottom' : 'top'});
+      const feedback = source ? {placement:'bottom'} : {avoidMessageId:message.id};
+      if (copyId) {
+        showToast(tr('Удалено из «Избранного»', 'Removed from Saved Messages'), feedback);
+        return false;
+      }
+      showToast(tr('Сохранено в «Избранное»', 'Added to Saved Messages'), {tone:'saved', ...feedback});
     } catch (error) {
       if (generation !== getSessionGeneration() || error.name === 'AbortError') return;
+      if (copyId && error.status === 409) {
+        // Refresh the open viewer, without replaying a destructive action.
+        try {
+          const current = await requestJson(`/api/messages/${message.id}/saved`, {method:'GET', cache:'no-store'});
+          if (generation === getSessionGeneration()) remember(key, current.copy_id);
+        } catch { /* keep the guarded copy ID until the next successful lookup */ }
+        if (generation !== getSessionGeneration()) return;
+        showToast(tr('Избранное изменилось на другом устройстве', 'Saved Messages changed on another device'));
+        return;
+      }
       showToast(error.code === 'SESSION_PENDING'
         ? tr('Дождитесь подключения и сохраните ещё раз', 'Wait for the connection and save again') : error.message);
       return;
     } finally {
       saving.delete(key);
+      if (generation === getSessionGeneration()) {
+        for (const [button, binding] of controls) if (binding.key === key) paint(button, binding, false);
+      }
     }
     if (Number(message.chat_id) === Number(getActiveChatId())) onSaved?.(message, source);
     return true;
@@ -88,6 +157,6 @@ window.TaktMessageForwarding = ({
     forwardMessage = null;
   };
 
-  return { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage };
+  return { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage, syncSavedAction };
 };
 })();

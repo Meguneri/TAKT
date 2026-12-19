@@ -65,7 +65,7 @@ test('desktop inline video returns to the chat when system fullscreen exits once
   const mediaViewer = {dataset:{inlineVideoExpanded:'true'},open:true,querySelector:selector=>selector==='.media-viewer-shell'?shell:button};
   const document = {fullscreenElement:shell};
   const calls = [];
-  const context = vm.createContext({mediaViewer,document,packagedAndroid:false,mediaViewerVideo:{},setVideoFullscreenOrientation(){},tr:text=>text,showViewerVideoControls(){},closeMediaViewer:()=>calls.push('close')});
+  const context = vm.createContext({mediaViewer,document,packagedAndroid:false,mediaViewerVideo:{},setVideoFullscreenOrientation(){},tr:text=>text,scheduleVideoLayout(){},showViewerVideoControls(){},closeMediaViewer:()=>calls.push('close')});
   vm.runInContext(`${section}; globalThis.sync = syncViewerFullscreen;`,context);
   context.sync();
   document.fullscreenElement = null;
@@ -80,7 +80,7 @@ test('system fullscreen exit preserves a viewer opened from the gallery', () => 
   const mediaViewer = {dataset:{},open:true,querySelector:selector=>selector==='.media-viewer-shell'?shell:button};
   const document = {fullscreenElement:shell};
   let closed = false;
-  const context = vm.createContext({mediaViewer,document,packagedAndroid:false,mediaViewerVideo:{},setVideoFullscreenOrientation(){},tr:text=>text,showViewerVideoControls(){},closeMediaViewer:()=>{closed=true;}});
+  const context = vm.createContext({mediaViewer,document,packagedAndroid:false,mediaViewerVideo:{},setVideoFullscreenOrientation(){},tr:text=>text,scheduleVideoLayout(){},showViewerVideoControls(){},closeMediaViewer:()=>{closed=true;}});
   vm.runInContext(`${section}; globalThis.sync = syncViewerFullscreen;`,context);
   context.sync(); document.fullscreenElement=null; context.sync();
   assert.equal(closed,false,'The image/gallery viewing flow must remain available.');
@@ -94,7 +94,7 @@ test('Android system fullscreen exit restores orientation while app fallback sta
   const button = {setAttribute(){}, querySelector:()=>({setAttribute(){}})};
   const calls = [];
   const document = {fullscreenElement:null};
-  const context = vm.createContext({mediaViewer,document,packagedAndroid:true,mediaViewerVideo:{},setVideoFullscreenOrientation:(_,expanded)=>calls.push(expanded),tr:text=>text,showViewerVideoControls(){}});
+  const context = vm.createContext({mediaViewer,document,packagedAndroid:true,mediaViewerVideo:{},setVideoFullscreenOrientation:(_,expanded)=>calls.push(expanded),tr:text=>text,scheduleVideoLayout(){},showViewerVideoControls(){}});
   vm.runInContext(`${section}; globalThis.sync = syncViewerFullscreen;`, context);
   context.sync();
   assert.equal(mediaViewer.dataset.videoFullscreen,'true');

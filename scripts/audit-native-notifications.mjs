@@ -62,6 +62,8 @@ try {
       window.TaktFirebasePush = {
         isConfigured: () => true, canPostNotifications: () => window.__nativeNotificationAudit.permission === 'granted',
         supportsReadSync: () => true, setVisibleConversation: () => true,
+        getQuietForeground: () => localStorage.getItem('fixture.quiet') === 'yes',
+        setQuietForeground: on => { localStorage.setItem('fixture.quiet', on ? 'yes' : 'no'); return true; },
         requestToken: () => {
           const audit = window.__nativeNotificationAudit; audit.tokens++;
           setTimeout(() => window.dispatchEvent(new CustomEvent('takt-fcm-token', {detail: {token: audit.token}})), 20);
@@ -96,6 +98,12 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
     await page.locator('[data-chat-notifications]').click();
+    const quiet = page.locator('[data-quiet-foreground]');
+    await quiet.waitFor();
+    assert.equal(await quiet.isChecked(), false, 'the desktop behaviour stays opt-in on Android');
+    await quiet.check();
+    assert.equal(await page.evaluate(() => window.TaktFirebasePush.getQuietForeground()), true);
+    assert.equal(await page.evaluate(() => window.__nativeNotificationAudit.permissionRequests), 0);
     const status = page.locator('[data-notification-status]');
     const toggle = page.locator('[data-notification-toggle]');
     // Permission is already available to enable: an OS-blocked channel uses
@@ -121,7 +129,10 @@ try {
     assert.equal(captured.sent.at(-1).force_show, 'true');
     assert.equal(captured.sent.at(-1).user_id, userId, 'The test push must pass the real Android account policy');
     await page.waitForFunction(() => !document.querySelector('[data-toast].is-visible'));
+    assert.equal(await quiet.isChecked(), true, 'an explicit test must not change foreground preferences');
     await page.screenshot({path: resolve(output, `${name}-enabled.png`)});
+    await quiet.uncheck();
+    assert.equal(await page.evaluate(() => window.TaktFirebasePush.getQuietForeground()), false);
     const sender = await browser.newContext({serviceWorkers: 'block'});
     const senderLogin = await sender.request.post(base + 'api/auth/login', {data: {username: 'anton', password: 'demo12345'}});
     assert.equal(senderLogin.status(), 200);

@@ -40,11 +40,13 @@ export function createStateRoute({
       `).bind(user.id, user.id, user.id, user.id, user.id, user.id),
       db.prepare(`
         SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
-               c.title, c.avatar, c.accent, m.body, m.created_at
+               c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at,
+               sender.id AS sender_id, sender.display_name AS sender
         FROM inbox_items i JOIN chats c ON c.id = i.chat_id
         JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
           AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-        LEFT JOIN messages m ON m.id = i.message_id
+        LEFT JOIN messages m ON m.id = i.message_id AND m.chat_id = i.chat_id
+        LEFT JOIN users sender ON sender.id = m.sender_id
         WHERE i.user_id = ? AND i.status IN ('active', 'later')
           ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
         ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC

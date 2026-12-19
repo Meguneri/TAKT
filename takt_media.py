@@ -239,11 +239,12 @@ def _video_metadata_cached(path: str, size: int, modified: int) -> dict:
         return {}
     try:
         result = _run_video_decoder([probe, '-v', 'error', '-protocol_whitelist', 'file,pipe',
-            '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt:stream_side_data=rotation',
+            '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,duration:stream_side_data=rotation:format=duration',
             '-of', 'json', path], timeout=3)
         if len(result.stdout) > 65536:
             return {}
-        streams = json.loads(result.stdout).get('streams', [])
+        data = json.loads(result.stdout)
+        streams = data.get('streams', [])
         video = next((stream for stream in streams if stream.get('codec_type') == 'video'), {})
         width, height = int(video.get('width', 0)), int(video.get('height', 0))
         if not 0 < width <= 16384 or not 0 < height <= 16384:
@@ -251,7 +252,13 @@ def _video_metadata_cached(path: str, size: int, modified: int) -> dict:
         rotation = next((side.get('rotation', 0) for side in video.get('side_data_list', []) if 'rotation' in side), 0)
         if abs(int(rotation)) % 180 == 90:
             width, height = height, width
-        return {'width': width, 'height': height, 'remux': video.get('codec_name') == 'h264'
+        # Duration is optional for e.g. fragmented containers. Unknown
+        # duration must not discard valid dimensions or remux eligibility.
+        try:
+            duration = float(video.get('duration') or data.get('format', {}).get('duration') or 0)
+        except (ValueError, TypeError):
+            duration = 0
+        return {'width': width, 'height': height, 'duration': duration, 'remux': video.get('codec_name') == 'h264'
             and video.get('pix_fmt') == 'yuv420p'
             and all(stream.get('codec_name') == 'aac' for stream in streams if stream.get('codec_type') == 'audio')}
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
@@ -373,7 +380,7 @@ def _completed(key, done, playback: bool = False):
             _failures.pop(key, None)
 
 
-def _schedule_job(key, operation, *arguments, playback: bool = False, respect_failures: bool = True, retire=None):
+def _schedule_job(key, operation, *arguments, playback: bool = False, respect_failures: bool = True, retire=None, limit=8):
     jobs = _playback_jobs if playback else _jobs
     with _lock:
         if respect_failures and _failures.get(key, 0) > time.monotonic():
@@ -383,7 +390,7 @@ def _schedule_job(key, operation, *arguments, playback: bool = False, respect_fa
         existing = jobs.get(key)
         if existing is not None:
             return existing
-        if len(jobs) >= 8:
+        if len(jobs) >= limit:
             return None
         # Initialize once, but never submit under this lock: gevent's bounded
         # threadpool can wait for a worker that needs the same lock in _prune.
@@ -475,7 +482,72 @@ def warm_attachment_previews(source: Path, content_type: str) -> None:
             pass
 
 
+# A compact contact sheet lets short videos show a timeline even when a
+# WebView cannot run two decoders. Only use a previously normalized stream,
+# and never transcode an original or delay its playback to obtain a preview.
+_TIMELINE = 'timeline-v1.webp'
+
+
+def _timeline_input(directory: Path) -> Path | None:
+    for name in ('playback-compat.mp4', 'playback.mp4'):
+        small = directory / name
+        if small.is_file():
+            return small
+    return None
+
+
+def _generate_timeline(small: Path, target: Path) -> None:
+    metadata = video_metadata(small)
+    duration = metadata.get('duration', 0)
+    if not 1 <= duration <= 60:
+        raise ValueError('No compact timeline for this duration')
+    scale = min(1, 192 / max(metadata['width'], metadata['height']))
+    w, h = (max(2, round(metadata[key] * scale)) for key in ('width', 'height'))
+    # Exactly 12 bin centres, laid out in four columns and three rows.
+    # One bounded decoder, at most 1.3 MiB of pixels, no temporary frames.
+    command = [shutil.which('ffmpeg') or 'ffmpeg', '-v', 'error', '-nostdin', '-threads', '1',
+               '-filter_threads', '1', '-protocol_whitelist', 'file,pipe', '-i', str(small.resolve()),
+               '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', f'fps={12 / duration:.8f},scale={w}:{h}',
+               '-frames:v', '12', '-threads:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']
+    pixels = _run_video_decoder(command, timeout=6).stdout
+    stride = w * h * 3
+    if len(pixels) != stride * 12:
+        raise ValueError('Incomplete video timeline')
+    sheet = Image.new('RGB', (w * 4, h * 3))
+    for index in range(12):
+        frame = Image.frombytes('RGB', (w, h), pixels[index*stride:(index+1)*stride])
+        sheet.paste(frame, (w * (index % 4), h * (index // 4)))
+    temporary = target.with_suffix(f'.{uuid.uuid4().hex}.next')
+    try:
+        sheet.save(temporary, format='WEBP', quality=76, method=3)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    _prune(target.parent.parent)
+
+
+def _video_timeline(source: Path) -> Path | None:
+    directory = preview_directory(source)
+    target = directory / _TIMELINE
+    if target.is_file():
+        return target
+    small = _timeline_input(directory)
+    if not small or not shutil.which('ffmpeg') or not 1 <= video_metadata(source).get('duration', 0) <= 60:
+        return None
+    # Join a duplicate, but do not queue this optional work behind playback
+    # jobs. Keep the other decoder slot free for foreground conversions.
+    future = _schedule_job(str(target), _generate_timeline, small, target, playback=True, limit=1)
+    if future is not None:
+        try:
+            future.result(timeout=7)
+        except (TimeoutError, OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return target if target.is_file() else None
+
+
 def attachment_preview(source: Path, content_type: str, variant: str) -> Path | None:
+    if variant == 'timeline':
+        return _video_timeline(source) if content_type.startswith('video/') else None
     if variant not in {'thumb', 'display', 'full'}:
         return None
     target = preview_directory(source) / f'{variant}.webp'
@@ -551,6 +623,9 @@ def video_playback_options(source: Path) -> list[dict]:
     metadata = video_metadata(source)
     options = [{"id": "original", "state": "ready", 'width': metadata.get('width'), 'height': metadata.get('height'),
                 'compatible_playback': 'full' if converter or (directory / 'playback-full.mp4').is_file() else None}]
+    if (directory / _TIMELINE).is_file() or (
+            converter and 1 <= metadata.get('duration', 0) <= 60 and _timeline_input(directory)):
+        options[0]['timeline'] = '4x3'
     for quality, filename, height in [('hd', 'playback.mp4', 720), ('low', 'playback-compat.mp4', 480)]:
         ready = (directory / filename).is_file()
         if ready or converter:

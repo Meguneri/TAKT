@@ -119,7 +119,7 @@ test('Worker retries a failed message fanout without duplicating inbox or events
     sqlite.exec(appSource.split('SCHEMA = """')[1].split('"""')[0]);
     sqlite.exec(`CREATE TABLE message_fanout_pending (
       message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
-      CREATE UNIQUE INDEX idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active';
+      CREATE UNIQUE INDEX idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active' AND kind <> 'reminder';
       CREATE TRIGGER trg_message_fanout_pending AFTER INSERT ON messages BEGIN
         INSERT INTO message_fanout_pending(message_id, created_at) VALUES (NEW.id, NEW.created_at); END;
       INSERT INTO users (id, username, display_name, avatar, created_at) VALUES
@@ -1213,7 +1213,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const appearanceResponse = await worker.fetch(new Request('https://takt.test/assets/js/appearance-controls.js'), {});
   const appearanceScript = await appearanceResponse.text();
   assert.match(appearanceScript, /localStorage\.getItem\('takt\.theme'\) \|\| 'dark'/);
-  assert.match(appearanceScript, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'\]/);
+  assert.match(appearanceScript, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light'\]/);
   assert.match(script, /setThemePickerOpen/);
   const presenceAsset = await worker.fetch(new Request('https://takt.test/assets/js/conversation-presence.js'), {});
   const presenceSource = await presenceAsset.text();
@@ -1479,7 +1479,11 @@ test('built Sites worker serves its static assets without an asset binding', asy
   const phoneRhythm=css.match(/\/\* Phone conversations use[\s\S]*?\n\}/)?.[0];
   assert.ok(phoneRhythm);
   assert.match(phoneRhythm, /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
-  assert.doesNotMatch(css.replace(phoneRhythm,''), /\.message-row\.outgoing \.message-quick-actions/);
+  assert.match(css.replace(phoneRhythm,''), /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
+  const scene = await worker.fetch(new Request('https://takt.test/assets/js/aurora-scene.js'), {});
+  assert.equal(scene.status, 200);
+  assert.match(scene.headers.get('content-type'), /javascript/);
+  assert.match(await scene.text(), /globalThis\.TaktAurora = \{mount, paintStill\}/);
   assert.match(messageRowsSource, /footer\.append\(reactions\);\s+bubbleStack\.append\(footer\)/);
   assert.match(css, /@media \(hover: none\) \{[\s\S]+\.message-quick-actions \{ display: none; \}/);
   const interactionsAsset = await worker.fetch(new Request('https://takt.test/assets/js/messenger-interactions.js'), {});

@@ -6,7 +6,7 @@ window.TaktMessengerData = (runtime) => {
     app, tr, getLocale, formatSize, make, iconMarkup, messageInput, messageArea, chatPanel, mobileLayoutPreference,
     getState, getActiveChatId, getRenderedChatId, getUserId, getSessionGeneration, deviceId, deviceLabel, session,
     ui, conversationCache, conversationDirty, replying, messagesById, conversationCacheLimit,
-    conversationRenderStart, conversationWindows, clientRelease, notificationDevice, packagedDesktop, packagedMac,
+    conversationRenderStart, conversationWindows, clientRelease, notificationDevice, packagedDesktop, packagedMac, packagedAndroid,
     navigation, getView, callState, pinnedMessageIds, manuallyUnreadChats, list, wait, profilePopover,
     notificationsDialog, notificationStatus, notificationStatusTitle, notificationStatusCopy, notificationToggle,
     notificationTest, notificationSettingsForm, quietEnabled, quietHours, quietStart, quietEnd, notificationTimezone,
@@ -101,6 +101,10 @@ window.TaktMessengerData = (runtime) => {
     nativeNotificationsOptedOut, nativeNotificationPermission, waitForNotification, showToast, playSound, tr,
   });
 
+  const quietInForeground = window.TaktForegroundAlerts({
+    app, packagedDesktop, packagedMac, packagedAndroid, nativeFcmBridge, tr, showToast,
+  });
+
   const {
     realtime, remoteTypingByChat, syncAppBadge, syncTabNotification, syncNativeVisibleConversation, syncFeedNotificationControl,
     chatMessageNotificationAllowed, applyChatNotificationMode, preserveAcknowledgedNotificationModes, flushDeferredChatNotifications,
@@ -108,7 +112,7 @@ window.TaktMessengerData = (runtime) => {
     removeConversationMessage, scheduleRealtimeRefresh, startRealtime, restartRealtime,
     poll, schedulePoll, suspendForegroundSync, resumeForegroundSync,
   } = window.TaktRealtimeSync({
-    app, tr, session, navigation, packagedDesktop, packagedMac, getState, getActiveChatId, getRenderedChatId,
+    app, tr, session, navigation, packagedDesktop, packagedMac, quietInForeground, getState, getActiveChatId, getRenderedChatId,
     getSessionGeneration, getView, getCall: () => callState.currentCall, getPinnedMessages: () => ui.activePinnedMessages,
     isPinterestActive: () => runtime.dialogs.isPinterestActive(), presenceSurfaceActive, nativeFcmBridge, mobileLayoutPreference,
     conversationCache, conversationDirty, messagesById, pinnedMessageIds, manuallyUnreadChats, messageArea, list,

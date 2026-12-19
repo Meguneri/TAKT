@@ -102,9 +102,20 @@
 .header-menu > button, .message-menu > button { width: 100%; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; font-size: 13px; }
 .header-menu > button:hover, .message-menu > button:hover { background: var(--soft); }
 .danger-action { color: #b83a4d !important; }
-.reaction-picker { display: flex; justify-content: space-between; gap: 2px; padding: 4px 3px 7px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.reaction-picker button { width: 34px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 24px; line-height: 1; }
+.message-menu { width: min(238px, calc(100vw - 16px)); }
+.reaction-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 4px 3px 7px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.reaction-picker button { width: 100%; height: 38px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font-size: 24px; line-height: 1; }
 .reaction-picker button:hover { background: var(--soft); }
+.reaction-picker button[aria-pressed="true"] { background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--primary); }
+@media (max-width: 820px), (pointer: coarse) {
+  .reaction-picker button { min-height: 44px; touch-action: manipulation; }
+}
+@media (min-width: 821px) and (min-height: 521px) and (pointer: coarse) {
+  .message-menu { width: 264px; }
+}
+@media (min-width: 560px) and (max-height: 520px) and (pointer: coarse) {
+  .reaction-picker { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+}
 
 .compact-dialog { width: min(460px, calc(100vw - 28px)); }
 .confirm-shell { width: min(430px, calc(100vw - 28px)); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; overflow: visible; }
@@ -141,6 +152,8 @@
 .notification-settings-form { display: grid; gap: 10px; margin-top: 18px; }
 .notification-settings-form fieldset { display: grid; gap: 12px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 15px; }
 .notification-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; }
+.notification-switch.quiet-foreground { padding: 10px 2px; }
+.notification-switch.quiet-foreground[hidden] { display: none; }
 .notification-switch > span, .chat-notification-settings > label { display: grid; gap: 3px; }
 .notification-switch strong, .chat-notification-settings strong { font-size: 13px; }
 .notification-switch input { width: 39px; height: 23px; appearance: none; flex: 0 0 auto; margin: 0; border-radius: 13px; background: var(--line-strong); cursor: pointer; transition: background-color var(--motion-fast) ease; }
@@ -729,4 +742,22 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .toast { right: 12px; bottom: calc(var(--takt-navigation-height, calc(76px + env(safe-area-inset-bottom))) + 14px); max-width: calc(100vw - 24px); }
 }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+
+/* Show the same colours in Settings and in the quick theme picker. */
+.settings-shell .mobile-theme-options button[role="radio"] {
+  position: relative; font-size: var(--font-micro); gap: 6px; padding: 8px;
+  overflow-wrap: anywhere;
+}
+.settings-shell .mobile-theme-options .theme-swatch { width: 29px; height: 29px; }
+.settings-shell .mobile-theme-options .theme-swatch .ui-icon { width: 16px; height: 16px; }
+.settings-shell .mobile-theme-options button:is([data-mobile-theme-choice="kda-firestar"], [data-mobile-theme-choice="aurora"], [data-mobile-theme-choice="aestryon"]) {
+  display: flex; justify-content: flex-start; text-align: start; gap: 10px; padding-inline: 10px 28px;
+}
+.settings-shell .mobile-theme-options button[aria-checked="true"]::after {
+  content: ""; position: absolute; inset-inline-end: 10px; top: 10px; width: 6px; height: 10px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.settings-shell .mobile-theme-options button:is([data-mobile-theme-choice="kda-firestar"], [data-mobile-theme-choice="aurora"], [data-mobile-theme-choice="aestryon"])::after {
+  top: calc(50% - 6px); inset-inline-end: 16px;
+}
+html:not([data-theme-variant="kda-firestar"]) .settings-shell [data-wallpaper-settings] { display: none; }

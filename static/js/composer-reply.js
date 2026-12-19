@@ -57,7 +57,11 @@ window.TaktComposerReply = ({
     const generation = getSessionGeneration();
     await navigateToChat(chatId);
     if (generation !== getSessionGeneration() || Number(getChatId()) !== chatId) return;
-    showReplyTarget({ id: item.message_id, body: item.body, sender: item.title });
+    // Direct chats may have a personal contact name. In a group, identify
+    // the person who wrote the message, even for an older inbox snapshot.
+    const mine = item.sender_id && Number(item.sender_id) === Number(getState()?.current_user?.id);
+    const author = mine ? tr('Вы', 'You') : item.chat_kind === 'group' ? item.sender || messagesById?.get(String(item.message_id))?.sender : null;
+    showReplyTarget({ id: item.message_id, body: item.body, sender: author || item.title });
   };
 
   const replyFromRow = (target) => {

@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktMediaViewerGestures = ({
-  mediaViewer, mediaViewerStage, mediaViewerImage, mediaViewerVideo, mobileLayoutPreference,
+  mediaViewer, mediaViewerStage, mediaViewerImage, mediaViewerVideo, mobileLayoutPreference, onVideoTransform,
   tr, closeMediaViewer, navigateMediaViewer, toggleViewerVideoPlayback, openViewerVideoFullscreen, showViewerVideoControls,
 }) => {
   let viewerSuppressClick = false;
@@ -29,6 +29,7 @@ window.TaktMediaViewerGestures = ({
       media.style?.setProperty('--viewer-x', `${viewerTranslateX}px`);
       media.style?.setProperty('--viewer-y', `${viewerTranslateY}px`);
     }
+    if (!mediaViewerVideo.hidden) onVideoTransform?.();
     const zoomed = viewerScale > 1.001;
     if (paintedZoomed === zoomed) return;
     paintedZoomed = zoomed;
@@ -72,21 +73,26 @@ window.TaktMediaViewerGestures = ({
     const pointY = Number.isFinite(event?.clientY) ? event.clientY : rect.top + rect.height / 2;
     applyViewerTransform(2, rect.left + rect.width / 2 - pointX, rect.top + rect.height / 2 - pointY, rect);
   };
-  // object-fit: contain leaves clickable letterboxing INSIDE the media element.
-  // Hit-test the painted pixels, not just event.target or the element's box.
-  const viewerPointHitsMedia = (event, media) => {
-    if (event.type === 'click' && event.detail === 0) return true; // Keyboard activation has no pointer position.
+  // Letterboxing is inside the element. Both hit testing and the control
+  // panel use the same painted rectangle, including zoom, pan and fill.
+  const viewerMediaBounds = media => {
     const width = media.naturalWidth || media.videoWidth;
     const height = media.naturalHeight || media.videoHeight;
     const rect = media.getBoundingClientRect();
-    if (!width || !height || !rect.width || !rect.height) return false;
-    const scale = media === mediaViewerVideo && mediaViewer.dataset?.videoFill === 'true'
-      ? Math.max(rect.width / width, rect.height / height)
-      : Math.min(rect.width / width, rect.height / height);
-    const left = rect.left + (rect.width - width * scale) / 2;
-    const top = rect.top + (rect.height - height * scale) / 2;
-    return event.clientX >= left && event.clientX <= left + width * scale
-      && event.clientY >= top && event.clientY <= top + height * scale;
+    if (!width || !height || !rect.width || !rect.height) return null;
+    const fill = media === mediaViewerVideo && mediaViewer.dataset?.videoFill === 'true';
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const w = fill ? rect.width : width * scale;
+    const h = fill ? rect.height : height * scale;
+    const left = rect.left + (rect.width - w) / 2;
+    const top = rect.top + (rect.height - h) / 2;
+    return { left, top, right: left + w, bottom: top + h };
+  };
+  const viewerPointHitsMedia = (event, media) => {
+    if (event.type === 'click' && event.detail === 0) return true; // Keyboard activation has no pointer position.
+    const rect = viewerMediaBounds(media);
+    return !!rect && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
   };
   const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .viewer-jump, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
   mediaViewer.addEventListener('cancel', (event) => {
@@ -246,6 +252,6 @@ window.TaktMediaViewerGestures = ({
   });
 
 
-  return { resetViewerTransform, viewerPointHitsMedia };
+  return { resetViewerTransform, viewerPointHitsMedia, viewerMediaBounds };
 };
 })();

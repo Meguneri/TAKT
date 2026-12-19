@@ -79,7 +79,7 @@ window.TaktMessageRows = ({
     || (hasHotsEmoji(String(value || '').trim()));
   const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
-    && !message.transcript && !message.reactions?.length && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
+    && !message.transcript && !message.forward && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
 
   const messageAuthorKey = (message) => String(message.sender_id || `${message.mine ? 'mine' : 'peer'}:${message.sender || ''}`);
@@ -189,6 +189,7 @@ window.TaktMessageRows = ({
     row.classList.toggle('is-pending', Boolean(message.pending));
     row.classList.toggle('is-failed', Boolean(message.failed));
     row.classList.toggle('has-reactions', Boolean(message.reactions?.length));
+    row.classList.toggle('is-direct', chatKind === 'direct');
     row.classList.toggle('is-compact', isCompactMessage(message, chatKind, visibleBody));
     row.classList.toggle('is-hero-sticker', !message.deleted && message.media?.provider === 'takt');
     row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
@@ -266,6 +267,7 @@ window.TaktMessageRows = ({
     const stateClass = message.pending ? ' is-pending' : message.failed ? ' is-failed' : '';
     const row = make('article', `message-row ${message.mine ? 'outgoing' : 'incoming'}${showIdentity ? ' has-identity' : ' is-continuation'}${message.kind === 'voice' ? ' voice-message' : ''}${message.media || visualAttachment ? ' has-media' : ''}${message.reactions?.length ? ' has-reactions' : ''}${message.deleted ? ' is-deleted' : ''}${compactText ? ' is-compact' : ''}${stateClass}`);
     row.dataset.messageId = message.id;
+    row.classList.toggle('is-direct', chatKind === 'direct');
     row.classList.toggle('is-single-emoji', !message.deleted && !message.attachment && !message.attachments?.length && !message.media && !message.reply && !message.forward && isSingleEmoji(visibleBody));
     row.classList.toggle('is-hero-sticker', !message.deleted && message.media?.provider === 'takt');
     row.dataset.messageSignature = contentSignature;

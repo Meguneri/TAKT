@@ -11,7 +11,7 @@ window.TaktConversationCommands = ({
   scheduleDraftSave, openLater, restoreInboxItem, markDone, clearInbox, dismissMobileKeyboard, mediaPicker, attachmentPopover,
   hidePopover, togglePopover, openMediaPicker, retryOutboxItem, cancelOutboxItem, discardOutboxItem, enqueueOutboxItem,
   failedSendsByChat, openMessageMenu, chatCardMenu, closeChatCardMenu, openChatCardMenu, requestJson, manuallyUnreadChats,
-  forgetAcknowledgedRead, syncAppBadge, syncTabNotification, renderChats, showToast, moveChatToTrash, restoreTrashedChat,
+  forgetAcknowledgedRead, acknowledgeConversationRead, syncAppBadge, syncTabNotification, renderChats, showToast, moveChatToTrash, restoreTrashedChat,
   deleteTrashedChat, replyFromMenu, openForwardDialog, saveMessage, navigateToSource, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
   pinnedMessageIds, pinnedListDialog, renderPinnedList, openAppDialog, jumpToReplySource, pinnedMessageBar, openReportMessage,
   getFavoriteMedia, mediaFavoriteKey, favoriteItem, toggleMediaFavorite, startInlineMessageEdit, cancelInlineMessageEdit,
@@ -19,6 +19,10 @@ window.TaktConversationCommands = ({
   createInvite, leaveGroup,
 }) => {
   const pendingLegacyRetries = new Set();
+  const refreshChatCards = () => {
+    const view = getView();
+    if (view === 'chats' || view === 'spaces') renderChats(view === 'spaces');
+  };
   const retryKey = (chatId, row) => [session.startupViewGeneration, chatId, row.dataset.messageId].join(':');
   const forgetFailedRow = (chatId, row) => {
     const remaining = (failedSendsByChat.get(chatId) || []).filter(message => String(message.id) !== row.dataset.messageId);
@@ -158,6 +162,25 @@ window.TaktConversationCommands = ({
       closeChatCardMenu();
       if (chat?.kind === 'direct') openPeerProfile(null, chat);
     },
+    'mark-chat-read': async (target) => {
+      // Only acknowledge what was visible when the menu opened. A message
+      // arriving while the menu is up must keep its own unread indicator.
+      const through = Number(target.dataset.readThrough);
+      const chatId = Number(getMenuChatId());
+      const userId = Number(session.serverState?.current_user?.id);
+      const generation = session.startupViewGeneration;
+      closeChatCardMenu();
+      if (!chatId || !userId || !through) return;
+      try {
+        await requestJson(`/api/chats/${chatId}/messages?read=1&through=${through}&limit=1&ack=1`, { cache: 'no-store' });
+        if (generation !== session.startupViewGeneration || userId !== Number(session.serverState?.current_user?.id)) return;
+        manuallyUnreadChats.delete(chatId);
+        acknowledgeConversationRead(chatId, through, userId);
+        refreshChatCards();
+      } catch (error) {
+        if (generation === session.startupViewGeneration) showToast(error.message);
+      }
+    },
     'mark-chat-unread': () => {
       const chatId = Number(getMenuChatId()); closeChatCardMenu();
       const generation = session.startupViewGeneration;
@@ -169,7 +192,7 @@ window.TaktConversationCommands = ({
         if (chat) chat.unread_count = Math.max(1, Number(chat.unread_count || 0));
         void syncAppBadge();
         syncTabNotification();
-        if (getView() === 'chats') renderChats();
+        refreshChatCards();
         showToast(tr('Диалог отмечен непрочитанным', 'Chat marked as unread'));
       }).catch((error) => { if (generation === session.startupViewGeneration) showToast(error.message); });
     },

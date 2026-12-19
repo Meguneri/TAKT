@@ -2,6 +2,34 @@
 (() => {
 'use strict';
 
+// This setting applies to the device, like the native notification sound.
+// A single stored value also controls Android FCM when the WebView is idle.
+window.TaktForegroundAlerts = ({app, packagedDesktop, packagedMac, packagedAndroid, nativeFcmBridge, tr, showToast}) => {
+  if (packagedMac) return () => true;
+  const input = app.querySelector('[data-quiet-foreground]');
+  const bridge = packagedAndroid ? nativeFcmBridge() : null;
+  const key = 'takt.notifications.quietForeground';
+  if (!input || (!packagedDesktop && !(bridge?.getQuietForeground && bridge?.setQuietForeground))) return () => false;
+  let quiet = false;
+  try {
+    quiet = bridge ? bridge.getQuietForeground() === true : localStorage.getItem(key) === 'true';
+  } catch { return () => false; }
+  input.checked = quiet;
+  input.closest('label').hidden = false;
+  input.addEventListener('change', () => {
+    try {
+      if (bridge) {
+        if (bridge.setQuietForeground(input.checked) !== true) throw new Error('Native preference unavailable');
+      } else localStorage.setItem(key, String(input.checked));
+      quiet = input.checked;
+    } catch {
+      input.checked = quiet;
+      showToast(tr('Не получилось изменить уведомления на этом устройстве', 'Could not change notifications on this device'));
+    }
+  });
+  return () => quiet;
+};
+
 window.TaktNativeNotifications = ({
   packagedDesktop, packagedMac, getSoundsEnabled, nativeNotificationInvoke, nativeNotificationsSupported,
   nativeFcmSupported, nativeUpdateState, nativeNotificationsOptedOut, nativeNotificationPermission,

@@ -8,7 +8,8 @@ object NotificationVisibilityPolicy {
     incomingChatId: Long?,
     visibleUserId: Long?,
     visibleChatId: Long?,
+    quietForeground: Boolean = false,
   ): Boolean = appForeground && !forceShow
     && incomingUserId != null && incomingChatId != null
-    && incomingUserId == visibleUserId && incomingChatId == visibleChatId
+    && (quietForeground || (incomingUserId == visibleUserId && incomingChatId == visibleChatId))
 }

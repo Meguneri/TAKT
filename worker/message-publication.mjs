@@ -70,12 +70,23 @@ export function createMessagePublication({
     const existing = await findPublished(db, user.id, clientId);
     if (existing) return duplicateResponse(existing, user.id, true);
     const createdAt = new Date().toISOString();
+    // Do the Saved check and insert in one D1 statement. Ordinary forward
+    // destinations are still allowed to receive the same message repeatedly.
+    const savedMatch = `SELECT copy.id FROM chats saved JOIN messages copy ON copy.chat_id = saved.id
+      WHERE saved.id = ? AND saved.saved_owner_id = ? AND copy.sender_id = ?
+        AND copy.forwarded_from_id = ? AND copy.deleted_at IS NULL AND copy.edited_at IS NULL`;
+    const match = [targetChatId, user.id, user.id, messageId];
     const result = await db.prepare(`
       INSERT OR IGNORE INTO messages
         (chat_id, sender_id, body, kind, forwarded_from_id, attachment_id, transcript, client_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(targetChatId, user.id, source.body, source.kind, messageId, source.attachment_id, source.transcript || '', clientId, createdAt).run();
-    if (!result.meta.changes) return duplicateResponse(await findPublished(db, user.id, clientId), user.id, true);
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (${savedMatch})
+    `).bind(targetChatId, user.id, source.body, source.kind, messageId, source.attachment_id, source.transcript || '',
+      clientId, createdAt, ...match).run();
+    if (!result.meta.changes) {
+      const row = await db.prepare(messageSql(`m.id = (${savedMatch} ORDER BY copy.id DESC LIMIT 1)`)).bind(...match).first()
+        || await findPublished(db, user.id, clientId);
+      return row ? duplicateResponse(row, user.id, true) : json({error: 'Избранное изменилось. Повторите действие.'}, 409);
+    }
     const id = result.meta.last_row_id;
     await db.prepare(`
       INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, position)

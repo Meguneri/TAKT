@@ -178,3 +178,23 @@ test('one scene follows the active panel, yields to personal appearance and stop
  data.mobileWallpaper='akali';change('data-mobile-wallpaper');
  assert.equal(stops,3);
 });
+
+test('Northern Lights has its own boot variant, desktop and mobile choices, independent of KDA artwork', () => {
+  const html = readFileSync(new URL('../templates/messenger.html', import.meta.url), 'utf8');
+  for (const attr of ['data-theme-choice', 'data-mobile-theme-choice']) {
+    assert.equal(html.split(attr + '="aurora"').length, 2);
+  }
+  const dataset = {desktopWallpaper:'ahri', mobileWallpaper:'akali'};
+  const box = {window:{}, localStorage:{getItem:key => key === 'takt.theme' ? 'aurora' : null},
+    document:{documentElement:{dataset,style:{getPropertyValue:()=>''}}, querySelector:()=>null}};
+  vm.runInNewContext(readFileSync(new URL('../static/js/appearance-controls.js', import.meta.url), 'utf8'), box);
+  const prefs = box.window.TaktAppearancePreferences();
+  assert.equal(prefs.initialTheme, 'aurora');
+  assert.equal(dataset.themeVariant, 'aurora');
+  assert.equal(dataset.theme, 'dark');
+  prefs.applyThemeAttributes('kda-firestar');
+  assert.equal(dataset.desktopWallpaper, 'ahri');
+  assert.equal(dataset.mobileWallpaper, 'akali');
+  prefs.applyThemeAttributes('aurora');
+  assert.equal(dataset.themeVariant, 'aurora');
+});

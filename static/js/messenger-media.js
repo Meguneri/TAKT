@@ -5,7 +5,7 @@ window.TaktMessengerMedia = ({
   app, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize,
   packagedDesktop, packagedAndroid, packagedMac, nativeShellDetected, motionPreference, mobileLayoutPreference,
   getLocale, getState, getUserId, getActiveChatId, getMenuMessage, getMessages, canReachServer,
-  canSaveMessage, saveMessage,
+  canSaveMessage, syncSavedAction, saveMessage,
   showToast, requestJson, waitForClientOperation, recordUiMetric, persistMediaDimensions, deletePersistedMediaDimensions,
   enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover, messageAuthorKey,
   playMotion, motionValue, easingValue, openAppDialog, syncCosmosAnimation, releaseConversationEnd,
@@ -104,7 +104,7 @@ window.TaktMessengerMedia = ({
     tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
     loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
     mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation,
-    canSaveMessage, saveMessage,
+    canSaveMessage, syncSavedAction, saveMessage,
     stopInlinePlayback: () => stopInlinePlayback(),
   });
 

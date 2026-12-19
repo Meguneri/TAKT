@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktClientRefresh = ({
-  session, navigation, realtime, app, messageArea, tr, pendingSendsByChat, loadState, openChat, resumeStartupSession,
+  session, navigation, realtime, app, messageArea, tr, conversationCache, pendingSendsByChat, loadState, openChat, resumeStartupSession,
   cancelStartupJson, presenceSurfaceActive, retryVisibleImages, restartRealtime, scheduleOutboxFlush, scheduleRealtimeRefresh, checkConnection,
 }) => {
   let pollBusy = false;
@@ -13,13 +13,23 @@ window.TaktClientRefresh = ({
     if (session.cachedStartupPending) { void resumeStartupSession(); return; }
     pollBusy = true;
     try {
+      const chatId = navigation.activeChatId;
+      const cached = conversationCache.get(chatId);
+      // While reading an older page, the last rendered ID intentionally
+      // differs from the live tail. Compare successive server summaries.
+      const historical = cached?.focus_message_id && cached.next_after;
+      const previousTail = historical ? session.serverState.chats.find(chat => chat.id === chatId)?.last_message_id : null;
       const state = await loadState(true);
-      const activeChat = state.chats.find((chat) => chat.id === navigation.activeChatId);
-      const sentReceipt = activeChat?.last_sent_message_id
+      if (!chatId || chatId !== navigation.activeChatId || document.hidden || pendingSendsByChat.has(chatId)) return;
+      const activeChat = state.chats.find(chat => chat.id === chatId);
+      if (!activeChat) return;
+      const sentReceipt = activeChat.last_sent_message_id
         ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
         : null;
-      const receiptNeedsRefresh = Boolean(!activeChat?.saved && activeChat?.last_sent_read_at && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read'));
-      if (!document.hidden && !pendingSendsByChat.has(navigation.activeChatId) && ((activeChat?.last_message_id || 0) !== navigation.lastMessageId || receiptNeedsRefresh)) {
+      const receiptNeedsRefresh = !activeChat.saved && activeChat.last_sent_read_at && (!historical || sentReceipt)
+        && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read');
+      const expectedTail = historical ? previousTail || 0 : navigation.lastMessageId;
+      if ((activeChat.last_message_id || 0) !== expectedTail || receiptNeedsRefresh) {
         await openChat(navigation.activeChatId, true, app.classList.contains('chat-open'));
       }
     } catch { /* the next cycle retries */ }

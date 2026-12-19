@@ -61,6 +61,10 @@ async function postpone(viewport) {
   if (mobile) await message.tap();
   else await message.click({ button: 'right' });
   await activate(page.locator('[data-message-menu] [data-action="menu-later"]'));
+  const note = 'Проверить <бюджет> ' + viewport.width;
+  await page.locator('[data-later-note]').fill(note);
+  const time = page.locator('[data-later-minutes="30"] small');
+  assert.match(await time.textContent(), /\d{1,2}:\d{2}/);
   const saved = page.waitForResponse(r => r.url() === `${base}/api/messages/${id}/later` && r.request().method() === 'POST');
   await activate(page.locator('[data-later-minutes="30"]'));
   const response = await saved;
@@ -68,7 +72,7 @@ async function postpone(viewport) {
   const reminder = await response.json();
   assert.equal(reminder.status, 'later');
   await context.close();
-  return { id, body, inboxId: reminder.id };
+  return { id, body, note, inboxId: reminder.id };
 }
 
 async function checkReturn(viewport, sources) {
@@ -92,6 +96,15 @@ async function checkReturn(viewport, sources) {
     const row = page.locator(`.message-area .message-row[data-message-id="${source.id}"]`);
     if (!index) assert.equal(await row.count(), 0, 'Source must be outside the initial history window');
     const count = focusResponses.length;
+    const details = card.locator('details.inbox-note');
+    await details.waitFor();
+    assert.equal(await details.locator('p').isVisible(), false);
+    if (mobile) await activate(details.locator('summary'));
+    else await details.locator('summary').press('Enter');
+    await details.locator('p').waitFor();
+    assert.equal(await details.locator('p').textContent(),source.note);
+    await activate(details.locator('summary'));
+    assert.equal(focusResponses.length,count,'Reading a private note must not navigate');
     if (!mobile && index) await card.press('Enter');
     else await activate(card.locator('.card-heading'));
     await row.and(page.locator('.is-reply-focus')).waitFor();
@@ -134,12 +147,40 @@ async function checkReturn(viewport, sources) {
     assert.equal(result.status, status);
     await card.waitFor({ state: 'hidden' });
     assert.equal(focusResponses.length, count, action + ' triggered navigation');
-    if (mobile) assert.equal(await page.locator('.messenger-app.chat-open').count(), 0);
+    if (mobile) {
+      assert.equal(await page.locator('.messenger-app.chat-open').count(), 0);
+      // A reminder can empty the Later tab. The confirmation must still
+      // leave the title, both tabs and the next card accessible immediately.
+      const toast = page.locator('.toast.is-visible');
+      await toast.waitFor();
+      const positions = await toast.evaluate(async node => {
+        await Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => {})));
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const message = node.getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('[data-filter]:not([hidden])')];
+        return { title:rect('[data-view-title]').bottom, tabs:rect('[data-filter-row]').bottom,
+          top:message.top, bottom:message.bottom, list:rect('[data-inbox-list]').top,
+          usable:tabs.every(button => {
+            const box = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+          }) };
+      });
+      assert.ok(positions.usable && positions.title <= positions.top && positions.tabs <= positions.top
+        && positions.bottom <= positions.list + 1, JSON.stringify(positions));
+    }
   }
+  await activate(page.locator('[data-filter="all"]'));
+  const restored = page.locator(`.inbox-card[data-inbox-id="${sources[0].inboxId}"][data-status="active"]`);
+  await restored.waitFor();
+  assert.equal(await restored.getAttribute('data-inbox-message-id'),String(sources[0].id));
+  await activate(restored.locator('summary'));
+  await restored.locator('details p').waitFor();
+  assert.equal(await restored.locator('details p').textContent(),sources[0].note);
   // Reuse both original reminders in the other layout, with a fresh browser cache.
   if (!mobile) {
     for (const { inboxId } of sources) {
-      const data = { status: 'later', remind_at: state.inbox.find(item => item.id === inboxId).remind_at };
+      const original = state.inbox.find(item => item.id === inboxId);
+      const data = { status: 'later', remind_at: original.remind_at, note: original.note };
       const reset = await context.request.patch(`${base}/api/inbox/${inboxId}`, { headers, data, maxRedirects: 0 });
       assert.equal(reset.status(), 200);
     }

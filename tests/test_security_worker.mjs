@@ -364,3 +364,120 @@ test('Worker validates attachment visibility before probing storage and never re
    assert.deepEqual(calls,['object.preview-display','object.preview-thumb','object']);
  } finally { sqlite.close(); }
 });
+
+test('Worker keeps a single private bookmark across two devices and guards undo by copy ID', async () => {
+  const {sqlite, db} = fixture();
+  db.batch = statements => Promise.all(statements.map(s => s.run()));
+  try {
+    sqlite.exec(`INSERT INTO chats(id,kind,title,avatar,saved_owner_id,created_at) VALUES(2,'direct','Saved','',1,'now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(2,1);`);
+    const events = [];
+    const { forwardMessage } = messageFixture({notifyMembers: async (...args) => events.push(args[2])});
+    const { savedMessage } = createMessageActions({json});
+    const save = client_id => forwardMessage({json: async () => ({chat_id:2, client_id})}, db, 1, {id:1});
+    const responses = await Promise.all([save('desk'), save('phone')]);
+    assert.deepEqual(responses.map(r=>r.status).sort(), [200,201]);
+    const copies = await Promise.all(responses.map(r=>r.json()));
+    const id = copies[0].message.id;
+    assert.equal(copies[1].message.id, id);
+    assert.deepEqual(events, [id]);
+    const status = async uid => (await savedMessage(db, 1, {id:uid})).json();
+    assert.deepEqual(await status(2), {copy_id:null});
+    assert.deepEqual(await status(1), {copy_id:id});
+    assert.equal((await savedMessage(db, 1, {id:1}, 1)).status, 409);
+    await savedMessage(db, 1, {id:1}, id);
+    assert.deepEqual(await status(1), {copy_id:null});
+    const changes = sqlite.prepare('SELECT user_id, chat_id, kind, payload FROM realtime_events').all();
+    assert.deepEqual(changes.map(e=>[e.user_id,e.chat_id,e.kind,JSON.parse(e.payload)]),
+      [[1,2,'chat',{action:'message-deleted',message_id:id}]]);
+    assert.equal(sqlite.prepare('SELECT body FROM messages WHERE id=1').get().body, 'private');
+    assert.equal((await save('again')).status, 201);
+    assert.equal((await savedMessage(db, 1, {id:1}, id)).status, 409);
+  } finally { sqlite.close(); }
+});
+
+test('Worker preserves edited notes and removes even large sets of old private duplicates in one batch', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    sqlite.exec(`INSERT INTO chats(id,kind,title,avatar,saved_owner_id,created_at) VALUES(2,'direct','Saved','',1,'now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(2,1);
+      INSERT INTO messages(id, chat_id, sender_id, forwarded_from_id, body, created_at, edited_at)
+      VALUES(2,2,1,1,'My own note','now','later');`);
+    const {savedMessage} = createMessageActions({json});
+    const {forwardMessage} = messageFixture();
+    assert.equal((await (await savedMessage(db,1,{id:1})).json()).copy_id, null);
+    const response = await forwardMessage({json:async()=>({chat_id:2,client_id:'new'})}, db, 1, {id:1});
+    assert.equal(response.status,201);
+    const insert = sqlite.prepare("INSERT INTO messages(chat_id,sender_id,body,forwarded_from_id,created_at) VALUES(2,1,'private',1,'now')");
+    for (let i=0;i<180;i++) insert.run();
+    const copy = (await (await savedMessage(db,1,{id:1})).json()).copy_id;
+    let writes = 0;
+    db.batch = statements => { writes+=statements.length; return Promise.all(statements.map(s=>s.run())); };
+    assert.equal((await savedMessage(db, 1, {id:1},copy)).status, 200);
+    assert.ok(writes <= 6);
+    assert.deepEqual(sqlite.prepare('SELECT body FROM messages WHERE chat_id=2 AND deleted_at IS NULL').all().map(m=>m.body), ['My own note']);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM realtime_events WHERE user_id=1 AND chat_id=2 AND json_extract(payload,'$.action')='message-deleted'").get().n,181);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM realtime_events WHERE user_id=2').get().n,0);
+  } finally { sqlite.close(); }
+});
+
+test('Worker accepts every visible reaction and concurrent repeats keep one vote', async () => {
+  const {sqlite,db} = fixture();
+  try {
+    const allowed = vm.runInNewContext(section('const ALLOWED_REACTIONS = ', 'const APPEARANCE_THEMES') + 'ALLOWED_REACTIONS');
+    const {messageJson} = messageFixture();
+    const {toggleReaction} = createMessageActions({json,messageSql,messageJson,
+      isMember:async()=>true,blockedResponse:async()=>null,ALLOWED_REACTIONS:allowed,emitChatEvent:async()=>{}});
+    const choose = (emoji, active) => toggleReaction({json:async()=>({emoji,active})},db,1,{id:1});
+    const template = readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
+    const buttons = [...template.matchAll(/data-message-reaction="([^"]+)"/g)].map(m=>m[1]);
+    assert.deepEqual(buttons,['👍','❤️','😂','😮','🙏','🔥','🎯','🙌','🤝','🗑️']);
+    for (const emoji of [...buttons,'😢']) {
+      const responses = await Promise.all([choose(emoji,true),choose(emoji,true)]);
+      assert.deepEqual(responses.map(response=>response.status),[200,200],emoji);
+      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM message_reactions WHERE message_id=1 AND emoji=?').get(emoji).n,1);
+      assert.equal((await choose(emoji,false)).status,200);
+      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM message_reactions').get().n,0);
+    }
+    assert.equal((await choose('not-a-reaction',true)).status,400);
+    assert.equal(sqlite.prepare('SELECT body FROM messages WHERE id=1').get().body,'private');
+  } finally {sqlite.close();}
+});
+
+test('D1 delivers every overdue or manually restored reminder alongside a new message in the same chat', async () => {
+  const {sqlite, db} = fixture();
+  try {
+    sqlite.exec(`
+      CREATE UNIQUE INDEX idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active';
+      INSERT INTO messages(id, chat_id, sender_id, body, created_at) VALUES
+        (2,1,1,'first','then'),(3,1,2,'second','then'),(4,1,1,'third','then'),(5,1,1,'fourth','then');
+      INSERT INTO inbox_items(id,user_id,chat_id,message_id,kind,status,note,remind_at,created_at) VALUES
+        (1,1,1,1,'reply','active','',NULL,'2026-01-01'),
+        (2,1,1,2,'reply','later','two','2025-01-01','2026-01-01'),
+        (3,1,1,3,'reply','later','three','2025-01-02','2026-01-01'),
+        (4,1,1,4,'reply','later','four','next-session:then','2026-01-01'),
+        (5,1,1,5,'reply','later','five','2099-01-01','2026-01-01');
+    `);
+    sqlite.exec(readFileSync(new URL('../drizzle/0044_inbox_reminders.sql',import.meta.url),'utf8'));
+    const ctx = vm.createContext({json, NEXT_SESSION_REMINDER_PREFIX:'next-session:'});
+    vm.runInContext(section('async function reactivateDueInbox(', 'const state = createStateRoute(')
+      + section('async function updateInbox(', 'const { updateMessage, updatePinnedMessage'),ctx);
+    db.batch = statements => Promise.all(statements.map(statement => statement.run()));
+    const query = sqlite.prepare("SELECT message_id, note FROM inbox_items WHERE status='active' ORDER BY message_id");
+    const entries = () => query.all().map(row => [row.message_id, row.note]);
+    await ctx.reactivateDueInbox(db,1);
+    assert.deepEqual(entries(),[[1,''], [2,'two'], [3,'three']]);
+    await ctx.reactivateNextSessionInbox(db,1);
+    const restored = await ctx.updateInbox({json:async()=>({status:'active',note:''})},db,5,{id:1});
+    assert.equal((await restored.json()).id,5);
+    assert.deepEqual(entries(),[[1,''], [2,'two'], [3,'three'], [4,'four'], [5,'five']]);
+    assert.throws(() => sqlite.exec("INSERT INTO inbox_items(user_id,chat_id,message_id,status,created_at) VALUES(1,1,3,'active','now')"), /UNIQUE/);
+    const {postponeMessage} = createMessageActions({json,normalizeReminder:v=>v,isMember:async()=>true});
+    const reschedule = () => postponeMessage({json:async()=>({remind_at:'2099-12-12',note:'revised'})},db,4,{id:1});
+    const [a,b] = await Promise.all([reschedule(),reschedule()]);
+    assert.equal((await a.json()).id,4);
+    assert.equal((await b.json()).id,4);
+    assert.deepEqual(entries(),[[1,''], [2,'two'], [3,'three'], [5,'five']]);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM inbox_items WHERE message_id=4 AND status='later'").get().n,1);
+  } finally { sqlite.close(); }
+});

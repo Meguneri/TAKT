@@ -2726,6 +2726,25 @@ test('Desktop realtime keeps open conversations quiet and alerts other dialogs o
 
   context.packagedMac = false;
   context.activeChatId = 9;
+  context.quietInForeground = () => true;
+  const afterMac = notifications.length;
+  const quietSounds = nativeSounds.length;
+  for (const desktop of [true, false]) {
+    context.packagedDesktop = desktop;
+    context.nativeFcmSupported = () => !desktop;
+    await context.handle(message);
+    assert.equal(notifications.length, afterMac, 'Optional badge-only mode silences other chats in the foreground');
+    assert.equal(nativeSounds.length, quietSounds);
+    assert.equal(pulses, 1, 'Only the earlier background message pulsed');
+  }
+  context.packagedDesktop = true;
+  context.nativeFcmSupported = () => false;
+  surfaceActive = false;
+  await context.handle(message);
+  assert.equal(notifications.length, afterMac + 1, 'Background notifications remain enabled');
+  surfaceActive = true;
+  assert.equal(notifications.at(-1)[5](), false, 'Re-check the setting at delivery time');
+  context.quietInForeground = () => false;
   const before = nativeSounds.length;
   context.showNativeNotification = async (...args) => {
     context.activeChatId = 7;
@@ -3460,9 +3479,9 @@ test('phone video taps alternate control visibility without changing playback', 
 });
 
 test('graphite is a complete persisted theme on desktop and mobile', () => {
-  assert.match(appearanceControls, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'\]/);
+  assert.match(appearanceControls, /const themeSequence = \['dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light'\]/);
   assert.match(appearanceControls, /graphite: tr\('Графит', 'Graphite'\)/);
-  assert.match(appearanceControls, /\['cosmos', 'graphite', 'kda-firestar', 'aestryon'\]\.includes\(theme\)/);
+  assert.match(appearanceControls, /\['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'\]\.includes\(theme\)/);
   assert.match(html, /data-theme-choice="graphite"/);
   assert.match(html, /data-mobile-theme-choice="graphite"/);
   assert.match(css, /data-theme-variant="graphite"\] \{[\s\S]*?--bg: #090a0c;[\s\S]*?--surface-solid: #171a1f;/);

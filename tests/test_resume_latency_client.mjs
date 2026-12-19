@@ -204,3 +204,37 @@ test('suspending the app cancels history/state I/O, never retries it, and a late
   pending[2].resolve({ fresh: true });
   assert.deepEqual(await resumed, { fresh: true });
 });
+
+test('poll does not refetch unchanged focused history or receipts outside it, but detects actual changes', async () => {
+  const calls = [];
+  const ctx = vm.createContext({window:{}, document:{hidden:false}});
+  vm.runInContext(clientRefreshSource, ctx);
+  const navigation = {activeChatId:4, lastMessageId:80};
+  const chat = {id:4,last_message_id:1200,last_sent_message_id:1199,last_sent_read_at:'seen'};
+  const session = {serverState:{chats:[{...chat}]}};
+  const conversationCache = new Map([[4,{focus_message_id:11,next_after:80}]]);
+  let receipt = null, states = 0;
+  const {poll} = ctx.window.TaktClientRefresh({
+    session,navigation,conversationCache,pendingSendsByChat:new Map(),
+    app:{classList:{contains:()=>true}},messageArea:{querySelector:()=>receipt},tr:ru=>ru,
+    loadState:async()=>{states++;return session.serverState={chats:[{...chat}]};},
+    openChat:async(...args)=>calls.push(args),
+  });
+  await poll();
+  await poll();
+  assert.equal(states,2);
+  assert.deepEqual(calls,[]);
+  chat.last_message_id = 1201;
+  await poll();
+  await poll();
+  assert.deepEqual(calls,[[4,true,true]]);
+  receipt = {getAttribute:()=> 'Отправлено'};
+  await poll();
+  assert.equal(calls.length,2);
+  receipt = {getAttribute:()=> 'Прочитано'};
+  await poll();
+  assert.equal(calls.length,2);
+  conversationCache.set(4,{focus_message_id:0});
+  await poll();
+  assert.equal(calls.length,3);
+});

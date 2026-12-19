@@ -192,12 +192,6 @@ button.message-forwarded-label:hover span, button.message-forwarded-label:focus-
   .inline-message-edit-hint { display: none; }
   .inline-message-edit-footer { justify-content: flex-end; }
   .inline-message-edit-actions button { width: 44px; height: 44px; border: 6px solid transparent; background-clip: padding-box; border-radius: 15px; }
-  .message-footer { margin: 0 -12px -14px; }
-  .message-reactions { gap: 0; padding: 0; }
-  .message-reaction { position: relative; isolation: isolate; min-width: 44px; min-height: 44px; padding: 8px 10px; border: 0; background: transparent; box-shadow: none; font-size: 12px; }
-  .message-reaction::before { content: ''; position: absolute; z-index: -1; inset: 6px; border: 2px solid var(--surface-solid); border-radius: 999px; background: var(--reaction-fill); }
-  .message-reaction:is(.is-mine, :hover, :active) { background: transparent; box-shadow: none; }
-  .message-reaction.is-mine::before { border-color: color-mix(in srgb, var(--primary) 55%, transparent); background: var(--reaction-selected-fill); }
   .media-viewer-video-controls { grid-template-columns: 44px minmax(0, 1fr) auto 44px 44px; gap: 4px; }
   .media-viewer-video-controls time { display: none; }
   .media-viewer-video-controls button { width: 44px; height: 44px; }
@@ -470,4 +464,14 @@ button.message-forwarded-label:hover span, button.message-forwarded-label:focus-
   .view-card-menu-button { right: 12px; }
   .view-card-count { right: 12px; bottom: 12px; }
   .view-card-copy > :where(.chat-card-preview, .chat-card-status) { padding-right: 34px; }
+}
+
+/* A tablet may have a desktop-sized layout and a touch screen. */
+@media (max-width: 520px), (pointer: coarse) {
+  .message-footer { margin: -4px -12px -12px; }
+  .message-reactions { gap: 0; padding: 0; }
+  .message-reaction { position: relative; isolation: isolate; min-width: 44px; min-height: 44px; padding: 8px 10px; border: 0; background: transparent; box-shadow: none; font-size: 12px; }
+  .message-reaction::before { content: ''; position: absolute; z-index: -1; inset: 6px; border: 2px solid var(--surface-solid); border-radius: 999px; background: var(--reaction-fill); }
+  .message-reaction:is(.is-mine, :hover, :active) { background: transparent; box-shadow: none; }
+  .message-reaction.is-mine::before { border-color: color-mix(in srgb, var(--primary) 55%, transparent); background: var(--reaction-selected-fill); }
 }

@@ -136,6 +136,19 @@ def register_message_publication(
             return jsonify({"error": "Сообщение для пересылки не найдено"}), 404
         if duplicate := _duplicate(connection, user_id, client_id, forward=True):
             return duplicate
+        # Both the shortcut and explicit forwarding to one's own Saved chat
+        # share this writer lock, even across devices with distinct client IDs.
+        previous = connection.execute(
+            """SELECT copy.id FROM chats saved JOIN messages copy ON copy.chat_id=saved.id
+               WHERE saved.id=? AND saved.saved_owner_id=? AND copy.sender_id=?
+                 AND copy.forwarded_from_id=? AND copy.deleted_at IS NULL AND copy.edited_at IS NULL
+               ORDER BY copy.id DESC LIMIT 1""",
+            (target_chat_id, user_id, user_id, message_id),
+        ).fetchone()
+        if previous:
+            row = connection.execute(message_select("m.id=?"), (previous["id"],)).fetchone()
+            connection.rollback()
+            return jsonify({"message": serialize_message(row, user_id), "duplicate": True})
         created_at = utc_now()
         cursor = connection.execute(
             """

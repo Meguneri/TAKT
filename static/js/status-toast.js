@@ -9,25 +9,58 @@ window.TaktStatusToast = ({
   const dismiss = toast.querySelector('[data-toast-dismiss]');
   let toastTimer = 0;
   let clearanceObserver = null;
+  let sourceObserver = null;
   const closePopover = () => {
     if (typeof toast.hidePopover === 'function' && toast.hasAttribute('popover') && toast.matches(':popover-open')) toast.hidePopover();
   };
 
   const stopTrackingClearance = () => {
+    sourceObserver?.disconnect();
+    sourceObserver = null;
     clearanceObserver?.disconnect();
     clearanceObserver = null;
     app.style.removeProperty('--toast-slot');
+    app.style.removeProperty('--toast-inbox-space');
   };
-  const trackClearance = (preferList) => {
+  const trackClearance = (preferList, avoidMessageId) => {
+    // A confirmation follows its message. On mobile the first list row is
+    // Saved Messages itself, directly under the top toast after going Back.
+    const sourcePanel = Number.isSafeInteger(avoidMessageId) && app.querySelector('.chat-panel');
+    if (sourcePanel && typeof MutationObserver === 'function') {
+      sourceObserver = new MutationObserver(() => {
+        if (sourcePanel.hasAttribute('inert')) hideToast();
+      });
+      sourceObserver.observe(sourcePanel, {attributeFilter:['inert']});
+    }
     const list = preferList && app.querySelector('.list-panel');
     const composer = app.querySelector('.chat-panel .composer');
+    const filters = list && list.querySelector('[data-filter-row]');
     const syncClearance = () => {
+      if (toast.dataset.dock === 'inbox' && (filters.hidden || app.classList.contains('chat-open'))) {
+        hideToast();
+        return;
+      }
       // Use the real, resizable column, including split views and centred windows.
       const rect = list && list.getBoundingClientRect();
       const dock = rect && rect.width >= 216 && rect.left >= 0 && rect.right <= window.innerWidth + 1
         && !window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)').matches
         && getComputedStyle(list).visibility === 'visible';
-      toast.dataset.dock = dock ? 'list' : preferList ? 'auto' : 'bottom';
+      // A slow confirmation can also arrive after the transition finishes.
+      const leftChat = sourcePanel && sourcePanel.hasAttribute('inert');
+      toast.dataset.dock = dock ? 'list' : preferList && !leftChat ? 'auto' : 'bottom';
+      // Keep the Inbox tabs and the next card usable during confirmation,
+      // even when the last item is restored and the guide disappears.
+      if (filters && !filters.hidden && !dock && !app.classList.contains('chat-open')) {
+        const tabs = filters.getBoundingClientRect();
+        if (tabs.height > 0) {
+          toast.dataset.dock = 'inbox';
+          toast.style.setProperty('--toast-inbox-top', Math.ceil(tabs.bottom) + 'px');
+          app.style.setProperty('--toast-inbox-space', (toast.offsetHeight + 4) + 'px');
+          app.style.removeProperty('--toast-slot');
+          return;
+        }
+      }
+      app.style.removeProperty('--toast-inbox-space');
       if (dock) {
         toast.style.setProperty('--toast-left', `${rect.left + 12}px`);
         toast.style.setProperty('--toast-width', `${rect.width - 24}px`);
@@ -40,6 +73,21 @@ window.TaktStatusToast = ({
       const bounds = active ? composer.getBoundingClientRect() : null;
       const clearance = bounds?.height ? Math.max(0, window.innerHeight - bounds.top + 8) : 0;
       toast.style.setProperty('--toast-composer-clearance', `${clearance}px`);
+      // On a phone there is no side column. Keep the source tappable for
+      // an immediate undo, without moving the scroll position or composer.
+      if (active && Number.isSafeInteger(avoidMessageId)) {
+        const row = active.querySelector(`.message-area .message-row[data-message-id="${avoidMessageId}"]`);
+        const source = row?.getBoundingClientRect();
+        const area = row?.closest('.message-area')?.getBoundingClientRect();
+        if (source?.height && area?.height) {
+          const top = Math.ceil(area.top) + 8;
+          const card = toast.getBoundingClientRect();
+          if (source.bottom + 4 > card.top && top + toast.offsetHeight + 4 < Math.min(source.top, area.bottom)) {
+            toast.style.setProperty('--toast-chat-top', top + 'px');
+            toast.dataset.dock = 'chat-top';
+          }
+        }
+      }
     };
     syncClearance();
     if (typeof ResizeObserver !== 'function') return;
@@ -49,6 +97,7 @@ window.TaktStatusToast = ({
       clearanceObserver.observe(list, { box: 'border-box' });
       clearanceObserver.observe(toast, { box: 'border-box' });
     }
+    if (filters) clearanceObserver.observe(filters, { box: 'border-box' });
     if (composer) clearanceObserver.observe(composer, { box: 'border-box' });
   };
 
@@ -66,7 +115,7 @@ window.TaktStatusToast = ({
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(hideToast, Number(toast.dataset.duration) || 3200);
   };
-  const showToast = (text, { tone = 'info', placement = 'top' } = {}) => {
+  const showToast = (text, { tone = 'info', placement = 'top', avoidMessageId } = {}) => {
     window.clearTimeout(toastTimer);
     stopTrackingClearance();
     const label = String(text);
@@ -94,9 +143,9 @@ window.TaktStatusToast = ({
     if (!dialogToast && typeof toast.showPopover === 'function') {
       if (!toast.matches(':popover-open')) toast.showPopover();
     }
-    if (!dialogToast) trackClearance(placement !== 'bottom');
+    if (!dialogToast) trackClearance(placement !== 'bottom', avoidMessageId);
     toast.classList.add('is-visible');
-    const enterOffset = toast.dataset.placement === 'bottom' ? 8 : -8;
+    const enterOffset = toast.dataset.placement === 'bottom' && toast.dataset.dock !== 'chat-top' ? 8 : -8;
     playMotion(toast, [{ opacity: 0, transform: `translateY(${enterOffset}px) scale(.97)` }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });
     scheduleToastDismiss();
   };

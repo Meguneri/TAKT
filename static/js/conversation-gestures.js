@@ -215,7 +215,7 @@ window.TaktChatCardGestures = ({ app, list, mobileLayoutPreference, openChatCard
     clearPressedChatCard();
     if (!mobileLayoutPreference.matches || !event.isPrimary || event.button !== 0) return;
     const card = event.target.closest('.inbox-card[data-chat-id], .view-card[data-chat-id]');
-    if (!card || event.target.closest('[data-action], button, a, input')) return;
+    if (!card || event.target.closest('[data-action], button, a, input, details')) return;
     pressedChatCard = { card, x: event.clientX, y: event.clientY };
     card.classList.add('is-pressed');
     if (event.pointerType === 'touch' && card.matches('.view-card:not(.feed-card):not(.is-saved)')) {
@@ -241,7 +241,7 @@ window.TaktChatCardGestures = ({ app, list, mobileLayoutPreference, openChatCard
     }
     if (Date.now() > swipeCloseInteractionDeadline) return;
     const card = event.target.closest?.('.inbox-card[data-chat-id], .view-card[data-chat-id]');
-    if (card !== pressed.card || event.target.closest?.('[data-action], button, a, input')
+    if (card !== pressed.card || event.target.closest?.('[data-action], button, a, input, details')
       || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 10) return;
     const chatId = Number(card.dataset.chatId);
     if (!chatId) return;

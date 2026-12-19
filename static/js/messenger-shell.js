@@ -85,6 +85,7 @@ window.TaktMessengerShell = (runtime) => {
     getLocale, getState, getUserId, getActiveChatId, getMenuMessage: () => ui.menuMessage,
     getMessages: () => conversationWindows.get(Number(navigation.activeChatId))?.messages, canReachServer: () => canReachServer(),
     canSaveMessage: message => runtime.dialogs.canSaveMessage(message),
+    syncSavedAction: (...args) => runtime.dialogs.syncSavedAction(...args),
     saveMessage: (message, source) => runtime.dialogs.saveMessage(message, source),
     showToast: (...args) => showToast(...args), requestJson: (...args) => requestJson(...args),
     waitForClientOperation: (...args) => waitForClientOperation(...args), recordUiMetric: (...args) => recordUiMetric(...args),

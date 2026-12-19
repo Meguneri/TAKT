@@ -47,6 +47,7 @@ html = html
   .replaceAll("{{ url_for('static', filename='js/text-formatting.js') }}", '/assets/js/text-formatting.js')
   .replaceAll("{{ url_for('static', filename='js/rich-editor.js') }}", '/assets/js/rich-editor.js')
   .replaceAll("{{ url_for('static', filename='js/notification-sounds.js') }}", '/assets/js/notification-sounds.js')
+  .replaceAll("{{ url_for('static', filename='js/aurora-scene.js') }}", '/assets/js/aurora-scene.js')
   .replaceAll("{{ url_for('static', filename='css/account-security.css') }}", '/assets/css/account-security.css')
   .replace(/\{\{ url_for\('static', filename='css\/messenger\.css'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.css?v=$1')
   .replace(/\{\{ url_for\('static', filename='js\/messenger\.js'\) \}\}\?v=([^\"']+)/g, '/assets/messenger.js?v=$1')
@@ -108,6 +109,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/text-formatting.js', 'text/javascript; charset=utf-8'],
     ['js/rich-editor.js', 'text/javascript; charset=utf-8'],
     ['js/notification-sounds.js', 'text/javascript; charset=utf-8'],
+    ['js/aurora-scene.js', 'text/javascript; charset=utf-8'],
     ['js/wallpaper-preferences.js', 'text/javascript; charset=utf-8'],
     ['js/custom-appearance.js', 'text/javascript; charset=utf-8'],
     ...(await readdir(resolve(root, 'static/sounds'))).filter(name => name.endsWith('.wav')).map(name => [`sounds/${name}`, 'audio/wav']),
@@ -163,6 +165,7 @@ await syncGeneratedTree(dist, ({copy: cp, write: writeFile}) => {
   cp(resolve(root, 'static/js/wallpaper-preferences.js'), resolve(dist, 'assets/js/wallpaper-preferences.js'));
   cp(resolve(root, 'static/js/custom-appearance.js'), resolve(dist, 'assets/js/custom-appearance.js'));
   cp(resolve(root, 'static/js/notification-sounds.js'), resolve(dist, 'assets/js/notification-sounds.js'));
+  cp(resolve(root, 'static/js/aurora-scene.js'), resolve(dist, 'assets/js/aurora-scene.js'));
   cp(resolve(root, 'static/sounds'), resolve(dist, 'assets/sounds'), {recursive:true});
   cp(resolve(root, 'static/css/account-security.css'), resolve(dist, 'assets/css/account-security.css'));
   cp(resolve(root, 'static/packs'), resolve(dist, 'assets/packs'), {recursive: true});

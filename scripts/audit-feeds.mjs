@@ -245,11 +245,15 @@ try {
         await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
         const style = await card.locator('.view-card-count').evaluate(count => {
           const computed = getComputedStyle(count), box = count.getBoundingClientRect();
-          return { text: count.textContent, shadow: computed.boxShadow, textShadow: computed.textShadow,
+          return { text: count.textContent, marks: count.childElementCount, label: count.getAttribute('aria-label'),
+            shadow: computed.boxShadow, textShadow: computed.textShadow,
             backgroundImage: computed.backgroundImage, color: computed.color, visible: box.width > 0 && box.height > 0 };
         });
         assert.equal(style.shadow, 'none'); assert.equal(style.textShadow, 'none');
-        assert.equal(style.backgroundImage, 'none'); assert.ok(style.visible && Number(style.text) > 0);
+        assert.equal(style.backgroundImage, 'none'); assert.ok(style.visible && style.marks > 0);
+        assert.equal(style.text, '');
+        const total=Number(style.label?.split(': ').pop());
+        assert.ok(total>0 && style.marks===Math.min(15,total));
         results.push({ theme, ...style });
       }
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, originalTheme);

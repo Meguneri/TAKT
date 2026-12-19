@@ -24,8 +24,8 @@ function fixture(request, onSaved) {
     getSessionGeneration: () => session.startupViewGeneration, conversationDirty, onSaved,
     tr: ru => ru, make: element, makeAvatar: element, formatPresence: () => '',
     requestJson: async (url, options) => {
-      calls.push([url, options.method, JSON.parse(options.body)]);
-      return request?.() ?? {message: {chat_id: 4, id: 65}};
+      calls.push([url, options.method, options.body ? JSON.parse(options.body) : undefined]);
+      return request?.(url, options.method) ?? {message: {chat_id: 4, id: 65}};
     },
     openAppDialog: () => calls.push('open'), loadState: async render => calls.push(['load', render]),
     navigateToChat: async id => calls.push(['navigate', id]), showToast: text => calls.push(text),
@@ -162,4 +162,54 @@ test('if an original disappears after rendering Saved, recover the copy unless a
     await result;
     assert.deepEqual(h.calls, superseded ? [[5, 31]] : [[5, 31], [4, 65], 'Оригинал недоступен']);
   }
+});
+
+function control() {
+  const classes = new Set();
+  return {labels:{}, classList: {toggle: (name, on) => on ? classes.add(name) : classes.delete(name), contains: name => classes.has(name)},
+    setAttribute(name, val) {this.labels[name] = val;}};
+}
+
+test('a saved post can be removed from its source menu, then saved again without moving the reader', async () => {
+  const h = fixture((_url, method) => method === 'GET' ? {copy_id: 65} : undefined);
+  const button = control();
+  await h.syncSavedAction(message, button);
+  assert.equal(button.textContent, 'Удалить из избранного');
+  await h.saveMessage(message);
+  assert.deepEqual(h.calls[1].slice(0,2), ['/api/messages/31/saved?copy_id=65', 'DELETE']);
+  assert.equal(button.textContent, 'Добавить в избранное');
+  await h.saveMessage(message);
+  assert.equal(button.textContent, 'Удалить из избранного');
+  assert.equal(h.navigation.activeChatId, 5);
+  assert.deepEqual([...h.conversationDirty], [4]);
+});
+
+test('late private lookup cannot repurpose the photo button for the next photo', async () => {
+  let resolve;
+  const h = fixture(url => url.includes('/31/') ? new Promise(done => {resolve=done;}) : {copy_id:null});
+  const button = control();
+  const first = h.syncSavedAction(message, button, true);
+  await h.syncSavedAction({...message,id:32}, button, true);
+  resolve({copy_id:65}); await first;
+  assert.equal(button.labels['aria-label'], 'Добавить в избранное');
+  assert.equal(button.classList.contains('is-saved'), false);
+  assert.equal(button.disabled, false);
+});
+
+test('an open viewer recovers from a save made on a second device without deleting it', async () => {
+  let current = 65;
+  const h = fixture((url, method) => {
+    if (method === 'GET') return {copy_id:current};
+    if (url.endsWith('=65')) throw Object.assign(new Error('Избранное изменилось'), {status:409});
+  });
+  const button = control();
+  await h.syncSavedAction(message, button, true);
+  current = 92;
+  await h.saveMessage(message);
+  assert.equal(h.calls.filter(c => c[1] === 'DELETE').length, 1);
+  assert.equal(button.labels['aria-pressed'], 'true');
+  assert.equal(button.disabled, false);
+  await h.saveMessage(message);
+  assert.ok(h.calls.some(c => c[0] === '/api/messages/31/saved?copy_id=92' && c[1] === 'DELETE'));
+  assert.equal(button.labels['aria-pressed'], 'false');
 });

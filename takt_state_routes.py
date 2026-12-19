@@ -79,11 +79,11 @@ def register_state_routes(
             """
             SELECT i.id, i.chat_id, i.message_id, i.kind, i.status, i.remind_at, i.note,
                    c.id AS id_for_chat, c.title, c.kind AS chat_kind, c.avatar, c.accent, m.body, m.created_at,
-                   sender.id AS sender_id
+                   sender.id AS sender_id, sender.display_name AS sender
             FROM inbox_items i JOIN chats c ON c.id = i.chat_id
             JOIN chat_members cm ON cm.chat_id = i.chat_id AND cm.user_id = i.user_id
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = i.message_id
+            LEFT JOIN messages m ON m.id = i.message_id AND m.chat_id = i.chat_id
             LEFT JOIN users sender ON sender.id = m.sender_id
             WHERE i.user_id = ? AND i.status IN ('active', 'later')
               AND (? OR c.feed_key IS NULL)

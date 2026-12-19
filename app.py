@@ -111,7 +111,7 @@ MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 42
+DATABASE_SCHEMA_VERSION = 44
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -135,7 +135,7 @@ NATIVE_YOUTUBE_ORIGIN = PRODUCTION_APP_ORIGIN
 NATIVE_APP_IDENTITY = "https://chat.meguneri.takt"
 LINK_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 LINK_PREVIEW_METADATA_MAX_BYTES = 64 * 1024
-APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "kda-firestar", "aestryon", "light"}
+APPEARANCE_THEMES = {"dark", "graphite", "cosmos", "kda-firestar", "aurora", "aestryon", "light"}
 MESSAGE_COLORS = {"auto", "blue", "violet", "teal", "green", "coral", "graphite", "rose", "amber", "cyan", "indigo", "mint", "raspberry", "plum"}
 
 
@@ -322,7 +322,7 @@ CREATE TABLE IF NOT EXISTS chat_notification_settings (
 );
 CREATE TABLE IF NOT EXISTS user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 );
@@ -1171,15 +1171,19 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     ):
         if name not in table_columns(connection, "messages"):
             connection.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_saved_source ON messages(chat_id, forwarded_from_id, id) "
+        "WHERE forwarded_from_id IS NOT NULL AND deleted_at IS NULL"
+    )
     if "reply_quote" not in table_columns(connection, "drafts"):
         connection.execute("ALTER TABLE drafts ADD COLUMN reply_quote TEXT NOT NULL DEFAULT ''")
     appearance_sql = connection.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='user_appearance_settings'").fetchone()[0]
-    if any(choice not in appearance_sql for choice in ("'rose'", "'kda-firestar'", "'aestryon'")):
+    if any(choice not in appearance_sql for choice in ("'rose'", "'kda-firestar'", "'aestryon'", "'aurora'")):
         # Preserve every saved preference while widening SQLite's CHECK.
         connection.execute("ALTER TABLE user_appearance_settings RENAME TO user_appearance_settings_v37")
         connection.execute("""CREATE TABLE user_appearance_settings (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','aestryon','light')),
+    theme TEXT NOT NULL CHECK (theme IN ('dark','graphite','cosmos','kda-firestar','aurora','aestryon','light')),
     message_color TEXT NOT NULL CHECK (message_color IN ('auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum')),
     updated_at TEXT NOT NULL
 )""")
@@ -1237,16 +1241,26 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_chat_members_user_visibility ON chat_members(user_id, removed_at, trashed_at, chat_id)"
     )
-    connection.execute(
-        """
-        DELETE FROM inbox_items
-        WHERE status = 'active' AND id NOT IN (
-            SELECT MAX(id) FROM inbox_items WHERE status = 'active' GROUP BY user_id, chat_id
+    # Only the latest ordinary notification represents a chat. A user may
+    # have set several reminders in it, including before this upgrade.
+    active_index = connection.execute(
+        "SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_inbox_one_active_chat'"
+    ).fetchone()
+    if active_index and "'reminder'" not in active_index[0]:
+        connection.execute("DROP INDEX idx_inbox_one_active_chat")
+    if not active_index:
+        connection.execute(
+            """
+            DELETE FROM inbox_items
+            WHERE status = 'active' AND kind <> 'reminder' AND id NOT IN (
+                SELECT MAX(id) FROM inbox_items WHERE status = 'active' AND kind <> 'reminder'
+                GROUP BY user_id, chat_id
+            )
+            """
         )
-        """
-    )
     connection.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) WHERE status = 'active'"
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_one_active_chat ON inbox_items(user_id, chat_id) "
+        "WHERE status = 'active' AND kind <> 'reminder'"
     )
     connection.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id) WHERE client_id IS NOT NULL"
@@ -1320,7 +1334,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0042_aestryon_theme", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0044_inbox_reminders", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1540,51 +1554,24 @@ def reactivate_due_inbox(connection: sqlite3.Connection, user_id: int) -> int:
         (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
     ).fetchone():
         return 0
-    superseded = connection.execute(
+    return connection.execute(
         """
-        UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
-        WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at IS NOT NULL
-          AND postponed.remind_at NOT LIKE ? AND postponed.remind_at <= ?
-          AND EXISTS (
-            SELECT 1 FROM inbox_items active
-            WHERE active.user_id = postponed.user_id AND active.chat_id = postponed.chat_id
-              AND active.status = 'active'
-          )
-        """,
-        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
-    )
-    reactivated = connection.execute(
-        """
-        UPDATE inbox_items SET status = 'active', remind_at = NULL
+        UPDATE inbox_items SET status = 'active', kind = 'reminder', remind_at = NULL
         WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
           AND remind_at NOT LIKE ? AND remind_at <= ?
         """,
         (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%", now),
-    )
-    return superseded.rowcount + reactivated.rowcount
+    ).rowcount
 
 
 def reactivate_next_session_inbox(connection: sqlite3.Connection, user_id: int) -> int:
-    superseded = connection.execute(
+    return connection.execute(
         """
-        UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
-        WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at LIKE ?
-          AND EXISTS (
-            SELECT 1 FROM inbox_items active
-            WHERE active.user_id = postponed.user_id AND active.chat_id = postponed.chat_id
-              AND active.status = 'active'
-          )
-        """,
-        (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%"),
-    )
-    reactivated = connection.execute(
-        """
-        UPDATE inbox_items SET status = 'active', remind_at = NULL
+        UPDATE inbox_items SET status = 'active', kind = 'reminder', remind_at = NULL
         WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
         """,
         (user_id, f"{NEXT_SESSION_REMINDER_PREFIX}%"),
-    )
-    return superseded.rowcount + reactivated.rowcount
+    ).rowcount
 
 
 def session_credentials_revoked(connection: sqlite3.Connection, user_id: int) -> bool:
@@ -1824,7 +1811,7 @@ def notify_chat_members(connection: sqlite3.Connection, chat_id: int, message_id
               OR quoted.sender_id = cm.user_id
               OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0
           )
-        ON CONFLICT(user_id, chat_id) WHERE status = 'active'
+        ON CONFLICT(user_id, chat_id) WHERE status = 'active' AND kind <> 'reminder'
         DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                       created_at = excluded.created_at, remind_at = NULL, note = ''
         """,

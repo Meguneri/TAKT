@@ -69,6 +69,36 @@ export function createMessageActions({
     return json({ ok: true, id: messageId });
   }
 
+  // Resolve bookmarks privately, outside shared history and realtime events.
+  async function savedMessage(db, messageId, user, expectedCopy) {
+    const remove = expectedCopy !== undefined;
+    const lookup = `SELECT copy.id FROM chats saved
+      JOIN chat_members member ON member.chat_id = saved.id AND member.user_id = saved.saved_owner_id
+      JOIN messages copy ON copy.chat_id = saved.id AND copy.sender_id = saved.saved_owner_id
+      WHERE saved.saved_owner_id = ? AND member.removed_at IS NULL AND member.trashed_at IS NULL
+        AND copy.forwarded_from_id = ? AND copy.deleted_at IS NULL AND copy.edited_at IS NULL`;
+    const row = await db.prepare(`${lookup} ORDER BY copy.id DESC LIMIT 1`).bind(user.id, messageId).first();
+    const latest = row?.id ?? null;
+    if (!remove || !row) return json({copy_id: latest}, 200, {'Cache-Control': 'private, no-store'});
+    if (latest !== expectedCopy) return json({error: 'Избранное изменилось. Откройте меню ещё раз.', copy_id: latest}, 409);
+    // One D1 transaction regardless of the number of legacy duplicates.
+    // Recheck ownership and edits inside the batch. Newer bookmarks and
+    // personal notes are never targets of a stale remove action.
+    const ids = `(${lookup} AND copy.id <= ?)`;
+    const args = [user.id, messageId, expectedCopy];
+    const now = new Date().toISOString();
+    await db.batch([
+      db.prepare(`DELETE FROM message_reactions WHERE message_id IN ${ids}`).bind(...args),
+      db.prepare(`DELETE FROM chat_pinned_messages WHERE message_id IN ${ids}`).bind(...args),
+      db.prepare(`UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE message_id IN ${ids}`).bind(...args),
+      db.prepare(`INSERT INTO realtime_events (user_id, chat_id, kind, payload, created_at)
+        SELECT ?, chat_id, 'chat', json_object('action','message-deleted','message_id',id), ?
+        FROM messages WHERE id IN ${ids}`).bind(user.id, now, ...args),
+      db.prepare(`UPDATE messages SET body = '', transcript = '', deleted_at = ? WHERE id IN ${ids}`).bind(now, ...args),
+    ]);
+    return json({copy_id: null});
+  }
+
   async function reportMessage(request, db, messageId, user) {
     const message = await db.prepare(`
       SELECT messages.id, messages.chat_id, messages.sender_id, messages.body,
@@ -110,7 +140,7 @@ export function createMessageActions({
     const existing = await db.prepare('SELECT 1 AS ok FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).first();
     const desired = typeof payload.active === 'boolean' ? payload.active : !existing;
     if (!desired && existing) await db.prepare('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?').bind(messageId, user.id, emoji).run();
-    if (desired && !existing) await db.prepare('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
+    if (desired && !existing) await db.prepare('INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').bind(messageId, user.id, emoji, new Date().toISOString()).run();
     await emitChatEvent(db, message.chat_id, 'chat', { action: 'reaction', message_id: messageId });
     const row = await db.prepare(messageSql('m.id = ?')).bind(messageId).first();
     return json({ message: messageJson(row, user.id) });
@@ -123,15 +153,20 @@ export function createMessageActions({
     const remindAt = normalizeReminder(payload.remind_at);
     if (!remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
     const note = String(payload.note || '').trim().slice(0, 500);
-    const existing = await db.prepare("SELECT id FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' LIMIT 1").bind(user.id, message.chat_id).first();
-    if (existing) {
-      await db.prepare("UPDATE inbox_items SET message_id = ?, status = 'later', remind_at = ?, note = ? WHERE id = ?").bind(messageId, remindAt, note, existing.id).run();
-      return json({ ok: true, id: existing.id, status: 'later', remind_at: remindAt });
-    }
-    const now = new Date().toISOString();
-    const result = await db.prepare("INSERT INTO inbox_items (user_id, chat_id, message_id, kind, status, remind_at, note, created_at) VALUES (?, ?, ?, 'reply', 'later', ?, ?, ?)")
-      .bind(user.id, message.chat_id, messageId, remindAt, note, now).run();
-    return json({ ok: true, id: result.meta.last_row_id, status: 'later', remind_at: remindAt }, 201);
+    // Scope to the selected message. Concurrent clients cannot consume a
+    // different pending reminder or create two new copies of this one.
+    const match = `SELECT id FROM inbox_items WHERE user_id=? AND chat_id=? AND message_id=?
+      AND status IN ('active','later') ORDER BY id DESC LIMIT 1`;
+    const keys = [user.id, message.chat_id, messageId];
+    const added = await db.prepare(`
+      INSERT INTO inbox_items(user_id, chat_id, message_id, kind, status, remind_at, note, created_at)
+      SELECT ?, ?, ?, 'reply', 'later', ?, ?, ? WHERE NOT EXISTS (${match}) RETURNING id
+    `).bind(...keys, remindAt, note, new Date().toISOString(), ...keys).first();
+    const item = added || await db.prepare(`
+      UPDATE inbox_items SET status='later', remind_at=?, note=? WHERE id=(${match}) RETURNING id
+    `).bind(remindAt, note, ...keys).first();
+    if (!item) return json({ error: 'Напоминание изменилось. Повторите действие.' }, 409);
+    return json({ ok: true, id: item.id, status: 'later', remind_at: remindAt }, added ? 201 : 200);
   }
 
   async function saveDraft(request, db, chatId, user) {
@@ -164,5 +199,5 @@ export function createMessageActions({
     return json({ ok: true, event_cursor: eventCursor });
   }
 
-  return { updateMessage, updatePinnedMessage, deleteMessage, reportMessage, toggleReaction, postponeMessage, saveDraft, deleteDraft };
+  return { updateMessage, updatePinnedMessage, deleteMessage, savedMessage, reportMessage, toggleReaction, postponeMessage, saveDraft, deleteDraft };
 }

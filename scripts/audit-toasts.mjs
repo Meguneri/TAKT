@@ -219,7 +219,7 @@ try {
   const login = await sender.request.post(base + 'api/auth/login', { data: { username: 'anton', password: 'demo12345' } });
   assert.equal(login.status(), 200);
   const session = await login.json();
-  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3'], ['stale-webview-focus', '1'], ['native-error', '3'], ['native-retry', '3'], ['background-retry', '3']]) {
+  for (const [label, chat] of [['open-chat', '1'], ['other-chat', '3'], ['stale-webview-focus', '1'], ['native-error', '3'], ['native-retry', '3'], ['quiet-other-chat', '3'], ['background-retry', '3']]) {
     await page.evaluate(label => {
       window.auditNativeFailure = label === 'native-error';
       window.auditNativeRetries = label.endsWith('retry') ? 1 : 0;
@@ -228,6 +228,15 @@ try {
     }, label);
     await page.locator(`.view-card[data-chat-id="${chat}"]`).click();
     await page.locator('[data-message-input]').fill('Сохранённый черновик');
+    if (label === 'quiet-other-chat') {
+      await page.locator('[data-chat-notifications]').click();
+      const quiet = page.locator('[data-quiet-foreground]');
+      assert.equal(await quiet.isChecked(), false);
+      await quiet.check();
+      await page.locator('[data-action="close-notifications"]').click();
+      assert.equal(await page.evaluate(() => localStorage.getItem('takt.notifications.quietForeground')), 'true');
+    }
+    const soundCount = await page.evaluate(() => window.auditNativeSounds.length);
     const body = `Windows foreground ${label} ${Date.now()}`;
     const response = await sender.request.post(base + 'api/chats/1/messages', {
       headers: { 'X-CSRF-Token': session.csrf_token }, data: { body, client_id: body },
@@ -242,6 +251,17 @@ try {
       assert.equal(await page.locator('[data-toast].is-visible').count(),0);
       assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Сохранённый черновик');
       await page.screenshot({path:resolve(output,'windows-open-chat-quiet.png')});
+      continue;
+    }
+    if (label === 'quiet-other-chat') {
+      const card = page.locator('.view-card[data-chat-id="1"]').filter({hasText:body});
+      await card.locator('.view-card-count').waitFor();
+      assert.equal(await page.evaluate(body => window.auditNativeNotifications.some(n=>n.body===body),body), false);
+      assert.equal(await page.evaluate(()=>window.auditNativeSounds.length), soundCount);
+      assert.equal(await page.locator('[data-toast].is-visible').count(), 0);
+      assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Сохранённый черновик');
+      await page.screenshot({path:resolve(output,'windows-quiet-other-chat.png')});
+      // Keep the option on to prove the following background case still alerts.
       continue;
     }
     const attempts = label.endsWith('retry') ? 2 : 1;
@@ -283,7 +303,7 @@ try {
     return { output: result.split(';')[0], width: portrait.naturalWidth, height: portrait.naturalHeight };
   });
   assert.deepEqual(avatarResult, { output: 'data:image/png', width: 192, height: 192 });
-  report.scenarios.push({ name: 'windows-foreground', openChatQuiet: true, otherChatBanner: true, staleWebViewFocus: true,
+  report.scenarios.push({ name: 'windows-foreground', openChatQuiet: true, otherChatBanner: true, otherChatQuietOptIn: true, staleWebViewFocus: true,
     nativeErrorFallback: true, foregroundRetry: true, backgroundRetry: true, systemNotificationPreserved: true, draftPreserved: true, avatarResult });
   await nativeContext.close();
   // Real messages via the isolated demo server. Only the macOS bridge and
@@ -319,21 +339,19 @@ try {
     });
     assert.equal(response.status(), 201);
     if (mode === 'visible') await page.locator('.message-row').filter({hasText:body}).waitFor();
-    else await page.waitForFunction(() => window.macCalls.length > 0);
-    const banner = page.locator('[data-toast].is-visible');
-    if (mode === 'other') {
-      await banner.filter({hasText:body}).waitFor();
-      assert.equal(await banner.getAttribute('data-dock'), 'list');
+    else if (mode === 'other') {
+      // Since 0.8.195 the foreground macOS app only increments unread badges.
+      // Wait for the actual new message before checking the absence of alerts.
+      await page.locator('.view-card[data-chat-id="1"]').filter({hasText:body}).locator('.view-card-count').waitFor();
       await page.screenshot({path:resolve(output, 'mac-other-chat.png')});
-      await banner.locator('[data-toast-dismiss]').click();
-    } else assert.equal(await banner.count(), 0);
+    } else await page.waitForFunction(() => window.macCalls.length > 0);
+    assert.equal(await page.locator('[data-toast].is-visible').count(), 0);
     const calls = await page.evaluate(() => window.macCalls);
-    assert.deepEqual(calls.map(c => c.command), mode === 'visible' ? [] :
-      [mode === 'other' ? 'play_native_notification_sound' : 'show_native_notification']);
+    assert.deepEqual(calls.map(c => c.command), mode === 'minimized' ? ['show_native_notification'] : []);
     if (mode === 'minimized') assert.equal(calls[0].args.body, body);
     assert.equal(await page.locator('[data-message-input]').evaluate(node => node.value), 'Черновик');
   }
-  report.scenarios.push({name:'macos', openChatQuiet:true, otherChatBanner:true, minimizedNative:true});
+  report.scenarios.push({name:'macos', openChatQuiet:true, otherChatBadgeOnly:true, minimizedNative:true});
   await mac.close();
   await sender.close();
   assert.deepEqual(report.errors, []);

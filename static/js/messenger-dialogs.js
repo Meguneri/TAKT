@@ -47,7 +47,7 @@ window.TaktMessengerDialogs = (runtime) => {
     syncNavigationSemantics, navigateToChat, make, makeAvatar, openAppDialog, messageTextLength, scheduleDraftSave, tr, showToast,
   });
 
-  const { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage } = window.TaktMessageForwarding({
+  const { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, syncSavedAction, saveMessage } = window.TaktMessageForwarding({
     app, getState, make, makeAvatar, formatPresence, tr, openAppDialog, getActiveChatId, getSessionGeneration, conversationDirty,
     onSaved: (message, source) => {
       if (runtime.context.motionPreference.matches || document.hidden) return;
@@ -137,7 +137,7 @@ window.TaktMessengerDialogs = (runtime) => {
   const { positionPopover, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
     openMessageMenu, closeMessageMenu, closeFloatingMenus, takeMenuReplySelection } = window.TaktConversationMenus({
     app, messageArea, messageInput, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
-    getState, getActiveChatId, canSaveMessage,
+    getState, getActiveChatId, canSaveMessage, syncSavedAction,
     onChatMenu: chatId => { ui.menuChatId = chatId; }, onMessageMenu: message => { ui.menuMessage = message; },
     showPopover, hidePopover, showReplyTarget, scheduleDraftSave, hasSelectedTextWithin,
     isEditableOwnMessage: message => isEditableOwnMessage(message), syncFavoriteMessageMenu,
@@ -207,7 +207,7 @@ window.TaktMessengerDialogs = (runtime) => {
     closeAvatarCrop, applyAvatarCrop, removeProfileAvatar, openSessions, closeSessions, openSearch, openShared,
     openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview,
     getPeerWriteChatId, togglePeerBlock, closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu,
-    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, canSaveMessage, saveMessage, copyMessageToClipboard,
+    moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, canSaveMessage, syncSavedAction, saveMessage, copyMessageToClipboard,
     updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, positionPopover,
     openSummary, openGroup, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
     configureCallDialog, toggleCallTrack, startOutgoingCall, acceptIncomingCall, pressMobileMessage,

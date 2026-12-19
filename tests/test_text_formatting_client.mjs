@@ -45,6 +45,17 @@ test('selection menu and shortcuts keep editing, undo and safe rendering working
   }finally{await browser.close();}
 });
 
+test('plain runs and adjacent special characters preserve the full message around formatting',()=>{
+  const body='['.repeat(12000)+'\n0:01 __первая__\\* не курсив\\*\n> хвост';
+  assert.equal(api.plain(api.parse(body)),'['.repeat(12000)+'\n0:01 первая* не курсив*\nхвост');
+  for(const literal of ['', 'обычный текст', 'строка\nдругая', '[[текст]', 'файл_a_975.ogg', 'Такт 🌌 ::#', 'раз ~ два | три', 'Имя > 3']){
+    assert.equal(api.plain(api.parse(literal)),literal);
+  }
+  assert.equal(api.parse('Привет **мир**')[1].type,'bold');
+  assert.equal(api.parse('строка\n> ответ')[1].type,'quote');
+  assert.equal(api.parse('[ссылка](https://example.com)')[0].type,'link');
+});
+
 test('untrusted long bracket sequences keep the formatter responsive',()=>{
   for(const body of ['['.repeat(12000),'['.repeat(11000)+'](not-a-link)', '*'.repeat(12000)]){
     const times=[];for(let i=0;i<3;i++){const start=performance.now();api.parse(body);times.push(performance.now()-start);}

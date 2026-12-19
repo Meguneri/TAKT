@@ -648,3 +648,48 @@ def test_full_resolution_android_playback_keeps_dimensions_and_faststart_without
                                    '-c', 'copy', '-f', 'md5', '-'], check=True, capture_output=True).stdout
         assert stream_hash(source) == stream_hash(playback), 'supported source should be remuxed, not recompressed'
     assert [item['height'] for item in takt_media.video_playback_options(source)] == [800, 720, 450]
+
+
+@pytest.mark.parametrize('width,height', [(320, 180), (180, 320)])
+def test_authorized_video_timeline_reuses_real_frames_of_small_rendition(tmp_path, monkeypatch, width, height):
+    import takt_media
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg or not shutil.which('ffprobe'):
+        pytest.skip('real video toolchain unavailable')
+    clip = tmp_path / 'sample.mp4'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={width}x{height}:rate=12',
+                    '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip)], check=True, capture_output=True)
+    raw = clip.read_bytes()
+    app = make_test_app(tmp_path)
+    client = app.test_client()
+    token = demo_login(client)
+    monkeypatch.setattr(takt_attachment_routes, 'warm_video_playback', lambda *_: None)
+    monkeypatch.setattr(takt_attachment_routes, 'warm_attachment_previews', lambda *_: None)
+    sent = client.post('/api/chats/1/attachments', headers=auth_headers(token),
+                       data={'file': (io.BytesIO(raw), 'clip.mp4', 'video/mp4')})
+    assert sent.status_code == 201
+    url = sent.get_json()['message']['attachment']['url']
+    frames = url + '?preview=timeline'
+    assert app.test_client().get(frames).status_code == 401
+    assert not client.get(url + '?playback_options=1').get_json()['qualities'][0].get('timeline')
+    assert client.get(frames).status_code == 503
+    source = next(path for path in Path(app.config['UPLOAD_FOLDER']).iterdir() if path.is_file() and path.read_bytes() == raw)
+    directory = takt_media.preview_directory(source)
+    directory.mkdir(exist_ok=True, parents=True)
+    (directory / 'playback.mp4').write_bytes(raw)
+    assert client.get(url + '?playback_options=1').get_json()['qualities'][0]['timeline'] == '4x3'
+    response = client.get(frames)
+    assert response.status_code == 200 and response.content_type == 'image/webp'
+    assert 'private' in response.headers['Cache-Control'] and 'Cookie' in response.headers['Vary']
+    with Image.open(io.BytesIO(response.data)) as sheet:
+        w, h = sheet.width // 4, sheet.height // 3
+        assert max(w,h) <= 224 and abs(w/h - width/height) < .03
+        tiles = [sheet.crop((x*w, y*h, (x+1)*w, (y+1)*h)) for y in range(3) for x in range(4)]
+        assert all(tile.getbbox() for tile in tiles)
+        assert len({tile.tobytes() for tile in tiles}) == 12
+    monkeypatch.setattr(takt_media, '_run_video_decoder', lambda *a, **k: pytest.fail('cached frames decoded again'))
+    assert client.get(frames).data == response.data
+    assert client.get(frames, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
+    assert client.get(frames + '&download=1').data == raw
+    assert app.test_client().get(frames).status_code == 401
+    assert source.read_bytes() == raw

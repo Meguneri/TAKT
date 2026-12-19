@@ -24,7 +24,7 @@ export function createMessageFanout({
             OR quoted.sender_id = cm.user_id
             OR instr(lower(incoming.body), '@' || lower(recipient.username)) > 0)
         )
-      ON CONFLICT(user_id, chat_id) WHERE status = 'active'
+      ON CONFLICT(user_id, chat_id) WHERE status = 'active' AND kind <> 'reminder'
       DO UPDATE SET message_id = excluded.message_id, kind = excluded.kind,
                     created_at = excluded.created_at, remind_at = NULL, note = ''
     `).bind(chatId, messageId, createdAt, messageId, chatId, senderId, messageId, messageId);

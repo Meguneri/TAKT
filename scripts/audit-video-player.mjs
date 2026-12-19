@@ -358,6 +358,13 @@ try {
     await page.locator('[data-viewer-save].is-saved').waitFor({timeout:4000});
     assert.equal(await page.locator('[data-toast][data-tone="saved"]').isVisible(),true);
     await dismissToast(page);
+    const savedPhoto = page.locator('[data-viewer-save].is-saved:enabled');
+    assert.equal(await savedPhoto.getAttribute('aria-pressed'), 'true');
+    assert.equal(await savedPhoto.getAttribute('aria-label'), 'Удалить из избранного');
+    await savedPhoto.click();
+    await page.locator('[data-viewer-save][aria-pressed="false"]:enabled').waitFor();
+    assert.equal(await page.locator('[data-viewer-save]').getAttribute('aria-label'), 'Добавить в избранное');
+    await dismissToast(page);
     // Keyboard zoom is shared with the touch/pointer path and must survive the video redesign.
     await image.focus(); await image.press('Enter');
     assert.equal(await page.locator('[data-media-viewer-stage]').evaluate(stage => stage.classList.contains('is-zoomed')), true);
@@ -426,6 +433,40 @@ try {
     result.blockedAutoplayRecovery = true;
     if (!mobile) {
       assert.equal(await page.locator('[data-viewer-video-play]').isVisible(), false, 'Resuming after blocked autoplay must hide the central desktop control');
+      // Pointer hover is independent of dragging. The original audit only
+      // held the mouse down on a paused, already transcoded rendition.
+      const controls = page.locator('[data-media-viewer-video-controls]');
+      await page.mouse.move(2,2);
+      await page.waitForTimeout(2520);
+      const idle = await controls.evaluate(panel => {
+        const v = document.querySelector('[data-media-viewer-video]');
+        return { gap:panel.getBoundingClientRect().top - v.getBoundingClientRect().bottom,
+          opacity:getComputedStyle(panel).opacity, interactive:getComputedStyle(panel).pointerEvents !== 'none' };
+      });
+      assert.ok(idle.gap >= 0 && idle.opacity === '1' && idle.interactive, JSON.stringify(idle));
+      const rail = await page.locator('[data-viewer-video-progress]').boundingBox();
+      await video.evaluate(v => { window.auditHoverSeeks=0; v.addEventListener('seeking',()=>window.auditHoverSeeks++); });
+      await page.mouse.move(rail.x+rail.width*.73, rail.y+rail.height/2);
+      await page.waitForSelector('.viewer-preview canvas[data-ready="true"]',{timeout:8000});
+      await page.waitForSelector('.viewer-samples canvas[data-ready="true"]:last-child',{timeout:12000});
+      const hover = await page.evaluate(()=>{
+        const p=document.querySelector('.viewer-preview canvas');
+        const colors=canvas=>{
+          const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+          const rgb=new Uint32Array(pixels.data.buffer);
+          return new Set(rgb).size;
+        };
+        const samples=Array.from(document.querySelectorAll('.viewer-samples canvas'));
+        return {mainSeeks:window.auditHoverSeeks,previewColors:colors(p),samples:samples.length,
+          source:document.querySelector('.viewer-samples').dataset.painted,
+          realFrames:samples.filter(c=>colors(c)>20).length, timestamp:document.querySelector('.viewer-preview span').textContent};
+      });
+      assert.equal(hover.mainSeeks,0,'A hover must leave playback alone');
+      assert.ok(hover.previewColors>20 && hover.realFrames===hover.samples && hover.samples>=5,JSON.stringify(hover));
+      result.playingHover={idle,hover};
+      await page.screenshot({path:resolve(output,'windows-hover.png')});
+      await page.mouse.move(width/2,height/2);
+      await page.locator('[data-viewer-filmstrip]').waitFor({state:'hidden'});
     }
     await showControls(page);
     const speeds = await openVideoSetting(page, 'speed', name);

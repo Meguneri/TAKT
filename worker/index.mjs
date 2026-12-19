@@ -133,8 +133,8 @@ const TEST_COMPANION_PLATFORM_ID = 'takt:test-companion';
 const TEST_COMPANION_USERNAME = 'takt_test_companion';
 const TEST_COMPANION_NAME = 'Мира · тест';
 const TEST_COMPANION_GREETING = 'Привет! Я Мира, тестовый собеседник Такта. Напиши мне — я прочитаю сообщение и сразу отвечу.';
-const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
-const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light']);
+const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎯', '🙌', '🤝', '🗑️']);
+const APPEARANCE_THEMES = new Set(['dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light']);
 const MESSAGE_COLORS = new Set(['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum']);
 const PROVIDER_MEDIA_PREFIX = '__TAKT_GIPHY__:1:';
 const PROVIDER_MEDIA_V2_PREFIX = '__TAKT_GIPHY__:2:';
@@ -1517,38 +1517,18 @@ async function respondAsTestCompanion(db, chatId, senderId, messageId, body) {
 }
 
 async function reactivateDueInbox(db, userId) {
-  const prefix = `${NEXT_SESSION_REMINDER_PREFIX}%`;
-  const now = new Date().toISOString();
-  return db.batch([
-    db.prepare(`
-      UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
-      WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at IS NOT NULL
-        AND postponed.remind_at NOT LIKE ? AND postponed.remind_at <= ?
-        AND EXISTS (SELECT 1 FROM inbox_items active WHERE active.user_id = postponed.user_id
-          AND active.chat_id = postponed.chat_id AND active.status = 'active')
-    `).bind(userId, prefix, now),
-    db.prepare(`
-      UPDATE inbox_items SET status = 'active', remind_at = NULL
-      WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
-        AND remind_at NOT LIKE ? AND remind_at <= ?
-    `).bind(userId, prefix, now),
-  ]);
+  return db.prepare(`
+    UPDATE inbox_items SET status = 'active', kind = 'reminder', remind_at = NULL
+    WHERE user_id = ? AND status = 'later' AND remind_at IS NOT NULL
+      AND remind_at NOT LIKE ? AND remind_at <= ?
+  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`, new Date().toISOString()).run();
 }
 
 async function reactivateNextSessionInbox(db, userId) {
-  const prefix = `${NEXT_SESSION_REMINDER_PREFIX}%`;
-  return db.batch([
-    db.prepare(`
-      UPDATE inbox_items AS postponed SET status = 'done', remind_at = NULL
-      WHERE postponed.user_id = ? AND postponed.status = 'later' AND postponed.remind_at LIKE ?
-        AND EXISTS (SELECT 1 FROM inbox_items active WHERE active.user_id = postponed.user_id
-          AND active.chat_id = postponed.chat_id AND active.status = 'active')
-    `).bind(userId, prefix),
-    db.prepare(`
-      UPDATE inbox_items SET status = 'active', remind_at = NULL
-      WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
-    `).bind(userId, prefix),
-  ]);
+  return db.prepare(`
+    UPDATE inbox_items SET status = 'active', kind = 'reminder', remind_at = NULL
+    WHERE user_id = ? AND status = 'later' AND remind_at LIKE ?
+  `).bind(userId, `${NEXT_SESSION_REMINDER_PREFIX}%`).run();
 }
 
 const state = createStateRoute({
@@ -2358,28 +2338,18 @@ async function updateInbox(request, db, itemId, user) {
   if (!['active', 'later', 'done'].includes(payload.status)) return json({ error: 'Неизвестный статус' }, 400);
   const remindAt = payload.status === 'later' ? normalizeReminder(payload.remind_at) : null;
   if (payload.status === 'later' && !remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
-  const currentItem = await db.prepare('SELECT id, chat_id, note FROM inbox_items WHERE id = ? AND user_id = ?').bind(itemId, user.id).first();
-  if (!currentItem) return json({ error: 'Элемент входящих не найден' }, 404);
   const note = String(payload.note || '').trim().slice(0, 500);
-  if (payload.status === 'active') {
-    const activeItem = await db.prepare("SELECT id, note FROM inbox_items WHERE user_id = ? AND chat_id = ? AND status = 'active' AND id != ? LIMIT 1")
-      .bind(user.id, currentItem.chat_id, itemId).first();
-    if (activeItem) {
-      const mergedNote = note || currentItem.note || activeItem.note || '';
-      await db.batch([
-        db.prepare('UPDATE inbox_items SET note = ? WHERE id = ?').bind(mergedNote, activeItem.id),
-        db.prepare("UPDATE inbox_items SET status = 'done', remind_at = NULL WHERE id = ?").bind(itemId),
-      ]);
-      return json({ ok: true, id: activeItem.id, status: 'active', remind_at: null });
-    }
-  }
-  const result = await db.prepare('UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?')
-    .bind(payload.status, note, remindAt, itemId, user.id).run();
+  const result = payload.status === 'active'
+    ? await db.prepare(`UPDATE inbox_items SET kind=CASE WHEN status='active' THEN kind ELSE 'reminder' END,
+          status='active', note=COALESCE(NULLIF(?, ''), note), remind_at=NULL
+        WHERE id=? AND user_id=?`).bind(note, itemId, user.id).run()
+    : await db.prepare('UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?')
+      .bind(payload.status, note, remindAt, itemId, user.id).run();
   if (!result.meta.changes) return json({ error: 'Элемент входящих не найден' }, 404);
   return json({ ok: true, id: itemId, status: payload.status, remind_at: remindAt });
 }
 
-const { updateMessage, updatePinnedMessage, deleteMessage, reportMessage, toggleReaction, postponeMessage, saveDraft, deleteDraft } = createMessageActions({
+const { updateMessage, updatePinnedMessage, deleteMessage, savedMessage, reportMessage, toggleReaction, postponeMessage, saveDraft, deleteDraft } = createMessageActions({
   json, isMember, blockedResponse, messageSql, messageJson, pinnedMessagesForChat, replyQuoteMatches,
   providerMediaFromBody, ALLOWED_REACTIONS, normalizeReminder, emitChatEvent, emitDraftEvent,
 });
@@ -3073,6 +3043,9 @@ async function handleRequest(request, env, context) {
       const messageMatch = url.pathname.match(/^\/api\/messages\/(\d+)$/);
       if (messageMatch && request.method === 'PATCH') return updateMessage(request, env.DB, Number(messageMatch[1]), user);
       if (messageMatch && request.method === 'DELETE') return deleteMessage(env.DB, Number(messageMatch[1]), user);
+      const savedMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/saved$/);
+      if (savedMatch && request.method === 'GET') return savedMessage(env.DB, Number(savedMatch[1]), user);
+      if (savedMatch && request.method === 'DELETE') return savedMessage(env.DB, Number(savedMatch[1]), user, Number(url.searchParams.get('copy_id')));
       const forwardMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/forward$/);
       if (forwardMatch && request.method === 'POST') return forwardMessage(request, env.DB, Number(forwardMatch[1]), user, { env, context });
       const reactionMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/reactions$/);

@@ -2,9 +2,9 @@
 'use strict';
 
 window.TaktAppearancePreferences = () => {
-  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aestryon', 'light'];
-  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', aestryon: '#161a27', light: '#f4f6fb' };
-  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aestryon: 'aestryon', light: 'sun' };
+  const themeSequence = ['dark', 'graphite', 'cosmos', 'kda-firestar', 'aurora', 'aestryon', 'light'];
+  const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', aurora: '#09142b', aestryon: '#161a27', light: '#f4f6fb' };
+  const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aurora: 'aurora', aestryon: 'aestryon', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
   const mobileWallpapers = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars', 'aurora'];
   const applyThemeAttributes = (theme) => {
@@ -16,8 +16,8 @@ window.TaktAppearancePreferences = () => {
       try { selected = localStorage.getItem('takt.wallpaper.selected') || selected; } catch {}
       document.documentElement.dataset.mobileWallpaper = mobileWallpapers.includes(selected) ? selected : 'evelynn';
     }
-    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(theme) ? 'dark' : theme;
-    if (['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
+    document.documentElement.dataset.theme = ['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'].includes(theme) ? 'dark' : theme;
+    if (['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'].includes(theme)) document.documentElement.dataset.themeVariant = theme;
     else delete document.documentElement.dataset.themeVariant;
     globalThis.TaktCustomAppearance?.apply?.();
   };
@@ -64,7 +64,7 @@ window.TaktAppearanceControls = ({
     if (choice.getAttribute('aria-checked') !== checked) choice.setAttribute('aria-checked', checked);
   };
 
-  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar', 'aestryon'].includes(document.documentElement.dataset.themeVariant)
+  const currentTheme = () => currentTheme.requested || (['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'].includes(document.documentElement.dataset.themeVariant)
     ? document.documentElement.dataset.themeVariant
     : normalizeTheme(document.documentElement.dataset.theme));
 
@@ -73,6 +73,7 @@ window.TaktAppearanceControls = ({
     graphite: tr('Графит', 'Graphite'),
     cosmos: tr('Космос', 'Cosmos'),
     'kda-firestar': 'KDA FIRESTAR',
+    aurora: tr('Северное сияние', 'Northern Lights'),
     aestryon: tr('Aestryon · экспериментальная', 'Aestryon · experimental'),
     light: tr('Светлая', 'Light'),
   })[normalizeTheme(theme)];

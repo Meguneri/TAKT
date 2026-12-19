@@ -359,7 +359,8 @@ def register_attachment_routes(
             return response
         preview_variant = request.args.get("preview")
         if preview_variant and not force_download:
-            if preview_variant not in {"thumb", "display", "full"}:
+            if preview_variant not in {"thumb", "display", "full", "timeline"} or (
+                    preview_variant == "timeline" and not str(row["content_type"]).startswith("video/")):
                 return jsonify({"error": "Некорректный размер превью"}), 400
             preview = attachment_preview(path, str(row["content_type"]), preview_variant)
             if preview is None:
@@ -368,7 +369,8 @@ def register_attachment_routes(
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["Retry-After"] = "2"
                 return response
-            warm_video_playback(path, str(row["content_type"]))
+            if preview_variant != "timeline":
+                warm_video_playback(path, str(row["content_type"]))
             response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
             response.headers["Cache-Control"] = "private, max-age=86400"
             response.headers["Vary"] = "Cookie"

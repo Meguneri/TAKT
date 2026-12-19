@@ -35,7 +35,7 @@ test('a long chat list reuses day formatters across contacts without mixing lang
       }).format(date);
       for (let index = 0; index < 100; index++) {
         assert.equal(formatPresence({ id: index + 1, last_seen: date.toISOString() }),
-          locale === 'ru-RU' ? `был(а) в сети ${day} в 08:40` : `last seen ${day} at 08:40`);
+          locale === 'ru-RU' ? `в сети ${day} в 08:40` : `last seen ${day} at 08:40`);
       }
     }
   }
@@ -66,4 +66,11 @@ test('refreshing a visible chat only writes changed online dots in the list and 
     assert.equal(second.hidden, !online);
   }
   assert.equal(writes, 4);
+});
+
+test('short Russian presence fits the header and uses the correct group noun', () => {
+  for (const [count,noun] of [[1,'участник'],[2,'участника'],[4,'участника'],[11,'участников'],[14,'участников'],[21,'участник'],[23,'участника']]) {
+    assert.equal(context.format({kind:'group',member_count:count,online_count:0}),count+' '+noun);
+  }
+  assert.equal(context.format({last_seen:new Date(now-5*60000).toISOString()}),'в сети 5 мин назад');
 });

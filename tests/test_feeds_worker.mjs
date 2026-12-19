@@ -109,8 +109,8 @@ test('state reuses one chat summary for inbox reminders and call history', async
       INSERT INTO messages(id,chat_id,sender_id,body,created_at,read_at) VALUES
         (21,10,1,'first','now',NULL),(22,10,1,'second','now','read-latest');
       WITH RECURSIVE items(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM items WHERE id < 20)
-      INSERT INTO inbox_items(user_id,chat_id,kind,status,created_at)
-      SELECT 1,10,'later','later','now' FROM items;
+      INSERT INTO inbox_items(user_id,chat_id,message_id,kind,status,created_at)
+      SELECT 1,10,21,'later','later','now' FROM items;
       WITH RECURSIVE items(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM items WHERE id < 8)
       INSERT INTO calls(id,chat_id,initiator_id,mode,status,created_at)
       SELECT 'call-' || id,10,1,'audio','ended','now' FROM items;`);
@@ -125,6 +125,7 @@ test('state reuses one chat summary for inbox reminders and call history', async
     assert.equal(state.chats[0].last_sent_message_id, 22);
     assert.equal(state.chats[0].last_sent_read_at, 'read-latest');
     assert.equal(state.inbox.length, 20);
+    assert.ok(state.inbox.every(item => item.sender === 'Reader' && item.chat_kind === 'direct'));
     assert.equal(state.calls.length, 8);
     assert.ok([...state.inbox, ...state.calls].every(item => item.title === 'Enriched title' && item.avatar === 'Profile avatar'));
     assert.ok(prepared.every(sql => !sql.includes('SELECT * FROM chats WHERE id = ?')));

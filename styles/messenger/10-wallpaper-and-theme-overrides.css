@@ -1,8 +1,13 @@
-/* KDA FIRESTAR is an explicit, complete palette; other themes stay independent. */
+/* Both artwork themes use the same controls, each with its own palette. */
 html[data-theme="dark"][data-theme-variant="kda-firestar"] {
   /* A complete palette also exists before/without boot's device attribute. */
   --wallpaper-image: url('../images/wallpaper-evelynn.png');
   --wallpaper-ink: #ffc1d8; --wallpaper-surface: #21101e; --wallpaper-accent: #c75c8c;
+}
+html[data-theme="dark"][data-theme-variant="aurora"] {
+  --wallpaper-surface: #0e162c; --wallpaper-ink: #8ef0ef; --wallpaper-accent: #539dd2;
+}
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) {
   --bg: var(--wallpaper-surface); --surface-solid: var(--wallpaper-surface);
   --surface: color-mix(in srgb, var(--wallpaper-surface) 88%, transparent);
   --text: #fff4f8; --muted: color-mix(in srgb, var(--wallpaper-ink) 62%, #aaa0aa); --faint: #a18e9a;
@@ -24,39 +29,39 @@ html[data-theme="dark"][data-theme-variant="kda-firestar"] {
 html[data-theme-variant="kda-firestar"] body {
   background: linear-gradient(#10081099, #100810bc), var(--wallpaper-image) center / cover no-repeat var(--wallpaper-surface);
 }
-html[data-theme-variant="kda-firestar"] .app-shell { background: transparent; border-color: var(--line); backdrop-filter: none; }
-html[data-theme-variant="kda-firestar"] :is(.nav-rail, .list-panel, .chat-panel, .chat-header, .list-header, .composer) { background: var(--surface); border-color: var(--line); }
-html[data-theme-variant="kda-firestar"] :is(.message-area, .rail-nav, .rail-bottom) { background: transparent; border-color: var(--line); }
-html[data-theme-variant="kda-firestar"] :is(.brand-mark, .user-avatar, .quiet-mode, .composer-row, .message-author-avatar, .context-card, .attention-summary, .search-answer, .filter-chip.is-active, .quick-actions .primary-mini) { background: var(--soft); border-color: var(--line); color: var(--text); }
-html[data-theme-variant="kda-firestar"] :is(.theme-picker, .chat-card-menu, .message-menu, .header-menu, .profile-popover, .attachment-popover, .media-picker, .dialog-shell, .auth-shell, .peer-profile-shell) { background: var(--surface-solid); border-color: var(--line); color: var(--text); }
-html[data-theme-variant="kda-firestar"] :is(.view-card, .inbox-card):is(.is-active, :hover), html[data-theme-variant="kda-firestar"] .space-card { background: var(--soft-blue); border-color: var(--line-strong); }
-html[data-theme-variant="kda-firestar"] :is(.rail-button, .theme-picker button) { color: var(--muted); }
-html[data-theme-variant="kda-firestar"] .rail-button.is-active { color: var(--text); background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--line); }
-html[data-theme-variant="kda-firestar"] :is(.pinned-message-bar, .message-quote) { background: color-mix(in srgb, var(--wallpaper-surface) 90%, transparent); border-color: var(--line); }
-html[data-theme-variant="kda-firestar"] :is(.message-quote strong, .pinned-message-icon, .pinned-message-copy small) { color: var(--wallpaper-ink); }
-html[data-theme-variant="kda-firestar"] .message-quote::before { background: var(--wallpaper-accent); }
-html[data-theme-variant="kda-firestar"] .message-row:not(.outgoing):not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: color-mix(in srgb, var(--wallpaper-surface) 82%, transparent); border-color: var(--line); color: var(--text); }
-html[data-theme-variant="kda-firestar"]:not([data-message-color]) .message-row.outgoing:not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: linear-gradient(145deg, color-mix(in srgb, var(--wallpaper-accent) 62%, transparent), color-mix(in srgb, var(--wallpaper-surface) 85%, transparent)); border-color: var(--line-strong); color: var(--text); }
-html[data-theme-variant="kda-firestar"] .message-meta { color: var(--muted); }
-html[data-theme-variant="kda-firestar"] .send-button { background: var(--wallpaper-accent); color: #fff; box-shadow: none; }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .app-shell { background: transparent; border-color: var(--line); backdrop-filter: none; }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.nav-rail, .list-panel, .chat-panel, .chat-header, .list-header, .composer) { background: var(--surface); border-color: var(--line); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.message-area, .rail-nav, .rail-bottom) { background: transparent; border-color: var(--line); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.brand-mark, .user-avatar, .quiet-mode, .composer-row, .message-author-avatar, .context-card, .attention-summary, .search-answer, .filter-chip.is-active, .quick-actions .primary-mini) { background: var(--soft); border-color: var(--line); color: var(--text); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.theme-picker, .chat-card-menu, .message-menu, .header-menu, .profile-popover, .attachment-popover, .media-picker, .dialog-shell, .auth-shell, .peer-profile-shell) { background: var(--surface-solid); border-color: var(--line); color: var(--text); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.view-card, .inbox-card):is(.is-active, :hover), html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .space-card { background: var(--soft-blue); border-color: var(--line-strong); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.rail-button, .theme-picker button) { color: var(--muted); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .rail-button.is-active { color: var(--text); background: var(--soft-blue); box-shadow: inset 0 0 0 1px var(--line); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.pinned-message-bar, .message-quote) { background: color-mix(in srgb, var(--wallpaper-surface) 90%, transparent); border-color: var(--line); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.message-quote strong, .pinned-message-icon, .pinned-message-copy small) { color: var(--wallpaper-ink); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-quote::before { background: var(--wallpaper-accent); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-row:not(.outgoing):not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: color-mix(in srgb, var(--wallpaper-surface) 82%, transparent); border-color: var(--line); color: var(--text); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]):not([data-message-color]) .message-row.outgoing:not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: linear-gradient(145deg, color-mix(in srgb, var(--wallpaper-accent) 62%, transparent), color-mix(in srgb, var(--wallpaper-surface) 85%, transparent)); border-color: var(--line-strong); color: var(--text); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-meta { color: var(--muted); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .send-button { background: var(--wallpaper-accent); color: #fff; box-shadow: none; }
 .theme-swatch-kda-firestar { background: linear-gradient(135deg, #d787a5, #5e193a); color: #fff4f8; }
 /* Accent-bearing controls share the wallpaper palette, including dark-mode
    fallbacks. Photo contents and semantic failure/online colors stay intact. */
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.avatar-blue, .avatar-lilac, .avatar-peach, .avatar-mint, .avatar.is-saved, .user-avatar, .message-author-avatar, .profile-avatar-preview, .call-avatar) {
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.avatar-blue, .avatar-lilac, .avatar-peach, .avatar-mint, .avatar.is-saved, .user-avatar, .message-author-avatar, .profile-avatar-preview, .call-avatar) {
   color: var(--wallpaper-ink); background: color-mix(in srgb, var(--wallpaper-ink) 27%, var(--wallpaper-surface)); border-color: var(--line-strong);
 }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] .profile-popover header .user-avatar { color: var(--wallpaper-ink); background: var(--soft-blue); }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.message-menu-trigger, .message-reply-trigger, .icon-button) {
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .profile-popover header .user-avatar { color: var(--wallpaper-ink); background: var(--soft-blue); }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.message-menu-trigger, .message-reply-trigger, .icon-button) {
   color: var(--wallpaper-ink); background: var(--surface-solid); border-color: var(--line-strong);
 }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.message-menu-trigger, .message-reply-trigger, .icon-button):is(:hover, :focus-visible) { background: var(--soft-blue); border-color: var(--wallpaper-accent); }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.view-card-count, .important-shortcut b, .rail-button b) {
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.message-menu-trigger, .message-reply-trigger, .icon-button):is(:hover, :focus-visible) { background: var(--soft-blue); border-color: var(--wallpaper-accent); }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.view-card-count, .important-shortcut b, .rail-button b) {
   color: var(--wallpaper-surface); background: var(--wallpaper-ink); border-color: var(--line-strong); box-shadow: 0 2px 8px #0003; text-shadow: none;
 }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] .view-card.has-quiet-unread .view-card-count { color: var(--muted); background: var(--soft); box-shadow: none; }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.attach-button, .emoji-button) { color: var(--muted); }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(.member-row, .session-row, .summary-source, .private-note textarea, .form-field textarea, .form-field select, .member-add input) { background: var(--soft); }
-html[data-theme="dark"][data-theme-variant="kda-firestar"] :is(button, input, textarea, select):focus-visible { outline-color: var(--wallpaper-ink); }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .view-card.has-quiet-unread .view-card-count { color: var(--muted); background: var(--soft); box-shadow: none; }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.attach-button, .emoji-button) { color: var(--muted); }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(.member-row, .session-row, .summary-source, .private-note textarea, .form-field textarea, .form-field select, .member-add input) { background: var(--soft); }
+html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(button, input, textarea, select):focus-visible { outline-color: var(--wallpaper-ink); }
 /* A normal-size switch and stacked chooser replace the oversized native fieldset. */
 html .wallpaper-settings { display: grid; align-self: start; gap: 14px; padding: 14px; margin: 8px 0; min-width: 0; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; line-height: 1.4; }
 .wallpaper-settings legend { padding: 0 5px; font-size: 12px; font-weight: 650; color: var(--muted); }

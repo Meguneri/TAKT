@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktRealtimeEventRouter = ({
-  app, packagedDesktop, packagedMac, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
+  app, packagedDesktop, packagedMac, quietInForeground = () => packagedMac, getState, getChatId, getRenderedChatId, getView, isPinterestActive,
   getPinnedMessages, getCommittedEventCursor, getCall, setLatestTabSender,
   conversationCache, conversationDirty, messagesById, pinnedMessageIds, remoteTypingByChat, deferredChatNotifications,
   notificationModeCursors, localComposerDrafts, composerSendLocks, notificationModeKey, applyChatNotificationMode,
@@ -198,13 +198,13 @@ window.TaktRealtimeEventRouter = ({
       if (candidate._playSound) shouldPlayIncomingSound = true;
     }
     if (incomingNotification) incomingNotification = { ...incomingNotification, _playSound: shouldPlayIncomingSound };
-    // State refresh updates the Dock badge independently of alert delivery.
+    // State refresh updates unread counters independently of alert delivery.
     // Keep deferred batches intact until the final delivery decision.
-    const badgeOnly = () => packagedMac && presenceSurfaceActive();
+    const badgeOnly = () => quietInForeground() && presenceSurfaceActive();
     const silent = hasEligibleNotification && badgeOnly();
     const useNativeSystemNotification = Boolean(
       !silent && incomingNotification && nativeNotificationsSupported() && !nativeFcmSupported()
-      // Windows keeps foreground alerts for other conversations. The currently
+      // By default Windows keeps foreground alerts for other conversations. The currently
       // visible conversation was excluded above, including catch-up batches.
       && (packagedDesktop || !presenceSurfaceActive() || isPinterestActive())
     );

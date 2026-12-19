@@ -7,6 +7,7 @@
   const mix = (a, b, k) => a + (b - a) * k;
   const clamp = x => min(1, max(0, x));
   function surface(w, h) {
+    if (typeof document === 'undefined') return new OffscreenCanvas(w, h).getContext('2d');
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -54,11 +55,13 @@
     g.resetTransform();
     const rnd = random(813);
     // A distant, stationary dusting of faint points anchors the moving stars.
+    g.fillStyle = '#dcddff';
     for (let i = 0; i < 4600; i++) {
       const size = max(.65, unit * (.2 + rnd() * .38));
-      g.fillStyle = 'rgba(220,221,255,' + (.1 + rnd() * .36) + ')';
+      g.globalAlpha = .1 + rnd() * .36;
       g.fillRect(rnd() * w, rnd() * h * .79, size, size);
     }
+    g.globalAlpha = 1;
     // Dither the very dark gradients once, never per animation frame.
     const tile = surface(251, 251), grain = tile.createImageData(251, 251);
     for (let i = 0; i < grain.data.length; i += 4) {
@@ -94,7 +97,13 @@
       for (let px = 0; px <= w; px++) g.lineTo(px, ridge(px));
       g.lineTo(w + 1, height);
       g.closePath();
+      // Small batches keep software rasterisers from tessellating the
+      // entire mountain and every tree as one intersecting path.
+      g.fill();
+      g.beginPath();
+      let trees = 0;
       for (let px = -3; px < w + 3; px += max(.65, unit*(.72 + rnd()*(1 + j*.44)))) {
+        if (trees++ === 64) { g.fill(); g.beginPath(); trees = 1; }
         const y = ridge(px) + unit;
         const tall = (2.5 + rnd()**2 * (4.6 + 2.7*j)) * unit;
         const half = tall * (.095 + rnd()*.098);
@@ -232,6 +241,21 @@
       [825, -480, .35, .68, .89, [[97,105,255],[210,86,255],[255,97,172],[32,219,255]]]
     ];
     const noise = noiseTable(557);
+    function illuminate(col, bottom, length, light, strength, shaft, r, green, blue) {
+      const center = bottom * height / 1024;
+      const step = 660 * 1024 / (height * length);
+      const low = min(height-1, floor(center + 192/step));
+      let idx = 192 + (center-low)*step;
+      for (let n = (low*width + col)*4; idx < 1024 && n >= 0; n -= width*4, idx += step) {
+        const z = idx | 0;
+        const line = edge[z]*light;
+        const lum = strength * (.42*halo[z] + shaft*ray[z] + line);
+        const gleam = strength*line*49;
+        pixels[n] += r*lum + gleam;
+        pixels[n+1] += green*lum + gleam;
+        pixels[n+2] += blue*lum + gleam;
+      }
+    }
     function update(elapsed) {
       // Slow only the curtains. Star twinkle and pointer easing use real time.
       const time = elapsed * .85;
@@ -279,19 +303,7 @@
             columns[tint+3] = 49*strength/255;
             continue;
           }
-          const center = bottom * height / 1024;
-          const step = 660 * 1024 / (height * length);
-          const low = min(height-1, floor(center + 192/step));
-          let idx = 192 + (center-low)*step;
-          for (let n = (low*width + col)*4; idx < 1024 && n >= 0; n -= width*4, idx += step) {
-            const z = idx | 0;
-            const line = edge[z]*light;
-            const lum = strength * (.42*halo[z] + shaft*ray[z] + line);
-            const gleam = strength*line*49;
-            pixels[n] += r*lum + gleam;
-            pixels[n+1] += green*lum + gleam;
-            pixels[n+2] += blue*lum + gleam;
-          }
+          illuminate(col, bottom, length, light, strength, shaft, r, green, blue);
         }
         row += width*8;
       }
@@ -377,10 +389,20 @@
     };
   }
 
-  function makeScene(w, h, gpu) {
+  // Both paths build the same layers. With no worker, let input run between
+  // the expensive steps, and drop cancelled work before allocating the next.
+  async function makeScene(w, h, gpu, pause) {
     const v = view(w, h);
-    return {w, h, base:sky(v), curtain:aurora(v, gpu), trees:forest(v), sparkle:stars(v)};
+    if (pause && !await pause()) return null;
+    const base = sky(v);
+    if (pause && !await pause()) return null;
+    const trees = forest(v);
+    if (pause && !await pause()) return null;
+    const sparkle = stars(v);
+    const curtain = aurora(v, gpu);
+    return {w, h, base, curtain, trees, sparkle};
   }
+  const yieldToInput = () => globalThis.scheduler?.yield?.() || new Promise(resolve => setTimeout(resolve, 0));
   function paint(ctx, {h, base, curtain, trees, sparkle}, time, dx, dy) {
     ctx.drawImage(base, 0, 0);
     ctx.globalCompositeOperation = 'screen';
@@ -390,90 +412,214 @@
     ctx.drawImage(trees, 0, h-trees.height);
   }
   // A profile needs a single frame, without a WebGL context or input listeners.
-  function paintStill(canvas) {
+  async function paintStill(canvas) {
     const ctx = canvas.getContext('2d', {alpha:false});
     if (!ctx) return false;
-    const scene = makeScene(canvas.width, canvas.height, null);
+    const scene = await makeScene(canvas.width, canvas.height, null, async () => { await yieldToInput(); return true; });
     scene.curtain.update(0);
     paint(ctx, scene, 0, 0, 0);
     return true;
   }
 
-  function mount(canvas, {input = canvas, wallpaper = false} = {}) {
+  // In a worker, each frame is assembled off the UI thread. Keep this same
+  // renderer as the fallback for WebViews that disallow workers or WebGL.
+  function renderer(canvas, useGPU = true) {
     const ctx = canvas.getContext('2d', {alpha:false});
-    if (!ctx) return () => {};
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    let gpu = null;
-    try { gpu = lightRenderer(); } catch { /* Software canvas on restricted WebViews. */ }
-    let frame = 0, previous = 0, time = 0, lastLight = -1, visible = true;
-    let dx = 0, dy = 0, tx = 0, ty = 0, scene;
-    function draw() {
+    if (!ctx) throw new Error('Canvas unavailable');
+    let scene, gpu = null, lastLight = -1;
+    if (useGPU) {
+      try { gpu = lightRenderer(); } catch { /* Software rendering. */ }
+    }
+    async function render({w, h, time, dx, dy, wallpaper}, pause) {
+      const resized = scene?.w !== w || scene.h !== h;
+      if (resized) {
+        try {
+          scene = await makeScene(w, h, gpu, pause);
+        } catch (error) {
+          if (!gpu) throw error;
+          gpu.dispose();
+          gpu = null;
+          scene = await makeScene(w, h, null, pause);
+        }
+        if (!scene) return false;
+        lastLight = -1;
+      }
       if (time - lastLight >= (wallpaper ? .07 : .043)) {
         try {
           scene.curtain.update(time);
+          if (gpu?.lost()) throw new Error('Graphics context lost');
         } catch (error) {
           if (!gpu) throw error;
-          useSoftware();
+          gpu.dispose();
+          gpu = null;
+          scene.curtain = aurora(view(w, h), null);
+          scene.curtain.update(time);
         }
-        if (gpu?.lost()) useSoftware();
         lastLight = time;
       }
+      if (resized) {
+        // Do not clear the currently displayed frame until its replacement
+        // is ready. A cancelled resize is retried if the scene is visible again.
+        if (pause && !await pause()) { scene = null; return false; }
+        canvas.width = w;
+        canvas.height = h;
+      }
       paint(ctx, scene, time, dx, dy);
+      return true;
     }
-    function useSoftware() {
-      gpu.dispose();
-      gpu = null;
-      scene.curtain = aurora(view(scene.w, scene.h), null);
-      scene.curtain.update(time);
+    return {render, dispose() { gpu?.dispose(); scene = null; }};
+  }
+
+  if (typeof document === 'undefined') {
+    const canvas = new OffscreenCanvas(1, 1);
+    const scene = renderer(canvas);
+    self.onmessage = async ({data}) => {
+      try {
+        await scene.render(data);
+        const picture = canvas.transferToImageBitmap();
+        self.postMessage(picture, [picture]);
+      } catch { self.postMessage(null); } // Ask the UI for its software path.
+    };
+    return;
+  }
+  // A same-origin, versioned script works with the native and web CSP.
+  const source = document.currentScript?.src;
+  function mount(canvas, {input = canvas, wallpaper = false} = {}) {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const listeners = new AbortController();
+    let w = 0, h = 0, dx = 0, dy = 0, tx = 0, ty = 0, point = null;
+    let frame = 0, previous = 0, time = 0, resizeTimer = 0, startTimer = 0;
+    let visible = true, busy = false, dirty = false, worker, direct, output;
+    // IntersectionObserver still counts an obscured canvas as visible. Keep
+    // its last frame while a photo or movie owns the screen.
+    const covered = () => wallpaper && document.body.classList.contains('media-viewer-open');
+    let obscured = covered();
+    const active = () => visible && !obscured && !document.hidden && !listeners.signal.aborted;
+    function fallback() {
+      clearTimeout(startTimer);
+      worker?.terminate();
+      worker = null;
+      busy = false;
+      if (!listeners.signal.aborted) sync();
+    }
+    if (wallpaper && source && typeof Worker === 'function' && typeof OffscreenCanvas === 'function'
+        && OffscreenCanvas.prototype.transferToImageBitmap) {
+      try {
+        worker = new Worker(source, {name:'takt-aurora'});
+        worker.onerror = event => { event.preventDefault(); fallback(); };
+        worker.onmessageerror = fallback;
+        worker.onmessage = ({data:picture}) => {
+          clearTimeout(startTimer);
+          if (!picture) { fallback(); return; }
+          busy = false;
+          // A resize or a reduced-motion change can race an in-flight frame.
+          if (!dirty && active() && picture.width === w && picture.height === h) {
+            if (!output) output = canvas.getContext('2d', {alpha:false});
+            if (canvas.width !== w) canvas.width = w;
+            if (canvas.height !== h) canvas.height = h;
+            output?.drawImage(picture, 0, 0);
+            if (!canvas.hasAttribute('data-painted')) canvas.dataset.painted = '';
+          }
+          picture.close();
+          if (dirty) draw();
+        };
+      } catch { worker = null; }
+    }
+    const pause = async () => {
+      await yieldToInput();
+      return active() && !dirty;
+    };
+    async function draw() {
+      if (!active() || !w || !h) return;
+      if (busy) { dirty = true; return; }
+      dirty = false;
+      const args = {w, h, time, dx, dy, wallpaper};
+      if (worker) {
+        // At most one frame in flight. Never queue pointer events or a backlog
+        // of large bitmaps when the graphics device cannot meet the cadence.
+        busy = true;
+        if (!output) startTimer = setTimeout(fallback, 5000);
+        try { worker.postMessage(args); } catch { fallback(); }
+        return;
+      }
+      // Avoid synchronous WebGL readback on a restricted WebView.
+      busy = true;
+      try {
+        if (!direct) direct = renderer(canvas, !wallpaper);
+        if (await direct.render(args, wallpaper ? pause : null) && active() && !canvas.hasAttribute('data-painted')) {
+          canvas.dataset.painted = '';
+        }
+      } catch {
+        // The CSS sky remains usable even when 2D contexts are exhausted.
+        stop();
+        canvas.remove();
+      } finally {
+        busy = false;
+        if (dirty) draw();
+      }
     }
     function tick(now) {
-      const elapsed = previous ? now - previous : 0;
-      const moving = abs(dx-tx) + abs(dy-ty) > .001;
-      if (!previous || elapsed >= (moving ? 15 : wallpaper ? 40 : 30)) {
-        previous = now;
-        const dt = min(.1, elapsed / 1000);
-        time += dt;
-        const follow = 1 - exp(-dt*6.7);
-        dx += (tx-dx)*follow;
-        dy += (ty-dy)*follow;
-        draw();
-      }
+      if (!active() || reduced.matches) return;
       frame = requestAnimationFrame(tick);
+      if (busy || resizeTimer) return;
+      const elapsed = now - previous;
+      const moving = point || abs(dx-tx) + abs(dy-ty) > .001;
+      if (elapsed < (moving ? 15 : wallpaper ? 40 : 30)) return;
+      if (point) {
+        const box = canvas.getBoundingClientRect();
+        if (box.width && box.height) {
+          tx = 2*clamp((point.x-box.left)/box.width)-1;
+          ty = 2*clamp((point.y-box.top)/box.height)-1;
+        }
+        point = null;
+      }
+      previous = now;
+      const dt = min(.1, elapsed / 1000);
+      time += dt;
+      const follow = 1 - exp(-dt*6.7);
+      dx += (tx-dx)*follow;
+      dy += (ty-dy)*follow;
+      draw();
     }
     function sync() {
       cancelAnimationFrame(frame);
-      previous = 0;
-      if (!scene || !visible || document.hidden) return;
-      if (reduced.matches) dx = dy = tx = ty = 0;
+      if (!w || !h || !active()) return;
+      if (reduced.matches) {
+        point = null;
+        dx = dy = tx = ty = 0;
+      }
       draw();
       if (!reduced.matches) {
         previous = performance.now();
         frame = requestAnimationFrame(tick);
       }
     }
-    function resize() {
+    function measure() {
+      resizeTimer = 0;
+      if (listeners.signal.aborted) return;
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!width || !height) return;
       const ratio = min(devicePixelRatio || 1, 3840/max(width,height), sqrt(3840*2160/(width*height)));
-      const w = max(1,round(width*ratio)), h = max(1,round(height*ratio));
-      if (scene?.w === w && scene.h === h) return;
-      canvas.width = w;
-      canvas.height = h;
-      scene = makeScene(w, h, gpu);
-      lastLight = -1;
+      const nextW = max(1,round(width*ratio)), nextH = max(1,round(height*ratio));
+      if (w === nextW && h === nextH) return;
+      w = nextW;
+      h = nextH;
       sync();
     }
+    function resize() {
+      // Keep the previous frame stretched by CSS while the window is dragged.
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(measure, 100);
+    }
     function move(e) {
-      if (reduced.matches || !visible || e.isPrimary === false) return;
-      const box = canvas.getBoundingClientRect();
-      tx = 2*clamp((e.clientX-box.left)/box.width)-1;
-      ty = 2*clamp((e.clientY-box.top)/box.height)-1;
+      if (reduced.matches || !active() || e.isPrimary === false) return;
+      point = {x:e.clientX, y:e.clientY};
     }
     function rest(e) {
       if (e.type === 'pointerup' && e.pointerType === 'mouse') return;
+      point = null;
       tx = ty = 0;
     }
-    const listeners = new AbortController();
     const opts = {signal:listeners.signal,passive:true};
     input.addEventListener('pointermove',move,opts);
     input.addEventListener('pointerdown',move,opts);
@@ -487,19 +633,30 @@
     const size = new ResizeObserver(resize);
     size.observe(canvas);
     const visibility = new IntersectionObserver(([entry]) => {
+      if (visible === entry.isIntersecting) return;
       visible = entry.isIntersecting;
       sync();
     });
     visibility.observe(canvas);
-    resize();
-    return () => {
+    const viewer = wallpaper ? new MutationObserver(() => {
+      if (obscured === covered()) return;
+      obscured = covered();
+      sync();
+    }) : null;
+    viewer?.observe(document.body, {attributeFilter:['class']});
+    function stop() {
       listeners.abort();
       size.disconnect();
       visibility.disconnect();
+      viewer?.disconnect();
+      clearTimeout(resizeTimer);
+      clearTimeout(startTimer);
       cancelAnimationFrame(frame);
-      gpu?.dispose();
-      scene = null;
-    };
+      worker?.terminate();
+      direct?.dispose();
+    }
+    measure();
+    return stop;
   }
   globalThis.TaktAurora = {mount, paintStill};
 })();

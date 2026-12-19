@@ -22,6 +22,9 @@ def test_deferred_client_retains_every_script_in_template_order(tmp_path):
     assert urls[-1].startswith('/static/js/messenger.js?v=')
     assert 'data-spelling-worker="/static/js/spelling-worker.js?v=' in page
     assert 'data-account-security-script="/static/js/account-security.js?v=' in page
+    scene = re.search(r'data-aurora-scene="([^"]+)"', page)[1]
+    assert scene.startswith('/static/js/aurora-scene.js?v=') and scene not in urls
+    assert client.get(scene).data == (ROOT / 'static/js/aurora-scene.js').read_bytes()
     scripts = []
     for url in urls:
         assert '?v=' in url

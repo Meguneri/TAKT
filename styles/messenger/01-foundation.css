@@ -246,7 +246,7 @@ html[data-theme="dark"][data-theme-variant="cosmos"] .update-banner { --update-a
   position: absolute;
   left: calc(100% + 8px);
   bottom: -5px;
-  width: 188px;
+  width: 214px;
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -397,3 +397,7 @@ h1, h2, h3, p { margin-top: 0; }
 .pinterest-placeholder input { min-width: 0; flex: 1; padding: 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--soft); color: var(--text); }
 .pinterest-placeholder [data-action="pinterest-browser"], .pinterest-toolbar-actions .pinterest-share-button { background: var(--text); color: var(--surface-solid); }
 .pinterest-toolbar-actions [data-action="pinterest-close"] { display: grid; place-items: center; padding: 7px; }
+
+@media (max-height: 400px) {
+  .theme-picker { max-height: calc(100dvh - 92px); overflow-y: auto; overscroll-behavior: contain; }
+}

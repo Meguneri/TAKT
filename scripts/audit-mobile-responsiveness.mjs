@@ -101,14 +101,17 @@ try {
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForFunction(()=>document.querySelector('.view-card[data-chat-id="1"] strong')?.textContent==='Updated chat title');
     assert.ok(titleResponses > 0, 'The renamed chat must arrive through a refreshed state response');
-    assert.equal(await page.locator('.view-card[data-chat-id="1"] .view-card-count').textContent(),'3');
-    if(platform==='macos') {
-      const geometry=await page.locator('.view-card[data-chat-id="1"]').evaluate(card=>{
-        const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect(),badge=card.querySelector('.view-card-count').getBoundingClientRect();
-        return {centerOffset:Math.abs((badge.top+badge.bottom-row.top-row.bottom)/2),columnOffset:Math.abs((badge.left+badge.right-time.left-time.right)/2),separate:time.bottom<=badge.top,inside:badge.right<=row.right&&badge.left>=row.left};
-      });
-      assert.ok(geometry.centerOffset<=1&&geometry.columnOffset<=1&&geometry.separate&&geometry.inside,JSON.stringify(geometry));
-    }
+    const geometry=await chatCard.evaluate(card=>{
+      const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect();
+      const counter=card.querySelector('.view-card-count'),badge=counter.getBoundingClientRect();
+      return {edge:Math.abs((badge.top+badge.bottom)/2-row.bottom),separate:time.bottom<=badge.top,
+        inside:badge.right<=row.right&&badge.left>=row.left,marks:counter.childElementCount,
+        label:counter.getAttribute('aria-label'),text:counter.textContent,visible:badge.width>0&&badge.height>0};
+    });
+    assert.equal(geometry.marks,3);
+    assert.equal(geometry.text,'');
+    assert.match(geometry.label,/: 3$/);
+    assert.ok(geometry.edge<=2&&geometry.separate&&geometry.inside&&geometry.visible,JSON.stringify(geometry));
     await page.unrouteAll({ behavior: 'wait' });
     await page.screenshot({path:resolve(output,`${width}${platform?'-'+platform:''}-cards.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.pinned-message-unpin').waitFor();

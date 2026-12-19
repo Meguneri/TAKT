@@ -251,6 +251,12 @@ test('newer inbox and Android notifications survive a bounded read',()=>{
  assert.equal(inbox[0].status,'done');
  assert.equal(inbox[1].status,'active');
  assert.deepEqual(calls,[['7','1','10',-1]]);
+ inbox.push({chat_id:1,message_id:9,status:'active',kind:'reminder'});
+ closeReadInboxItems(1,11);
+ assert.equal(inbox[1].status,'done');
+ assert.equal(inbox[2].status,'active');
+ assert.equal(badge.textContent,'1');
+
 });
 test('typing thread is an overlay and keeps the three header status dots',()=>{
  const page=readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');

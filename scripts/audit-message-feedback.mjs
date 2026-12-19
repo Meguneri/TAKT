@@ -160,6 +160,17 @@ async function auditDevice(name, width, height) {
       assert.ok(target && flight.x >= target.x && flight.x <= target.x + target.width
         && flight.y >= target.y && flight.y <= target.y + target.height, JSON.stringify({target,flight}));
     }
+    // The second use now removes the private bookmark even under reduced motion.
+    const remove = page.waitForResponse(response => response.request().method() === 'DELETE'
+      && new URL(response.url()).pathname === '/api/messages/' + id + '/saved');
+    await press(source.locator('.message-body'));
+    const undo = page.locator('[data-action="menu-save"]:enabled');
+    await undo.waitFor();
+    assert.equal(await undo.innerText(), 'Удалить из избранного');
+    await press(undo);
+    assert.equal((await remove).status(), 200);
+    assert.equal((await (await context.request.get(base + '/api/messages/' + id + '/saved')).json()).copy_id, null);
+    assert.equal(await page.evaluate(() => window.feedback.flights.length), flights.length);
   }
   await context.close();
 }
