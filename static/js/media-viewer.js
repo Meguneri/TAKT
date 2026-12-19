@@ -123,6 +123,8 @@ window.TaktMediaViewer = ({
     mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
     mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src');
     releaseViewerVideoSource();
+    const loadingLabel = mediaViewer.querySelector('[data-viewer-loading-label]');
+    if (loadingLabel) loadingLabel.textContent = tr('Загрузка…', 'Loading…');
     mediaViewerStage.classList.add('is-loading');
     mediaViewerStage.classList.remove('has-error');
     mediaViewerStage.setAttribute('aria-busy', 'true');

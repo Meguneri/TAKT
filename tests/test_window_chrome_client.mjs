@@ -183,3 +183,29 @@ test('All themes share the Aestryon inset Windows frame with unobstructed contro
     }
   }
 });
+
+test('photos and video share a labelled loading bar that clears on ready or error',async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({reducedMotion:'reduce'});
+  const viewer=pageHtml.match(/<dialog class="media-viewer"[\s\S]+?<\/dialog>/)[0];
+  await page.setContent(`<style>${css}</style>${viewer}`);
+  await page.locator('.media-viewer').evaluate(d=>d.showModal());
+  const stage=page.locator('[data-media-viewer-stage]');
+  const status=stage.locator('.media-viewer-loading[role=status]');
+  for(const video of [false,true]){
+    await stage.evaluate((s,video)=>{
+      s.closest('dialog').classList.toggle('is-video-viewer',video);
+      s.classList.remove('has-error');
+      s.classList.add('is-loading');
+    },video);
+    assert.ok(await status.isVisible());
+    assert.match(await status.textContent(),/Загрузка/);
+    assert.equal(await stage.evaluate(s=>getComputedStyle(s,'::after').content),'none');
+    assert.equal(await status.evaluate(s=>getComputedStyle(s).pointerEvents),'none');
+    await stage.evaluate(s=>s.classList.remove('is-loading'));
+    assert.ok(await status.isHidden());
+    await stage.evaluate(s=>s.classList.add('is-loading','has-error'));
+    assert.ok(await status.isHidden());
+  }
+});

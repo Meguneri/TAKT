@@ -44,7 +44,6 @@
 .media-viewer-stage.is-zoomed { overflow: hidden; touch-action: none; }
 .media-viewer-stage.is-zoomed > :is(img, video) { cursor: grab; }
 .media-viewer-stage.is-interacting > :is(img, video) { cursor: grabbing; transition: none !important; }
-.media-viewer-stage.is-loading::after { content: ""; position: absolute; width: 28px; height: 28px; border: 2px solid var(--viewer-control-border); border-top-color: var(--blue); border-radius: 50%; animation: receipt-spin var(--motion-loop) linear infinite; pointer-events: none; }
 .media-viewer-error { grid-area: 1 / 1; max-width: min(100%, 320px); margin: 0; padding: 18px 22px; border: 1px solid var(--viewer-control-border); border-radius: 16px; color: var(--text); background: var(--viewer-control); font-size: 13px; font-weight: 650; line-height: 1.5; text-align: center; }
 .media-viewer-stage.has-error { cursor: default; }
 .media-viewer-nav { z-index: 2; align-self: center; justify-self: center; width: 46px; height: 58px; display: grid; place-items: center; padding: 0; border: 1px solid var(--viewer-control-border); border-radius: 16px; color: var(--viewer-control-text); background: var(--viewer-control); backdrop-filter: blur(9px); cursor: pointer; }

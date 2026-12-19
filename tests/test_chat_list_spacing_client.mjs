@@ -49,11 +49,11 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
-          return {verticalOffset:Math.abs((badge.top+badge.bottom-time.top-time.bottom)/2),gap:time.left-badge.right, menuHidden:getComputedStyle(card.querySelector('button')).display==='none',timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
+          return {axis:Math.abs((badge.left+badge.right-time.left-time.right)/2),gap:badge.top-time.bottom, menuHidden:getComputedStyle(card.querySelector('button')).display==='none',timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
             avatarContrast:contrast(avatar.backgroundColor,getComputedStyle(card).backgroundColor),textContrast:contrast(avatar.color,avatar.backgroundColor)};
         });
         assert.equal(details.timeBadgeOverlap,false,JSON.stringify({width,theme,details}));
-        assert.ok(details.gap>=2&&details.verticalOffset<=1&&details.menuHidden,JSON.stringify({width,theme,details}));
+        assert.ok(details.gap>=2&&details.axis<=3&&details.menuHidden,JSON.stringify({width,theme,details}));
         const withoutBadge=await page.locator('.view-card').first().evaluate(card=>{
           const layout=()=>[card,card.querySelector('time'),card.querySelector('button'),card.querySelector('.view-card-copy')].map(node=>node.getBoundingClientRect().toJSON());
           const withBadge=layout();
@@ -120,19 +120,17 @@ test('Aurora and KDA keep visible, separate frames around chats and navigation c
         const label=`${theme} ${platform} ${width}px`;
         assert.equal(cards.length,5);
         const [,selected,ordinary,unread,muted]=cards;
-        assert.notEqual(unread.art,ordinary.art,label+' highlight the card itself, even before the count is read');
-        assert.notEqual(unread.art,selected.art,label+' a selected chat is a different state');
+        assert.equal(unread.art,ordinary.art,label+' unread cards retain the normal surface');
+        assert.equal(unread.fill,ordinary.fill,label);
         assert.equal(muted.art,ordinary.art,label+' a silent chat must stay quiet');
         assert.equal(unread.animation,'none',label);
-        assert.match(unread.light,/gradient/,label);
+        assert.equal(unread.light,ordinary.light,label);
         assert.equal(cleared.art,ordinary.art,label+' remove the highlight as soon as read');
         for(const key of ['left','right','top','bottom']) assert.equal(unread[key],cleared[key],label+' '+key);
         assert.equal(buttons.length,3);
         assert.equal(rail.length,3);
         for(const frame of [...cards,...buttons,...(mobile?[]:rail)]) {
-          const painted=frame===unread
-            ? frame.art.includes('linear-gradient') && frame.art.includes('radial-gradient')
-            : frame.opacity>=0.15 && frame.fillOpacity>0;
+          const painted=frame.opacity>=0.15 && frame.fillOpacity>0;
           assert.ok(frame.width==='1px' && frame.style==='solid' && painted &&
             frame.radius>=8 && frame.right>frame.left,label+' '+JSON.stringify(frame));
         }

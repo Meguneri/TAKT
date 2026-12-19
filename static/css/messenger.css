@@ -896,7 +896,6 @@ dialog::backdrop { background: rgba(20,31,52,.34); backdrop-filter: blur(5px); }
 .media-viewer-stage.is-zoomed { overflow: hidden; touch-action: none; }
 .media-viewer-stage.is-zoomed > :is(img, video) { cursor: grab; }
 .media-viewer-stage.is-interacting > :is(img, video) { cursor: grabbing; transition: none !important; }
-.media-viewer-stage.is-loading::after { content: ""; position: absolute; width: 28px; height: 28px; border: 2px solid var(--viewer-control-border); border-top-color: var(--blue); border-radius: 50%; animation: receipt-spin var(--motion-loop) linear infinite; pointer-events: none; }
 .media-viewer-error { grid-area: 1 / 1; max-width: min(100%, 320px); margin: 0; padding: 18px 22px; border: 1px solid var(--viewer-control-border); border-radius: 16px; color: var(--text); background: var(--viewer-control); font-size: 13px; font-weight: 650; line-height: 1.5; text-align: center; }
 .media-viewer-stage.has-error { cursor: default; }
 .media-viewer-nav { z-index: 2; align-self: center; justify-self: center; width: 46px; height: 58px; display: grid; place-items: center; padding: 0; border: 1px solid var(--viewer-control-border); border-radius: 16px; color: var(--viewer-control-text); background: var(--viewer-control); backdrop-filter: blur(9px); cursor: pointer; }
@@ -4286,51 +4285,27 @@ html .toast[popover][data-dock="list"] {
 .viewer-preview canvas { width: 100%; max-height: min(144px, 29vh); object-fit: contain; border-radius: 9px; }
 .viewer-preview canvas:not([data-ready="true"]) { display: none; }
 .media-viewer-stage:has([data-viewer-filmstrip]:not([hidden]), .viewer-choice-list) :is(.viewer-jump, .media-viewer-video-play) { visibility: hidden; }
-.media-viewer.is-video-viewer .media-viewer-stage.is-loading::after { content: none; }
-.media-viewer-video-impulse { display: none; }
-.media-viewer.is-video-viewer .media-viewer-stage.is-loading > .media-viewer-video-impulse {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  z-index: 3;
-  display: grid;
-  gap: 3px;
-  width: 38px;
-  height: 29px;
-  transform: rotate(-12deg);
-  filter: drop-shadow(0 3px 10px #1d102c55);
-  pointer-events: none;
+.media-viewer-loading { display: none; }
+.media-viewer-stage.is-loading:not(.has-error) > .media-viewer-loading {
+  position: absolute; inset: 0; margin: auto; z-index: 3; pointer-events: none;
+  display: grid; gap: 8px; width: max-content; height: max-content;
+  padding: 11px 16px 12px; border-radius: 14px;
+  background: rgb(14 19 34 / .9); color: #f6f8ff; border: 1px solid #ffffff30;
+  font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center;
 }
-.media-viewer-video-impulse i {
-  position: relative;
-  overflow: hidden;
-  border-radius: 9px 11px 4px 4px;
-  background: linear-gradient(100deg, #1e9fac8c, #9ef6efc9);
-  box-shadow: inset 0 1px #d5fffc65;
+.media-viewer-loading i {
+  display: block; height: 3px; overflow: hidden; border-radius: 3px; background: #ffffff32;
 }
-.media-viewer-video-impulse i + i {
-  border-radius: 4px 4px 11px 9px;
-  background: linear-gradient(100deg, #d1b7ffd4, #9773d99e);
-  box-shadow: inset 0 -1px #fff4ff52;
+.media-viewer-loading i::before {
+  content: ""; display: block; width: 100%; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, #a7a0ff, #80efe0);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .media-viewer-stage.is-loading .media-viewer-video-impulse i::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(116deg, transparent 28%, #ffffffaf 48%, transparent 70%);
-    animation: viewer-video-impulse 1.7s ease-in-out infinite;
-  }
-  .media-viewer-stage.is-loading .media-viewer-video-impulse i + i::after {
-    animation-direction: reverse;
-    animation-delay: 120ms;
-    animation-fill-mode: backwards;
+  .media-viewer-loading i::before {
+    width: 44%; animation: viewer-loading-slide 1s ease-in-out infinite alternate;
   }
 }
-@keyframes viewer-video-impulse {
-  0%, 16% { transform: translateX(-100%); }
-  76%, 100% { transform: translateX(100%); }
-}
+@keyframes viewer-loading-slide { to { transform: translateX(127%); } }
 .media-viewer.is-video-viewer .media-viewer-video-notice { top: auto; bottom: calc(160px + var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px))); max-width: min(460px, calc(100% - 40px)); border: 1px solid #ffffff18; border-radius: 12px; background: #1c1b28ed; color: #ecebf5; font-size: 12px; text-align: center; }
 .media-viewer.is-video-viewer .media-viewer-error { position: relative; z-index: 4; margin-bottom: 60px; border-color: #ffffff20; color: #eeeaf9; background: #1a1825; }
 .media-viewer-video-retry { position: absolute; z-index: 5; top: calc(50% + 45px); left: 50%; transform: translateX(-50%); min-height: 44px; padding: 8px 18px; border: 1px solid #c8bbff55; border-radius: 22px; color: #e7e0ff; background: #262139; font: inherit; font-size: 12px; cursor: pointer; }
@@ -4695,8 +4670,7 @@ html .messenger-app .view-card:not(.feed-card):focus-visible { outline: 2px soli
 html .messenger-app .view-card:not(.feed-card):not(.is-saved) { min-height: 76px; }
 html .messenger-app .view-card:not(.feed-card) .view-card-heading strong { min-width: 0; overflow: hidden; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 html .messenger-app .view-card .view-card-heading .view-card-count { position: static; flex: 0 0 auto; margin: 0; }
-/* Reserve space beside the time on the first line only. The preview and
-   presence retain the full width of the card. */
+/* Keep the clock stable as the count appears or clears. */
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) { --chat-controls-axis: max(26px, calc(8px + var(--font-micro) * 1.5)); }
 html .messenger-app .view-card:not(.feed-card):not(.is-saved):has(.view-card-menu-button) { min-height: max(88px, calc(24px + var(--font-micro) * 3.75)); }
 html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-heading { padding-inline-end: max(39px, calc(var(--font-micro) * 3.5)); }
@@ -4716,7 +4690,7 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   html .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) { margin-inline: 2px; }
   html .messenger-app .view-card:not(.feed-card):not(.is-saved):has(.view-card-menu-button) {
-    --chat-controls-axis: 10px;
+    --chat-controls-axis: 26px;
     min-height: 62px;
     margin-block: 2px;
     padding-block: 5px;
@@ -4724,7 +4698,6 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
     user-select: none;
   }
   html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-copy { gap: 2px; }
-  html .messenger-app .view-card:not(.feed-card):has(.view-card-menu-button) .view-card-heading time { transform: none; }
   html:is([data-mobile-wallpaper="evelynn"], [data-mobile-wallpaper="kaisa"], [data-mobile-wallpaper="ahri"], [data-mobile-wallpaper="akali"])[data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.feed-card) {
     border-color: color-mix(in srgb, var(--wallpaper-ink) 16%, transparent);
     background: color-mix(in srgb, #100e19 58%, transparent);
@@ -5869,58 +5842,27 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
     color: var(--primary); background-color: var(--soft-blue); border-color: var(--line-strong);
   }
 }
-/* A pool of light across the card indicates unread messages. Selection owns
-   the left edge, and the typing animation keeps its own ::after layer. */
-html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:not(.is-active):not(.feed-card):not(.is-saved, .has-quiet-unread) {
-  --unread-accent: var(--primary);
-  background: var(--soft-blue);
-  border-color: var(--primary);
-}
-@supports (color: color-mix(in srgb, black, white)) {
-  html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:not(.is-active):not(.feed-card):not(.is-saved, .has-quiet-unread) {
-    --unread-edge: color-mix(in srgb, var(--muted) 30%, var(--surface-solid));
-    --unread-corner: var(--unread-tint, var(--unread-accent));
-    --unread-depth: 9%;
-    border-color: transparent;
-    background:
-      radial-gradient(ellipse 85% 120% at 90% 130%, color-mix(in srgb, var(--unread-accent) 32%, transparent), transparent) padding-box,
-      linear-gradient(115deg, color-mix(in srgb, var(--unread-corner) var(--unread-depth), var(--surface-solid)),
-        color-mix(in srgb, var(--unread-accent) 4%, var(--surface-solid))) padding-box,
-      linear-gradient(150deg, color-mix(in srgb, var(--unread-corner) 85%, var(--surface-solid)),
-        var(--unread-edge) 24%, var(--unread-edge) 69%, var(--unread-accent) 95%) border-box;
-    box-shadow: 0 3px 12px -3px color-mix(in srgb, var(--unread-accent) 26%, transparent);
-  }
-  html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) {
-    --unread-tint: #a290f8;
-  }
-  html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:not(.is-active):not(.feed-card):not(.is-saved, .has-quiet-unread)::before {
-    content: ""; pointer-events: none; position: absolute;
-    bottom: -1px; right: 15px; height: 2px; width: 50%; border-radius: 100%;
-    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--unread-accent) 74%, white) 70%, transparent);
-  }
-  @media (hover: hover) {
-    html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:not(.is-active):not(.feed-card):not(.is-saved, .has-quiet-unread):hover {
-      --unread-depth: 16%;
-    }
-  }
-}
-@media (forced-colors: active), (prefers-contrast: more) {
-  html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:not(.is-active):not(.feed-card):not(.is-saved, .has-quiet-unread) {
-    background: var(--surface-solid); border-color: var(--primary); border-style: dashed; box-shadow: none;
-  }
-}
-
-/* In flow, the counter shares the title line and never clips the preview. */
+/* Keep the timestamp and the count on a single vertical axis. */
 html[data-theme] .messenger-app .list-panel .view-card:not(.feed-card) .view-card-heading .view-card-count {
-  position: static; transform: none; margin-inline-start: auto; margin-block: -.4em;
-  display: inline-grid; place-items: center; min-width: 1.72em; height: 1.72em;
-  border-radius: 999px; padding-inline: .42em; border: 0;
-  font-size: max(11px, .72rem); font-weight: 750; font-variant-numeric: tabular-nums;
-  line-height: 1; letter-spacing: 0; text-shadow: none;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 1px 3px rgb(0 0 0 / .14);
+  position: absolute; right: var(--chat-controls-axis, 26px); top: 63%; bottom: auto;
+  transform: translate(50%, -50%); margin: 0;
+  display: inline-grid; place-items: center; min-width: 22px; height: 20px;
+  border-radius: 8px; padding-inline: 5px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums;
+  line-height: 1; letter-spacing: 0; text-shadow: none; box-shadow: none;
+  background: var(--soft-blue);
+  background: color-mix(in srgb, var(--primary) 18%, var(--surface-solid));
+  color: var(--text);
+}
+html[data-theme="dark"] .messenger-app .list-panel .view-card:not(.feed-card) .view-card-heading .view-card-count {
+  color: color-mix(in srgb, var(--primary) 48%, white);
 }
 html[data-theme] .messenger-app .list-panel .view-card.has-quiet-unread .view-card-heading .view-card-count {
-  box-shadow: none; background-image: none;
+  background: var(--soft); color: var(--muted);
+}
+html .messenger-app .list-panel .view-card:not(.feed-card):has(.view-card-count) .view-card-copy > :is(.chat-card-preview, .chat-card-status) {
+  inline-size: calc(100% - var(--chat-controls-axis, 26px) - 14px);
 }
 .chat-card-menu [data-card-unread] {
   margin: 0 4px 4px; padding: 8px 6px 10px; color: var(--muted);

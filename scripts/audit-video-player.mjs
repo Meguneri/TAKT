@@ -396,7 +396,7 @@ try {
         observer.disconnect();
         video.dispatchEvent(new Event('timeupdate'));
         const visible = selector => Boolean(stage.querySelector(selector).getClientRects().length);
-        window.auditStartup = { loading: visible('.media-viewer-video-impulse'), play: visible('[data-viewer-video-play]') };
+        window.auditStartup = { loading: visible('.media-viewer-loading'), play: visible('[data-viewer-video-play]') };
       });
       observer.observe(stage, { attributes: true, attributeFilter: ['class'] });
     });

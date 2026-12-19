@@ -46,7 +46,7 @@ test('long names retain metadata, compact cards, header actions and full profile
               timePreviewOverlap:overlap(rect(time),preview),markStatusOverlap:overlap(rect(badge),status),
               unread:badge.textContent,marks:badge.children.length,overflow:badge.hasAttribute('data-more'),
               badgeHeight:rect(badge).height,
-              edge:Math.abs((rect(badge).top+rect(badge).bottom)*.5-(rect(time).top+rect(time).bottom)*.5),
+              edge:rect(badge).top-rect(time).bottom,previewOverlap:overlap(rect(badge),preview),
               description:badge.getAttribute('aria-label'),hint:badge.title,
               badgeOutside:outside(rect(badge),box),badgeTimeOverlap:overlap(rect(badge),rect(time)),
               nameOutside:outside(rect(name),box),timeOutside:outside(rect(time),box),overlap:overlap(rect(name),rect(time)),badgeOverlap:overlap(rect(name),rect(badge)),height:box.height,ellipsis:getComputedStyle(name).textOverflow,clipped:name.scrollWidth>name.clientWidth,title:name.title,text:name.textContent};
@@ -59,13 +59,13 @@ test('long names retain metadata, compact cards, header actions and full profile
         assert.deepEqual(result.cards.map(c=>c.unread),['1','12','99+'],detail);
         assert.deepEqual(result.cards.map(c=>c.marks),[0,0,0],detail);
         assert.deepEqual(result.cards.map(c=>c.overflow),[false,false,false],detail);
-        assert.ok(result.cards.every(c=>c.badgeHeight>=16 && c.edge<=2),detail);
+        assert.ok(result.cards.every(c=>c.badgeHeight>=16 && c.edge>=2 && !c.previewOverlap),detail);
         assert.match(result.cards[2].description,/1246/);
         assert.match(result.cards[2].hint,/1246/);
         for(const card of result.cards) {
           assert.equal(card.badgeOutside||card.badgeTimeOverlap,false,detail);
-          assert.ok(card.previewMargin>=6&&card.previewMargin<=18&&card.statusMargin>=6&&card.statusMargin<=18,
-            'Only the name needs room beside the clock. Both lower lines can fill the card. '+detail);
+          assert.ok(card.previewMargin>=34&&card.previewMargin<=86&&card.statusMargin>=34&&card.statusMargin<=86,
+            'Reserve the counter column in both lower lines. '+detail);
           assert.ok(card.clockOffset<=1.5&&!card.timePreviewOverlap&&!card.markStatusOverlap,detail);
           assert.equal(card.nameOutside||card.timeOutside||card.overlap||card.badgeOverlap,false,detail);
           assert.equal(card.ellipsis,'ellipsis',detail);assert.equal(card.clipped,true,detail);

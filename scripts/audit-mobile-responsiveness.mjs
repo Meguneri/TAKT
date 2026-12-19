@@ -104,14 +104,14 @@ try {
     const geometry=await chatCard.evaluate(card=>{
       const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect();
       const counter=card.querySelector('.view-card-count'),badge=counter.getBoundingClientRect();
-      return {edge:Math.abs((badge.top+badge.bottom)/2-(time.top+time.bottom)/2),separate:badge.right<=time.left,
+      return {edge:Math.abs((badge.left+badge.right-time.left-time.right)/2),separate:badge.top>=time.bottom+2,
         inside:badge.right<=row.right&&badge.left>=row.left,marks:counter.childElementCount,
         label:counter.getAttribute('aria-label'),text:counter.textContent,visible:badge.width>0&&badge.height>0};
     });
     assert.equal(geometry.marks,0);
     assert.equal(geometry.text,'3');
     assert.match(geometry.label,/: 3$/);
-    assert.ok(geometry.edge<=2&&geometry.separate&&geometry.inside&&geometry.visible,JSON.stringify(geometry));
+    assert.ok(geometry.edge<=3&&geometry.separate&&geometry.inside&&geometry.visible,JSON.stringify(geometry));
     await page.unrouteAll({ behavior: 'wait' });
     await page.screenshot({path:resolve(output,`${width}${platform?'-'+platform:''}-cards.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.pinned-message-unpin').waitFor();
