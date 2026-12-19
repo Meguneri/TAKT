@@ -52,7 +52,16 @@ try{
     assert.ok(sizes[label].figure.left>=sizes[label].bubble.left && sizes[label].figure.right<=sizes[label].bubble.right,'Photo must stay inside its card');
    }
    if(c.kind==='portrait'){
-    const available=width<821&&c.direction==='outgoing'?sizes.long.line.width*.88:width<=520?sizes.long.line.width:sizes.long.line.width-48;
+    // Both authors now use the whole phone column, with the avatar outside it.
+    const available=width<=520?sizes.long.line.width:sizes.long.line.width-48;
+    const peer=report.scenarios.find(item=>item.name===name && item.kind===c.kind && item.direction!==c.direction);
+    if(peer){
+     for(const label of ['plain','short','long']){
+      const other=peer.sizes[label].bubble;
+      assert.ok(Math.abs(other.left-sizes[label].bubble.left)<1 && Math.abs(other.width-sizes[label].bubble.width)<1,
+        name+' must align both authors and use equal photo card widths');
+     }
+    }
     assert.ok(Math.abs(sizes.long.bubble.width-Math.min(520,available))<1,`${name}: long caption must use the available card width ${JSON.stringify(sizes)}`);
     if(width>820)assert.ok(sizes.long.body.width>=460,`${name}: caption remains narrow ${JSON.stringify(sizes)}`);
     const center=r=>r.left+r.width/2;assert.ok(Math.abs(center(sizes.long.image)-center(sizes.long.bubble))<1,'Photo centered in card');
