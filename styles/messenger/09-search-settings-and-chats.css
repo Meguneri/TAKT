@@ -192,32 +192,30 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
 
 .message-reaction { display: inline-flex; align-items: center; justify-content: center; gap: 4px; transition: background-color 160ms ease, box-shadow 160ms ease; }
 .reaction-emoji { font-size: 16px; line-height: 1; }
-/* A single reaction is a circle, pointed at the inner corner of its
+/* A single reaction is a circle, anchored at the top right corner of its
    message. It keeps a full touch target without covering the first word. */
 .message-reaction.is-single {
-  --reaction-fill: #39393d; color: #fff;
+  --reaction-fill: #bcb1ff; color: #21194c;
   --reaction-selected-fill: var(--reaction-fill);
   width: 28px; height: 28px; min-width: 28px; min-height: 28px;
   padding: 0; border: 0; border-radius: 50%;
   background: var(--reaction-fill);
-  box-shadow: 0 0 0 2px rgb(0 0 0 / .14), 0 2px 4px rgb(0 0 0 / .12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .36);
 }
 .message-row.incoming .message-reaction.is-single { --reaction-fill: #00aef6; color: #08172c; }
 .message-reaction.is-single .reaction-emoji { font-size: 14px; }
 .message-reaction.is-single :is(.reaction-faces, .reaction-count) { display: none; }
-.message-reaction.is-single.is-mine .reaction-emoji { filter: drop-shadow(0 1px 1px #0002); }
 @media (max-width: 520px), (pointer: coarse) {
   .message-reaction.is-single {
     width: 44px; height: 44px; min-width: 44px; min-height: 44px;
     /* Bias the invisible part of the hit box away from the first
        line of text. Keep the painted circle centered on its emoji. */
-    --badge-inset: 13px 13px 3px 3px;
+    --badge-inset: 13px 3px 3px 13px;
     padding: var(--badge-inset); background: transparent; box-shadow: none;
   }
-  .message-row.incoming .message-reaction.is-single { --badge-inset: 13px 3px 3px 13px; }
   .message-reaction.is-single::before {
     inset: var(--badge-inset); border: 0;
-    box-shadow: 0 0 0 2px rgb(0 0 0 / .14), 0 2px 4px rgb(0 0 0 / .12);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .36);
   }
 }
 .reaction-faces { display: inline-flex; padding-inline-start: 3px; }
@@ -241,9 +239,23 @@ html[data-app-shell="native"][data-native-platform="windows"] .peer-profile-dial
   html[data-mobile-wallpaper="kaisa"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-kaisa.png'); --wallpaper-ink: #f8c8e9; --wallpaper-surface: #241322; --wallpaper-accent: #bc74af; }
   html[data-mobile-wallpaper="ahri"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-ahri.png'); --wallpaper-ink: #ffd1d7; --wallpaper-surface: #26131f; --wallpaper-accent: #ce798b; }
   html[data-mobile-wallpaper="akali"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/wallpaper-akali.png'); --wallpaper-ink: #f5c3da; --wallpaper-surface: #20121b; --wallpaper-accent: #b9698a; }
-  html[data-mobile-wallpaper="nebula"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile-nebula.png'); --wallpaper-ink: #d5c7ff; --wallpaper-surface: #151227; --wallpaper-accent: #8e7acb; }
-  html[data-mobile-wallpaper="milky-way"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile-milky-way.jpg'); --wallpaper-ink: #d4d9ff; --wallpaper-surface: #141a2b; --wallpaper-accent: #7c90be; }
-  html[data-mobile-wallpaper="stars"][data-theme="dark"][data-theme-variant="kda-firestar"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); --wallpaper-ink: #c4dbff; --wallpaper-surface: #111b2c; --wallpaper-accent: #729dce; }
+/* Reframe the original landscapes around each face on portrait screens. */
+  html[data-mobile-wallpaper="evelynn-allout"][data-theme="dark"][data-theme-variant="kda-firestar"] {
+    --wallpaper-image: url('../images/kda-desktop-evelynn-allout.webp'); --portrait-focus: 52%;
+    --wallpaper-ink: #e9caff; --wallpaper-surface: #20152e; --wallpaper-accent: #a264bc;
+  }
+  html[data-mobile-wallpaper="akali-metro"][data-theme="dark"][data-theme-variant="kda-firestar"] {
+    --wallpaper-image: url('../images/kda-desktop-akali-metro.webp'); --portrait-focus: 71%;
+    --wallpaper-ink: #e2cbff; --wallpaper-surface: #191627; --wallpaper-accent: #916acc;
+  }
+  html[data-mobile-wallpaper="ahri-baddest"][data-theme="dark"][data-theme-variant="kda-firestar"] {
+    --wallpaper-image: url('../images/kda-desktop-ahri-baddest.webp'); --portrait-focus: 64%;
+    --wallpaper-ink: #ffdbca; --wallpaper-surface: #28151f; --wallpaper-accent: #c27286;
+  }
+  html[data-mobile-wallpaper="kaisa-portrait"][data-theme="dark"][data-theme-variant="kda-firestar"] {
+    --wallpaper-image: url('../images/kda-desktop-kaisa.jpg'); --portrait-focus: 68%;
+    --wallpaper-ink: #bfeaff; --wallpaper-surface: #111e31; --wallpaper-accent: #517fae;
+  }
 @media (max-width:520px), (pointer:coarse) and (max-height:520px) {
 .message-area > .message-row.has-reactions { margin-bottom:0; }
 .message-area > .message-row.has-reactions + .message-row.has-identity { margin-top:2px; }
@@ -331,7 +343,7 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
     content: ""; position: absolute; z-index: -1; pointer-events: none;
     inset: calc(-1 * var(--takt-viewport-top, 0px)) 0 auto;
     height: var(--takt-wallpaper-height, 100lvh);
-    background: var(--wallpaper-image) center / cover no-repeat #080814;
+    background: var(--wallpaper-image) var(--portrait-focus, 50%) center / cover no-repeat #080814;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.app-shell, .list-panel, .chat-panel) { background: transparent; box-shadow: none; }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {

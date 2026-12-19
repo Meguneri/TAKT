@@ -225,7 +225,7 @@ try {
           assert.equal(reaction.shadow, 'none', 'Touch target must not paint an outer shadow');
         }
       }
-      const edge = geometry.outgoing ? 'left' : 'right';
+      const edge = 'right';
       assert.ok(geometry.reactions.some(r=>Math.abs(r[edge]-geometry.bubble[edge])<=12), 'Reaction hugs the top corner');
       assert.ok(geometry.reactions.every(r=>r.top < geometry.bubble.top && r.bottom <= geometry.meta.top+1), 'Reactions sit above the time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');

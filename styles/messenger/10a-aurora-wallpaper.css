@@ -1,25 +1,9 @@
 /* Static sky while the renderer starts or
    when the device cannot create a graphics context. No image download. */
-html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) {
+html[data-theme="dark"][data-theme-variant="aurora"] {
   --aurora-sky: radial-gradient(ellipse at 82% 32%, #256d90, transparent 44%),
     radial-gradient(ellipse at 32% 55%, #854db0, transparent 55%),
     linear-gradient(#050921, #282254 66%, #080a21 95%);
-}
-@media (max-width: 820px) {
-  html[data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="aurora"] {
-    --wallpaper-image: var(--aurora-sky);
-    --wallpaper-ink: #d2cbff; --wallpaper-surface: #11112b; --wallpaper-accent: #7765bb;
-  }
-}
-@media (min-width: 821px) {
-  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="aurora"],
-  html[data-native-platform="android"][data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="aurora"] {
-    --wallpaper-image: var(--aurora-sky);
-    --wallpaper-ink: #d2cbff; --wallpaper-surface: #11112b; --wallpaper-accent: #7765bb;
-  }
-  html[data-native-platform="android"][data-theme="dark"][data-theme-variant="kda-firestar"][data-mobile-wallpaper="aurora"]:not([data-custom-theme]):not([data-personal-wallpaper]) .chat-panel {
-    background: transparent;
-  }
 }
 /* An opaque 2D context starts black until the first landscape is ready. */
 canvas.aurora-wallpaper:not([data-painted]) { visibility: hidden; }

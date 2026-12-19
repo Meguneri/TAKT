@@ -31,8 +31,8 @@ html[data-theme="dark"][data-theme-variant="kda-firestar"]:not([data-custom-them
   html[data-theme-variant="kda-firestar"]:not([data-custom-theme], [data-native-platform="android"]):is([data-desktop-wallpaper*="allout"], [data-desktop-wallpaper="kaisa"], [data-desktop-wallpaper="kda-rooftop"]) {
     --wallpaper-surface: #161629; --wallpaper-accent: #8470c6; --wallpaper-ink: #d9ccff;
   }
-  html[data-theme-variant="kda-firestar"]:not([data-custom-theme], [data-native-platform="android"]):is([data-desktop-wallpaper="nebula"], [data-desktop-wallpaper="stars"], [data-desktop-wallpaper="milky-way"]) {
-    --wallpaper-surface: #12152b; --wallpaper-accent: #7771c6; --wallpaper-ink: #c7d2ff;
+  html[data-theme-variant="kda-firestar"][data-desktop-wallpaper="firestar"]:not([data-custom-theme], [data-native-platform="android"]) {
+    --wallpaper-image: none; --wallpaper-surface: #210e20; --wallpaper-accent: #cb5486; --wallpaper-ink: #ffd1e4;
   }
 }
 html[data-theme="dark"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) {
@@ -43,7 +43,7 @@ html[data-theme="dark"]:is([data-theme-variant="aurora"], [data-theme-variant="k
   --glass-control: color-mix(in srgb, var(--muted) 8%, transparent);
   --glass-tile-edge: color-mix(in srgb, var(--muted) 24%, transparent);
   --glass-tile: color-mix(in srgb, var(--surface-solid) 64%, transparent);
-  --glass-tile-hover: var(--tile); --glass-tile-selected: var(--selected-tile);
+  --glass-tile-hover: color-mix(in srgb, var(--primary) 22%, var(--glass-tile)); --glass-tile-selected: var(--selected-tile);
   --button-edge: color-mix(in srgb, var(--muted) 38%, transparent);
   --active-edge: color-mix(in srgb, var(--primary) 55%, transparent);
   --glass-tile-filter: none;
@@ -58,7 +58,7 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
 }
 @media (hover: hover) {
   html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card):not(.feed-card):hover {
-    background: var(--tile); border-color: var(--button-edge); box-shadow: none;
+    background: var(--glass-tile-hover); border-color: var(--active-edge); box-shadow: inset 0 1px 0 rgb(255 255 255 / .10);
   }
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .list-panel .inbox-list :is(.view-card, .inbox-card):not(.feed-card).is-active {
@@ -161,7 +161,7 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
       --wallpaper-shade: color-mix(in srgb, var(--surface-solid) 62%, transparent);
     }
   }
-  html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"][data-mobile-wallpaper="aurora"]):not([data-custom-theme]) {
+  html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="cosmos"]):not([data-custom-theme]) {
     --wallpaper-shade: rgb(9 10 28 / .32);
   }
   html[data-theme] .messenger-app::after {

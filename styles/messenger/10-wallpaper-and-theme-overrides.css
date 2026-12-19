@@ -148,10 +148,35 @@ html[data-personal-wallpaper][data-theme] .cosmos-parallax { visibility: hidden;
   html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="akali-metro"] { --wallpaper-image: url('../images/kda-desktop-akali-metro.webp'); }
   html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-allout"] { --wallpaper-image: url('../images/kda-desktop-kda-allout.jpg'); }
   html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="kda-rooftop"] { --wallpaper-image: url('../images/kda-desktop-kda-rooftop.webp'); }
-  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="nebula"] { --wallpaper-image: radial-gradient(ellipse at 80% 20%, #46346d, #181026 55%, #090713); }
-  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="milky-way"] { --wallpaper-image: url('../images/cosmos-real-sky-6000.webp'); }
-  html:not([data-native-platform="android"])[data-theme="dark"][data-theme-variant="kda-firestar"][data-desktop-wallpaper="stars"] { --wallpaper-image: url('../images/cosmos-mobile.svg'); }
   html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .chat-panel { background: transparent; }
   html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .chat-header { background: color-mix(in srgb, var(--wallpaper-surface) 70%, transparent); }
   html:not([data-native-platform="android"])[data-theme-variant="kda-firestar"] .list-panel { background: color-mix(in srgb, var(--wallpaper-surface) 76%, transparent); }
+}
+
+/* Four independent cover crops keep faces proportional even on ultrawide displays. */
+.kda-lineup { display: none; }
+@media (min-width: 821px) {
+  html[data-theme-variant="kda-firestar"][data-desktop-wallpaper="firestar"]:not([data-native-platform="android"], [data-personal-wallpaper], [data-custom-theme]) .kda-lineup {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+    /* Leave space for the chat list while the wallpaper extends under the title bar. */
+    padding-left: clamp(320px, 24vw, 620px);
+    background: radial-gradient(ellipse at 20% 18%, #8c1644, transparent 56%), #230d20;
+  }
+  .kda-lineup > i {
+    overflow: hidden;
+    transform: skewX(-7deg); margin-inline: -1px;
+    border-inline-start: 2px solid #efbadc82;
+  }
+  .kda-lineup > i::before {
+    content: ''; display: block; height: 100%; margin-inline: -7vh;
+    background: var(--portrait) var(--face, 50%) 42% / cover no-repeat;
+    transform: skewX(7deg);
+  }
+  .kda-lineup > i:first-child { margin-left: -7vh; --face: 40%; --portrait: url('../images/wallpaper-akali.png'); }
+  .kda-lineup > i:nth-child(2) { --portrait: url('../images/wallpaper-ahri.png'); }
+  .kda-lineup > i:nth-child(3) { --portrait: url('../images/wallpaper-evelynn.png'); }
+  .kda-lineup > i:last-child { margin-right: -7vh; --face: 78%; --portrait: url('../images/wallpaper-kaisa.png'); }
+  .kda-lineup > i:last-child::before { margin-right: 0; }
+  .kda-lineup::after { content: ''; position: absolute; inset: 0; background: rgb(27 6 23 / .44); }
 }

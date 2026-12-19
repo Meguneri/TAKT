@@ -1,23 +1,34 @@
 // Wallpaper preferences belong to this device, independently of account theme.
 (() => {
   if (globalThis.TaktWallpaperPreferences) return;
-  const names = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars', 'aurora'];
-  const labels = ['Эвелинн', 'Кай’Са', 'Ари', 'Акали', 'Фиолетовая дымка', 'Млечный Путь', 'Звёзды', 'Северное сияние'];
+  const portraits = [
+    ['evelynn', 'Эвелинн'], ['kaisa', 'Кай’Са'], ['ahri', 'Ари'], ['akali', 'Акали'],
+    ['evelynn-allout', 'Эвелинн · ALL OUT'], ['akali-metro', 'Акали · Метро'],
+    ['ahri-baddest', 'Ари · THE BADDEST'], ['kaisa-portrait', 'Кай’Са · Портрет'],
+  ];
+  const landscapes = [
+    ['evelynn', 'Эвелинн · POP/STARS'], ['evelynn-allout', 'Эвелинн · ALL OUT'],
+    ['akali', 'Акали · На закате'], ['akali-metro', 'Акали · Метро'],
+    ['ahri-baddest', 'Ари · THE BADDEST'], ['ahri', 'Ари · Неоновый портрет'],
+    ['kda-allout', 'K/DA · Вместе с Серафиной'], ['kda-rooftop', 'K/DA · На крыше'],
+    ['kaisa', 'Кай’Са · Портрет'], ['firestar', 'K/DA · Квартет'],
+  ];
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const save = (key,value) => { try { localStorage.setItem(key,value); } catch {} };
-  const desktopNames = ['evelynn', 'evelynn-allout', 'akali', 'akali-metro', 'ahri-baddest', 'ahri', 'kda-allout', 'kda-rooftop', 'kaisa', ...names.slice(4)];
-  const desktopLabels = ['Эвелинн · POP/STARS', 'Эвелинн · ALL OUT', 'Акали · На закате', 'Акали · Метро', 'Ари · THE BADDEST', 'Ари · Неоновый портрет', 'K/DA · Вместе с Серафиной', 'K/DA · На крыше', 'Кай’Са · Портрет', ...labels.slice(4)];
-  const createState = (choices, titles, prefix, rotationCount) => {
+  const createState = (art, prefix) => {
+    const choices = art.map(([id]) => id);
     const load = key => read(prefix + key) ?? read('takt.wallpaper.' + key);
     const rotating = load('rotate') !== 'false';
-    const selected = choices.includes(load('selected')) ? load('selected') : 'evelynn';
+    const stored = load('selected');
+    const selected = choices.includes(stored) ? stored : choices[0];
+    if (stored !== selected && read(prefix + 'selected') !== null) save(prefix + 'selected', selected);
     const last = choices.indexOf(load('last'));
-    return {choices, titles, prefix, rotating, selected, rotationCount, current: rotating ? choices[last >= 0 && last < rotationCount ? (last + 1) % rotationCount : 0] : selected};
+    const current = rotating ? choices[(last + 1) % choices.length] : selected;
+    return {art, choices, prefix, rotating, selected, current};
   };
   // Desktop picks never overwrite the existing mobile portrait preference.
-  // Existing saved identities migrate lazily into the corresponding landscape.
-  const mobile = createState(names, labels, 'takt.wallpaper.', 4);
-  const desktop = createState(desktopNames, desktopLabels, 'takt.wallpaper.desktop.', 9);
+  const mobile = createState(portraits, 'takt.wallpaper.');
+  const desktop = createState(landscapes, 'takt.wallpaper.desktop.');
   if (read(desktop.prefix + 'selected') === null) save(desktop.prefix + 'selected', desktop.selected);
   if (read(desktop.prefix + 'rotate') === null) save(desktop.prefix + 'rotate', String(desktop.rotating));
   const media = globalThis.matchMedia?.('(min-width: 821px)');
@@ -33,8 +44,8 @@
   const step = direction => {
     const state = active();
     const index = state.choices.indexOf(state.current);
-    const count = state.rotationCount;
-    const next = index >= count ? (direction < 0 ? count - 1 : 0) : (index + direction + count) % count;
+    const count = state.choices.length;
+    const next = (index + direction + count) % count;
     state.current = state.choices[next];
     if (!state.rotating) {
       state.selected = state.current;
@@ -53,7 +64,7 @@
     updateSelection = () => { select.value = active().current; };
     const showChoices = () => {
       const state = active(); select.replaceChildren(); toggle.checked = state.rotating;
-      state.choices.forEach((name,i) => { const option = document.createElement('option'); option.value=name; option.textContent=state.titles[i]; select.append(option); });
+      state.art.forEach(([name,title]) => { const option = document.createElement('option'); option.value=name; option.textContent=title; select.append(option); });
       select.value = state.current;
     };
     showChoices(); media?.addEventListener('change', showChoices);

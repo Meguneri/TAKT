@@ -67,15 +67,15 @@ wallpaper-evelynn.png, wallpaper-kaisa.png, wallpaper-ahri.png and wallpaper-aka
 are byte-for-byte copies of the four user-provided illustrations. Searches for
 original-resolution versions did not confirm matching higher-resolution sources.
 No upscaling or re-encoding was applied. The artwork and signatures are preserved.
-Device-local rotation starts with Evelynn; static choices include the earlier
-nebula, Milky Way and vector stars. Settings do not alter the desktop backdrop.
+Device-local rotation starts with Evelynn. The desktop quartet uses all four
+original portraits side by side. CSS positions the panels without modifying the files.
 
 
 ## Approved desktop K/DA collection (0.8.166)
 
-The nine `kda-desktop-*.webp` backgrounds match the user-approved collage.
+The nine landscape files in the manifest include both WebP and JPEG.
 They cover POP/STARS, ALL OUT, THE BADDEST and fan illustrations. Source
-images range from 3840×2160 to 7680×4320; the ultrawide scene is 5120×2160.
+images range from 1920×1080 to 7680×4320. The ultrawide scene is 5120×2160.
 WebP derivatives use quality 90, preserve the full composition and aspect
 ratio, and cap dimensions at 3840×2160 without upscaling.
 
@@ -83,8 +83,11 @@ ratio, and cap dimensions at 3840×2160 without upscaling.
 and output dimensions, output size, and SHA-256 hashes of both versions.
 The source pages retain the respective artist/publisher attribution.
 
-Desktop choices and rotation use independent device-local settings. Existing
-saved identities migrate to the corresponding approved landscape. Mobile
-portrait originals, static choices and four-character rotation remain intact;
-resizing switches the settings list without losing either selection. Assets
-are bundled locally, with no third-party requests while using the app.
+The desktop list has ten choices including the quartet. The mobile list has
+eight. It reuses four landscapes with individual portrait focal points for
+Evelynn ALL OUT, Akali Metro, Ahri THE BADDEST and Kai’Sa. The Android asset
+filter includes these four shared files. The app loads all artwork locally.
+
+Each layout remembers its own choice and rotation setting. Legacy space and
+Aurora selections within KDA fall back to Evelynn on that device. Standalone
+themes and personal images remain independent.

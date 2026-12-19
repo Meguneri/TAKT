@@ -154,12 +154,12 @@ try {
         await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(node=>node.click());
         await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='kda-firestar');
         await checkWallpaperDuringTyping(page,width,height,{height,y:0});
-        for (const wallpaper of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars']) {
+        for (const wallpaper of ['evelynn','kaisa','ahri','akali','evelynn-allout','akali-metro','ahri-baddest','kaisa-portrait']) {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);
           assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
           const background=await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage);
-          assert.ok(background.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
+          assert.ok(background.includes(wallpaper==='kaisa-portrait'?'kda-desktop-kaisa.jpg':wallpaper));
           await page.screenshot({path:resolve(output,`mobile-wallpaper-${wallpaper}.png`)});
           await page.locator('[data-action="mobile-back"]').click();
           await page.waitForTimeout(350);
@@ -175,7 +175,7 @@ try {
               headerIcon:style('.list-header .icon-button').color,
               safeTop:document.querySelector('.app-shell').getBoundingClientRect().top};
           });
-          assert.ok(chrome.canvas.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
+          assert.ok(chrome.canvas.includes(wallpaper==='kaisa-portrait'?'kda-desktop-kaisa.jpg':wallpaper));
           assert.equal(chrome.top,0);assert.equal(chrome.safeTop,32);
           assert.equal(chrome.listBackground,'none');assert.notEqual(chrome.shade,'rgba(0, 0, 0, 0)');assert.equal(chrome.railBackground,'rgba(0, 0, 0, 0)');
           assert.equal(chrome.railBottom,height-24);assert.equal(chrome.railBackground,chrome.listColor);assert.equal(chrome.fade,'none');
@@ -200,13 +200,13 @@ try {
         await chooser.focus();await page.keyboard.press('Enter');
         await page.locator('.app-choice-dialog[open]').waitFor();
         await page.keyboard.press('End');await page.keyboard.press('Enter');
-        assert.equal(await chooser.inputValue(),'aurora');
-        assert.equal(await page.locator('html').getAttribute('data-mobile-wallpaper'),'aurora');
+        assert.equal(await chooser.inputValue(),'kaisa-portrait');
+        assert.equal(await page.locator('html').getAttribute('data-mobile-wallpaper'),'kaisa-portrait');
         await page.locator('.app-choice-dialog').waitFor({state:'detached'});
         await chooser.focus();await page.keyboard.press('Enter');
         await page.locator('.app-choice-dialog[open]').waitFor();
         await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
-        assert.equal(await chooser.inputValue(),'stars');
+        assert.equal(await chooser.inputValue(),'ahri-baddest');
         await page.locator('.app-choice-dialog').waitFor({state:'detached'});
         assert.equal(await page.locator('canvas.aurora-wallpaper').count(),0);
         await chooser.click();await page.keyboard.press('Escape');

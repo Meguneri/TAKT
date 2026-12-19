@@ -4,8 +4,8 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../static/js/wallpaper-preferences.js',import.meta.url),'utf8');
-const mobileOriginals=['evelynn','kaisa','ahri','akali','nebula','milky-way','stars'];
-const desktopOriginals=['evelynn','evelynn-allout','akali','akali-metro','ahri-baddest','ahri','kda-allout','kda-rooftop','kaisa','nebula','milky-way','stars'];
+const mobileChoices=['evelynn','kaisa','ahri','akali','evelynn-allout','akali-metro','ahri-baddest','kaisa-portrait'];
+const desktopChoices=['evelynn','evelynn-allout','akali','akali-metro','ahri-baddest','ahri','kda-allout','kda-rooftop','kaisa','firestar'];
 const launch=(store,blocked=false,desktop=false,platform='',dataset={})=>{
  const handlers={};const toggle={addEventListener:(name,fn)=>handlers.toggle=fn};const select={options:[],append(option){this.options.push(option);},replaceChildren(){this.options=[];},addEventListener:(name,fn)=>handlers.select=fn};
  const root={dataset:{nativePlatform:platform,...dataset}};let ready;
@@ -15,7 +15,7 @@ const launch=(store,blocked=false,desktop=false,platform='',dataset={})=>{
  ready();return {root,toggle,select,handlers,media,step:sandbox.TaktWallpaperPreferences.step};
 };
 test('KDA arrows wrap the art set, keep launch rotation and update only the visible layout',()=>{
- for(const [wide,platform,last] of [[true,'','kaisa'],[false,'','akali'],[true,'android','akali']]){
+ for(const [wide,platform,last] of [[true,'','firestar'],[false,'','kaisa-portrait'],[true,'android','kaisa-portrait']]){
   const store=new Map(), page=launch(store,false,wide,platform);
   page.step(-1);assert.equal(page.select.value,last);assert.equal(page.toggle.checked,true);
   page.step(1);assert.equal(page.select.value,'evelynn');
@@ -26,7 +26,7 @@ test('KDA arrows wrap the art set, keep launch rotation and update only the visi
 });
 test('adding built-in choices preserves existing order, identities and personal override on every layout',()=>{
  const personal=JSON.stringify({wallpaper:'local-1',dim:31});
- for(const [wide,platform,choices] of [[false,'',mobileOriginals],[true,'android',mobileOriginals],[true,'',desktopOriginals]]){
+ for(const [wide,platform,choices] of [[false,'',mobileChoices],[true,'android',mobileChoices],[true,'',desktopChoices]]){
   const prefix=wide&&!platform?'takt.wallpaper.desktop.':'takt.wallpaper.';
   for(const choice of choices){
    const store=new Map([['takt.custom-appearance.v1',personal],[prefix+'rotate','false'],[prefix+'selected',choice]]);
@@ -39,7 +39,7 @@ test('adding built-in choices preserves existing order, identities and personal 
  }
 });
 test('wallpaper starts with Evelynn and cycles without adjacent repeats across launches',()=>{
- const store=new Map();for(let i=0;i<12;i++)assert.equal(launch(store).root.dataset.mobileWallpaper,['evelynn','kaisa','ahri','akali'][i%4]);
+ const store=new Map();for(let i=0;i<12;i++)assert.equal(launch(store).root.dataset.mobileWallpaper,mobileChoices[i%mobileChoices.length]);
 });
 test('static selection disables rotation, persists and can be enabled again',()=>{
  const store=new Map();const page=launch(store);page.select.value='ahri';page.handlers.select();assert.equal(page.root.dataset.mobileWallpaper,'ahri');assert.equal(page.toggle.checked,false);
@@ -47,17 +47,17 @@ test('static selection disables rotation, persists and can be enabled again',()=
  const next=launch(store);next.toggle.checked=true;next.handlers.toggle();assert.equal(launch(store).root.dataset.mobileWallpaper,'akali');
 });
 test('all static backgrounds survive reload and inaccessible storage does not break boot',()=>{
- for(const selected of ['evelynn','kaisa','ahri','akali','nebula','milky-way','stars'])assert.equal(launch(new Map([['takt.wallpaper.rotate','false'],['takt.wallpaper.selected',selected]])).root.dataset.mobileWallpaper,selected);
+ for(const selected of mobileChoices)assert.equal(launch(new Map([['takt.wallpaper.rotate','false'],['takt.wallpaper.selected',selected]])).root.dataset.mobileWallpaper,selected);
  assert.equal(launch(new Map(),true).root.dataset.mobileWallpaper,'evelynn');
 });
 
 
-test('desktop rotates through all nine approved images without changing mobile rotation',()=>{
- const store=new Map(),order=['evelynn','evelynn-allout','akali','akali-metro','ahri-baddest','ahri','kda-allout','kda-rooftop','kaisa'];
- for(let i=0;i<18;i++){
-  const page=launch(store,false,true);assert.equal(page.root.dataset.desktopWallpaper,order[i%9]);
-  assert.equal(page.root.dataset.mobileWallpaper,['evelynn','kaisa','ahri','akali'][i%4]);
-  assert.equal(page.select.options.length,desktopOriginals.length+1);
+test('desktop rotates through the full KDA collection without changing mobile rotation',()=>{
+ const store=new Map(),order=desktopChoices;
+ for(let i=0;i<order.length*2;i++){
+  const page=launch(store,false,true);assert.equal(page.root.dataset.desktopWallpaper,order[i%order.length]);
+  assert.equal(page.root.dataset.mobileWallpaper,mobileChoices[i%mobileChoices.length]);
+  assert.equal(page.select.options.length,desktopChoices.length);
  }
 });
 
@@ -66,8 +66,8 @@ test('desktop selection survives restart and viewport changes while mobile keeps
  const page=launch(store,false,true);assert.equal(page.root.dataset.desktopWallpaper,'akali');
  page.select.value='kda-rooftop';page.handlers.select();assert.equal(page.root.dataset.desktopWallpaper,'kda-rooftop');
  assert.equal(store.get('takt.wallpaper.selected'),'akali');assert.equal(store.get('takt.wallpaper.rotate'),'false');
- page.media.matches=false;page.handlers.resize();assert.equal(page.select.value,'akali');assert.equal(page.select.options.length,mobileOriginals.length+1);
- page.media.matches=true;page.handlers.resize();assert.equal(page.select.value,'kda-rooftop');assert.equal(page.select.options.length,desktopOriginals.length+1);
+ page.media.matches=false;page.handlers.resize();assert.equal(page.select.value,'akali');assert.equal(page.select.options.length,mobileChoices.length);
+ page.media.matches=true;page.handlers.resize();assert.equal(page.select.value,'kda-rooftop');assert.equal(page.select.options.length,desktopChoices.length);
  assert.equal(launch(store,false,true).root.dataset.desktopWallpaper,'kda-rooftop');
  assert.equal(launch(store).root.dataset.mobileWallpaper,'akali');
 });
@@ -94,36 +94,35 @@ test('migrated static desktop preference stays independent when the mobile portr
 
 test('Android uses the mobile wallpaper set even on a wide screen',()=>{
  const page=launch(new Map([['takt.wallpaper.rotate','false'],['takt.wallpaper.selected','akali']]),false,true,'android');
- assert.equal(page.select.options.length,mobileOriginals.length+1);assert.equal(page.select.value,'akali');
+ assert.equal(page.select.options.length,mobileChoices.length);assert.equal(page.select.value,'akali');
  page.select.value='ahri';page.handlers.select();assert.equal(page.root.dataset.mobileWallpaper,'ahri');
 });
 
-test('Northern Lights is opt-in, persists per layout and never joins rotation',()=>{
- for(const [wide,platform,active,other] of [[false,'','mobileWallpaper','desktopWallpaper'],[true,'android','mobileWallpaper','desktopWallpaper'],[true,'','desktopWallpaper','mobileWallpaper']]){
-  const store=new Map();
-  const open=()=>launch(store,false,wide,platform);
-  const page=open();
-  assert.deepEqual(page.select.options.slice(-1).map(o=>[o.value,o.textContent]),[['aurora','Северное сияние']]);
-  assert.equal(page.root.dataset[active],'evelynn');
-  page.select.value='aurora';page.handlers.select();
-  assert.equal(page.toggle.checked,false);
-  assert.equal(page.root.dataset[active],'aurora');
-  assert.equal(page.root.dataset[other],'evelynn');
-  const next=open();
-  assert.equal(next.select.value,'aurora');
-  next.toggle.checked=true;next.handlers.toggle();
-  assert.equal(open().select.value,'evelynn');
+test('obsolete KDA choices fall back locally without turning rotation back on',()=>{
+ for(const value of ['aurora','stars','nebula','milky-way']){
+  for(const wide of [false,true]){
+   const prefix=wide?'takt.wallpaper.desktop.':'takt.wallpaper.';
+   const store=new Map([[prefix+'rotate','false'],[prefix+'selected',value],[prefix+'last',value]]);
+   const page=launch(store,false,wide);
+   assert.equal(page.select.value,'evelynn');
+   assert.equal(page.toggle.checked,false);
+   assert.equal(store.get(prefix+'selected'),'evelynn');
+   assert.deepEqual(page.select.options.map(o=>o.value),wide?desktopChoices:mobileChoices);
+   page.step(1);
+   assert.equal(launch(store,false,wide).select.value,wide?'evelynn-allout':'kaisa');
+  }
  }
 });
-
-test('late wallpaper preferences do not reset a saved Aurora at theme startup',()=>{
+test('late wallpaper initialization accepts KDA portraits only',()=>{
  const controls=readFileSync(new URL('../static/js/appearance-controls.js',import.meta.url),'utf8');
- const root={dataset:{}};
- const values=new Map([['takt.theme','kda-firestar'],['takt.wallpaper.selected','aurora']]);
- vm.runInNewContext(controls+';window.TaktAppearancePreferences();',{
-  window:{},localStorage:{getItem:key=>values.get(key)},document:{documentElement:root,querySelector:()=>null}
- });
- assert.equal(root.dataset.mobileWallpaper,'aurora');
+ for(const value of ['aurora',...mobileChoices]){
+  const root={dataset:{}};
+  const values=new Map([['takt.theme','kda-firestar'],['takt.wallpaper.selected',value]]);
+  vm.runInNewContext(controls+';window.TaktAppearancePreferences();',{
+   window:{},localStorage:{getItem:key=>values.get(key)},document:{documentElement:root,querySelector:()=>null}
+  });
+  assert.equal(root.dataset.mobileWallpaper,value==='aurora'?'evelynn':value);
+ }
 });
 
 test('one scene stays behind both panels, yields to personal appearance and stops on exit',()=>{
@@ -134,8 +133,6 @@ test('one scene stays behind both panels, yields to personal appearance and stop
  let chatOpen=false;
  const chat=panel();
  const app={...panel(),querySelector:()=>chat,classList:{contains:key=>key==='chat-open'&&chatOpen}};
- const media=matches=>({matches,addEventListener(name,fn){this.change=fn;}});
- const desktop=media(true),mobile=media(false);
  const observers=new Map();
  class MutationObserver {
   constructor(notify){this.notify=notify;}
@@ -144,7 +141,7 @@ test('one scene stays behind both panels, yields to personal appearance and stop
  }
  const canvases=[];let stops=0;
  vm.runInNewContext(script,{
-  window:input,MutationObserver,matchMedia:query=>query.startsWith('(min-width:')?desktop:mobile,
+  window:input,MutationObserver,
   document:{documentElement:root,getElementById:()=>app,
    createElement:tag=>({tag,setAttribute(key,value){this[key]=value;},remove(){this.parentNode=null;}})},
   TaktAurora:{mount(canvas,options){
@@ -152,15 +149,15 @@ test('one scene stays behind both panels, yields to personal appearance and stop
    canvases.push(canvas);return ()=>{stops++;};
   }},
  });
- assert.equal(canvases.length,0,'the desktop still uses Stars');
- desktop.matches=false;mobile.matches=true;desktop.change();
+ assert.equal(canvases.length,0,'a legacy KDA choice never loads the Aurora renderer');
+ const change=observers.get(root);
+ data.themeVariant='aurora';change('data-theme-variant');
  const canvas=canvases[0];
  assert.equal(canvas.tag,'canvas');assert.equal(canvas['aria-hidden'],'true');
  assert.equal(canvas.parentNode,app);
  chatOpen=true;observers.get(app)?.('class');assert.equal(canvas.parentNode,app);
  chatOpen=false;observers.get(app)?.('class');assert.equal(canvas.parentNode,app);
  assert.equal(canvases.length,1);assert.equal(stops,0);
- const change=observers.get(root);
  data.personalWallpaper='true';change('data-personal-wallpaper');
  assert.equal(canvas.parentNode,null);assert.equal(stops,1);
  data.customTheme='local-theme';change('data-custom-theme');
@@ -170,13 +167,11 @@ test('one scene stays behind both panels, yields to personal appearance and stop
  assert.equal(canvases.length,2);
  data.themeVariant='cosmos';change('data-theme-variant');
  assert.equal(stops,2);
- desktop.matches=true;mobile.matches=false;desktop.change();
  data.themeVariant='kda-firestar';change('data-theme-variant');
  assert.equal(canvases.length,2);
  data.nativePlatform='android';change('data-native-platform');
- assert.equal(canvases.length,3,'wide Android still uses the mobile preference');
- data.mobileWallpaper='akali';change('data-mobile-wallpaper');
- assert.equal(stops,3);
+ assert.equal(canvases.length,2,'Android also keeps KDA separate from Aurora');
+ assert.equal(stops,2);
 });
 
 test('Northern Lights has its own boot variant, desktop and mobile choices, independent of KDA artwork', () => {

@@ -6,7 +6,7 @@ window.TaktAppearancePreferences = () => {
   const themeMetaColors = { dark: '#0d1525', graphite: '#090a0c', cosmos: '#10051f', 'kda-firestar': '#20121b', aurora: '#09142b', aestryon: '#161a27', light: '#f4f6fb' };
   const themeIcons = { dark: 'moon', graphite: 'moon', cosmos: 'stars', 'kda-firestar': 'stars', aurora: 'aurora', aestryon: 'aestryon', light: 'sun' };
   const normalizeTheme = (value) => themeSequence.includes(value) ? value : 'dark';
-  const mobileWallpapers = ['evelynn', 'kaisa', 'ahri', 'akali', 'nebula', 'milky-way', 'stars', 'aurora'];
+  const mobileWallpapers = ['evelynn', 'kaisa', 'ahri', 'akali', 'evelynn-allout', 'akali-metro', 'ahri-baddest', 'kaisa-portrait'];
   const applyThemeAttributes = (theme) => {
     if (theme === 'kda-firestar') globalThis.TaktWallpaperPreferences?.ensure?.();
     if (theme === 'kda-firestar' && !mobileWallpapers.includes(document.documentElement.dataset.mobileWallpaper)) {

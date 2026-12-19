@@ -146,13 +146,12 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
   min-width: 0; margin: 0 -9px -9px; display: flex; pointer-events: none;
 }
 .message-footer > .message-reactions { flex: 1 1 auto; justify-content: flex-end; }
-.message-row.outgoing .message-reactions { justify-content: flex-start; }
 .message-footer .message-reaction { pointer-events: auto; }
 /* Keep the first row at the bubble. On very short replies, extend towards
    the centre of the conversation rather than adding a row per emoji.
    Media stays constrained to its preview, including narrow portraits. */
 .message-row:not(.has-media) .message-reactions:has(> :nth-child(2)) {
-  flex: none; margin-inline-end: auto;
+  flex: none; margin-inline-start: auto;
   width: max-content; max-width: max(100%, min(220px, 60vw)); flex-wrap: wrap-reverse;
 }
 .message-reactions { display: inline-flex; flex-wrap: wrap; justify-content: flex-start; gap: 5px; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }

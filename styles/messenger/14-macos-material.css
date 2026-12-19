@@ -120,6 +120,9 @@ html.has-glass-fog :is(.composer, .chat-header)::before {
   content: ''; pointer-events: none; position: absolute; inset: 0; z-index: -1;
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
 }
+/* Keep the light above the bubble background even on themes without a blur
+   stacking context. Only the bubble under the pointer needs isolation. */
+html.has-glass-fog .message-bubble[data-glass-active] { isolation: isolate; }
 html.has-glass-fog .message-bubble[data-glass-active]::before {
   content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
   border-radius: inherit;

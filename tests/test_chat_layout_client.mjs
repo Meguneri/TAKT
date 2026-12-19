@@ -20,7 +20,7 @@ const row = side => `
   </div></div>
 </article>`;
 
-test('messages share a left edge and reaction circles stay on their corners and keep their touch area at every size', async t => {
+test('messages share a left edge and reaction circles stay on the top right and keep their touch area at every size', async t => {
   const browser = await chromium.launch({executablePath: resolveAuditBrowser()});
   t.after(() => browser.close());
   for (const [width, touch] of [[1440, false], [900, false], [768, true], [390, true], [320, true]]) {
@@ -51,7 +51,7 @@ test('messages share a left edge and reaction circles stay on their corners and 
       }));
       const [left, right] = boxes;
       assert.ok(Math.abs(left.left - right.left) < 1, JSON.stringify(boxes));
-      assert.ok(Math.abs(left.x - left.right) <= 7 && Math.abs(right.x - right.left) <= 7, JSON.stringify(boxes));
+      assert.ok(Math.abs(left.x - left.right) <= 7 && Math.abs(right.x - right.right) <= 7, JSON.stringify(boxes));
       for (const box of boxes) {
         assert.ok(box.top - box.y >= 1 && box.top - box.y <= 8);
         assert.equal(box.diameter, 28);
@@ -61,7 +61,27 @@ test('messages share a left edge and reaction circles stay on their corners and 
         if (touch) assert.ok(box.target >= 44);
       }
       assert.equal(left.fill, 'rgb(0, 174, 246)');
-      assert.equal(right.fill, 'rgb(57, 57, 61)');
+      assert.equal(right.fill, 'rgb(188, 177, 255)');
+      const scrolled = await page.evaluate(async () => {
+        const area = document.querySelector('.message-area');
+        const row = area.querySelector('.outgoing');
+        area.style.cssText='height:600px;overflow:auto;display:block';
+        row.insertAdjacentHTML('beforebegin','<div style="height:5000px"></div>');
+        row.insertAdjacentHTML('afterend','<div style="height:900px"></div>');
+        area.scrollTop=area.scrollHeight;
+        await new Promise(requestAnimationFrame);
+        area.scrollTop=row.getBoundingClientRect().top-area.getBoundingClientRect().top+area.scrollTop-8;
+        await new Promise(requestAnimationFrame);
+        const badge = row.querySelector('.message-reaction');
+        const style = getComputedStyle(badge, getComputedStyle(badge,'::before').content==='none'?null:'::before');
+        const result = {fill:style.backgroundColor, shadow:style.boxShadow, scroll:area.scrollTop};
+        row.previousElementSibling.remove();row.nextElementSibling.remove();
+        area.style.cssText='';
+        return result;
+      });
+      assert.ok(scrolled.scroll>4500);
+      assert.equal(scrolled.fill,right.fill);
+      assert.doesNotMatch(scrolled.shadow,/rgba?\(0, 0, 0/);
       // The fade-out layer lives outside the row. It must keep the side's
       // colour and the mobile hit target's offset as the badge disappears.
       await page.addScriptTag({content:readFileSync(new URL('../static/js/message-reactions.js', import.meta.url),'utf8')});
@@ -216,8 +236,9 @@ test('artwork palettes keep the editor hint and time readable on light and dark 
       };
       const contrast = (bg,ink) => (luminance([...bg,ink])+.05)/(luminance(bg)+.05);
       const style = (selector,pseudo) => getComputedStyle(document.querySelector(selector),pseudo);
-      const wallpapers = ['evelynn','kaisa','ahri','akali','milky-way','nebula','stars','aurora'];
-      if (innerWidth>820) wallpapers.push('akali-metro','ahri-baddest','evelynn-allout','kda-allout','kda-rooftop');
+      const wallpapers = ['evelynn','kaisa','ahri','akali','akali-metro','ahri-baddest','evelynn-allout'];
+      if (innerWidth>820) wallpapers.push('kda-allout','kda-rooftop','firestar');
+      else wallpapers.push('kaisa-portrait');
       return ['standalone',...wallpapers].map(name => {
         root.dataset.themeVariant = name==='standalone' ? 'aurora' : 'kda-firestar';
         root.dataset.desktopWallpaper = root.dataset.mobileWallpaper = name;
@@ -274,5 +295,57 @@ test('ten quick reactions stay reachable without covering menu actions in portra
     assert.equal(result.count,10);
     assert.ok(result.target >= (touch?44:32) && result.accessible && !result.overflow && result.reply && result.end,JSON.stringify(result));
     await page.close();
+  }
+});
+
+test('the Aestryon pointer light is visible on both sides with and without backdrop blur', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await page.setContent(`<!doctype html><html data-theme="dark" data-native-platform="windows">
+    <style>${css}
+      * {animation:none!important;transition:none!important}
+      .message-area {position:absolute;inset:80px;background:#444;grid-column:1/-1;grid-row:1/-1}
+      .message-bubble {min-width:230px;min-height:75px}
+    </style>
+    <div class="messenger-app" id="messenger-app"><div class="app-shell"><section class="message-area">
+      ${row('incoming')}${row('outgoing')}
+    </section></div></div></html>`);
+  await page.addScriptTag({content:readFileSync(new URL('../static/js/glass-pointer.js', import.meta.url),'utf8')});
+  const sample = async (x,y) => {
+    const png=await page.screenshot({clip:{x,y,width:2,height:2}});
+    return page.evaluate(async src=>{
+      const image=new Image();
+      image.src='data:image/png;base64,'+src;
+      await image.decode();
+      const ctx=document.createElement('canvas').getContext('2d');
+      ctx.drawImage(image,0,0);
+      return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+    },png.toString('base64'));
+  };
+  for (const name of ['aestryon','kda-firestar','aurora','dark','light','graphite','cosmos']) {
+    await t.test(name,async()=>{
+      await page.evaluate(name=>{
+        const data=document.documentElement.dataset;
+        data.theme=name==='light'?'light':'dark';
+        if (['light','dark'].includes(name)) delete data.themeVariant;
+        else data.themeVariant=name;
+      },name);
+      for (const side of ['incoming','outgoing']) {
+        await page.mouse.move(5,5);
+        const bubble=page.locator('.'+side+' .message-bubble');
+        const box=await bubble.boundingBox();
+        const x=Math.floor(box.x+18), y=Math.floor(box.y+box.height-12);
+        const before=await sample(x,y);
+        await page.mouse.move(x,y);
+        await page.waitForSelector('.'+side+' [data-glass-active]',{timeout:1500});
+        const lit=await sample(x,y);
+        assert.ok(lit.some((v,i)=>Math.abs(v-before[i])>5),side+' '+before+' → '+lit);
+        assert.deepEqual(await bubble.boundingBox(),box);
+        await page.locator('.message-area').dispatchEvent('scroll');
+        assert.equal(await page.locator('[data-glass-active]').count(),0);
+        assert.deepEqual(await sample(x,y),before);
+      }
+    });
   }
 });

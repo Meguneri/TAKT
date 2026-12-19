@@ -1,5 +1,5 @@
-// The bundled wallpaper follows local choices. Account themes and personal
-// overrides can suspend the scene without changing either device preference.
+// Only the standalone Aurora theme owns this wallpaper. Profile covers can
+// still request the scene independently of the current theme.
 (() => {
   const root = document.documentElement;
   const app = document.getElementById('messenger-app');
@@ -23,17 +23,11 @@
     return loading;
   };
 
-  const desktop = matchMedia('(min-width: 821px)');
   // Keep the scene mounted under both panels, including throughout swipe-back.
   let canvas, stop;
   function sync() {
     const data = root.dataset;
-    const wallpaper = desktop.matches && data.nativePlatform !== 'android'
-      ? data.desktopWallpaper : data.mobileWallpaper;
-    // Keep old, independently chosen KDA wallpapers intact when moving
-    // between themes. Both routes use the same single canvas and renderer.
-    const legacy = wallpaper === 'aurora' && data.themeVariant === 'kda-firestar';
-    const enabled = (data.themeVariant === 'aurora' || legacy) && data.theme === 'dark'
+    const enabled = data.themeVariant === 'aurora' && data.theme === 'dark'
       && data.personalWallpaper === undefined && data.customTheme === undefined;
     if (!enabled) {
       if (!canvas) return;
@@ -64,8 +58,6 @@
 
   new MutationObserver(sync).observe(root, {attributeFilter: [
     'data-theme', 'data-theme-variant', 'data-custom-theme', 'data-personal-wallpaper',
-    'data-native-platform', 'data-mobile-wallpaper', 'data-desktop-wallpaper',
   ]});
-  desktop.addEventListener('change', sync);
   sync();
 })();
