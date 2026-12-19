@@ -136,13 +136,11 @@ button.message-forwarded-label:hover span, button.message-forwarded-label:focus-
   html[data-theme="dark"][data-theme-variant="cosmos"] .messenger-app { padding-bottom: var(--takt-mobile-safe-bottom, 0px); }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-credit { display: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-panorama { display: none; }
-  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax {
-    background: #080814;
-  }
+  html[data-theme="dark"][data-theme-variant="cosmos"] .app-shell { background: transparent; box-shadow: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax::after { background: none; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-starfield { opacity: .32; }
-  /* Keep the quiet edge nebula in each moving surface, with a dark reading centre. */
-  html[data-theme="dark"][data-theme-variant="cosmos"] .list-panel,
+  /* One full-height crop behind the list and the same crop in the moving chat. */
+  html[data-theme="dark"][data-theme-variant="cosmos"] .cosmos-parallax,
   html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel::before {
     background-color: #080814;
     background-image: linear-gradient(180deg, rgba(8, 6, 20, .12), rgba(8, 6, 20, .08) 48%, rgba(8, 6, 20, .24)), url('../images/cosmos-mobile-nebula.png');
@@ -153,8 +151,10 @@ button.message-forwarded-label:hover span, button.message-forwarded-label:focus-
   html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel { background: #080814; isolation: isolate; }
   html[data-theme="dark"][data-theme-variant="cosmos"] .chat-panel::before {
     content: ""; position: absolute; z-index: -1; pointer-events: none;
-    inset: calc(-1 * var(--takt-viewport-top, 0px)) 0 auto;
-    height: calc(var(--takt-wallpaper-height, 100lvh) - var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) - var(--takt-mobile-safe-bottom, 0px));
+    top: calc(-1 * (var(--takt-native-safe-top, 0px) + var(--takt-viewport-top, 0px)));
+    left: calc(-1 * var(--takt-native-safe-left, 0px));
+    right: calc(-1 * var(--takt-native-safe-right, 0px));
+    height: var(--takt-wallpaper-height, 100lvh);
   }
   html[data-theme="dark"][data-theme-variant="cosmos"] .message-area { background: transparent; }
   html .messenger-app .list-panel :is(.inbox-card, .view-card) {

@@ -87,25 +87,19 @@ html[data-theme].has-glass-fog {
   --glass-filter: blur(7px) saturate(1.09);
   --glass-floating-filter: var(--glass-filter);
   --glass-light: rgb(255 255 255 / .115);
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 34%, transparent);
-  --glass-bar: color-mix(in srgb, var(--surface-solid) 58%, transparent);
-  --fog-tint: color-mix(in srgb, var(--text) 10%, transparent);
+  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
+  --glass-bar: color-mix(in srgb, var(--surface-solid) 70%, transparent);
+  --fog-tint: transparent;
 }
 html[data-theme="light"].has-glass-fog {
   --fog-tint: color-mix(in srgb, var(--primary) 13%, transparent);
   --glass-light: color-mix(in srgb, var(--primary) 20%, transparent);
 }
-html[data-theme].has-glass-fog:is([data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"]) {
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 26%, transparent);
-  --fog-tint: color-mix(in srgb, var(--primary) 7%, transparent);
-}
 html[data-theme].has-glass-fog[data-personal-wallpaper] {
   --glass-sidebar: color-mix(in srgb, var(--surface-solid) 54%, transparent);
 }
 html[data-theme].has-glass-fog[data-theme-variant="aestryon"] {
-  --glass-sidebar: color-mix(in srgb, var(--surface-solid) 22%, transparent);
   --glass-floating-filter: var(--glass-filter) brightness(.86);
-  --fog-tint: transparent;
 }
 html[data-theme].has-glass-fog .messenger-app :is(.app-shell, .chat-panel, .message-area) {
   background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;

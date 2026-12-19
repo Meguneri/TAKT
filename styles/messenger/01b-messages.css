@@ -151,12 +151,10 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 /* Keep the first row at the bubble. On very short replies, extend towards
    the centre of the conversation rather than adding a row per emoji.
    Media stays constrained to its preview, including narrow portraits. */
-.message-row.outgoing .message-footer { flex-direction: row-reverse; }
 .message-row:not(.has-media) .message-reactions:has(> :nth-child(2)) {
-  flex: none; margin-inline-start: auto;
+  flex: none; margin-inline-end: auto;
   width: max-content; max-width: max(100%, min(220px, 60vw)); flex-wrap: wrap-reverse;
 }
-.message-row.outgoing:not(.has-media) .message-reactions:has(> :nth-child(2)) { margin-inline: 0 auto; }
 .message-reactions { display: inline-flex; flex-wrap: wrap; justify-content: flex-start; gap: 5px; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .message-reaction { --reaction-fill: color-mix(in srgb, var(--surface-solid) 92%, var(--text)); --reaction-selected-fill: color-mix(in srgb, var(--primary) 16%, var(--reaction-fill)); min-width: 30px; min-height: 30px; padding: 3px 6px; border: 2px solid var(--surface-solid); border-radius: 999px; color: var(--text); background: var(--reaction-fill); box-shadow: 0 2px 6px rgba(20,31,55,.035); cursor: pointer; font-size: 12px; line-height: 1; white-space: nowrap; }
 .message-reaction.is-mine { color: var(--text); border-color: color-mix(in srgb, var(--primary) 55%, transparent); background: var(--reaction-selected-fill); }

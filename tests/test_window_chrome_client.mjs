@@ -170,11 +170,10 @@ test('All themes share the Aestryon inset Windows frame with unobstructed contro
             widest = Math.max(widest, room);
           }
           const shell=rect('.app-shell');
-          const innerWidthOf=sel=>{
-            const style=getComputedStyle(document.querySelector(sel));
-            return rect(sel).width-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
-          };
-          const bounded=empty || innerWidth<=1440 || ['.message-area','.composer'].every(sel=>Math.abs(innerWidthOf(sel)-820)<2);
+          const bounded = empty || ['.message-area','.composer'].every(sel => {
+            const style = getComputedStyle(document.querySelector(sel));
+            return parseFloat(style.paddingLeft) <= 36 && parseFloat(style.paddingRight) <= 36;
+          });
           return {bounded,inset:shell.top>=controls.bottom+6 && shell.left>=(innerWidth>=1800?innerWidth*.038:7) && shell.bottom<innerHeight && parseFloat(getComputedStyle(document.querySelector('.app-shell')).borderRadius)>0, right:controls.right, clear:!previous.height || previous.top>=controls.bottom,
             clickable, draggable:widest >= 48 && drag.y === 0 && drag.height >= 32};
         }, empty);

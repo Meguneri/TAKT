@@ -3378,12 +3378,11 @@ test('media downloads use Android DownloadManager and force attachment responses
   assert.match(messageMedia, /url\.searchParams\.set\('download', '1'\)/);
 });
 
-test('phone chats use a compact header and right-aligned own messages', () => {
+test('phone chats use a compact header and one shared left-aligned message column', () => {
   assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.chat-header \{ min-height: 64px; padding: 8px 10px; \}/);
-  assert.match(css, /\.message-row\.outgoing > :is\(\.message-author-avatar, \.message-author-spacer\),\s*\.message-row\.outgoing \.message-author \{ display: none; \}/);
-  assert.match(css, /\.message-row\.outgoing \.message-content \{ grid-column: 1; width: 100%; justify-items: end; \}/);
-  assert.match(css, /\.message-row\.outgoing \.message-bubble-line \{ justify-content: flex-end; \}/);
-  assert.match(css, /\.message-row\.outgoing \.message-bubble-line > \.message-bubble-stack \{ max-width: 82%; \}/);
+  assert.match(css, /\.message-content \{ grid-column: 2;[^}]*justify-items: start;/);
+  assert.doesNotMatch(css, /\.message-row\.outgoing [^{]*\{[^}]*(?:justify-content: flex-end|justify-items: end)/);
+  assert.match(css, /\.message-row \{ grid-template-columns: 42px minmax\(0, 1fr\); column-gap: 8px;/);
   assert.match(css, /\.composer :is\(textarea, \[data-rich-editor\]\) \{ min-height: 42px;[^}]*font-size: 16px;/);
 });
 
@@ -3488,7 +3487,7 @@ test('graphite is a complete persisted theme on desktop and mobile', () => {
   for (const surface of ['app-shell', 'nav-rail', 'list-panel', 'chat-panel', 'message-area', 'composer-row', 'dialog-shell', 'auth-shell', 'profile-popover', 'chat-card-menu', 'header-menu', 'message-menu', 'media-picker']) {
     assert.match(css, new RegExp(`data-theme-variant="graphite"[^}]+\\.${surface}`));
   }
-  assert.match(css, /mobile-theme-options > div \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(css, /mobile-theme-options > div \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
 });
 
 test('message color setting updates every outgoing bubble and persists', () => {

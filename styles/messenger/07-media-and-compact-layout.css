@@ -156,7 +156,6 @@
   .settings-dialog-header .settings-dialog-copy { width: 100%; text-align: center; pointer-events: none; }
   .settings-dialog-header .settings-dialog-copy .eyebrow { display: none; }
   .settings-dialog-header > button { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
-  .settings-shell > .mobile-theme-options > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .auth-language-toggle { min-height: 44px; }
   .view-card-menu-button { width: 40px; height: 40px; right: 2px; }
   .message-quick-actions { display: none; }

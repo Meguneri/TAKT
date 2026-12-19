@@ -94,10 +94,10 @@ try {
     stripes.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(45deg,#222 0 8px,#eee 8px 16px)';
     document.querySelector('#messenger-app > .glass-fog, .app-shell').before(stripes);
   });
-  // The fixture's outgoing bubbles extend to the right edge. Sample the
+  // The conversation shares the left edge. Sample the
   // same open patch for every frame and fail if content crosses the probe.
   const area = await page.locator('.message-area').boundingBox();
-  const clip = {x:Math.round(area.x + area.width / 4), y:Math.round(area.y + area.height / 2), width:64, height:16};
+  const clip = {x:Math.round(area.x + area.width * 3 / 4), y:Math.round(area.y + area.height / 2), width:64, height:16};
   const capture = async () => {
     const clear = await page.evaluate(({x,y,width,height}) => {
       const intersects = r => r.right > x && r.left < x+width && r.top < y+height && r.bottom > y;

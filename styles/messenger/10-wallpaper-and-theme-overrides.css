@@ -83,7 +83,6 @@ html[data-theme] .messenger-app .list-panel :is(.view-card, .inbox-card):not(.fe
 }
 html[data-theme] .list-panel :is(.view-card, .inbox-card):not(.feed-card).is-active::before { display: none; }
 
-.mobile-theme-options > div [data-mobile-theme-choice="kda-firestar"] { grid-column: 1 / -1; }
 .appearance-scope { display: grid; gap: 8px; padding: 12px 0; font-size: 13px; }
 .appearance-scope select { width: 100%; min-height: 44px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--soft); color: var(--text); font: inherit; }
 .appearance-scope small { color: var(--muted); font-size: 11px; line-height: 1.45; }

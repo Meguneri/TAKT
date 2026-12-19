@@ -134,7 +134,7 @@ try {
           root.style.setProperty('--takt-native-safe-top','32px');
           root.style.setProperty('--takt-native-safe-bottom','24px');
         });
-        assert.match(await page.locator('.list-panel').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
+        assert.match(await page.locator('.cosmos-parallax').evaluate(node=>getComputedStyle(node).backgroundImage),/cosmos-mobile-nebula\.png/);
         const portrait=await page.evaluate(async()=>{
           const image=new Image();image.src='/static/images/cosmos-mobile-nebula.png';await image.decode();
           return {width:image.naturalWidth,height:image.naturalHeight};
@@ -145,7 +145,7 @@ try {
         await page.locator('.view-card[data-chat-id="1"]').click();
         await page.waitForTimeout(450);
         await page.screenshot({path:resolve(output,'mobile-chat.png')});
-        await checkWallpaperDuringTyping(page,width,height,{height:height-56,y:32});
+        await checkWallpaperDuringTyping(page,width,height,{height,y:0});
         await page.locator('[data-mobile-theme-choice="kda-firestar"]').evaluate(node=>node.click());
         await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='kda-firestar');
         await checkWallpaperDuringTyping(page,width,height,{height,y:0});
@@ -163,7 +163,8 @@ try {
             const app=document.querySelector('.messenger-app').getBoundingClientRect();
             return {canvas:getComputedStyle(document.querySelector('.messenger-app'),'::before').backgroundImage,top:app.top,
               listBackground:style('.list-panel').backgroundImage,
-              railBackground:style('.nav-rail').backgroundColor,railBorder:style('.nav-rail').borderTopWidth,
+              railBackground:style('.nav-rail').backgroundColor,railBottom:document.querySelector('.nav-rail').getBoundingClientRect().bottom,
+              listColor:style('.list-panel').backgroundColor,
               fade:getComputedStyle(document.querySelector('.nav-rail'),'::before').backgroundImage,
               icon:style('.rail-button:not(.is-active)').color,
               headerIcon:style('.list-header .icon-button').color,
@@ -172,7 +173,7 @@ try {
           assert.ok(chrome.canvas.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
           assert.equal(chrome.top,0);assert.equal(chrome.safeTop,32);
           assert.equal(chrome.listBackground,'none');assert.notEqual(chrome.railBackground,'rgba(0, 0, 0, 0)');
-          assert.equal(chrome.railBorder,'1px');assert.equal(chrome.fade,'none');
+          assert.equal(chrome.railBottom,height-24);assert.equal(chrome.railBackground,chrome.listColor);assert.equal(chrome.fade,'none');
           assert.equal(chrome.icon,chrome.headerIcon,'Header and navigation use the same wallpaper palette');
           await page.screenshot({path:resolve(output,`mobile-chrome-${wallpaper}.png`)});
           if (['evelynn','kaisa','ahri','akali'].includes(wallpaper)) {

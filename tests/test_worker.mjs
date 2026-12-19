@@ -1461,9 +1461,9 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-area\.has-message-content::before/);
   assert.match(css, /var\(--media-preview-width, 340px\)/);
   assert.match(css, /--media-preview-max-width: 260px/);
-  // Four preview bounds plus the shared caption card's minimum width. Actual
+  // Three shared preview bounds plus the shared caption card's minimum width. Actual
   // image dimensions and caption layouts are covered by audit-media-captions.
-  assert.equal((css.match(/calc\(var\(--media-preview-max-width\) \+ 14px\)/g) || []).length, 5);
+  assert.equal((css.match(/calc\(var\(--media-preview-max-width\) \+ 14px\)/g) || []).length, 4);
   assert.doesNotMatch(css, /inline-size: min\(calc\(var\(--media-preview-width, 340px\) \+ 14px\), (?:100%|calc\(100% - 40px\)|88%)\)/);
   assert.match(css, /\.message-row\.has-media \.message-bubble-line \{ width: 100%/);
   assert.match(css, /\.earlier-messages/);
@@ -1476,10 +1476,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.message-reaction \{[^}]+border: 2px solid var\(--surface-solid\)/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
-  const phoneRhythm=css.match(/\/\* Phone conversations use[\s\S]*?\n\}/)?.[0];
-  assert.ok(phoneRhythm);
-  assert.match(phoneRhythm, /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
-  assert.match(css.replace(phoneRhythm,''), /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\); \}/);
+  assert.match(css, /\.message-quick-actions \{[^}]*left: calc\(100% \+ 6px\)/);
+  assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions \{[^}]*left: auto/);
   const scene = await worker.fetch(new Request('https://takt.test/assets/js/aurora-scene.js'), {});
   assert.equal(scene.status, 200);
   assert.match(scene.headers.get('content-type'), /javascript/);

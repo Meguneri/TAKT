@@ -20,7 +20,7 @@ const row = side => `
   </div></div>
 </article>`;
 
-test('reaction circles flank the conversation and keep their touch area at every size', async t => {
+test('messages share a left edge and reaction circles stay on their corners and keep their touch area at every size', async t => {
   const browser = await chromium.launch({executablePath: resolveAuditBrowser()});
   t.after(() => browser.close());
   for (const [width, touch] of [[1440, false], [900, false], [768, true], [390, true], [320, true]]) {
@@ -50,7 +50,7 @@ test('reaction circles flank the conversation and keep their touch area at every
           hit:button.contains(document.elementFromPoint(x, y))};
       }));
       const [left, right] = boxes;
-      assert.ok(left.right < right.left, JSON.stringify(boxes));
+      assert.ok(Math.abs(left.left - right.left) < 1, JSON.stringify(boxes));
       assert.ok(Math.abs(left.x - left.right) <= 7 && Math.abs(right.x - right.left) <= 7, JSON.stringify(boxes));
       for (const box of boxes) {
         assert.ok(box.top - box.y >= 1 && box.top - box.y <= 8);

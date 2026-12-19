@@ -51,10 +51,6 @@
     .media-viewer-actions button, .media-viewer-actions a { width: 44px; padding: 0; }
     .media-viewer-actions button span, .media-viewer-actions a span { display: none; }
   }
-  @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-    .message-row.outgoing > .message-author-avatar, .message-row.outgoing > .message-author-spacer,
-    .message-row.outgoing .message-author { display: none; }
-  }
 }
 /* Unsupported functions in custom properties invalidate the consuming rule. */
 @supports not (color: color-mix(in srgb, black, white)) {

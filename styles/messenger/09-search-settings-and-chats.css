@@ -336,7 +336,7 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.app-shell, .list-panel) { background: transparent; box-shadow: none; }
   /* Keep an opaque moving chat so swipe-back never exposes list text through messages. */
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel {
-    background: transparent; isolation: isolate; border-right: 0;
+    background: transparent; isolation: isolate;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel::before {
     content: ""; position: absolute; z-index: -1; pointer-events: none;
@@ -367,16 +367,6 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
   }
 }
 @media (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .nav-rail {
-    left: 8px; right: 8px; bottom: 8px; padding: 5px; min-height: 72px;
-    background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent);
-    border: 1px solid color-mix(in srgb, var(--wallpaper-ink) 22%, transparent);
-    border-radius: 22px; box-shadow: 0 4px 16px #0003; backdrop-filter: none;
-  }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .nav-rail::before { content: none; }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .list-panel {
-    padding-bottom: calc(var(--takt-navigation-height, 76px) + 18px);
-  }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.rail-nav, .rail-bottom) {
     background: transparent; border-color: transparent; box-shadow: none;
   }

@@ -50,7 +50,6 @@ canvas.aurora-wallpaper:not([data-painted]) { visibility: hidden; }
   color: #ddffff;
   background: linear-gradient(140deg, #161f48 24%, #6f55b7 46%, #2c9fae 68%, #152951 88%);
 }
-.mobile-theme-options > div [data-mobile-theme-choice="aurora"] { grid-column: 1 / -1; }
 html[data-theme="dark"][data-theme-variant="aurora"] {
   --text: #f4f7ff; --muted: #b4c1dc; --faint: #9caac6;
   --soft: #192640; --soft-blue: #233954; --blue: #5e9ef3;
@@ -70,7 +69,7 @@ html[data-theme="dark"][data-theme-variant="aurora"] .messenger-app :is(.app-she
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   /* When the conversation slides, the list must never be visible beneath it. */
   html[data-theme="dark"][data-theme-variant="aurora"]:not([data-custom-theme], [data-personal-wallpaper]) .messenger-app .chat-panel {
-    isolation: isolate; background: var(--aurora-sky); border-right: 0;
+    isolation: isolate; background: var(--aurora-sky);
   }
   html[data-theme="dark"][data-theme-variant="aurora"] .messenger-app .chat-panel::before {
     content: ''; position: absolute; pointer-events: none; z-index: -1;

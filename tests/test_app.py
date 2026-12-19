@@ -3250,11 +3250,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "actions.append(menuButton)" in client_script("message-rows")
     assert "bubble.append(actions)" in client_script("message-rows")
     assert "syncMessageQuickActions(bubble, message)" in client_script("message-rows")
-    phone_start = css.index("/* Phone conversations use")
-    phone_rhythm = css[phone_start:css.index("\n}", phone_start) + 2]
-    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in phone_rhythm
-    # Both phone and desktop put the menu on the inner edge of the sent bubble.
-    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }" in css.replace(phone_rhythm, "")
+    # Keep the action beside both authors in the common left-hand column.
+    assert ".message-quick-actions { position: absolute; z-index: 4; left: calc(100% + 6px);" in css
+    assert ".message-row.outgoing .message-quick-actions { left: auto;" not in css
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
     assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in client_script("messenger-interactions")

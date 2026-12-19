@@ -128,7 +128,6 @@ html[data-theme][data-theme-variant="aestryon"] .send-button {
 }
 .theme-swatch-aestryon { background: #37353d; color: #eeeaf2; }
 html[data-theme-variant="aestryon"] .theme-swatch-aestryon { background: var(--soft-blue); color: var(--primary); }
-.mobile-theme-options > div [data-mobile-theme-choice="aestryon"] { grid-column: 1 / -1; }
 
 html[data-theme] .chat-panel.has-no-chat .message-area {
   scrollbar-gutter: auto;
