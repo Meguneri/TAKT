@@ -45,8 +45,8 @@ test('long names retain metadata, compact cards, header actions and full profile
               clockOffset:Math.abs(rect(time).top+rect(time).height/2-rect(name).top-rect(name).height/2),
               timePreviewOverlap:overlap(rect(time),preview),markStatusOverlap:overlap(rect(badge),status),
               unread:badge.textContent,marks:badge.children.length,overflow:badge.hasAttribute('data-more'),
-              heightOfMark:rect(badge.firstElementChild||badge).height,
-              edge:Math.abs((rect(badge).top+rect(badge).bottom)*.5-box.bottom),
+              badgeHeight:rect(badge).height,
+              edge:Math.abs((rect(badge).top+rect(badge).bottom)*.5-(rect(time).top+rect(time).bottom)*.5),
               description:badge.getAttribute('aria-label'),hint:badge.title,
               badgeOutside:outside(rect(badge),box),badgeTimeOverlap:overlap(rect(badge),rect(time)),
               nameOutside:outside(rect(name),box),timeOutside:outside(rect(time),box),overlap:overlap(rect(name),rect(time)),badgeOverlap:overlap(rect(name),rect(badge)),height:box.height,ellipsis:getComputedStyle(name).textOverflow,clipped:name.scrollWidth>name.clientWidth,title:name.title,text:name.textContent};
@@ -56,10 +56,10 @@ test('long names retain metadata, compact cards, header actions and full profile
           return {cards,header:{outside:outside(rect(person),rect(trigger)),actionsOutside:outside(rect(actions),rect(head)),overlap:overlap(rect(person),rect(actions)),clipped:person.scrollWidth>person.clientWidth},author:{outside:outside(rect(author),rect(author.parentElement)),clipped:author.scrollWidth>author.clientWidth},profileOutside:outside(rect(profile),rect(profile.parentElement)),pageOverflow:document.documentElement.scrollWidth>innerWidth+1};
         });
         const detail=JSON.stringify({width,scale,theme,platform,result});
-        assert.deepEqual(result.cards.map(c=>c.unread),['','',''],detail);
-        assert.deepEqual(result.cards.map(c=>c.marks),[1,12,15],detail);
-        assert.deepEqual(result.cards.map(c=>c.overflow),[false,false,true],detail);
-        assert.ok(result.cards.every(c=>c.heightOfMark>=6 && c.edge<=2),detail);
+        assert.deepEqual(result.cards.map(c=>c.unread),['1','12','99+'],detail);
+        assert.deepEqual(result.cards.map(c=>c.marks),[0,0,0],detail);
+        assert.deepEqual(result.cards.map(c=>c.overflow),[false,false,false],detail);
+        assert.ok(result.cards.every(c=>c.badgeHeight>=16 && c.edge<=2),detail);
         assert.match(result.cards[2].description,/1246/);
         assert.match(result.cards[2].hint,/1246/);
         for(const card of result.cards) {
@@ -84,12 +84,12 @@ test('long names retain metadata, compact cards, header actions and full profile
             // A read receipt updates the DOM in place. The next state can have
             // the original count again before a render of the intermediate state.
             window.renderNames.renderChats();
-            const marks=card.querySelector('.unread-marks');
+            const marks=card.querySelector('.view-card-count');
             window.renderNames.renderChats();
-            return [card.classList.contains('has-unread'),marks?.childElementCount,
-              marks===card.querySelector('.unread-marks'),card===document.querySelector('.view-card')];
+            return [card.classList.contains('has-unread'),marks?.textContent,
+              marks===card.querySelector('.view-card-count'),card===document.querySelector('.view-card')];
           });
-          assert.deepEqual(restored,[true,1,true,true],'Re-marking a chat restores its indicator and preserves the card');
+          assert.deepEqual(restored,[true,'1',true,true],'Re-marking a chat restores its indicator and preserves the card');
         }
         // A server-side rename must refresh both displayed text and the full-name hint.
         assert.equal(await page.evaluate(()=>{window.nameState.chats[0].title='Новое имя';window.renderNames.renderChats();return document.querySelector('.view-card strong').title;}),'Новое имя');

@@ -50,8 +50,8 @@ try {
     const card=page.locator('.view-card[data-chat-id="1"]');await card.focus();
     assert.equal(await card.locator('time').evaluate(n=>getComputedStyle(n).opacity),'1');
     const indicator=card.locator('.view-card-heading .view-card-count');
-    assert.equal(await indicator.textContent(),'');
-    assert.equal(await indicator.locator('i').count(),12);
+    assert.equal(await indicator.textContent(),'12');
+    assert.equal(await indicator.locator('i').count(),0);
     assert.match(await indicator.getAttribute('aria-label'),/: 12$/);
     await page.screenshot({path:resolve(output,`${width}-${platform}-list.png`)});
     await page.locator('.view-card[data-chat-id="1"]').click();

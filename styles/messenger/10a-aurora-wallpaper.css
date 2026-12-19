@@ -76,9 +76,10 @@ html[data-theme="dark"][data-theme-variant="aurora"] .messenger-app :is(.app-she
     content: ''; position: absolute; pointer-events: none; z-index: -1;
     inset: calc(-1 * var(--takt-native-safe-top, 0px)) calc(-1 * var(--takt-native-safe-right, 0px)) calc(-1 * var(--takt-native-safe-bottom, 0px)) calc(-1 * var(--takt-native-safe-left, 0px));
   }
-  html[data-native-platform="windows"] .aurora-wallpaper,
-  html[data-native-platform="windows"] .chat-panel > .aurora-wallpaper {
-    top: calc(-1 * var(--takt-window-chrome-height));
-    height: calc(100% + var(--takt-window-chrome-height));
-  }
+}
+/* Continue the sky behind the transparent native titlebar. */
+html[data-native-platform="windows"] .aurora-wallpaper,
+html[data-native-platform="windows"] .chat-panel > .aurora-wallpaper {
+  top: calc(-1 * var(--takt-window-chrome-height));
+  height: calc(100% + var(--takt-window-chrome-height));
 }

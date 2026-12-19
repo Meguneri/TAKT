@@ -30,7 +30,7 @@ body { font-size: var(--font-ui); }
   body { font-size: 16px; }
   .messenger-app { padding: clamp(12px, 1.4vh, 20px); }
   .app-shell {
-    width: min(2360px, 100%);
+    width: min(2360px, 92.2vw);
     grid-template-columns: clamp(84px, 3.8vw, 96px) var(--takt-chat-list-width, clamp(340px, 16.5vw, 420px)) minmax(720px, 1fr); --chat-pane-min: 720px;
     border-radius: 28px;
   }

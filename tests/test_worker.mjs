@@ -1178,7 +1178,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.view-card \.avatar\.is-group \{ border-radius: 11px; \}/);
   assert.match(css, /\.chat-header \.avatar\.is-group \{ border-radius: 11px; \}/);
   assert.match(css, /grid-template-columns: 68px var\(--takt-chat-list-width, minmax\(276px, 304px\)\) minmax\(500px, 1fr\)/);
-  assert.match(css, /width: min\(2360px, 100%\)/);
+  assert.match(css, /width: min\(2360px, 92\.2vw\)/);
   assert.match(css, /grid-template-columns: clamp\(84px, 3\.8vw, 96px\) var\(--takt-chat-list-width, clamp\(340px, 16\.5vw, 420px\)\)/);
   assert.match(css, /\.message-bubble p \{ font-size: 16px/);
   assert.match(css, /width: min\(100%, 760px\)/);

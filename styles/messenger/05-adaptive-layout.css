@@ -400,46 +400,10 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
   .message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }
 }
 
-.windows-empty-drag { display: none; }
-/* The existing native buttons move to the top modal while it is open.
-   Only integrate them with the conversation in their normal body position. */
+/* Match the reading column to the composer while retaining a full-width
+   wallpaper, scroll surface and native scrollbar. */
 @media (min-width: 821px) {
-  html[data-app-shell="native"][data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) {
-    --window-actions-width: 138px;
-    --window-header-height: 54px;
-    --window-content-inset: calc(var(--window-actions-width) + 16px);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"])[data-app-shell="native"] .messenger-app {
-    padding: 0; margin-top: 0; height: var(--takt-viewport-height, 100dvh);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) .app-shell {
-    width: 100%; border: 0; border-radius: 0; box-shadow: none;
-  }
-  html[data-app-shell="native"][data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) body > .windows-titlebar {
-    left: auto; width: var(--window-actions-width); height: var(--window-header-height);
-    padding: 0; justify-content: flex-end;
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) body > .windows-titlebar > span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) body > .windows-titlebar button {
-    height: 100%; color: var(--muted);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) body > .windows-titlebar button:hover { color: #fff; }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) :is(.chat-header, .pinterest-toolbar) {
-    padding-inline-end: var(--window-content-inset, 12px);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) .chat-header {
-    min-height: var(--window-header-height);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) .chat-actions {
-    padding-inline-end: 15px; border-inline-end: 1px solid var(--line);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) .has-no-chat .art-corner {
-    inset-inline-end: var(--window-content-inset);
-  }
-  html[data-native-platform="windows"]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]) .has-no-chat .windows-empty-drag {
-    display: block; position: absolute; inset: 0 var(--window-actions-width) auto 0;
-    height: var(--window-header-height); z-index: 2; user-select: none;
-  }
+  .chat-panel { --conversation-gutter: max(16px, 50% - 410px); }
+  .chat-panel .message-stage > .message-area,
+  .chat-panel > .composer { padding-inline: var(--conversation-gutter); }
 }

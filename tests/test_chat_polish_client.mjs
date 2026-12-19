@@ -93,8 +93,8 @@ test('Groups reuse chat cards, including unread counts and avatar nodes, and exc
   assert.equal(list.children[0],original);
   assert.equal(original.children[0],avatar);
   const unread=original.children[1].children[0].children[2];
-  assert.equal(unread.textContent,'');
-  assert.equal(unread.children.length,7);
+  assert.equal(unread.textContent,'7');
+  assert.equal(unread.children.length,0);
   assert.equal(unread.role,'img');
   assert.equal(unread['aria-label'],'Непрочитанных сообщений: 7');
   assert.equal(unread.title,unread['aria-label']);

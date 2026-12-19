@@ -49,14 +49,11 @@ test('selected dialogue fills the list with small symmetric gutters, with and wi
           const lum=rgb=>rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
           const contrast=(a,b)=>{const x=lum(rgba(a)),y=lum(rgba(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
           const avatar=getComputedStyle(card.querySelector('.avatar'));
-          const x=rect=>(rect.left+rect.right)/2;
-          const bounds=card.getBoundingClientRect();
-          return {verticalOffset:Math.abs((badge.top+badge.bottom-bounds.top-bounds.bottom)/2),columnOffset:Math.abs(x(time)-x(badge)), mobileAligned:Math.abs(time.right-badge.right)<=1&&time.bottom<=badge.top, menuHidden:getComputedStyle(card.querySelector('button')).display==='none',timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
+          return {verticalOffset:Math.abs((badge.top+badge.bottom-time.top-time.bottom)/2),gap:time.left-badge.right, menuHidden:getComputedStyle(card.querySelector('button')).display==='none',timeBadgeOverlap:overlaps(time,badge),badgeMenuOverlap:overlaps(badge,menu),timeMenuOverlap:overlaps(time,menu),
             avatarContrast:contrast(avatar.backgroundColor,getComputedStyle(card).backgroundColor),textContrast:contrast(avatar.color,avatar.backgroundColor)};
         });
         assert.equal(details.timeBadgeOverlap,false,JSON.stringify({width,theme,details}));
-        if(width<821) assert.ok(details.mobileAligned&&details.menuHidden,JSON.stringify({width,theme,details}));
-        else assert.ok(details.columnOffset<=1&&details.verticalOffset<=1&&details.menuHidden,JSON.stringify({width,theme,details}));
+        assert.ok(details.gap>=2&&details.verticalOffset<=1&&details.menuHidden,JSON.stringify({width,theme,details}));
         const withoutBadge=await page.locator('.view-card').first().evaluate(card=>{
           const layout=()=>[card,card.querySelector('time'),card.querySelector('button'),card.querySelector('.view-card-copy')].map(node=>node.getBoundingClientRect().toJSON());
           const withBadge=layout();

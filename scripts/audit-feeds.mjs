@@ -250,10 +250,10 @@ try {
             backgroundImage: computed.backgroundImage, color: computed.color, visible: box.width > 0 && box.height > 0 };
         });
         assert.equal(style.shadow, 'none'); assert.equal(style.textShadow, 'none');
-        assert.equal(style.backgroundImage, 'none'); assert.ok(style.visible && style.marks > 0);
-        assert.equal(style.text, '');
+        assert.equal(style.backgroundImage, 'none'); assert.ok(style.visible && style.marks === 0);
         const total=Number(style.label?.split(': ').pop());
-        assert.ok(total>0 && style.marks===Math.min(15,total));
+        assert.ok(total>0);
+        assert.equal(style.text,total>99?'99+':String(total));
         results.push({ theme, ...style });
       }
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, originalTheme);

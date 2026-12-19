@@ -104,12 +104,12 @@ try {
     const geometry=await chatCard.evaluate(card=>{
       const row=card.getBoundingClientRect(),time=card.querySelector('time').getBoundingClientRect();
       const counter=card.querySelector('.view-card-count'),badge=counter.getBoundingClientRect();
-      return {edge:Math.abs((badge.top+badge.bottom)/2-row.bottom),separate:time.bottom<=badge.top,
+      return {edge:Math.abs((badge.top+badge.bottom)/2-(time.top+time.bottom)/2),separate:badge.right<=time.left,
         inside:badge.right<=row.right&&badge.left>=row.left,marks:counter.childElementCount,
         label:counter.getAttribute('aria-label'),text:counter.textContent,visible:badge.width>0&&badge.height>0};
     });
-    assert.equal(geometry.marks,3);
-    assert.equal(geometry.text,'');
+    assert.equal(geometry.marks,0);
+    assert.equal(geometry.text,'3');
     assert.match(geometry.label,/: 3$/);
     assert.ok(geometry.edge<=2&&geometry.separate&&geometry.inside&&geometry.visible,JSON.stringify(geometry));
     await page.unrouteAll({ behavior: 'wait' });

@@ -8,17 +8,12 @@ window.TaktConversationCards = ({
 }) => {
   const renderedCards = new WeakMap();
 
-  // Three groups of five fit on the narrowest card. The tooltip and the
-  // long-press menu retain the exact value, however large the conversation.
-  const markLimit = 15;
-  const unreadMarks = value => {
-    const count = make('b', 'view-card-count unread-marks');
+  const unreadBadge = value => {
+    const count = make('b', 'view-card-count', value > 99 ? '99+' : String(value));
     const description = `${tr('Непрочитанных сообщений', 'Unread messages')}: ${value}`;
     count.setAttribute('role', 'img');
     count.setAttribute('aria-label', description);
     count.title = description;
-    if (value > markLimit) count.dataset.more = '';
-    for (let i = 0; i < Math.min(value, markLimit); i++) count.append(make('i'));
     return count;
   };
 
@@ -73,7 +68,7 @@ window.TaktConversationCards = ({
       const cached = existing && renderedCards.get(existing);
       // Read receipts can remove the indicator in place before the next
       // render. Marking the same conversation unread must restore it.
-      if (cached?.signature === signature && (!cached.marks || existing.contains?.(cached.marks) !== false)) {
+      if (cached?.signature === signature && (!cached.badge || existing.contains?.(cached.badge) !== false)) {
         if (existing.className !== className) existing.className = className;
         updateCurrentCard(existing, active);
         if (cached.presence) renderChatCardStatus(cached.presence, listStatus);
@@ -111,8 +106,8 @@ window.TaktConversationCards = ({
         copy.append(heading, preview, presence);
       }
       card.append(avatar, copy);
-      const marks = chat.unread_count > 0 ? unreadMarks(chat.unread_count) : null;
-      if (marks) heading.append(marks);
+      const badge = chat.unread_count > 0 ? unreadBadge(chat.unread_count) : null;
+      if (badge) heading.append(badge);
       const menu = make('button', 'view-card-menu-button');
       menu.type = 'button'; menu.dataset.action = 'chat-card-menu'; menu.dataset.chatId = chat.id;
       menu.setAttribute('aria-label', tr('Действия с диалогом', 'Chat actions'));
@@ -122,7 +117,7 @@ window.TaktConversationCards = ({
       card.append(menu);
       const target = existing || card;
       updateCurrentCard(target, active);
-      renderedCards.set(target, { signature, presence, dot, marks });
+      renderedCards.set(target, { signature, presence, dot, badge });
       if (!existing) return card;
       // Retain the card node across state refreshes so its typing glow can
       // transition in either direction instead of popping on a new element.

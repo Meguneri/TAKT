@@ -39,34 +39,19 @@ html[data-theme] .messenger-app .list-panel .inbox-list .view-card.has-unread:no
   }
 }
 
-/* A mark sits astride the lower border for each new message. Count from
-   the right so the earlier groups stay put as more messages arrive. */
-html[data-theme] .messenger-app .list-panel .view-card:not(.feed-card) .view-card-heading .view-card-count.unread-marks {
-  position: absolute; top: auto; bottom: -4px; right: 20px; transform: none;
-  display: flex; align-items: center; gap: 4px;
-  min-width: 0; height: 8px; padding: 0; margin: 0; border: 0;
-  box-shadow: none; background: none; color: var(--primary);
+/* In flow, the counter shares the title line and never clips the preview. */
+html[data-theme] .messenger-app .list-panel .view-card:not(.feed-card) .view-card-heading .view-card-count {
+  position: static; transform: none; margin-inline-start: auto; margin-block: -.4em;
+  display: inline-grid; place-items: center; min-width: 1.72em; height: 1.72em;
+  border-radius: 999px; padding-inline: .42em; border: 0;
+  font-size: max(11px, .72rem); font-weight: 750; font-variant-numeric: tabular-nums;
+  line-height: 1; letter-spacing: 0; text-shadow: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 1px 3px rgb(0 0 0 / .14);
 }
-html[data-theme] .messenger-app .list-panel .view-card.has-quiet-unread .view-card-heading .view-card-count.unread-marks {
-  color: var(--muted);
+html[data-theme] .messenger-app .list-panel .view-card.has-quiet-unread .view-card-heading .view-card-count {
+  box-shadow: none; background-image: none;
 }
-.unread-marks i {
-  flex: none; width: 5px; height: 8px; border-radius: 4px;
-  background: currentColor; transform: skewX(-18deg);
-  box-shadow: 0 0 0 1.5px var(--surface-solid);
-}
-.unread-marks i:nth-last-child(5n):not(:first-child) { margin-left: 6px; }
-.unread-marks[data-more]::before {
-  content: ""; width: 11px; height: 11px; margin-right: 3px; border-radius: 50%;
-  background: linear-gradient(currentColor, currentColor) center / 9px 2px no-repeat,
-    linear-gradient(currentColor, currentColor) center / 2px 9px no-repeat;
-  box-shadow: 0 0 0 2px var(--surface-solid); background-color: var(--surface-solid);
-}
-.unread-marks::after { content: ""; position: absolute; inset: -10px -8px 0; }
 .chat-card-menu [data-card-unread] {
   margin: 0 4px 4px; padding: 8px 6px 10px; color: var(--muted);
   font-size: var(--font-caption); line-height: 1.35; border-bottom: 1px solid var(--line);
-}
-@media (forced-colors: active) {
-  .unread-marks i, .unread-marks[data-more]::before { forced-color-adjust: none; color: CanvasText; --surface-solid: Canvas; }
 }
