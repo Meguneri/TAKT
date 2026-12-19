@@ -31,7 +31,7 @@ window.TaktConversationRender = ({
     return result;
   };
 
-  const renderMessages = (payload, preserveScroll = false, force = false, windowLimit = conversationRenderLimit) => {
+  const renderMessages = (payload, preserveScroll = false, force = false, windowLimit) => {
     const renderStarted = Date.now();
     captureInlineMessageDraft(messageArea.querySelector('[data-inline-message-editor]'));
     messageArea.removeAttribute('aria-busy');
@@ -45,13 +45,15 @@ window.TaktConversationRender = ({
     const previousLastId = getLastMessageId();
     if (sameConversation) measureConversationWindow(chatId);
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
+    const cachedWindow = conversationWindows.get(chatId);
+    const limit = windowLimit ?? (isLoadingEarlier() ? cachedWindow?.prependLimit : cachedWindow?.bufferLimit) ?? conversationRenderLimit;
     let windowStart = conversationRenderStart.get(chatId);
     if (!sameConversation) {
       windowStart = normalizeConversationWindowStart(undefined, combinedMessages.length);
     } else {
       windowStart = normalizeConversationWindowStart(windowStart, combinedMessages.length);
       if (nearBottom && !isLoadingEarlier() && combinedMessages.length > conversationRenderChunkSize
-          && (combinedMessages.length - windowStart > conversationRenderChunkSize + 6
+          && (combinedMessages.length - windowStart > Math.min(limit, conversationRenderChunkSize + 6)
             || combinedMessages.length - windowStart < conversationRenderChunkSize)) {
         windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
       }
@@ -61,7 +63,7 @@ window.TaktConversationRender = ({
       windowStart = Math.max(0, focusedIndex - 5);
     }
     syncHistoryActions(chatId, payload.focus_message_id);
-    const windowEnd = Math.min(combinedMessages.length, windowStart + windowLimit);
+    const windowEnd = Math.min(combinedMessages.length, windowStart + limit);
     const visibleIndexes = new Set(Array.from({ length: windowEnd - windowStart }, (_, index) => windowStart + index));
     const editDraft = readInlineMessageDraft(chatId);
     const draftIndex = editDraft ? combinedMessages.findIndex((message) => Number(message.id) === editDraft.messageId) : -1;
@@ -90,7 +92,7 @@ window.TaktConversationRender = ({
       }
     }
     conversationRenderStart.set(chatId, windowStart);
-    const windowState = conversationWindows.get(chatId) || { heights: new Map(), width: messageArea.clientWidth };
+    const windowState = cachedWindow || { heights: new Map(), width: messageArea.clientWidth };
     Object.assign(windowState, { messages: combinedMessages, start: windowStart, end: windowEnd,
       visibleIndexes: [...visibleIndexes].sort((a, b) => a - b) });
     conversationWindows.set(chatId, windowState);
@@ -207,6 +209,13 @@ window.TaktConversationRender = ({
     syncConversationJumpBottom();
     if (!isLoadingEarlier() && nearBottom) animateMessages(newRows);
     const elapsed = Date.now() - renderStarted;
+    // Include layout in the cost of mounting rows. A receipt-only refresh
+    // or a single attachment is not a useful estimate for a history jump.
+    const mountedCount = sameConversation ? newRows.length : visibleMessages.length;
+    if (mountedCount >= 4) {
+      if (!windowState.typicalHeight && elapsed >= 16) measureConversationWindow(chatId);
+      windowState.recentRowCost = Math.max(elapsed / mountedCount, (windowState.recentRowCost || 0) * 0.75);
+    }
     // Use observed rendering cost, not a device model or OS version. Expire
     // the hint so one expensive attachment cannot penalize a whole session.
     if (elapsed >= 50) windowState.slowRenderUntil = renderStarted + 5000;

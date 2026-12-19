@@ -86,6 +86,12 @@ window.TaktConversationWindow = ({
     const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained)')];
     const scale = panelScale();
     const rects = rows.map((row) => row.getBoundingClientRect());
+    if (rects.length >= 4) {
+      // Use the lower quartile so a few tall attachments do not leave a
+      // viewport of shorter messages without enough rows on either side.
+      const heights = rects.map(rect => (rect.bottom - rect.top) / scale).sort((a,b) => a-b);
+      state.typicalHeight = Math.min(100, Math.max(48, heights[Math.floor(heights.length / 4)]));
+    }
     const indexes = mountedIndexes(state);
     const blocks = heightBlocks.get(state);
     rows.forEach((row, index) => {
@@ -133,6 +139,25 @@ window.TaktConversationWindow = ({
     for (; used < spacers.length; used++) spacers[used].remove();
   };
 
+  // Keep enough rows for the viewport even when the last batch was costly.
+  // Never walk the entire history to size a paint.
+  const viewportRows = (state, index, atEnd, maximum) => {
+    let count = 0;
+    let remaining = messageArea.clientHeight;
+    let i = atEnd ? state.messages.length - 1 : Math.max(0, index);
+    while (remaining > 0 && count < maximum && state.messages[i]) {
+      remaining -= state.heights.get(String(state.messages[i].id)) || Math.min(72, state.typicalHeight || 52);
+      i += atEnd ? -1 : 1;
+      count++;
+    }
+    // A partially visible first row and a little room above the anchor.
+    return Math.min(maximum, count + (index < 0 || atEnd ? 1 : 3));
+  };
+
+  const paintBudget = (state, maximum) => state.recentRowCost > 0
+    ? Math.min(maximum, Math.max(4, Math.floor(16 / state.recentRowCost)))
+    : maximum;
+
   const updateConversationWindow = () => {
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
@@ -152,7 +177,20 @@ window.TaktConversationWindow = ({
     const top = messageArea.scrollTop;
     // A fling can land in any spacer. Paint the viewport first instead of
     // constructing and laying out the entire buffer in the same frame.
-    const jumped = !anchor && state.messages.length > conversationRenderLimit;
+    // A costly chat only needs enough overscan for the two edge checks.
+    // Keep room to prepend an entire earlier page chunk without losing the
+    // viewport. Fast chats retain the usual 36/48/72-row buffer.
+    const adaptive = state.typicalHeight > 0 && state.recentRowCost >= 1;
+    const visible = adaptive ? Math.ceil(messageArea.clientHeight / state.typicalHeight) + 2 : 0;
+    const guard = adaptive ? Math.ceil(600 / state.typicalHeight) + 2 : conversationRenderChunkSize;
+    // Keep recent messages available for editing and replies at the live
+    // end. At the oldest edge we only need to prefetch in one direction.
+    const oldest = adaptive && top <= 140;
+    const capacity = adaptive ? Math.min(conversationRenderLimit, oldest
+      ? Math.max(conversationRenderChunkSize, visible + guard)
+      : visible + Math.max(conversationRenderChunkSize, 2 * guard)) : conversationRenderLimit;
+    const leading = adaptive ? Math.max(1, Math.floor((capacity - visible) / 2)) : conversationRenderChunkSize;
+    const jumped = !anchor && state.messages.length > capacity;
     const atStart = jumped && top <= 140;
     const atEnd = jumped && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
     let index = anchor ? (mountedIndexes(state).get(anchor.id) ?? -1) : -1;
@@ -168,42 +206,59 @@ window.TaktConversationWindow = ({
       while (index < state.messages.length && (position += conversationMessageHeight(state, state.messages[index])) <= top) index++;
       index = Math.min(index, state.messages.length - 1);
     }
-    const fullStart = atStart ? 0 : atEnd ? state.messages.length - conversationRenderLimit
-      : Math.max(0, Math.min(index - conversationRenderChunkSize, state.messages.length - conversationRenderLimit));
+    const fullStart = atStart ? 0 : atEnd ? state.messages.length - capacity
+      : Math.max(0, Math.min(index - leading, state.messages.length - capacity));
     // A selected message or active editor can remain mounted outside the
     // normal window. Landing there is a jump even with a valid anchor.
     const distantAnchor = anchor && (index < state.start || index >= state.end);
-    // On a recently slow device, spread the same overscan over three paints.
-    // Never split normal anchored scrolling or change the final buffer size.
+    // A short page can have almost the same rows at both ends. Do not
+    // discard that overlap and recreate it as the buffer expands.
     const paints = state.slowRenderUntil > Date.now() ? 3 : 2;
-    const limit = jumped || distantAnchor ? Math.ceil(conversationRenderLimit / paints) : conversationRenderLimit;
+    const slice = Math.ceil(capacity / paints);
+    const budget = paintBudget(state, slice);
+    const firstPaint = budget < slice ? Math.max(budget, viewportRows(state, index, atEnd, capacity)) : slice;
+    const overlap = Math.max(0, Math.min(state.end, fullStart + capacity) - Math.max(state.start, fullStart));
+    const missing = capacity - overlap;
+    const needsSlices = (jumped || distantAnchor) && missing > firstPaint
+      && (!overlap || missing > conversationRenderChunkSize);
+    const limit = needsSlices ? firstPaint : capacity;
     // Put the estimated first visible row near the top of the smaller window.
     // It must be inside both ranges so the second frame can restore the anchor.
-    const lastStart = fullStart + conversationRenderLimit - limit;
-    const start = atEnd ? lastStart : Math.max(fullStart, Math.min(index - Math.floor(limit / 4), lastStart));
+    const lastStart = fullStart + capacity - limit;
+    const before = budget < slice ? 2 : Math.floor(limit / 4);
+    const start = atEnd ? lastStart : Math.max(fullStart, Math.min(index - before, lastStart));
     if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
+    state.bufferLimit = capacity;
+    state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, visible + conversationRenderChunkSize));
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
     renderMessages(conversationCache.get(chatId), true, false, limit);
     restoreReadingAnchor(anchor, atEnd ? messageArea.scrollHeight - messageArea.clientHeight : top);
     const mounted = state.messages;
-    let previousStart = start, count = limit;
+    let previousStart = start, count = limit, settledTop = messageArea.scrollTop;
     const expand = () => {
       let more = false;
       try {
         // A new render, navigation or chat switch supersedes unfinished work.
-        if (count === conversationRenderLimit || Number(getActiveChatId()) !== chatId
+        if (count === capacity || Number(getActiveChatId()) !== chatId
             || Number(getRenderedChatId()) !== chatId || isClosing()
             || conversationWindows.get(chatId) !== state || state.messages !== mounted
             || state.start !== previousStart || state.end !== previousStart + count || !conversationCache.has(chatId)) return;
         const currentAnchor = captureReadingAnchor(), currentTop = messageArea.scrollTop;
-        const extra = Math.min(limit, conversationRenderLimit - count);
+        if (!currentAnchor && Math.abs(currentTop - settledTop) > 1) {
+          // The user has already moved into another spacer. Yield this
+          // expansion so the new viewport takes priority.
+          scheduleConversationWindow();
+          return;
+        }
+        const extra = Math.min(paintBudget(state, slice), capacity - count);
         count += extra;
         previousStart = Math.max(fullStart, previousStart - extra);
         conversationRenderStart.set(chatId, previousStart);
         renderMessages(conversationCache.get(chatId), true, false, count);
         restoreReadingAnchor(currentAnchor, currentTop);
-        more = count < conversationRenderLimit;
+        settledTop = messageArea.scrollTop;
+        more = count < capacity;
         if (more) window.requestAnimationFrame(expand);
       } finally { if (!more) setLoadingEarlier(false); }
     };

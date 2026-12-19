@@ -62,12 +62,15 @@ window.TaktConversationCache = ({
     messageArea.replaceChildren(view.fragment);
     messageArea.classList.toggle('has-message-content', Boolean(messageArea.querySelector('.message-row')));
     messageArea.querySelectorAll('[data-full-media-url]').forEach((image) => observeFullMedia(image));
-    messageArea.scrollTop = view.scrollTop;
     setFollowsEnd(view.atEnd);
     setRenderedChatId(normalizedChatId);
-    scheduleConversationViewportCapture();
-    syncConversationJumpBottom();
-    return true;
+    // Setting scrollTop flushes styles and layout. Let the caller finish
+    // activating the panel first, still within the same synchronous open.
+    return () => {
+      messageArea.scrollTop = view.scrollTop;
+      scheduleConversationViewportCapture();
+      syncConversationJumpBottom();
+    };
   };
 
   const rememberConversation = (payload, { persist = true } = {}) => {

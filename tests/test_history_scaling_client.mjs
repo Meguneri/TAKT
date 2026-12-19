@@ -191,6 +191,7 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
     }
     const result = await page.evaluate(() => {
       const messageArea = document.querySelector('main');
+      let following = false;
       const noop = () => {};
       const opts = {
         messageArea, messagesById:new Map(), conversationRenderStart:new Map([[7,12]]),
@@ -204,7 +205,7 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
         messageAttachment:noop, messageAttachmentAlbum:noop, providerMedia:noop, canReachServer:()=>true,
         calendarDateKey:()=>1, isGeneratedAlbumBody:noop, getCurrentUser:noop, setAvatar:button=>button,
         hasOutboxOperations:noop, combineConversationMessages:rows=>rows, optimisticMessagesByChat:new Map(),
-        failedSendsByChat:new Map(), followsEnd:noop, isLoadingEarlier:noop, syncHistoryActions:noop,
+        failedSendsByChat:new Map(), followsEnd:()=>following, scrollConversationToEnd:noop, animateMessages:noop, isLoadingEarlier:noop, syncHistoryActions:noop,
         syncPinnedMessages:noop, syncConversationDateDividers:noop, captureInlineMessageDraft:noop,
         readInlineMessageDraft:noop, restoreInlineMessageDraft:noop, releaseObservedMedia:noop, retainMessageMedia:noop,
         setRenderedChatId:noop, settleRemoteTyping:noop, setLastMessageId:noop, latestConfirmedMessageId:noop,
@@ -237,8 +238,17 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       opts.conversationRenderStart.set(7,0);
       refresh();
       const atStart = !messageArea.querySelector('.is-top') && messageArea.querySelector('.is-bottom').nextElementSibling.classList.contains('later-messages');
-      return {writes:writes.length, stable, receipt, edited, atStart, atEnd};
+      // At the end of a compact chat the viewport may only need 18 rows.
+      // One more incoming message must not be hidden inside a new spacer.
+      following = true;
+      opts.conversationWindows.get(7).bufferLimit = 18;
+      opts.conversationRenderStart.set(7,72);
+      refresh();
+      messages.push({...messages.at(-1),id:91,body:'New arrival'});
+      refresh();
+      const newest = messageArea.querySelector('[data-message-id="91"] .message-body')?.textContent;
+      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, newest};
     });
-    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true});
+    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,newest:'New arrival'});
   } finally { await browser.close(); }
 });

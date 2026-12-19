@@ -399,3 +399,105 @@ test('the floating date follows the current conversation without a full DOM sear
   assert.equal(writes, 2);
   assert.equal(scans, 0);
 });
+
+// Flinging across a short page used to discard most of the target buffer
+// only to rebuild the same rows on the next animation frame.
+function jumpHarness({total, limit, start, cost, top, height=600}) {
+  const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
+  const messages = Array.from({length:total}, (_, i) => ({id:i + 1}));
+  const state = {start, end: start + limit, messages, recentRowCost:cost,
+    heights:new Map(messages.map(m => [String(m.id),100]))};
+  const frames = [], starts = new Map(), renders = [];
+  let loading = false, chat = 7, serial = 0;
+  const window = {requestAnimationFrame: task => { frames.push(task); return ++serial; }};
+  const row = i => ({dataset:{messageId:String(i + 1)},matches:()=>true,
+    getBoundingClientRect:()=>({top:i*100-area.scrollTop, bottom:(i+1)*100-area.scrollTop})});
+  const area = {scrollHeight:total*100, clientHeight:height, scrollTop:top,
+    getBoundingClientRect:()=>({top:0,bottom:height,height}),
+    querySelectorAll:()=>messages.slice(state.start,state.end).map((_, i)=>row(state.start+i)),
+    querySelector:selector=>selector==='.earlier-messages' ? null : row(Number(selector.match(/data-message-id="(\d+)"/)[1])-1),
+    get firstElementChild(){return row(state.start)}, get lastElementChild(){return row(state.end-1)}};
+  vm.runInNewContext(source,{window,CSS:{escape:String}});
+  const {scheduleConversationWindow: schedule}=window.TaktConversationWindow({
+    messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages}]]),
+    conversationRenderLimit:limit,conversationRenderChunkSize:18,conversationRenderStart:starts,
+    getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,
+    isLoadingEarlier:()=>loading,setLoadingEarlier:value=>{loading=value;},
+    renderMessages(payload,preserve,force,count) {
+      const lo=starts.get(7),hi=lo+count;
+      const reused=Math.max(0,Math.min(state.end,hi)-Math.max(state.start,lo));
+      renders.push({lo,hi,added:count-reused});
+      state.start=lo;state.end=hi;
+    },
+  });
+  const frame=()=>{ assert.ok(frames.length); frames.shift()(); };
+  const flush=()=>{ let left=50;while(frames.length){assert.ok(left--);frame();}assert.equal(loading,false); };
+  return {schedule,frame,flush,state,area,renders,leave:()=>{chat=9;}};
+}
+
+test('jumping between overlapping history windows mounts only the missing edge',()=>{
+  const h=jumpHarness({total:81,limit:72,start:0,cost:2,top:7500});
+  h.schedule();h.flush();
+  assert.deepEqual(h.renders,[{lo:9,hi:81,added:9}]);
+  h.area.scrollTop=60;h.schedule();h.flush();
+  assert.deepEqual(h.renders.at(-1),{lo:0,hi:72,added:9});
+  assert.equal(h.renders.length,2);
+});
+
+test('expensive history fills the viewport first, then grows in bounded steps and yields to a second jump',()=>{
+  for(const limit of [36,48,72]) {
+    const h=jumpHarness({total:500,limit,start:150,cost:5,top:60});
+    h.schedule();h.frame();
+    assert.ok(h.state.start===0 && h.state.end>=7 && h.state.end<=12);
+    h.flush();
+    assert.equal(h.state.end,limit);
+    assert.ok(h.renders.slice(1).every(r=>r.added<=5));
+    h.area.scrollTop=49400;h.schedule();h.frame();
+    assert.equal(h.state.end,500);
+    const n=h.renders.length;
+    h.area.scrollTop=60;h.schedule();h.flush();
+    assert.equal(h.state.start,0);
+    assert.equal(h.state.end,limit);
+    assert.equal(h.area.scrollTop,60);
+    assert.ok(h.renders.slice(n).every(r=>r.hi<=limit),'no more work at the abandoned end of the list');
+    h.area.scrollTop=25130;h.schedule();h.frame();
+    assert.ok(h.state.start<=251 && h.state.end>=258);
+    h.flush();
+    assert.equal(h.area.scrollTop,25130);
+    assert.deepEqual([h.state.start,h.state.end],[251-18,251-18+limit]);
+    h.area.scrollTop=49400;h.schedule();h.frame();
+    const atExit=h.renders.length;h.leave();h.flush();assert.equal(h.renders.length,atExit);
+  }
+});
+
+test('costly measured rows keep a viewport-sized buffer and leave room to scroll in either direction',()=>{
+  const h=jumpHarness({total:500,limit:72,start:0,cost:5,top:24900});
+  h.state.typicalHeight=100;
+  h.schedule();h.flush();
+  const {start,end}=h.state;
+  assert.ok(end-start<=30);
+  assert.ok(start<=243 && end>=262);
+  assert.equal(h.area.scrollTop,24900);
+  const n=h.renders.length;
+  h.schedule();h.flush();
+  assert.equal(h.renders.length,n,'a settled window should not render again');
+  h.area.scrollTop=49400;h.schedule();h.flush();
+  assert.equal(h.state.end,500);
+  assert.ok(h.state.end-h.state.start<=30);
+});
+
+test('a slow chat reduces overscan at the oldest edge but keeps recent messages for editing', () => {
+  const h = jumpHarness({total:500, limit:36, start:150, cost:5, top:60});
+  h.state.typicalHeight = 80;
+  h.schedule(); h.frame();
+  assert.ok(h.renders[0].added < 16);
+  h.flush();
+  assert.equal(h.state.start, 0);
+  assert.ok(h.state.end >= 15 && h.state.end <= 22);
+  const hops = h.renders.length;
+  h.area.scrollTop = 49400; h.schedule(); h.frame();
+  assert.ok(h.renders[hops].added < 16);
+  h.flush();
+  assert.equal(h.state.end, 500);
+  assert.ok(500 - h.state.start >= 28 && 500 - h.state.start <= 36);
+});

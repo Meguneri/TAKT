@@ -343,3 +343,31 @@ test('one thousand own-account event messages do not wait for history or state t
   assert.equal(h.cache.get(7).messages.filter(message => message.provisional && message.mine).length, 1000);
   assert.equal(refreshes.length, 10);
 });
+
+test('position a clean cached conversation once its panel is active, before animating it', async () => {
+  for (const dirty of [false, true]) {
+    const h = catchupHarness(100);
+    const steps = [];
+    Object.assign(h.context, {
+      activeChatId: null, renderedChatId: null, messagesById: new Map(),
+      restoreInlineMessageDraft: noop, observeConversationGeometry: noop,
+      restoreConversationView() {
+        steps.push('attach');
+        h.context.renderedChatId = 7;
+        return () => steps.push('position');
+      },
+      applyDraft: () => steps.push('draft'),
+      renderMessages: () => steps.push('render'),
+      setChatPanelOpen: () => steps.push('activate'),
+      animateConversation: () => steps.push('animate'),
+    });
+    if (dirty) h.context.conversationDirty.add(7);
+    const request = h.context.api.openChat(7, false, true, true);
+    const syncSteps = steps.slice();
+    await request;
+    assert.deepEqual(syncSteps, dirty
+      ? ['attach', 'position', 'render', 'draft', 'activate', 'animate']
+      : ['attach', 'draft', 'activate', 'position', 'animate']);
+    assert.equal(steps.filter(s => s === 'position').length, 1);
+  }
+});

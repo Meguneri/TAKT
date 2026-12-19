@@ -192,15 +192,20 @@ window.TaktConversationLifecycle = ({
       chatPanel.classList.remove('has-no-chat');
       if (stateChat) syncOpenChatChrome(stateChat, { markRead: shouldMarkRead() });
       const cached = conversationCache.get(chatId);
+      let positionCachedView;
       const summaryBase = cached || (stateChat?.last_message_id
         ? { chat: stateChat, messages: [], next_before: null, focus_message_id: 0 } : null);
       if (summaryBase) {
         const summary = stateChat ? mergeLatestChatSummary(summaryBase, stateChat) : { payload: summaryBase, added: false };
         const visiblePayload = summary.payload;
         if (summary.added) conversationCache.set(chatId, visiblePayload);
-        const restoredView = restoreConversationView(chatId);
-        if (!restoredView || conversationDirty.has(chatId) || summary.added) renderMessages(visiblePayload, restoredView, !restoredView);
-        else {
+        const position = restoreConversationView(chatId);
+        if (!position || conversationDirty.has(chatId) || summary.added) {
+          // Reconciliation needs the saved position to capture the old anchor.
+          if (position) position();
+          renderMessages(visiblePayload, Boolean(position), !position);
+        } else {
+          positionCachedView = position;
           syncPinnedMessages(visiblePayload.pinned_messages || []);
           messagesById.clear();
           visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
@@ -211,8 +216,9 @@ window.TaktConversationLifecycle = ({
         displayedCachedConversation = true;
       } else renderConversationPlaceholder(chatId);
       applyDraft(chatId);
+      if (reveal) setChatPanelOpen(true, { userInitiated });
+      if (positionCachedView) positionCachedView();
       if (reveal) {
-        setChatPanelOpen(true, { userInitiated });
         if (!mobileLayoutPreference.matches) focusComposer({ force: true });
         if (displayedCachedConversation) measureOpen('warm');
       }
