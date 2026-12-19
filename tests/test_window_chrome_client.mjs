@@ -211,7 +211,7 @@ test('photos and video share a labelled Takt loading ring that clears on ready o
       const ring=status.locator('.media-viewer-loading-ring');
       assert.equal(await ring.locator('path').count(),2);
       const opacity=await ring.evaluate(r=>Number(getComputedStyle(r).opacity));
-      assert.ok(opacity>0 && opacity<1);
+      assert.ok(opacity>=.9 && opacity<1);
       const box=await ring.boundingBox();
       assert.ok(box.width===box.height && box.width<=64);
       assert.equal(await ring.evaluate(r=>getComputedStyle(r).animationName),'none');

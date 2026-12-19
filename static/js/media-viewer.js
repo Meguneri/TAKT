@@ -8,6 +8,7 @@ window.TaktMediaViewer = ({
   mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation, stopInlinePlayback, canSaveMessage, syncSavedAction, saveMessage,
 }) => {
   const mediaViewerStage = mediaViewer.querySelector('[data-media-viewer-stage]');
+  const photoRetry = mediaViewer.querySelector('[data-viewer-photo-retry]');
   const mediaViewerImage = mediaViewer.querySelector('[data-media-viewer-image]');
   const mediaViewerVideo = mediaViewer.querySelector('[data-media-viewer-video]');
   const mediaViewerVideoControls = mediaViewer.querySelector('[data-media-viewer-video-controls]');
@@ -120,13 +121,16 @@ window.TaktMediaViewer = ({
     mediaViewerVideoRetry.hidden = true;
     const isVideo = item.kind === 'video';
     mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
+    delete mediaViewerImage.dataset.imageLoadToken;
     mediaViewerVideo.onloadeddata = null; mediaViewerVideo.onerror = null;
     mediaViewerVideo.pause(); mediaViewerVideo.removeAttribute('src');
     releaseViewerVideoSource();
     const loadingLabel = mediaViewer.querySelector('[data-viewer-loading-label]');
     if (loadingLabel) loadingLabel.textContent = tr('Загрузка…', 'Loading…');
     mediaViewerStage.classList.add('is-loading');
-    mediaViewerStage.classList.remove('has-error');
+    mediaViewerStage.classList.remove('has-error', 'is-photo-preview');
+    photoRetry.hidden = true;
+    photoRetry.onclick = null;
     mediaViewerStage.setAttribute('aria-busy', 'true');
     mediaViewerStage.classList.toggle('is-sticker', item.kind === 'sticker');
     mediaViewerStage.classList.toggle('is-video', isVideo);
@@ -184,6 +188,18 @@ window.TaktMediaViewer = ({
     const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
     let revealed = false;
     let attemptedOriginal = false;
+    const hasPhotoPreview = item.kind === 'image' && item.previewUrl && item.previewUrl !== item.url;
+    let upgradeFailed = false;
+    const syncPhotoQuality = () => {
+      const preview = hasPhotoPreview && !attemptedOriginal;
+      const pending = Boolean(preview && !upgradeFailed);
+      mediaViewerStage.classList.toggle('is-photo-preview', pending);
+      mediaViewerStage.classList.toggle('is-loading', pending);
+      mediaViewerStage.setAttribute('aria-busy', String(pending));
+      if (pending) loadingLabel.textContent = tr('Загрузка в полном качестве…', 'Loading full resolution…');
+      photoRetry.hidden = !(preview && upgradeFailed);
+      if (!photoRetry.hidden) photoRetry.textContent = tr('Только превью · Повторить загрузку', 'Preview only · Retry loading');
+    };
     const reveal = () => {
       if (token !== viewerRenderToken) return;
       if (isVideo) {
@@ -192,8 +208,7 @@ window.TaktMediaViewer = ({
         mediaViewerVideoControls.hidden = false;
         scheduleVideoLayout();
       }
-      mediaViewerStage.classList.remove('is-loading');
-      mediaViewerStage.setAttribute('aria-busy', 'false');
+      syncPhotoQuality();
       mediaViewerStage.classList.remove('has-error');
       mediaViewerError.hidden = true;
       mediaViewerVideoRetry.hidden = true;
@@ -207,12 +222,13 @@ window.TaktMediaViewer = ({
     };
     const showError = (error) => {
       if (token !== viewerRenderToken) return;
-      if (!isVideo && !attemptedOriginal && item.url && mediaViewerImage.src !== item.url) {
+      if (!isVideo && !attemptedOriginal && item.url && item.previewUrl && item.previewUrl !== item.url) {
         attemptedOriginal = true;
-        mediaViewerImage.src = item.url;
+        loadImageSource(mediaViewerImage, item.url, { onError: showError });
         return;
       }
-      mediaViewerStage.classList.remove('is-loading');
+      mediaViewerStage.classList.remove('is-loading', 'is-photo-preview');
+      photoRetry.hidden = true;
       mediaViewerStage.classList.add('has-error');
       mediaViewerStage.setAttribute('aria-busy', 'false');
       mediaViewerImage.hidden = true;
@@ -298,19 +314,38 @@ window.TaktMediaViewer = ({
       if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
     }
     if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
-      const full = new Image();
-      full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
-      full.addEventListener('load', async () => {
-        if (token !== viewerRenderToken || typeof full.decode !== 'function') return;
-        // A loaded original can still be decoding. Keep the already visible
-        // preview until the replacement is ready to paint; a failed decode
-        // must not discard that usable preview.
-        try { await full.decode(); } catch { return; }
-        if (token !== viewerRenderToken) return;
-        attemptedOriginal = true;
-        mediaViewerImage.src = item.url;
-      }, { once: true });
-      loadImageSource(full, item.url);
+      const failed = () => {
+        if (token !== viewerRenderToken || attemptedOriginal) return;
+        upgradeFailed = true;
+        if (revealed) syncPhotoQuality();
+      };
+      const upgrade = () => {
+        const full = new Image();
+        full.decoding = 'async'; full.referrerPolicy = 'no-referrer';
+        full.addEventListener('load', async () => {
+          if (token !== viewerRenderToken || attemptedOriginal) return;
+          // Keep the preview visible until the full image can be painted.
+          try { await full.decode(); } catch { failed(); return; }
+          if (token !== viewerRenderToken || attemptedOriginal) return;
+          attemptedOriginal = true;
+          // Invalidate any scheduled preview retries. The visible image's
+          // load event clears the status, not this offscreen decode.
+          loadImageSource(mediaViewerImage, item.url, { onError: () => {
+            if (token !== viewerRenderToken) return;
+            attemptedOriginal = false;
+            failed();
+            loadImageSource(mediaViewerImage, item.previewUrl, { onError: showError });
+          } });
+        }, { once: true });
+        loadImageSource(full, item.url, { onError: failed });
+      };
+      if (hasPhotoPreview) photoRetry.onclick = () => {
+        if (token !== viewerRenderToken || !upgradeFailed) return;
+        upgradeFailed = false;
+        syncPhotoQuality();
+        upgrade();
+      };
+      upgrade();
     }
   };
 
@@ -389,6 +424,7 @@ window.TaktMediaViewer = ({
       mediaViewer.close(); document.body.classList.remove('media-viewer-open');
       delete mediaViewer.dataset.closing;
       mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
+      delete mediaViewerImage.dataset.imageLoadToken;
       mediaViewerImage.removeAttribute('src'); mediaViewerImage.hidden = false;
       mediaViewerImage.classList.remove('is-video-poster');
       viewerVideoPlayback?.dispose(); viewerVideoPlayback = null;
@@ -401,7 +437,9 @@ window.TaktMediaViewer = ({
       mediaViewerVideoRetry.hidden = true;
       mediaViewerError.hidden = true; mediaViewerStage.setAttribute('aria-busy', 'false');
       resetViewerTransform();
-      mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error');
+      mediaViewerStage.classList.remove('is-loading', 'is-video', 'has-error', 'is-photo-preview');
+      photoRetry.hidden = true;
+      photoRetry.onclick = null;
       mediaViewer.classList.remove('is-video-viewer', 'video-controls-hidden');
       stopViewerVideoAutohide();
       viewerItems.forEach(item => { if (item.ownedPreviewUrl) URL.revokeObjectURL(item.ownedPreviewUrl); });

@@ -22,6 +22,7 @@ function harness({kind='image',url='/api/attachments/99',decode='pending',isVide
     addEventListener(type,listener) {this.listeners[type]=listener;}
   }
   const context=vm.createContext({Image:FakeImage,item:{kind,url,previewUrl},isVideo,token:5,viewerRenderToken:5,attemptedOriginal:false,
+    hasPhotoPreview:kind==='image',photoRetry:{},revealed:true,upgradeFailed:false,syncPhotoQuality(){},
     mediaViewerImage:{src:previewUrl},loadImageSource:(image,url)=>{image.src=url;requests.push(url);}});
   vm.runInContext(upgrade,context);
   return {context,images,requests,resolveDecode,rejectDecode,get decodeCalls(){return decodeCalls;},load:()=>images[0].listeners.load()};
@@ -57,6 +58,7 @@ for(const decode of ['reject','unsupported']) test(`viewer retains its usable pr
   const h=harness({decode});await h.load();await tick();
   assert.equal(h.context.mediaViewerImage.src,'/api/attachments/99?preview=display');
   assert.equal(h.context.attemptedOriginal,false);
+  assert.equal(h.context.upgradeFailed,true);
 });
 
 for(const [kind,url] of [['gif','https://example.test/moving.gif'],['sticker','https://example.test/sprite.svg#hero'],['sticker','https://example.test/sticker.webp']]) {

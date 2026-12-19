@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {chromium} from 'playwright-core';
+import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
+
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+const html=read('templates/messenger.html');
+const dialog=html.match(/<dialog class="media-viewer"[\s\S]*?<\/dialog>/)[0];
+const sprite=html.match(/<svg class="icon-sprite"[\s\S]*?<\/svg>/)[0];
+const scripts=['image-sources','video-playback','native-video-source','viewer-fullscreen','media-download',
+  'media-viewer-gestures','media-viewer'].map(name=>read('static/js/'+name+'.js')).join('\n;\n');
+
+test('a photo preview remains usable with a quality status until decode, failure, retry or navigation',async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  for(const width of [390,1280]){
+    const page=await browser.newPage({viewport:{width,height:760}});
+    page.setDefaultTimeout(10000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(String(e)));
+    let fail=false;
+    await page.route('https://viewer.test/**',route=>{
+      const url=new URL(route.request().url());
+      if(url.pathname==='/') return route.fulfill({contentType:'text/html',
+        body:`<!doctype html><style>${read('static/css/messenger.css')}</style>${sprite}<button id="open"></button>${dialog}`});
+      if(fail && url.pathname==='/full') return route.abort();
+      const size=url.pathname==='/preview'?120:3000;
+      return route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="#657894"/></svg>`});
+    });
+    await page.goto('https://viewer.test/');
+    await page.addScriptTag({content:scripts});
+    await page.evaluate(()=>{
+      const trigger=document.querySelector('#open');
+      const items=[{trigger,kind:'image',url:'/full',previewUrl:'/preview'},{kind:'image',url:'/second'}];
+      const decode=Image.prototype.decode;
+      Image.prototype.decode=async function(){
+        await decode.call(this);
+        await new Promise(resolve=>{window.finishDecode=resolve;});
+      };
+      window.viewer=TaktMediaViewer({
+        mediaViewer:document.querySelector('dialog'),mediaViewerFavorite:document.createElement('button'),
+        motionPreference:{matches:true},mobileLayoutPreference:matchMedia('(max-width:820px)'),
+        tr:text=>text,playMotion(){},motionValue:()=>0,easingValue:()=> 'linear',
+        syncCosmosAnimation(){},stopInlinePlayback(){},openAppDialog:d=>d.showModal(),
+        mediaItemsInConversation:()=>items,loadImageSource:(img,url,options)=>TaktImageSources.loadImageSource(img,url,{...options,retries:0}),
+      });
+      window.openPhoto=(url='/full')=>{items[0].url=url;window.finishDecode=null;viewer.openMediaViewer(trigger);};
+      openPhoto();
+    });
+    const stage=page.locator('[data-media-viewer-stage]');
+    const status=stage.locator('[role=status].media-viewer-loading');
+    const retry=stage.locator('[data-viewer-photo-retry]');
+    const waitImage=size=>page.waitForFunction(n=>document.querySelector('[data-media-viewer-image]').naturalWidth===n,size);
+    await waitImage(120);
+    await page.waitForFunction(()=>window.finishDecode);
+    assert.equal(await stage.getAttribute('aria-busy'),'true');
+    assert.match(await status.innerText(),/полном качестве/);
+    const box=await status.boundingBox(),area=await stage.boundingBox();
+    assert.ok(box.y>area.y+area.height/2 && box.x>=area.x && box.x+box.width<=area.x+area.width+1);
+    await page.evaluate(()=>finishDecode());
+    await waitImage(3000);
+    await status.waitFor({state:'hidden'});
+    assert.equal(await stage.getAttribute('aria-busy'),'false');
+    fail=true;
+    await page.evaluate(()=>{viewer.closeMediaViewer();openPhoto('/full?uncached');});
+    await waitImage(120);
+    await retry.waitFor({state:'visible'});
+    assert.ok(await status.isHidden());
+    assert.equal(await stage.getAttribute('aria-busy'),'false');
+    fail=false;
+    await retry.click();
+    await page.waitForFunction(()=>window.finishDecode);
+    assert.ok(await status.isVisible());
+    await page.evaluate(()=>finishDecode());
+    await waitImage(3000);
+    await status.waitFor({state:'hidden'});
+    assert.ok(await retry.isHidden());
+    await page.evaluate(()=>{viewer.closeMediaViewer();openPhoto('/full?next');});
+    await waitImage(120);
+    await page.waitForFunction(()=>window.finishDecode);
+    await page.evaluate(()=>{viewer.navigateMediaViewer(1);finishDecode();});
+    await waitImage(3000);
+    assert.equal(await stage.locator('img').getAttribute('src'),'/second');
+    assert.ok(await status.isHidden() && await retry.isHidden());
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});

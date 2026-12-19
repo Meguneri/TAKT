@@ -94,7 +94,7 @@ window.TaktMediaViewerGestures = ({
     return !!rect && event.clientX >= rect.left && event.clientX <= rect.right
       && event.clientY >= rect.top && event.clientY <= rect.bottom;
   };
-  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .viewer-jump, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
+  const viewerControlTarget = (target) => target.closest?.('.media-viewer-actions, .media-viewer-nav, .media-viewer-video-controls, .media-viewer-video-play, .viewer-jump, .media-viewer-photo-retry, .media-viewer-video-retry, .media-viewer-video-notice, [data-toast]');
   mediaViewer.addEventListener('cancel', (event) => {
     event.preventDefault();
     closeMediaViewer();
