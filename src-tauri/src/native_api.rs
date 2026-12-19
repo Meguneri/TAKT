@@ -75,6 +75,8 @@ pub struct NativeApi {
     resource_cache_secret: Mutex<[u8; 32]>,
     resource_cache_path: Mutex<Option<PathBuf>>,
     disk_cache_lock: Mutex<Option<media_disk::DiskBudget>>,
+    #[cfg(test)]
+    startup_prune: Mutex<Option<std::thread::JoinHandle<()>>>,
     disk_cache_sender: Mutex<Option<SyncSender<(ResourceCacheIdentity, CachedResource, u64)>>>,
     preview_cache_sender: Mutex<Option<SyncSender<(ResourceCacheIdentity, CachedResource, u64)>>>,
     cache_generation: AtomicU64,
@@ -123,6 +125,8 @@ impl NativeApi {
             resource_cache_secret: Mutex::new(cache_secret),
             resource_cache_path: Mutex::new(None),
             disk_cache_lock: Mutex::new(None),
+            #[cfg(test)]
+            startup_prune: Mutex::new(None),
             disk_cache_sender: Mutex::new(None),
             preview_cache_sender: Mutex::new(None),
             cache_generation: AtomicU64::new(0),

@@ -170,7 +170,7 @@ impl NativeApi {
         // lock keeps this background pass ordered with the first media write.
         let cache_api = Arc::clone(self);
         let cache_directory = directory.join("media-cache");
-        let _ = std::thread::Builder::new()
+        let _prune = std::thread::Builder::new()
             .name("takt-media-prune".into())
             .spawn(move || {
                 let Ok(mut budget) = cache_api.disk_cache_lock.lock() else {
@@ -178,6 +178,10 @@ impl NativeApi {
                 };
                 *budget = Self::prune_disk_resources(&cache_directory);
             });
+        #[cfg(test)]
+        {
+            *self.startup_prune.lock().unwrap() = Some(_prune.expect("start media pruning"));
+        }
         Ok(())
     }
 

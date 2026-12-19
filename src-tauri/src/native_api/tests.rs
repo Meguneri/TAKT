@@ -12,6 +12,13 @@ use std::{
 };
 use tauri::http::Request;
 
+// Windows cannot remove a cache directory while the startup worker enumerates it.
+// Join only at a simulated process exit or fixture teardown, never during startup.
+fn finish_startup_prune(api: &NativeApi) {
+    let worker = api.startup_prune.lock().unwrap().take().unwrap();
+    worker.join().expect("finish media pruning");
+}
+
 #[test]
 fn realtime_transport_is_bounded_without_shortening_other_requests() {
     assert_eq!(
@@ -205,6 +212,7 @@ fn restart_restores_session_cookie_but_rotates_process_transport_token() {
     original.persist_cookies().unwrap();
     let scope = original.download_scope();
     let token = original.token();
+    finish_startup_prune(&original);
     drop(original);
     let restored = NativeApi::new().unwrap();
     restored.configure_storage(&directory).unwrap();
@@ -219,10 +227,12 @@ fn restart_restores_session_cookie_but_rotates_process_transport_token() {
     assert_ne!(restored.token(), token);
     restored.cookie_jar.lock().unwrap().clear();
     restored.persist_cookies().unwrap();
+    finish_startup_prune(&restored);
     drop(restored);
     let logged_out = NativeApi::new().unwrap();
     logged_out.configure_storage(&directory).unwrap();
     assert!(logged_out.download_scope().is_none());
+    finish_startup_prune(&logged_out);
     drop(logged_out);
     fs::remove_dir_all(directory).unwrap();
 }
@@ -627,6 +637,8 @@ fn image_cache_is_bounded_and_scoped_to_the_authenticated_session() {
             .resource_cache_key(&incoming, &Url::parse(blocked).unwrap(), &Method::GET,)
             .is_none());
     }
+    finish_startup_prune(&api);
+    finish_startup_prune(&restarted);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -669,6 +681,7 @@ fn startup_prunes_an_existing_phone_media_cache_to_the_current_bound() {
     }
     assert!(!stale.exists());
     assert!(fs::read_dir(&cache).unwrap().count() <= MAX_DISK_RESOURCE_CACHE_ENTRIES);
+    finish_startup_prune(&api);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -918,6 +931,7 @@ fn authenticated_session_survives_a_native_client_restart() {
         &upstream,
     );
     first.persist_cookies().unwrap();
+    finish_startup_prune(&first);
     drop(first);
 
     let second = NativeApi::new().unwrap();
@@ -933,6 +947,7 @@ fn authenticated_session_survives_a_native_client_restart() {
         values,
         vec![("session".to_owned(), "private-session".to_owned())]
     );
+    finish_startup_prune(&second);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -983,5 +998,6 @@ fn concurrent_session_updates_share_one_atomic_writer() {
         values,
         vec![("session".to_owned(), "concurrent-session".to_owned())]
     );
+    finish_startup_prune(&api);
     fs::remove_dir_all(directory).unwrap();
 }
