@@ -3,8 +3,7 @@
 (() => {
   const root = document.documentElement;
   const app = document.getElementById('messenger-app');
-  const chat = app?.querySelector('.chat-panel');
-  if (!app || !chat) return;
+  if (!app) return;
 
   // Other themes never fetch or parse the renderer. Profile covers and
   // wallpapers share a single load, even if both are opened at once.
@@ -25,18 +24,8 @@
   };
 
   const desktop = matchMedia('(min-width: 821px)');
-  const mobileLayout = matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)');
+  // Keep the scene mounted under both panels, including throughout swipe-back.
   let canvas, stop;
-
-  // The sliding mobile chat has its own opaque backing. Move the existing
-  // canvas with it so the gesture reveals the list without a second renderer.
-  function place() {
-    if (!canvas) return;
-    const host = mobileLayout.matches && app.classList.contains('chat-open') ? chat : app;
-    if (canvas.parentNode !== host) host.append(canvas);
-  }
-
-  const panels = new MutationObserver(place);
   function sync() {
     const data = root.dataset;
     const wallpaper = desktop.matches && data.nativePlatform !== 'android'
@@ -48,7 +37,6 @@
       && data.personalWallpaper === undefined && data.customTheme === undefined;
     if (!enabled) {
       if (!canvas) return;
-      panels.disconnect();
       stop?.();
       canvas.remove();
       canvas = stop = null;
@@ -63,10 +51,9 @@
     canvas = document.createElement('canvas');
     canvas.className = 'aurora-wallpaper';
     canvas.setAttribute('aria-hidden', 'true');
-    place();
+    app.append(canvas);
     try {
       stop = globalThis.TaktAurora.mount(canvas, {input: window, wallpaper: true});
-      panels.observe(app, {attributeFilter: ['class']});
     } catch (error) {
       // A failed graphics context must not interrupt messenger startup.
       canvas.remove();
@@ -80,6 +67,5 @@
     'data-native-platform', 'data-mobile-wallpaper', 'data-desktop-wallpaper',
   ]});
   desktop.addEventListener('change', sync);
-  mobileLayout.addEventListener('change', place);
   sync();
 })();

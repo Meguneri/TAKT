@@ -128,3 +128,72 @@ test('theme changes preserve Aestryon panel, navigation and list geometry', asyn
     });
   }
 });
+
+// Sample the rendered background, not just declarations. An extra translucent
+// layer, a different crop or a selector on has-no-chat all change these pixels.
+test('wallpaper keeps its shade when entering and leaving a conversation', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  for (const [platform,width,height] of [['android',390,844],['windows',1440,900]]) {
+    const mobile = platform === 'android';
+    const page = await browser.newPage({viewport:{width,height},hasTouch:mobile,reducedMotion:'reduce'});
+    await page.setContent(`<!doctype html><html data-app-shell="native" data-native-platform="${platform}"
+      data-mobile-wallpaper="akali" data-desktop-wallpaper="akali"
+      style="--takt-native-safe-top:34px;--takt-native-safe-bottom:16px">
+      <style>${css}
+        * {transition:none!important; animation:none!important}
+        html {--wallpaper-image:var(--sample)!important; --personal-wallpaper:var(--sample); --personal-wallpaper-dim:.35}
+        .aestryon-wallpaper, .cosmos-parallax { background-image:var(--sample)!important }
+      </style>${body}</body></html>`);
+    await page.evaluate(mobile => {
+      if (!mobile) document.documentElement.classList.add('has-glass-fog');
+      document.querySelector('.messenger-app').classList.remove('is-booting');
+      document.querySelector('.inbox-list').replaceChildren();
+      document.querySelector('.message-area').replaceChildren();
+    },mobile);
+    const pixels = async open => {
+      await page.evaluate(open => {
+        document.querySelector('.chat-panel').classList.toggle('has-no-chat', !open);
+        document.querySelector('.messenger-app').classList.toggle('chat-open', open);
+      },open);
+      const png = await page.screenshot();
+      return page.evaluate(async ({data,mobile}) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image,0,0);
+        const points = mobile ? [[156,12],[156,225],[156,530],[156,835]] : [[710,240],[1240,670],[305,635]];
+        return points.flatMap(([x,y]) => Array.from(ctx.getImageData(x,y,1,1).data.slice(0,3)));
+      },{data:png.toString('base64'),mobile});
+    };
+    const artwork = ['aestryon','aurora','kda-firestar','cosmos'];
+    for (const name of [...artwork, ...themes.map(theme => 'personal ' + theme), 'custom']) {
+      await t.test(platform + ' ' + name, async () => {
+        await page.evaluate(name => {
+          const root = document.documentElement;
+          const theme = name.replace(/^personal /, '');
+          root.dataset.theme = theme === 'light' ? 'light' : 'dark';
+          delete root.dataset.personalWallpaper;
+          delete root.dataset.customTheme;
+          if (theme === 'dark' || theme === 'light') delete root.dataset.themeVariant;
+          else root.dataset.themeVariant = theme === 'custom' ? 'kda-firestar' : theme;
+          if (theme === 'custom') root.dataset.customTheme = 'test';
+          if (name.startsWith('personal ') || theme === 'custom') root.dataset.personalWallpaper = 'true';
+          root.style.setProperty('--sample','linear-gradient(#fff3d0,#6385db)');
+        },name);
+        const list = await pixels(false);
+        assert.deepEqual(await pixels(true),list,'changed when opening');
+        assert.deepEqual(await pixels(false),list,'changed when closing');
+        if (name !== 'aurora') {
+          await page.evaluate(()=>document.documentElement.style.setProperty('--sample','linear-gradient(black,black)'));
+          assert.notDeepEqual(await pixels(false),list,'wallpaper must still show through');
+        }
+      });
+    }
+    await page.close();
+  }
+});

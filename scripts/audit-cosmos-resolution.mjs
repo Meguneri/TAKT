@@ -19,16 +19,21 @@ const report={scenarios:[],errors:[]};let browser,page;
 const checkWallpaperDuringTyping = async (page, width, height, canvas) => {
   // Theme changes and keyboard resizing must be measured independently.
   await settleAuditLayout(code => page.evaluate(code));
-  await page.waitForFunction(expected => {
-    const panel = document.querySelector('.chat-panel');
-    const style = getComputedStyle(panel, '::before');
-    return parseFloat(style.height) === expected.height
-      && Math.abs(panel.getBoundingClientRect().top + parseFloat(style.top) - expected.y) < 0.5;
-  }, canvas);
-  const measure = () => page.locator('.chat-panel').evaluate(panel => {
-    const style = getComputedStyle(panel, '::before');
-    return { image: style.backgroundImage, height: style.height, y: panel.getBoundingClientRect().top + parseFloat(style.top) };
-  });
+  const wallpaper = await page.evaluate(() => document.documentElement.dataset.themeVariant==='cosmos'
+    ? ['.cosmos-parallax',null] : ['.messenger-app','::before']);
+  const measure = () => page.evaluate(([selector, pseudo]) => {
+    const el = document.querySelector(selector);
+    const style = getComputedStyle(el, pseudo);
+    return {image:style.backgroundImage, height:style.height,
+      y:el.getBoundingClientRect().top + (pseudo ? parseFloat(style.top) : 0)};
+  }, wallpaper);
+  await page.waitForFunction(({wallpaper:[selector,pseudo],canvas}) => {
+    const el = document.querySelector(selector);
+    const style = getComputedStyle(el,pseudo);
+    return parseFloat(style.height) === canvas.height
+      && Math.abs(el.getBoundingClientRect().top + (pseudo ? parseFloat(style.top) : 0) - canvas.y) < 0.5;
+  }, {wallpaper,canvas});
+  assert.equal(await page.locator('.chat-panel').evaluate(el=>getComputedStyle(el,'::before').backgroundImage),'none');
   const before = await measure();
   assert.match(before.image, /url\(/);
   assert.ok(parseFloat(before.height) > 0);
@@ -153,7 +158,7 @@ try {
           await page.locator('[data-wallpaper-settings] select').evaluate((select,value)=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},wallpaper);
           assert.equal(await page.evaluate(()=>document.documentElement.dataset.mobileWallpaper),wallpaper);
           assert.equal(await page.locator('[data-wallpaper-settings] input').isChecked(),false);
-          const background=await page.locator('.chat-panel').evaluate(node=>getComputedStyle(node,'::before').backgroundImage);
+          const background=await page.locator('.messenger-app').evaluate(node=>getComputedStyle(node,'::before').backgroundImage);
           assert.ok(background.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
           await page.screenshot({path:resolve(output,`mobile-wallpaper-${wallpaper}.png`)});
           await page.locator('[data-action="mobile-back"]').click();
@@ -164,7 +169,7 @@ try {
             return {canvas:getComputedStyle(document.querySelector('.messenger-app'),'::before').backgroundImage,top:app.top,
               listBackground:style('.list-panel').backgroundImage,
               railBackground:style('.nav-rail').backgroundColor,railBottom:document.querySelector('.nav-rail').getBoundingClientRect().bottom,
-              listColor:style('.list-panel').backgroundColor,
+              listColor:style('.list-panel').backgroundColor,shade:getComputedStyle(document.querySelector('.messenger-app'),'::after').backgroundColor,
               fade:getComputedStyle(document.querySelector('.nav-rail'),'::before').backgroundImage,
               icon:style('.rail-button:not(.is-active)').color,
               headerIcon:style('.list-header .icon-button').color,
@@ -172,7 +177,7 @@ try {
           });
           assert.ok(chrome.canvas.includes(wallpaper==='stars'?'cosmos-mobile.svg':wallpaper));
           assert.equal(chrome.top,0);assert.equal(chrome.safeTop,32);
-          assert.equal(chrome.listBackground,'none');assert.notEqual(chrome.railBackground,'rgba(0, 0, 0, 0)');
+          assert.equal(chrome.listBackground,'none');assert.notEqual(chrome.shade,'rgba(0, 0, 0, 0)');assert.equal(chrome.railBackground,'rgba(0, 0, 0, 0)');
           assert.equal(chrome.railBottom,height-24);assert.equal(chrome.railBackground,chrome.listColor);assert.equal(chrome.fade,'none');
           assert.equal(chrome.icon,chrome.headerIcon,'Header and navigation use the same wallpaper palette');
           await page.screenshot({path:resolve(output,`mobile-chrome-${wallpaper}.png`)});

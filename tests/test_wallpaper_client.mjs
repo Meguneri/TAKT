@@ -126,7 +126,7 @@ test('late wallpaper preferences do not reset a saved Aurora at theme startup',(
  assert.equal(root.dataset.mobileWallpaper,'aurora');
 });
 
-test('one scene follows the active panel, yields to personal appearance and stops on exit',()=>{
+test('one scene stays behind both panels, yields to personal appearance and stops on exit',()=>{
  const script=readFileSync(new URL('../static/js/aurora-wallpaper.js',import.meta.url),'utf8');
  const data={theme:'dark',themeVariant:'kda-firestar',mobileWallpaper:'aurora',desktopWallpaper:'stars'};
  const root={dataset:data},input={};
@@ -153,12 +153,12 @@ test('one scene follows the active panel, yields to personal appearance and stop
   }},
  });
  assert.equal(canvases.length,0,'the desktop still uses Stars');
- desktop.matches=false;mobile.matches=true;desktop.change();mobile.change();
+ desktop.matches=false;mobile.matches=true;desktop.change();
  const canvas=canvases[0];
  assert.equal(canvas.tag,'canvas');assert.equal(canvas['aria-hidden'],'true');
  assert.equal(canvas.parentNode,app);
- chatOpen=true;observers.get(app)('class');assert.equal(canvas.parentNode,chat);
- chatOpen=false;observers.get(app)('class');assert.equal(canvas.parentNode,app);
+ chatOpen=true;observers.get(app)?.('class');assert.equal(canvas.parentNode,app);
+ chatOpen=false;observers.get(app)?.('class');assert.equal(canvas.parentNode,app);
  assert.equal(canvases.length,1);assert.equal(stops,0);
  const change=observers.get(root);
  data.personalWallpaper='true';change('data-personal-wallpaper');
@@ -170,7 +170,7 @@ test('one scene follows the active panel, yields to personal appearance and stop
  assert.equal(canvases.length,2);
  data.themeVariant='cosmos';change('data-theme-variant');
  assert.equal(stops,2);
- desktop.matches=true;mobile.matches=false;desktop.change();mobile.change();
+ desktop.matches=true;mobile.matches=false;desktop.change();
  data.themeVariant='kda-firestar';change('data-theme-variant');
  assert.equal(canvases.length,2);
  data.nativePlatform='android';change('data-native-platform');

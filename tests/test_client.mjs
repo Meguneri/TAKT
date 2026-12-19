@@ -3821,10 +3821,10 @@ test('sent quotes are fully visible and composer expansion retains the jump acti
 
 });
 
-test('phone Cosmos uses a local portrait photograph and an opaque chat surface', () => {
+test('phone Cosmos uses one shared portrait photograph behind both transparent panels', () => {
   assert.match(css, /@media \(max-width: 820px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?data-theme-variant="cosmos"\] \.cosmos-panorama \{ display: none; \}/);
-  assert.match(css, /url\('\.\.\/images\/cosmos-mobile-nebula\.png'\)/);
-  assert.match(css, /background-size: cover, cover/);
+  assert.match(css, /\.cosmos-parallax \{[^}]*url\('\.\.\/images\/cosmos-mobile-nebula\.png'\) center \/ cover no-repeat/);
+  assert.match(css, /data-theme-variant="cosmos"\] :is\(\.chat-panel, \.message-area\) \{ background: transparent;/);
   assert.match(css, /data-theme-variant="cosmos"\] \.cosmos-starfield \{ opacity: \.32; \}/);
   assert.match(appearanceControls, /if \(!mobileLayoutPreference\.matches\) void loadCosmosPanorama\(\)/);
 });

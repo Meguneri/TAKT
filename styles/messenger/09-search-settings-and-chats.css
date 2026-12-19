@@ -327,25 +327,13 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app {
     background: var(--wallpaper-surface); isolation: isolate;
   }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app::before {
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"]:where(:not([data-personal-wallpaper])) .messenger-app::before {
     content: ""; position: absolute; z-index: -1; pointer-events: none;
     inset: calc(-1 * var(--takt-viewport-top, 0px)) 0 auto;
     height: var(--takt-wallpaper-height, 100lvh);
-    background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
+    background: var(--wallpaper-image) center / cover no-repeat #080814;
   }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.app-shell, .list-panel) { background: transparent; box-shadow: none; }
-  /* Keep an opaque moving chat so swipe-back never exposes list text through messages. */
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel {
-    background: transparent; isolation: isolate;
-  }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .chat-panel::before {
-    content: ""; position: absolute; z-index: -1; pointer-events: none;
-    inset: calc(-1 * var(--takt-native-safe-top, env(safe-area-inset-top, 0px))) calc(-1 * var(--takt-native-safe-right, env(safe-area-inset-right, 0px))) calc(-1 * var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px))) calc(-1 * var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
-    top: calc(-1 * (var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) + var(--takt-viewport-top, 0px)));
-    bottom: auto;
-    height: var(--takt-wallpaper-height, 100lvh);
-    background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
-  }
+  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.app-shell, .list-panel, .chat-panel) { background: transparent; box-shadow: none; }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {
     --header-action-ink: var(--wallpaper-ink);
     background: transparent;
@@ -357,9 +345,6 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .view-card.is-saved .avatar {
     color: var(--wallpaper-ink); background: color-mix(in srgb, var(--wallpaper-accent) 35%, var(--wallpaper-surface));
-  }
-  html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .composer {
-    background: color-mix(in srgb, var(--wallpaper-surface) 94%, transparent); border-color: transparent;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app .send-button {
     background: color-mix(in srgb, var(--wallpaper-accent) 65%, var(--wallpaper-surface));

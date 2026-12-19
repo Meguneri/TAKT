@@ -1,4 +1,4 @@
-/* Static sky while the renderer starts, on the panel beneath a swipe, or
+/* Static sky while the renderer starts or
    when the device cannot create a graphics context. No image download. */
 html[data-theme="dark"]:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) {
   --aurora-sky: radial-gradient(ellipse at 82% 32%, #256d90, transparent 44%),
@@ -38,12 +38,6 @@ canvas.aurora-wallpaper:not([data-painted]) { visibility: hidden; }
     height: var(--takt-wallpaper-height, 100lvh);
     opacity: .66;
   }
-  .chat-panel > .aurora-wallpaper {
-    top: calc(-1 * (var(--takt-native-safe-top, env(safe-area-inset-top, 0px)) + var(--takt-viewport-top, 0px)));
-    left: calc(-1 * var(--takt-native-safe-left, env(safe-area-inset-left, 0px)));
-    width: calc(100% + var(--takt-native-safe-left, env(safe-area-inset-left, 0px)) + var(--takt-native-safe-right, env(safe-area-inset-right, 0px)));
-    opacity: .78;
-  }
 }
 
 .theme-swatch-aurora {
@@ -67,18 +61,13 @@ html[data-theme="dark"][data-theme-variant="aurora"] .messenger-app :is(.app-she
   background: transparent;
 }
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
-  /* When the conversation slides, the list must never be visible beneath it. */
-  html[data-theme="dark"][data-theme-variant="aurora"]:not([data-custom-theme], [data-personal-wallpaper]) .messenger-app .chat-panel {
-    isolation: isolate; background: var(--aurora-sky);
-  }
-  html[data-theme="dark"][data-theme-variant="aurora"] .messenger-app .chat-panel::before {
-    content: ''; position: absolute; pointer-events: none; z-index: -1;
-    inset: calc(-1 * var(--takt-native-safe-top, 0px)) calc(-1 * var(--takt-native-safe-right, 0px)) calc(-1 * var(--takt-native-safe-bottom, 0px)) calc(-1 * var(--takt-native-safe-left, 0px));
+  html[data-theme="dark"][data-theme-variant="aurora"]:not([data-custom-theme], [data-personal-wallpaper]) .messenger-app {
+    background-size: 100% var(--takt-wallpaper-height, 100lvh);
+    background-position: center calc(-1 * var(--takt-viewport-top, 0px));
   }
 }
 /* Continue the sky behind the transparent native titlebar. */
-html[data-native-platform="windows"] .aurora-wallpaper,
-html[data-native-platform="windows"] .chat-panel > .aurora-wallpaper {
+html[data-native-platform="windows"] .aurora-wallpaper {
   top: calc(-1 * var(--takt-window-chrome-height));
   height: calc(100% + var(--takt-window-chrome-height));
 }

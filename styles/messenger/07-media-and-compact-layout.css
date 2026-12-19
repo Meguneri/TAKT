@@ -352,7 +352,7 @@ html[data-theme]:is([data-theme-variant="aestryon"], [data-theme-variant="cosmos
   .is-reply-ready .message-reply-indicator { color: var(--blue); }
   .messenger-app:not(.chat-open) .chat-panel.is-collapsing {
     visibility: visible; opacity: 1; pointer-events: none;
-    overflow: hidden; transition: none; background: var(--surface-solid);
+    overflow: hidden; transition: none; background: var(--mobile-panel, var(--surface-solid));
     box-shadow: 0 12px 48px rgba(0, 0, 0, .18);
   }
 }

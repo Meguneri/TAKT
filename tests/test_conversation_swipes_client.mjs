@@ -352,14 +352,25 @@ test('the first distinct chat-card tap after swipe-close opens on pointerup', ()
 });
 
 test('mobile close continues as one compositor slide instead of morphing the whole chat', () => {
-  const motions = [];
+  const motions = [], reveals = [], cancellations = [];
+  const pane = {
+    offsetLeft: 0,
+    animate(keyframes, options) {
+      const reveal = { keyframes, options, cancelled: false };
+      reveals.push(reveal);
+      return { cancel: () => { reveal.cancelled = true; } };
+    },
+  };
   const context = vm.createContext({
     mobileLayoutPreference: { matches: true }, motionPreference: { matches: false },
     document: { hidden: false },
-    chatPanel: { getBoundingClientRect: () => ({ width: 400, height: 800 }) },
+    chatPanel: { parentElement: { querySelectorAll: () => [pane] }, getBoundingClientRect: () => ({ width: 400, height: 800 }) },
     motionValue: (name, fallback) => name === '--motion-surface' ? 300 : fallback,
     easingValue: (name, fallback) => name === '--ease-panel-exit' ? 'smooth-panel-exit' : fallback,
-    playMotion: (_element, keyframes, options) => { motions.push({ keyframes, options }); return {}; },
+    playMotion: (_element, keyframes, options) => {
+      motions.push({ keyframes, options });
+      return { addEventListener: (type, fn) => { if (type === 'cancel') cancellations.push(fn); } };
+    },
   });
   vm.runInContext(`${motionSource.slice(motionSource.indexOf('  const animateConversationClose ='), motionSource.indexOf('  const animateMessage ='))}
     globalThis.closeMotion = animateConversationClose;`, context);
@@ -375,6 +386,12 @@ test('mobile close continues as one compositor slide instead of morphing the who
   assert.equal(buttonMotion.options.duration, 300);
   assert.equal(buttonMotion.options.easing, 'smooth-panel-exit');
   assert.equal(swipeMotion.keyframes[0].transform, 'translate3d(200px, 0, 0)');
+  assert.equal(reveals[0].keyframes[0].clipPath, 'inset(0 calc(100% - 0px) 0 0)');
+  assert.equal(reveals[1].keyframes[0].clipPath, 'inset(0 calc(100% - 200px) 0 0)');
+  assert.equal(reveals[1].options.duration, swipeMotion.options.duration);
+  assert.equal(reveals[1].options.easing, swipeMotion.options.easing);
+  cancellations[1]();
+  assert.ok(reveals[1].cancelled, 'new navigation must also stop revealing the previous list');
   assert.ok(swipeMotion.options.duration < buttonMotion.options.duration);
   assert.doesNotMatch(JSON.stringify(motions), /scale|borderRadius|target/);
   assert.match(stylesheet, /--ease-panel-exit: cubic-bezier\(\.32, 0, \.2, 1\)/);

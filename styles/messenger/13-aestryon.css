@@ -61,16 +61,11 @@ html[data-theme-variant="aestryon"] .aestryon-wallpaper {
 .aestryon-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .aestryon-wallpaper::after {
   content: ''; position: absolute; inset: 0;
-  background: linear-gradient(180deg, #0004, #0002 46%, #0005);
-}
-.messenger-app:has(.chat-panel.has-no-chat) .aestryon-wallpaper::after {
-  background: linear-gradient(180deg, #0001, transparent 40%, #0002);
+  background: rgb(0 0 0 / .18);
 }
 @keyframes aestryon-reveal { from { opacity: 0; } to { opacity: 1; } }
 html[data-theme][data-theme-variant="aestryon"] .messenger-app :is(.app-shell, .chat-panel, .message-area) { background: transparent; }
-html[data-personal-wallpaper][data-theme][data-theme-variant="aestryon"] .messenger-app,
-html[data-personal-wallpaper][data-theme][data-theme-variant="aestryon"] .messenger-app::before,
-html[data-personal-wallpaper][data-theme][data-theme-variant="aestryon"] .messenger-app .chat-panel::before { background: none; }
+html[data-personal-wallpaper] .aestryon-wallpaper { display: none; }
 html[data-theme-variant="aestryon"] .app-shell { -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--line); }
 html[data-theme][data-theme-variant="aestryon"] :is(.nav-rail, .list-panel, .chat-header, .composer) {
   color: var(--text); background: var(--glass-bar); border-color: var(--line);

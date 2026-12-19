@@ -143,20 +143,47 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
   }
 }
 
-/* Phones use the same single tint across the list, bars and system insets.
-   Keep the canvas behind them visible, including when the keyboard resizes. */
+/* The wallpaper and its shade stay behind the moving panels. The native
+   insets are part of this same plane, even while the keyboard is visible. */
 @media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
   html[data-theme] .messenger-app .app-shell .chat-panel { border-right: 0; }
-  html[data-theme]:not([data-custom-theme]) .messenger-app .app-shell :is(.nav-rail, .list-panel, .chat-header, .composer) {
+  html[data-theme-variant="aestryon"] .aestryon-wallpaper {
+    z-index: -1;
+    height: var(--takt-wallpaper-height, 100lvh);
+  }
+  .aestryon-wallpaper::after { content: none; }
+  html[data-theme]:is([data-theme-variant="aestryon"], [data-theme-variant="cosmos"], [data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]:not([data-custom-theme]), [data-personal-wallpaper]) {
+    --mobile-panel: transparent;
+    --wallpaper-shade: rgb(10 12 24 / .62);
+  }
+  @supports (color: color-mix(in srgb, black, white)) {
+    html[data-theme]:is([data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) {
+      --wallpaper-shade: color-mix(in srgb, var(--surface-solid) 62%, transparent);
+    }
+  }
+  html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="cosmos"], [data-theme-variant="kda-firestar"][data-mobile-wallpaper="aurora"]):not([data-custom-theme]) {
+    --wallpaper-shade: rgb(9 10 28 / .32);
+  }
+  html[data-theme] .messenger-app::after {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    background: var(--wallpaper-shade, transparent); pointer-events: none;
+  }
+  /* Personal photos already have their own adjustable shade. */
+  html[data-personal-wallpaper] .messenger-app::after { content: none; }
+  html:is([data-theme-variant="cosmos"], [data-personal-wallpaper]) .messenger-app .app-shell .composer-row:not(:focus-within) {
+    box-shadow: var(--glass-rim, none);
+  }
+  html[data-theme] .messenger-app .app-shell :is(.nav-rail, .list-panel, .chat-panel .chat-header, .chat-panel .composer) {
     background: var(--mobile-panel, var(--surface-solid));
     border-color: var(--line);
   }
-  @supports (color: color-mix(in srgb, black, white)) {
-    html:is([data-theme-variant="aestryon"], [data-theme-variant="cosmos"], [data-theme-variant="aurora"], [data-theme-variant="kda-firestar"], [data-personal-wallpaper]) {
-      --mobile-panel: color-mix(in srgb, var(--surface-solid) 64%, transparent);
-    }
+  html[data-personal-wallpaper][data-theme] .messenger-app .app-shell .list-header { background: transparent; }
+  /* The list can only paint inside the strip revealed by the sliding chat. */
+  .messenger-app.chat-open .list-panel {
+    clip-path: inset(0 calc(100vw * (1 - var(--chat-back-progress, 0)) - var(--takt-native-safe-left, 0px) - var(--takt-native-safe-right, 0px)) 0 0);
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    html[data-theme] { --mobile-panel: var(--surface-solid); }
+    html[data-theme] .messenger-app { --mobile-panel: var(--surface-solid); }
+    html[data-theme] .messenger-app .app-shell .chat-panel { background: var(--mobile-panel); }
   }
 }

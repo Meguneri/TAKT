@@ -220,13 +220,17 @@ async function auditDevice(name, width, height) {
   await close();
   await canvas.waitFor();
   await page.locator('canvas.aurora-wallpaper[data-painted]').waitFor();
+  const priorCanvas = await canvas.elementHandle();
+  await priorCanvas.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const priorOpacity = await canvas.evaluate(el=>getComputedStyle(el).opacity);
   assert.ok(sceneRequests.length, 'Load the scene only on demand');
   await card.click();
   const message = page.locator('.message-row .message-body').last();
   await message.waitFor();
   await settle();
   assert.equal(await canvas.count(), 1);
-  if (mobile) await page.locator('.chat-panel > canvas.aurora-wallpaper').waitFor();
+  assert.ok(await priorCanvas.evaluate(el => el.matches('.messenger-app > canvas.aurora-wallpaper') && el.isConnected));
+  assert.equal(await canvas.evaluate(el=>getComputedStyle(el).opacity), priorOpacity);
   assert.equal(await canvas.evaluate(node => getComputedStyle(node).pointerEvents), 'none');
   assert.equal(await canvas.getAttribute('aria-hidden'), 'true');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

@@ -36,13 +36,15 @@ try {
     await page.waitForFunction(()=>document.documentElement.dataset.personalWallpaper==='true');
     const storedSize=await page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('takt-personal-wallpapers');r.onerror=()=>reject(r.error);r.onsuccess=()=>{const tx=r.result.transaction('images'),q=tx.objectStore('images').getAll();q.onsuccess=()=>resolve(q.result[0].blob.size);};}));
     assert.equal(storedSize,statSync(resolve(root,'static/images/wallpaper-evelynn.png')).size,'The uploaded original is stored without recompression');
-    assert.match(await page.locator('.messenger-app').evaluate(n=>getComputedStyle(n).backgroundImage),/blob:/);
+    const background = () => page.locator('.messenger-app').evaluate(n=>getComputedStyle(n,innerWidth<821?'::before':null).backgroundImage);
+    assert.match(await background(),/blob:/);
     await close();await page.screenshot({path:resolve(output,`${width}-list.png`)});
     await page.reload();await page.locator('.view-card[data-chat-id="1"]').waitFor();
     await page.waitForFunction(()=>!!document.documentElement.dataset.customTheme&&document.documentElement.dataset.personalWallpaper==='true');
     await page.locator('.view-card[data-chat-id="1"]').click();await page.locator('.message-bubble').first().waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    if(width<821) assert.match(await page.locator('.chat-panel').evaluate(n=>getComputedStyle(n,'::before').backgroundImage),/blob:/);
+    assert.match(await background(),/blob:/);
+    assert.equal(await page.locator('.chat-panel').evaluate(n=>getComputedStyle(n,'::before').backgroundImage),'none');
     await page.screenshot({path:resolve(output,`${width}-chat.png`)});
     await settings();
     const before=await page.evaluate(()=>document.documentElement.style.getPropertyValue('--personal-wallpaper'));
