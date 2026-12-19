@@ -94,8 +94,21 @@ try {
     stripes.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(45deg,#222 0 8px,#eee 8px 16px)';
     document.querySelector('#messenger-app > .glass-fog, .app-shell').before(stripes);
   });
-  const clip = {x:1296, y:402, width:64, height:16};
-  const capture = () => page.screenshot({clip, scale:'css'});
+  // The fixture's outgoing bubbles extend to the right edge. Sample the
+  // same open patch for every frame and fail if content crosses the probe.
+  const area = await page.locator('.message-area').boundingBox();
+  const clip = {x:Math.round(area.x + area.width / 4), y:Math.round(area.y + area.height / 2), width:64, height:16};
+  const capture = async () => {
+    const clear = await page.evaluate(({x,y,width,height}) => {
+      const intersects = r => r.right > x && r.left < x+width && r.top < y+height && r.bottom > y;
+      const area = document.querySelector('.message-area').getBoundingClientRect();
+      return area.left <= x && area.right >= x+width && area.top <= y && area.bottom >= y+height
+        && ![...document.querySelectorAll('.message-area :is(.message-bubble, .date-divider, .message-author-avatar)')]
+          .some(node=>intersects(node.getBoundingClientRect()));
+    },clip);
+    assert.ok(clear,'The glass probe must sample empty conversation wallpaper');
+    return page.screenshot({clip, scale:'css'});
+  };
   const themes = await page.locator('[data-theme-choice]').evaluateAll(nodes => nodes.map(n => n.dataset.themeChoice));
   assert.ok(themes.includes('aestryon') && themes.length >= 6);
   for (const theme of [...themes, 'custom']) {

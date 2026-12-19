@@ -15,19 +15,24 @@ window.TaktConversationHistoryControls = ({
       return null;
     }
     const control = existing || make('button', 'earlier-messages');
-    control.type = 'button';
-    control.dataset.action = 'load-earlier-messages';
-    control.dataset.chatId = String(chatId);
+    if (!existing) {
+      control.type = 'button';
+      control.dataset.action = 'load-earlier-messages';
+    }
+    if (control.dataset.chatId !== String(chatId)) control.dataset.chatId = String(chatId);
     const pending = nextBefore && historyPageRequests.get(Number(chatId))?.epoch === getNavigationEpoch();
     const failed = historyLoadErrors.has(Number(chatId));
-    control.disabled = Boolean(pending && !hiddenCount);
-    control.dataset.loadFailed = String(Boolean(!hiddenCount && nextBefore && failed));
-    control.textContent = hiddenCount > 0 ? tr(
+    const disabled = Boolean(pending && !hiddenCount);
+    const loadFailed = String(Boolean(!hiddenCount && nextBefore && failed));
+    if (control.disabled !== disabled) control.disabled = disabled;
+    if (control.dataset.loadFailed !== loadFailed) control.dataset.loadFailed = loadFailed;
+    const label = hiddenCount > 0 ? tr(
       `Показать предыдущие сообщения · ${hiddenCount}`,
       `Show earlier messages · ${hiddenCount}`,
     ) : pending ? tr('Загружаем историю…', 'Loading history…')
       : failed ? tr('Повторить загрузку истории', 'Retry loading history')
         : tr('Загрузить предыдущие сообщения', 'Load earlier messages');
+    if (control.textContent !== label) control.textContent = label;
     if (!existing) messageArea.prepend(control);
     return control;
   };
@@ -36,14 +41,17 @@ window.TaktConversationHistoryControls = ({
     const existing = messageArea.querySelector('.later-messages');
     if (!nextAfter) { existing?.remove(); return; }
     const control = existing || make('button', 'later-messages');
-    control.type = 'button';
-    control.dataset.action = 'load-later-messages';
-    control.dataset.chatId = String(chatId);
+    if (!existing) {
+      control.type = 'button';
+      control.dataset.action = 'load-later-messages';
+    }
+    if (control.dataset.chatId !== String(chatId)) control.dataset.chatId = String(chatId);
     const pending = laterHistoryPageRequests.get(Number(chatId))?.epoch === getNavigationEpoch();
-    control.disabled = pending;
-    control.textContent = pending ? tr('Загружаем следующие сообщения…', 'Loading newer messages…')
+    if (control.disabled !== pending) control.disabled = pending;
+    const label = pending ? tr('Загружаем следующие сообщения…', 'Loading newer messages…')
       : laterHistoryLoadErrors.has(Number(chatId)) ? tr('Повторить загрузку следующих сообщений', 'Retry loading newer messages')
         : tr('Показать следующие сообщения', 'Show newer messages');
+    if (control.textContent !== label) control.textContent = label;
     if (messageArea.lastElementChild !== control) messageArea.append(control);
   };
 

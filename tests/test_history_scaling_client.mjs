@@ -155,7 +155,7 @@ test('height calculations reuse off-screen ranges and respond to row resize, wid
   const state={messages, visibleIndexes:[15000],width:320,heights:new Map()};
   const spacers=[];
   const rows=[{dataset:{messageId:'15001'},getBoundingClientRect:()=>({top:0,bottom:height-4})}];
-  const area={clientWidth:320,querySelectorAll:()=>rows,insertBefore:node=>spacers.push(parseFloat(node.style.height))};
+  const area={clientWidth:320,querySelectorAll:selector=>selector==='.conversation-window-spacer'?[]:rows,insertBefore:node=>spacers.push(parseFloat(node.style.height))};
   const api=window.TaktConversationWindow({messageArea:area,conversationWindows:new Map([[7,state]]),
     make:()=>({style:{},setAttribute(){}})});
   api.syncConversationWindowSpacers(state);
@@ -177,4 +177,68 @@ test('height calculations reuse off-screen ranges and respond to row resize, wid
   state.messages=[{id:1,attachment:{id:11}},...messages.slice(1)];
   api.syncConversationWindowSpacers(state);
   assert.equal(spacers[0],320+15000*108);
+});
+
+test('refreshing an unchanged history leaves mounted rows, controls and measured spacers alone', async () => {
+  const {chromium} = await import('playwright-core');
+  const {resolveAuditBrowser} = await import('../scripts/audit-python.mjs');
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless:true});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main style="height:400px;overflow:auto"></main>');
+    for (const name of ['message-rows','conversation-window','conversation-history-controls','conversation-render']) {
+      await page.addScriptTag({content:readFileSync(new URL('../static/js/'+name+'.js', import.meta.url),'utf8')});
+    }
+    const result = await page.evaluate(() => {
+      const messageArea = document.querySelector('main');
+      const noop = () => {};
+      const opts = {
+        messageArea, messagesById:new Map(), conversationRenderStart:new Map([[7,12]]),
+        conversationWindows:new Map(), conversationRenderLimit:36, conversationRenderChunkSize:18,
+        getRenderedChatId:()=>7, getLastMessageId:()=>0, getNavigationEpoch:()=>1,
+        make:(tag, className='', text='')=>Object.assign(document.createElement(tag),{className, textContent:text}),
+        historyPageRequests:new Map(), laterHistoryPageRequests:new Map(),
+        historyLoadErrors:new Set(), laterHistoryLoadErrors:new Set(),
+        tr:text=>text, getLocale:()=>'ru', formatTime:()=>'11:50', iconMarkup:()=>'', extractMessageLinks:()=>[],
+        messageReactions:noop, messageLinkPreview:noop, hasHotsEmoji:()=>false, firstMessageUrl:noop,
+        messageAttachment:noop, messageAttachmentAlbum:noop, providerMedia:noop, canReachServer:()=>true,
+        calendarDateKey:()=>1, isGeneratedAlbumBody:noop, getCurrentUser:noop, setAvatar:button=>button,
+        hasOutboxOperations:noop, combineConversationMessages:rows=>rows, optimisticMessagesByChat:new Map(),
+        failedSendsByChat:new Map(), followsEnd:noop, isLoadingEarlier:noop, syncHistoryActions:noop,
+        syncPinnedMessages:noop, syncConversationDateDividers:noop, captureInlineMessageDraft:noop,
+        readInlineMessageDraft:noop, restoreInlineMessageDraft:noop, releaseObservedMedia:noop, retainMessageMedia:noop,
+        setRenderedChatId:noop, settleRemoteTyping:noop, setLastMessageId:noop, latestConfirmedMessageId:noop,
+        restoreStoredConversationViewport:noop, observeConversationGeometry:noop, syncConversationJumpBottom:noop,
+        mobileLayoutPreference:{matches:true}, recordUiMetric:noop,
+      };
+      const {renderMessages} = window.TaktConversationRender({...opts, ...window.TaktMessageRows(opts),
+        ...window.TaktConversationWindow(opts), ...window.TaktConversationHistoryControls(opts)});
+      const messages = Array.from({length:90},(_,i)=>({id:i+1, mine:true, sender_id:1, chat_id:7,
+        body:'Message '+i, created_at:'2026-10-01T11:50:00Z'}));
+      const refresh = () => renderMessages({chat:{id:7,kind:'direct'}, messages:structuredClone(messages), next_after:91}, true);
+      refresh();
+      const top = messageArea.querySelector('.is-top'), bottom = messageArea.querySelector('.is-bottom');
+      const observer = new MutationObserver(()=>{});
+      observer.observe(messageArea, {attributes:true, subtree:true, childList:true, characterData:true});
+      refresh();
+      const writes = observer.takeRecords().map(m=>m.attributeName || m.target.className);
+      observer.disconnect();
+      const stable = top === messageArea.querySelector('.is-top') && bottom === messageArea.querySelector('.is-bottom')
+        && messageArea.firstElementChild.classList.contains('earlier-messages') && top.nextElementSibling.dataset.messageId==='13';
+      const target = messageArea.querySelector('[data-message-id="26"]');
+      messages[25].read_at='now';
+      messages[27].body='Edited';
+      refresh();
+      const receipt = target.querySelector('.message-receipt').dataset.status;
+      const edited = messageArea.querySelector('[data-message-id="28"] .message-body').textContent;
+      opts.conversationRenderStart.set(7,54);
+      refresh();
+      const atEnd = !messageArea.querySelector('.is-bottom') && messageArea.querySelector('.is-top').nextElementSibling.dataset.messageId==='55';
+      opts.conversationRenderStart.set(7,0);
+      refresh();
+      const atStart = !messageArea.querySelector('.is-top') && messageArea.querySelector('.is-bottom').nextElementSibling.classList.contains('later-messages');
+      return {writes:writes.length, stable, receipt, edited, atStart, atEnd};
+    });
+    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true});
+  } finally { await browser.close(); }
 });

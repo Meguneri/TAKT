@@ -86,7 +86,7 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app :is(.brand-mark, .quiet-mode) { background: var(--glass-control); }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .app-shell :is(.list-header, .chat-header, .composer-row) .icon-button {
-  background: var(--glass-tile); color: var(--muted); border: 1px solid var(--button-edge); box-shadow: none;
+  background: var(--glass-tile); color: var(--header-action-ink, var(--muted)); border: 1px solid var(--button-edge); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .app-shell :is(.list-header, .chat-header, .composer-row) .icon-button:is(:hover, :focus-visible, .is-active) {
   color: var(--text); border-color: var(--active-edge); background: var(--selected-tile);

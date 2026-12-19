@@ -354,6 +354,7 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
     background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {
+    --header-action-ink: var(--wallpaper-ink);
     background: transparent;
     border-color: transparent;
   }

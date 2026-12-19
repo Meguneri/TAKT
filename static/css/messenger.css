@@ -4810,6 +4810,7 @@ html .messenger-app .view-card:not(.feed-card) .view-card-menu-button { display:
     background: linear-gradient(#08081499, #080814bb), var(--wallpaper-image) center / cover no-repeat #080814;
   }
   html[data-mobile-wallpaper][data-theme="dark"][data-theme-variant="kda-firestar"] .messenger-app :is(.list-header, .chat-header) {
+    --header-action-ink: var(--wallpaper-ink);
     background: transparent;
     border-color: transparent;
   }
@@ -5837,7 +5838,7 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app :is(.brand-mark, .quiet-mode) { background: var(--glass-control); }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .app-shell :is(.list-header, .chat-header, .composer-row) .icon-button {
-  background: var(--glass-tile); color: var(--muted); border: 1px solid var(--button-edge); box-shadow: none;
+  background: var(--glass-tile); color: var(--header-action-ink, var(--muted)); border: 1px solid var(--button-edge); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .app-shell :is(.list-header, .chat-header, .composer-row) .icon-button:is(:hover, :focus-visible, .is-active) {
   color: var(--text); border-color: var(--active-edge); background: var(--selected-tile);

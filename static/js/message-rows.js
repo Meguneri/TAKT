@@ -182,10 +182,11 @@ window.TaktMessageRows = ({
     if (rowStateSignatures.get(row) === stateSignature) return;
     rowStateSignatures.set(row, stateSignature);
     const visibleBody = message.body;
-    row.dataset.messageId = message.id;
-    row.dataset.messageSignature = contentSignature ?? messageSignature(message);
-    row.dataset.messageCreatedAt = message.created_at || row.dataset.messageCreatedAt || '';
-    if (message.client_id) row.dataset.outboxClientId = message.client_id;
+    const signature = contentSignature ?? messageSignature(message);
+    if (row.dataset.messageId !== String(message.id)) row.dataset.messageId = message.id;
+    if (row.dataset.messageSignature !== signature) row.dataset.messageSignature = signature;
+    if (message.created_at && row.dataset.messageCreatedAt !== message.created_at) row.dataset.messageCreatedAt = message.created_at;
+    if (message.client_id && row.dataset.outboxClientId !== message.client_id) row.dataset.outboxClientId = message.client_id;
     row.classList.toggle('is-pending', Boolean(message.pending));
     row.classList.toggle('is-failed', Boolean(message.failed));
     row.classList.toggle('has-reactions', Boolean(message.reactions?.length));

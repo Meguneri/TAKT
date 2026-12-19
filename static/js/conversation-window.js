@@ -108,14 +108,21 @@ window.TaktConversationWindow = ({
     const previousBlocks = heightBlocks.get(state);
     if (previousBlocks && previousBlocks.messages !== state.messages) heightBlocks.delete(state);
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')].map((row) => [row.dataset.messageId, row]));
+    // A refresh with the same visible rows must leave their scroll geometry intact.
+    const spacers = messageArea.querySelectorAll('.conversation-window-spacer');
+    let used = 0;
     const insert = (from, to, before = null) => {
       const size = rangeHeight(state, from, to);
       if (!size) return;
       const edge = from === 0 ? 'top' : before ? 'middle' : 'bottom';
-      const spacer = make('div', `conversation-window-spacer is-${edge}`);
-      spacer.setAttribute('aria-hidden', 'true'); spacer.style.height = `${size}px`;
+      const className = `conversation-window-spacer is-${edge}`;
+      const spacer = spacers[used++] || make('div', className);
+      if (spacer.className !== className) spacer.className = className;
+      if (!spacer.parentElement) spacer.setAttribute('aria-hidden', 'true');
+      if (spacer.style.height !== `${size}px`) spacer.style.height = `${size}px`;
       if (before?.previousElementSibling?.classList.contains('date-divider')) before = before.previousElementSibling;
-      messageArea.insertBefore(spacer, before);
+      if (!before && messageArea.lastElementChild?.classList.contains('later-messages')) before = messageArea.lastElementChild;
+      if (!spacer.parentElement || spacer.nextElementSibling !== before) messageArea.insertBefore(spacer, before);
     };
     let previous = 0;
     state.visibleIndexes.forEach((index) => {
@@ -123,6 +130,7 @@ window.TaktConversationWindow = ({
       previous = index + 1;
     });
     insert(previous, state.messages.length);
+    for (; used < spacers.length; used++) spacers[used].remove();
   };
 
   const updateConversationWindow = () => {

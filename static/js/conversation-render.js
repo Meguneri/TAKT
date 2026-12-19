@@ -109,7 +109,6 @@ window.TaktConversationRender = ({
       });
       messageArea.append(batch);
     } else {
-      messageArea.querySelectorAll('.conversation-window-spacer').forEach((spacer) => spacer.remove());
       messageArea.querySelector('.empty-conversation')?.remove();
       messageArea.querySelector('.conversation-placeholder')?.remove();
       const earlierControl = syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
@@ -123,11 +122,11 @@ window.TaktConversationRender = ({
       const skipDateDividers = (node) => {
         // Rows about to leave the window are not insertion targets. Skipping
         // them keeps selected text, editors and players attached in place.
-        while (node && (node.classList.contains('date-divider')
+        while (node && (node.classList.contains('date-divider') || node.classList.contains('conversation-window-spacer')
           || (node.classList.contains('message-row') && !desiredIds.has(node.dataset.messageId)))) node = node.nextSibling;
         return node;
       };
-      let cursor = skipDateDividers(earlierControl?.nextSibling || messageArea.firstChild);
+      let cursor = skipDateDividers(earlierControl ? earlierControl.nextSibling : messageArea.firstChild);
       visibleMessages.forEach((message, index) => {
         const id = String(message.id);
         let existing = existingRows.get(id);
@@ -154,7 +153,7 @@ window.TaktConversationRender = ({
             if (replacesCursor) cursor = row;
           } else newRows.push(row);
         } else syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
-        row.classList.remove('is-window-retained');
+        row.classList.toggle('is-window-retained', false);
         row.classList.toggle('is-window-protected', sourceIndex < windowStart || sourceIndex >= windowEnd);
         if (row !== cursor) messageArea.insertBefore(row, cursor);
         cursor = skipDateDividers(row.nextSibling);
