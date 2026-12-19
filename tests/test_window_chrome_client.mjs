@@ -206,8 +206,12 @@ test('photos and video share a labelled Takt loading ring that clears on ready o
       assert.match(await status.textContent(),/Загрузка/);
       assert.equal(await stage.evaluate(s=>getComputedStyle(s,'::after').content),'none');
       assert.equal(await status.evaluate(s=>getComputedStyle(s).pointerEvents),'none');
-      assert.ok(await status.locator('use[href="#icon-takt-mark"]').isVisible());
+      assert.equal(await status.locator('use').count(),0);
+      assert.equal(await status.evaluate(s=>getComputedStyle(s).backgroundColor),'rgba(0, 0, 0, 0)');
       const ring=status.locator('.media-viewer-loading-ring');
+      assert.equal(await ring.locator('path').count(),2);
+      const opacity=await ring.evaluate(r=>Number(getComputedStyle(r).opacity));
+      assert.ok(opacity>0 && opacity<1);
       const box=await ring.boundingBox();
       assert.ok(box.width===box.height && box.width<=64);
       assert.equal(await ring.evaluate(r=>getComputedStyle(r).animationName),'none');
