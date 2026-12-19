@@ -136,14 +136,8 @@ try {
             $ErrorActionPreference = $savedErrorActionPreference
         }
         $nativeOutput | ForEach-Object { Write-Host $_ }
-        $nativeText = (($nativeOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine) -replace '\x1b\[[\d;]*m', ''
-        # Windows without Developer Mode can fail after Cargo has succeeded.
-        # A different failure must never be masked by an old cached library.
-        $rustTarget = [regex]::Escape($target.Rust)
-        $abi = [regex]::Escape($target.Abi)
-        $linkFailure = $nativeText -match 'Finished .release. profile' -and
-            $nativeText -match "Failed to create a symbolic link from .*$rustTarget[\\/]+release[\\/]+libtakt_lib\.so.*[\\/]+$abi[\\/]+libtakt_lib\.so" -and
-            $nativeText -match 'Creation symbolic link is not allowed'
+        $nativeText = ($nativeOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        $linkFailure = Test-TaktAndroidLinkFailure $nativeText $target.Rust $target.Abi
         if ($nativeExit -ne 0 -and -not $linkFailure) {
             throw "Tauri compilation for $($target.Tauri) failed with exit code $nativeExit."
         }

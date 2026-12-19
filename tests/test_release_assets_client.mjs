@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -70,11 +71,46 @@ test('standalone packaging shares its own successful gate only on unchanged sour
 
 test('Android symlink fallback requires a completed release and verified APK and AAB libraries', () => {
   const source = readFileSync(new URL('../scripts/build-android-release.ps1', import.meta.url), 'utf8');
-  assert.match(source, /Finished.*release.*profile/);
-  assert.match(source, /Failed to create a symbolic link from .*\$rustTarget.*\$abi.*libtakt_lib[\s\S]*Creation symbolic link is not allowed/);
+  assert.match(source, /Test-TaktAndroidLinkFailure \$nativeText \$target.Rust \$target.Abi/);
+  assert.match(source, /\$nativeExit -ne 0 -and -not \$linkFailure[\s\S]*throw/);
   assert.match(source, /aapt\.exe[\s\S]*versionCode[\s\S]*versionName/);
   assert.match(source, /stripped_native_libs[\s\S]*GetEntry[\s\S]*ComputeHash/);
 });
+
+for (const shell of process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe'] : ['pwsh']) {
+  test(`Android copy accepts only a post-build Windows link denial in ${shell}`, t => {
+    const program = `$ErrorActionPreference = 'Stop'
+      . ./scripts/native-release.ps1
+      $esc = [char]27
+      $rust = 'aarch64-linux-android'
+      $abi = 'arm64-v8a'
+      $src = 'C:\\\\cache\\\\aarch64-linux-android\\\\release\\\\libtakt_lib.so'
+      $dest = 'C:\\\\project\\\\gen/android\\\\app/src/main/jniLibs/arm64-v8a'
+      $info = "Info symlinking lib '$src' in jniLibs dir '$dest'"
+      $errorLine = "Failed to create a symbolic link from '$src' to file '$dest\\\\libtakt_lib.so'"
+      $reason = 'Creation symbolic link is not allowed for this system.'
+      $plain = 'Finished \`release\` profile [optimized]'
+      $colored = "Finished $esc[1m$esc]8;;cargo:release$([char]7)release$esc]8;;$([char]7)$esc[0m profile"
+      $legacy = @($plain,$errorLine,$reason) -join [Environment]::NewLine
+      if (-not (Test-TaktAndroidLinkFailure $legacy $rust $abi)) { throw 'Legacy fallback rejected' }
+      foreach ($header in @($plain, $colored)) {
+        $log = @($header,$info,$errorLine,$reason,'You need SeCreateSymbolicLinkPrivilege') -join [Environment]::NewLine
+        if (-not (Test-TaktAndroidLinkFailure $log $rust $abi)) { throw 'Valid fallback rejected' }
+        $wrapped = $log.Replace('to file', [Environment]::NewLine + 'to file').Replace($reason, '')
+        if (-not (Test-TaktAndroidLinkFailure $wrapped $rust $abi)) { throw 'Wrapped log rejected' }
+        foreach ($bad in @($log.Replace($rust,'armv7-linux-androideabi'),$log.Replace($abi,'x86'),
+                           $log.Replace('release','debug'), $log.Replace('libtakt_lib.so','libother.so'),
+                           $log.Replace($info,'').Replace($header,''), $log.Replace($reason,'Access denied').Replace('SeCreateSymbolicLinkPrivilege',''),
+                           "error[E0425]: compiler failure $log", "$log error: could not compile")) {
+          if (Test-TaktAndroidLinkFailure $bad $rust $abi) { throw "Accepted invalid log $bad" }
+        }
+      }`;
+    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+      Buffer.from(program, 'utf16le').toString('base64')], {encoding:'utf8', timeout:15000});
+    if (result.error?.code === 'ENOENT') return t.skip('PowerShell runtime is not installed');
+    assert.equal(result.status, 0, result.stderr || String(result.error || ''));
+  });
+}
 
 test('VPS verifies every staged package before exposing any installer', () => {
   const source = readFileSync(new URL('../scripts/publish-app-updates.ps1', import.meta.url), 'utf8');

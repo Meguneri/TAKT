@@ -6,6 +6,18 @@ function Get-TaktSha256([string]$Path) {
     finally { $digest.Dispose(); $stream.Dispose() }
 }
 
+function Test-TaktAndroidLinkFailure([string]$Log, [string]$RustTarget, [string]$Abi) {
+    # cargo-mobile enters symlink_libs only after compile_lib succeeds.
+    # Cargo may decorate the profile name with terminal links and colors.
+    $text = $Log -replace '\x1b\[[0-?]*[ -/]*[@-~]', '' -replace '[\\/]+', '/'
+    if ($text -match 'error\[E\d+\]|could not compile') { return $false }
+    $src = '/' + [regex]::Escape($RustTarget) + '/release/libtakt_lib\.so'
+    $dst = '/jniLibs/' + [regex]::Escape($Abi) + '/libtakt_lib\.so'
+    return ($text -match 'symlinking lib|Finished .release. profile' -and
+        $text -match "(?s)Failed to create a symbolic link from .*?$src.*?$dst" -and
+        $text -match 'Creation symbolic link is not allowed|SeCreateSymbolicLinkPrivilege')
+}
+
 function ConvertTo-TaktReleaseTime($passedAtValue) {
     # ConvertFrom-Json can return a string or a date depending on the host.
     if ($passedAtValue -is [DateTimeOffset]) { return $passedAtValue }
