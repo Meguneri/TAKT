@@ -193,3 +193,21 @@ test('Northern Lights has its own boot variant, desktop and mobile choices, inde
   prefs.applyThemeAttributes('aurora');
   assert.equal(dataset.themeVariant, 'aurora');
 });
+
+test('a native upgrade preserves both KDA layouts on first launch then resumes rotation',()=>{
+ for(const [wide,platform] of [[true,'windows'],[false,'android']]){
+  const store=new Map([['takt.theme','kda-firestar'],['takt.wallpaper.last','ahri'],['takt.wallpaper.desktop.last','akali']]);
+  const open=version=>launch(store,false,wide,platform,{appShell:'native',shellVersion:version});
+  for(const version of ['0.8.200','0.8.201']){
+   const mobile=store.get('takt.wallpaper.last'),desktop=store.get('takt.wallpaper.desktop.last');
+   const first=open(version);
+   assert.equal(first.root.dataset.mobileWallpaper,mobile);
+   assert.equal(first.root.dataset.desktopWallpaper,desktop);
+   assert.equal(first.toggle.checked,true);
+   assert.equal(store.get('takt.theme'),'kda-firestar');
+   const second=open(version);
+   assert.notEqual(second.root.dataset.mobileWallpaper,mobile);
+   assert.notEqual(second.root.dataset.desktopWallpaper,desktop);
+  }
+ }
+});

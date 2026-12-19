@@ -15,6 +15,12 @@
   ];
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const save = (key,value) => { try { localStorage.setItem(key,value); } catch {} };
+  // The first launch after an installed update restores the last image.
+  // Subsequent launches continue the user's rotation without changing its setting.
+  const shell = document.documentElement.dataset;
+  const version = shell.appShell === 'native' && shell.shellVersion;
+  const versionKey = 'takt.wallpaper.shell-version';
+  const updated = version && read(versionKey) !== version;
   const createState = (art, prefix) => {
     const choices = art.map(([id]) => id);
     const load = key => read(prefix + key) ?? read('takt.wallpaper.' + key);
@@ -23,7 +29,8 @@
     const selected = choices.includes(stored) ? stored : choices[0];
     if (stored !== selected && read(prefix + 'selected') !== null) save(prefix + 'selected', selected);
     const last = choices.indexOf(load('last'));
-    const current = rotating ? choices[(last + 1) % choices.length] : selected;
+    const next = updated && last >= 0 ? last : (last + 1) % choices.length;
+    const current = rotating ? choices[next] : selected;
     return {art, choices, prefix, rotating, selected, current};
   };
   // Desktop picks never overwrite the existing mobile portrait preference.
@@ -40,6 +47,7 @@
     if(read(desktop.prefix + 'last') !== desktop.current) save(desktop.prefix + 'last', desktop.current);
   };
   paint();
+  if (updated) save(versionKey, version);
   let bound = false, updateSelection;
   const step = direction => {
     const state = active();
