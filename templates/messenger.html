@@ -711,7 +711,14 @@
         <div class="media-viewer-stage" data-media-viewer-stage>
           <img alt="" draggable="false" role="button" tabindex="0" aria-pressed="false" aria-label="Увеличить медиа" data-media-viewer-image>
           <video playsinline preload="auto" data-media-viewer-video hidden></video>
-          <span class="media-viewer-loading" role="status"><span data-viewer-loading-label>Загрузка…</span><i aria-hidden="true"></i></span>
+          <span class="media-viewer-loading" role="status">
+            <svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><use href="#icon-takt-mark"/></svg>
+            <svg class="media-viewer-loading-ring" viewBox="0 0 56 56" fill="none" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 31A24.19 24.19 0 0 1 49 16" stroke="url(#takt-status-mark-top)"/>
+              <path d="M52 25A24.19 24.19 0 0 1 7 40" stroke="url(#takt-status-mark-bottom)"/>
+            </svg>
+            <span data-viewer-loading-label>Загрузка…</span>
+          </span>
           <button type="button" class="viewer-jump" data-viewer-jump="-5" aria-label="Назад на 5 секунд" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v6h6M3.5 8A9 9 0 1 1 3 14"/></svg><b aria-hidden="true">5</b></button>
           <button class="media-viewer-video-play" type="button" data-action="viewer-toggle-play" data-viewer-video-play aria-label="Воспроизвести" hidden><svg class="ui-icon"><use href="#icon-play" data-viewer-center-play-icon/></svg></button>
           <button type="button" class="viewer-jump" data-viewer-jump="5" aria-label="Вперёд на 5 секунд" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3v6h-6M20.5 8A9 9 0 1 0 21 14"/></svg><b aria-hidden="true">5</b></button>

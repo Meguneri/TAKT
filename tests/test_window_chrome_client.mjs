@@ -184,28 +184,40 @@ test('All themes share the Aestryon inset Windows frame with unobstructed contro
   }
 });
 
-test('photos and video share a labelled loading bar that clears on ready or error',async t=>{
+test('photos and video share a labelled Takt loading ring that clears on ready or error',async t=>{
   const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(()=>browser.close());
   const page=await browser.newPage({reducedMotion:'reduce'});
   const viewer=pageHtml.match(/<dialog class="media-viewer"[\s\S]+?<\/dialog>/)[0];
-  await page.setContent(`<style>${css}</style>${viewer}`);
+  const sprite=pageHtml.match(/<svg class="icon-sprite"[\s\S]+?<\/svg>/)[0];
+  await page.setContent(`<meta name="viewport" content="width=device-width"><style>${css}</style>${sprite}${viewer}`);
   await page.locator('.media-viewer').evaluate(d=>d.showModal());
   const stage=page.locator('[data-media-viewer-stage]');
   const status=stage.locator('.media-viewer-loading[role=status]');
-  for(const video of [false,true]){
-    await stage.evaluate((s,video)=>{
-      s.closest('dialog').classList.toggle('is-video-viewer',video);
-      s.classList.remove('has-error');
-      s.classList.add('is-loading');
-    },video);
-    assert.ok(await status.isVisible());
-    assert.match(await status.textContent(),/Загрузка/);
-    assert.equal(await stage.evaluate(s=>getComputedStyle(s,'::after').content),'none');
-    assert.equal(await status.evaluate(s=>getComputedStyle(s).pointerEvents),'none');
-    await stage.evaluate(s=>s.classList.remove('is-loading'));
-    assert.ok(await status.isHidden());
-    await stage.evaluate(s=>s.classList.add('is-loading','has-error'));
-    assert.ok(await status.isHidden());
+  for(const width of [390,1280]){
+    await page.setViewportSize({width,height:800});
+    for(const video of [false,true]){
+      await stage.evaluate((s,video)=>{
+        s.closest('dialog').classList.toggle('is-video-viewer',video);
+        s.classList.remove('has-error');
+        s.classList.add('is-loading');
+      },video);
+      assert.ok(await status.isVisible());
+      assert.match(await status.textContent(),/Загрузка/);
+      assert.equal(await stage.evaluate(s=>getComputedStyle(s,'::after').content),'none');
+      assert.equal(await status.evaluate(s=>getComputedStyle(s).pointerEvents),'none');
+      assert.ok(await status.locator('use[href="#icon-takt-mark"]').isVisible());
+      const ring=status.locator('.media-viewer-loading-ring');
+      const box=await ring.boundingBox();
+      assert.ok(box.width===box.height && box.width<=64);
+      assert.equal(await ring.evaluate(r=>getComputedStyle(r).animationName),'none');
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      assert.equal(await ring.evaluate(r=>getComputedStyle(r).animationName),'viewer-loading-turn');
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await stage.evaluate(s=>s.classList.remove('is-loading'));
+      assert.ok(await status.isHidden());
+      await stage.evaluate(s=>s.classList.add('is-loading','has-error'));
+      assert.ok(await status.isHidden());
+    }
   }
 });
