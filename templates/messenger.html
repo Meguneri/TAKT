@@ -32,8 +32,8 @@
     <span data-tauri-drag-region>Такт</span>
     <div class="windows-window-controls">
       <button type="button" data-window-control="minimize" aria-label="Свернуть"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
-      <button type="button" data-window-control="maximize" aria-label="Развернуть или восстановить"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg></button>
-      <button type="button" data-window-control="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+      <button type="button" data-window-control="maximize" aria-label="Развернуть или восстановить"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg></button>
+      <button type="button" data-window-control="close" aria-label="Закрыть"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg></button>
     </div>
   </div>
   <div class="cosmos-parallax" data-cosmos-parallax aria-hidden="true">
@@ -224,8 +224,8 @@
       <main class="chat-panel has-no-chat" aria-label="Переписка">
         <div class="art-corner">
           <div class="art-pager" role="group"></div>
-          <button class="icon-button aestryon-save-empty aestryon-action" type="button" data-action="save-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Сохранить оригинал</span></button>
-          <button class="icon-button aestryon-source-empty aestryon-action" type="button" data-action="open-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span>Открыть источник</span></button>
+          <button class="icon-button aestryon-save-empty aestryon-action" type="button" data-action="save-aestryon-original" aria-label="Сохранить оригинал" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg></button>
+          <button class="icon-button aestryon-source-empty aestryon-action" type="button" data-action="open-aestryon-original" aria-label="Открыть источник" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
         </div>
         <div class="attachment-drop-zone" hidden data-attachment-drop-zone aria-hidden="true">
             <div class="attachment-drop-choice" data-drop-compress="true"><span><svg class="ui-icon"><use href="#icon-image"/></svg></span><strong>Со сжатием</strong><small>Оптимизировать фотографии<br>Остальные файлы — без изменений</small></div>
@@ -241,8 +241,8 @@
             <div class="art-pager" role="group"></div>
             <button class="icon-button" type="button" data-action="call" aria-label="Позвонить"><svg class="ui-icon"><use href="#icon-phone"/></svg></button>
             <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden data-chat-notifications aria-label="Уведомления чата" title="Уведомления чата"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
-            <button class="icon-button aestryon-save-desktop aestryon-action" type="button" data-action="save-aestryon-original" aria-label="Сохранить оригинал" title="Сохранить оригинал" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg></button>
-            <button class="icon-button aestryon-original-desktop aestryon-action" type="button" data-action="open-aestryon-original" aria-label="Открыть источник" title="Открыть источник" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
+            <button class="icon-button aestryon-save-desktop aestryon-action" type="button" data-action="save-aestryon-original" aria-label="Сохранить оригинал" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg></button>
+            <button class="icon-button aestryon-original-desktop aestryon-action" type="button" data-action="open-aestryon-original" aria-label="Открыть источник" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
             <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>

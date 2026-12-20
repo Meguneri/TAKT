@@ -210,10 +210,9 @@ html:is([data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"]):no
 }
 html[data-native-platform="android"] .header-menu .art-pager { display: var(--art-visibility, none); }
 .chat-panel.has-no-chat .art-corner .aestryon-action:not([hidden]) {
-  display: inline-flex; align-items: center; gap: 7px; border-radius: 999px;
-  width: auto; min-height: 34px; height: auto; padding: 6px 12px; font-size: 12px;
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%;
 }
-.art-corner .aestryon-action .ui-icon { width: 15px; height: 15px; }
+.art-corner .aestryon-action .ui-icon { width: 17px; height: 17px; }
 html[data-theme][data-theme-variant="aestryon"] :is(.art-corner, .chat-actions, .header-menu) .aestryon-action:is(:hover,:focus-visible) {
   border-color: var(--primary); background-color: var(--glass-bar);
 }

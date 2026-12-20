@@ -512,6 +512,31 @@ try {
       await checkSource(emptySource, sourcePage + '6');
       const save = page.locator('.art-corner [data-action="save-aestryon-original"]');
       await page.mouse.move(5, 5);
+      for (const [button, icon] of [[save, '#icon-download'],[emptySource, '#icon-external-link']]) {
+        const rect = await button.boundingBox();
+        assert.equal(rect.width, rect.height);
+        assert.ok(rect.width >= 32 && rect.width <= 36);
+        assert.equal(await button.innerText(), '');
+        assert.equal(await button.locator('use').getAttribute('href'), icon);
+        assert.equal(await button.getAttribute('title'), null);
+        const label = await button.getAttribute('aria-label');
+        assert.ok(label);
+        await button.hover();
+        const hint = page.locator('.chrome-hint');
+        assert.equal(await hint.count(), 1, 'Show the hint immediately on hover');
+        assert.equal(await hint.innerText(), label);
+        const bounds = await hint.boundingBox();
+        const tip = await hint.evaluate(el => {
+          const arrow = getComputedStyle(el, '::before');
+          if (arrow.content === 'none') return NaN;
+          return parseFloat(arrow.left) + el.clientLeft;
+        });
+        assert.ok(bounds.x >= 8 && bounds.x + bounds.width <= page.viewportSize().width - 8);
+        assert.ok(Math.abs(bounds.x + tip - rect.x - rect.width / 2) <= 1);
+        assert.ok(bounds.y > rect.y + rect.height);
+      }
+      await page.mouse.move(5, 5);
+      assert.equal(await page.locator('.chrome-hint').count(), 0);
       assert.deepEqual(await glassPaint(save), await glassPaint(emptySource));
       await save.click();
       assert.equal(await page.evaluate(() => window.auditDownloadPath), '/api/appearance/aestryon/original/second.test.key');

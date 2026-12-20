@@ -224,3 +224,46 @@ test('photos and video share a labelled Takt loading ring that clears on ready o
     }
   }
 });
+
+test('Windows controls share one glass capsule with independent highlights and full edge targets', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1100, height:700}, reducedMotion:'reduce'});
+  const bar = pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
+  await page.setContent(`<html data-app-shell="native" data-native-platform="windows" data-theme="dark"><style>${css}</style>${bar}</html>`);
+  const group = page.locator('.windows-window-controls');
+  const buttons = group.locator('button');
+  const highlights = () => buttons.evaluateAll(nodes => nodes.map(node => getComputedStyle(node,'::before').backgroundColor));
+  const clear = 'rgba(0, 0, 0, 0)';
+  for (const theme of ['dark','light']) {
+    await page.evaluate(value => document.documentElement.dataset.theme = value,theme);
+    await page.mouse.move(100,10);
+    const shape = await group.evaluate(node => {
+      const glass = getComputedStyle(node,'::before');
+      return {
+        filter:glass.backdropFilter, radius:parseFloat(glass.borderRadius),
+        sizes:[...node.children].map(el => [el.offsetWidth,el.offsetHeight]),
+        corner:document.elementFromPoint(innerWidth-1,1)?.closest('button')?.dataset.windowControl,
+      };
+    });
+    assert.match(shape.filter,/blur/);
+    assert.ok(shape.radius>=15);
+    assert.deepEqual(shape.sizes,[[46,34],[46,34],[46,34]]);
+    assert.equal(shape.corner,'close');
+    assert.deepEqual(await highlights(),[clear,clear,clear]);
+    await buttons.nth(1).hover();
+    const normal = await highlights();
+    assert.notEqual(normal[1],clear);
+    assert.deepEqual([normal[0],normal[2]],[clear,clear]);
+    await buttons.last().hover();
+    const closing = await highlights();
+    assert.deepEqual(closing.slice(0,2),[clear,clear]);
+    const [red,green,blue] = closing[2].match(/[0-9]+/g).map(Number);
+    assert.ok(red > green*2 && red > blue*2);
+  }
+  await page.mouse.move(100,10);
+  await page.keyboard.press('Tab');
+  assert.equal(await buttons.first().evaluate(el => getComputedStyle(el,'::before').outlineStyle),'solid');
+  await page.evaluate(() => document.documentElement.dataset.nativePlatform = 'android');
+  assert.equal(await group.isVisible(),false);
+});

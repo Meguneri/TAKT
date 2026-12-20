@@ -1,6 +1,50 @@
 (() => {
 'use strict';
 
+function bindChromeHints(buttons) {
+  const hint = document.createElement('div');
+  hint.className = 'chrome-hint';
+  hint.setAttribute('aria-hidden', 'true'); // The button already has the same accessible name.
+  if (hint.showPopover) hint.setAttribute('popover', 'manual');
+
+  function hide() {
+    hint.remove();
+    document.removeEventListener('keydown', onKey, true);
+  }
+  function onKey(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    hide();
+  }
+  function show(button) {
+    hide();
+    hint.textContent = button.getAttribute('aria-label');
+    (button.closest('dialog') || document.body).append(hint);
+    hint.showPopover?.();
+    const rect = button.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    const width = hint.offsetWidth;
+    // Clamp the bubble, but keep the arrow aligned with the icon at the window edge.
+    const left = Math.max(10, Math.min(center - width / 2, window.innerWidth - width - 10));
+    hint.style.left = left + 'px';
+    hint.style.top = (rect.bottom + 9) + 'px';
+    hint.style.setProperty('--hint-tip', (center - left - hint.clientLeft) + 'px');
+    document.addEventListener('keydown', onKey, true);
+  }
+  for (const button of buttons) {
+    button.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'touch') show(button);
+    });
+    button.addEventListener('focus', () => {
+      if (button.matches(':focus-visible')) show(button);
+    });
+    for (const event of ['pointerleave', 'pointerdown', 'blur', 'click']) button.addEventListener(event, hide);
+  }
+  window.addEventListener('blur', hide);
+  window.addEventListener('resize', hide);
+}
+
 window.TaktMessengerAccount = (runtime) => {
   const {
     session, navigation, app, tr, authDialog, authForm, authError, demoAuth, bootScreen, openAppDialog,
@@ -91,7 +135,7 @@ window.TaktMessengerAccount = (runtime) => {
       ? tr('Сохранить оригинал', 'Save original') : tr('Открыть источник', 'Open source');
     const caption = button.querySelector('span');
     if (caption) caption.textContent = label;
-    else { button.title = label; button.setAttribute('aria-label', label); }
+    else button.setAttribute('aria-label', label);
   }
   const aestryonTheme = window.TaktAestryonTheme?.create({
     root: document.documentElement,
@@ -110,8 +154,8 @@ window.TaktMessengerAccount = (runtime) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.artStep = String(direction);
-      button.title = direction < 0 ? tr('Предыдущий арт', 'Previous artwork') : tr('Следующий арт', 'Next artwork');
-      button.setAttribute('aria-label', button.title);
+      const label = direction < 0 ? tr('Предыдущий арт', 'Previous artwork') : tr('Следующий арт', 'Next artwork');
+      button.setAttribute('aria-label', label);
       button.innerHTML = runtime.context.iconMarkup(direction < 0 ? 'chevron-left' : 'chevron-right');
       button.addEventListener('click', () => {
         if (root.hasAttribute('data-personal-wallpaper') || root.hasAttribute('data-custom-theme')) return;
@@ -121,6 +165,9 @@ window.TaktMessengerAccount = (runtime) => {
       pager.append(button);
     }
   }
+  bindChromeHints(document.querySelectorAll(
+    '.windows-window-controls button, :is(.art-corner, .chat-actions) :is(.aestryon-action, [data-art-step])'
+  ));
   const { currentTheme, setThemePickerOpen, syncThemeControls, setTheme, setMessageColor, bindThemePicker } = window.TaktAppearanceControls({
     ...appearancePreferences, aestryonTheme, tr, themeControl, themePicker, themeToggle, themeToggleIcon, themeLabels, themeChoices,
     mobileThemeChoices, messageColorChoices, mobileLayoutPreference, motionPreference, loadCosmosPanorama, loadCosmosCatalog,

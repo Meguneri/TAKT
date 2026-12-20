@@ -135,12 +135,71 @@ html[data-app-shell="native"][data-native-platform="windows"] { --takt-window-ch
 html[data-app-shell="native"][data-native-platform="windows"] body { display: flow-root; }
 html[data-app-shell="native"][data-native-platform="windows"] .windows-titlebar { position: fixed; inset: 0 0 auto; z-index: 90; display: flex; align-items: center; justify-content: space-between; height: var(--takt-window-chrome-height); padding-left: 14px; border: 0; color: var(--muted); background: transparent; user-select: none; -webkit-user-select: none; font-size: 12px; }
 html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-window-chrome-height)); margin-top: var(--takt-window-chrome-height); }
-.windows-window-controls { height: 100%; display: flex; }
-.windows-window-controls button { display: grid; place-items: center; width: 46px; height: 34px; padding: 0; border: 0; border-radius: 0; color: var(--text); background: transparent; cursor: default; }
-.windows-window-controls button:hover { background: var(--soft-blue); }
-.windows-window-controls button[data-window-control="close"]:hover { color: white; background: #c42b3b; }
-.windows-window-controls button:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; }
-.windows-window-controls svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1; }
+/* Keep the full 46×34 targets clickable to the window edges. Inset only the glass. */
+.windows-window-controls {
+  position: relative; display: flex; height: 100%; color: var(--text);
+}
+.windows-window-controls::before, .windows-window-controls button::before {
+  content: ""; position: absolute; border-radius: 999px; pointer-events: none;
+  border: 1px solid transparent;
+}
+.windows-window-controls::before {
+  inset: 1px 3px 1px 1px;
+  background: linear-gradient(150deg, #ffffff24, transparent 60%), color-mix(in srgb, var(--surface-solid) 57%, transparent);
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: inset 0 1px #ffffff24, 0 2px 5px #15122429;
+  backdrop-filter: blur(17px) saturate(135%);
+}
+.windows-window-controls button {
+  position: relative; display: grid; place-items: center; width: 46px; height: 34px;
+  padding: 0; border: 0; color: inherit; background: transparent; cursor: default;
+}
+.windows-window-controls button::before { inset: 3px 4px; }
+.windows-window-controls button:is(:hover, :focus-visible)::before {
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+.windows-window-controls button[data-window-control="close"]:hover { color: white; }
+.windows-window-controls button[data-window-control="close"]:hover::before {
+  background-color: #d53150; border-color: #ffa7af69;
+}
+.windows-window-controls button:focus-visible { outline: none; }
+.windows-window-controls button:focus-visible::before { outline: 2px solid currentColor; outline-offset: -2px; }
+.windows-window-controls svg {
+  position: relative; width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.25; stroke-linecap: round; pointer-events: none;
+}
+.chrome-hint {
+  --hint-fill: color-mix(in srgb, var(--surface-solid) 93%, transparent);
+  --hint-edge: color-mix(in srgb, var(--text) 21%, transparent);
+  position: fixed; inset: auto; margin: 0; z-index: 100;
+  width: max-content; max-width: calc(100vw - 20px); overflow: visible;
+  padding: 8px 12px; border: 1px solid var(--hint-edge); border-radius: 11px;
+  color: var(--text); background: var(--hint-fill); backdrop-filter: blur(16px) saturate(145%);
+  box-shadow: inset 0 1px #ffffff1a, 0 4px 15px #09071b36;
+  font-size: 12px; font-weight: 600; line-height: 1.35; text-align: center;
+  pointer-events: none; user-select: none; transform-origin: var(--hint-tip) top;
+}
+.chrome-hint::before {
+  content: ""; position: absolute; top: -5px; left: var(--hint-tip);
+  width: 9px; height: 9px; transform: translateX(-50%) rotate(45deg);
+  border: solid var(--hint-edge); border-width: 1px 0 0 1px; border-top-left-radius: 2px;
+  background: var(--hint-fill);
+  clip-path: polygon(0 0, 100% 0, 100% 20%, 20% 100%, 0 100%);
+}
+@keyframes chrome-hint-in {
+  from { opacity: .55; transform: translateY(-3px) scale(.94); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chrome-hint { animation: chrome-hint-in .125s cubic-bezier(.2,.8,.3,1); }
+  .windows-window-controls button::before { transition: background-color .15s, border-color .15s; }
+  .windows-window-controls svg { transition: scale .12s; }
+  .windows-window-controls button:active svg { scale: .85; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .chrome-hint { --hint-fill: var(--surface-solid); backdrop-filter: none; }
+  .windows-window-controls::before { background: var(--surface-solid); backdrop-filter: none; }
+}
 .app-shell.is-pinterest-open > .list-panel { grid-column: 2; grid-row: 1; visibility: hidden; pointer-events: none; }
 .app-shell.is-pinterest-open > .chat-panel { grid-column: 3; grid-row: 1; visibility: hidden; pointer-events: none; }
 .pinterest-space { grid-column: 2 / -1; grid-row: 1; z-index: 4; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
@@ -5419,10 +5478,9 @@ html:is([data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"]):no
 }
 html[data-native-platform="android"] .header-menu .art-pager { display: var(--art-visibility, none); }
 .chat-panel.has-no-chat .art-corner .aestryon-action:not([hidden]) {
-  display: inline-flex; align-items: center; gap: 7px; border-radius: 999px;
-  width: auto; min-height: 34px; height: auto; padding: 6px 12px; font-size: 12px;
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%;
 }
-.art-corner .aestryon-action .ui-icon { width: 15px; height: 15px; }
+.art-corner .aestryon-action .ui-icon { width: 17px; height: 17px; }
 html[data-theme][data-theme-variant="aestryon"] :is(.art-corner, .chat-actions, .header-menu) .aestryon-action:is(:hover,:focus-visible) {
   border-color: var(--primary); background-color: var(--glass-bar);
 }
