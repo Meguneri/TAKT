@@ -37,14 +37,15 @@
     const button = (label, action, className = 'account-security-action') => {
       const node = make('button', className, label); node.type = 'button'; node.addEventListener('click', action); return node;
     };
-    const reset = () => { dialog.querySelector('.settings-nav')?.remove(); ++generation; content.replaceChildren(); status.textContent = ''; status.hidden = true; security = null; busy = false; };
+    let stopWatch = () => {};
+    const reset = () => { stopWatch(); dialog.querySelector('.settings-nav')?.remove(); ++generation; content.replaceChildren(); status.textContent = ''; status.hidden = true; security = null; busy = false; };
     close.className = 'security-close';
     close.addEventListener('click', () => { if (!busy) dialog.close(); });
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     dialog.addEventListener('close', reset);
     const setBusy = value => {
       busy = value; shell.setAttribute('aria-busy', String(value));
-      shell.querySelectorAll('button, input').forEach(node => { node.disabled = value; });
+      shell.querySelectorAll('button, input').forEach(node => { node.disabled = value || node.hasAttribute('data-unavailable'); });
     };
     const field = (form, label, name, {type = 'password', autocomplete = 'current-password', minLength = 0} = {}) => {
       const wrap = make('label', 'form-field'), input = make('input');
@@ -53,7 +54,7 @@
       wrap.append(make('span', '', label), input); form.append(wrap); return input;
     };
     const page = (heading, copy) => {
-      ++generation; content.replaceChildren(); notice(''); title.textContent = heading;
+      stopWatch(); ++generation; content.replaceChildren(); notice(''); title.textContent = heading;
       content.append(button(tr('← Безопасность', '← Security'), () => void home(), 'account-security-back'));
       if (copy) content.append(make('p', 'account-security-copy', copy));
     };
@@ -233,8 +234,9 @@
       password.focus();
     };
     const methodPage = (heading, action) => {
-      const setup = action === 'otp-start', key = action === 'key-start';
-      const copy = setup ? tr('Сначала сохраните код восстановления. Затем подключите приложение для одноразовых кодов.', 'Save a recovery code first, then connect your authenticator.')
+      const setup = action === 'otp-start', key = action === 'key-start', check = action === 'check-password';
+      const copy = check ? tr('Подтвердите пароль Такта. Сервер проверит его сейчас и будет проверять каждые 6 часов, даже когда приложение закрыто. Сервис Pwned Passwords получает только первые 5 символов хеша.', 'Confirm your Takt password. The server will check it now and every 6 hours, even when the app is closed. Pwned Passwords receives only the first 5 characters of the hash.')
+        : setup ? tr('Сначала сохраните код восстановления. Затем подключите приложение для одноразовых кодов.', 'Save a recovery code first, then connect your authenticator.')
         : key ? tr('Ключ сохранится в менеджере ключей вашего устройства.', 'The key will be stored by your device.')
         : tr('Для отключения подтвердите пароль Такта.', 'Confirm your password to disconnect.');
       page(heading, copy);
@@ -244,7 +246,7 @@
       const form = make('form');
       const password = field(form, tr('Текущий пароль', 'Current password'), 'current_password');
       let ticket;
-      submit(form, setup || key ? tr('Продолжить', 'Continue') : tr('Отключить', 'Disconnect'), () => {
+      submit(form, check ? tr('Проверить сейчас','Check now') : setup || key ? tr('Продолжить', 'Continue') : tr('Отключить', 'Disconnect'), () => {
         const data = {action, current_password:password.value, otp:form.elements.otp?.value};
         const token = generation;
         void perform(async () => {
@@ -293,8 +295,44 @@
       }
       return wrap;
     };
+    const monitorTitle = tr('Проверка утечек', 'Breach checks');
+    const monitorHint = ({status, checked_at}) => {
+      if (status === 'needs_password') return tr('Подтвердите пароль один раз', 'Confirm your password once');
+      if (status === 'disabled') return tr('Отключено на сервере', 'Disabled on the server');
+      const date = checked_at && new Date(checked_at * 1000).toLocaleString(tr('ru-RU','en-US'), {dateStyle:'short',timeStyle:'short'});
+      const last = date ? tr('Проверено ', 'Checked ') + date : '';
+      const next = status === 'retry' ? tr('Нет ответа. Повтор через 15 мин', 'Unavailable. Retrying in 15 min')
+        : status === 'pending' ? tr('Ожидаем результат', 'Waiting for results')
+        : tr('Каждые 6 ч', 'Every 6 hours');
+      return [next, last].filter(Boolean).join(' · ');
+    };
+    const watchPassword = (token, update) => {
+      let fetching = false;
+      const refresh = async () => {
+        if (!current(token) || busy || document.hidden || fetching) return;
+        fetching = true;
+        try {
+          const next = await request('/api/account/security');
+          if (current(token) && !busy && next.password_monitor && next.password_auth) {
+            const changed = security.password_leaked !== next.password_leaked || security.protected !== next.protected
+              || security.password_monitor.status !== next.password_monitor.status
+              || security.password_monitor.checked_at !== next.password_monitor.checked_at;
+            if (changed) { security = next; update(); }
+          }
+        } catch {
+          // Keep the last dated result and any alert during a connection loss.
+        } finally { fetching = false; }
+      };
+      const timer = setInterval(refresh, 60000);
+      document.addEventListener('visibilitychange', refresh);
+      stopWatch = () => {
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', refresh);
+        stopWatch = () => {};
+      };
+    };
     const home = async () => {
-      ++generation; const token = generation; content.replaceChildren(); shell.scrollTop = 0; title.textContent = tr('Вход и защита', 'Sign-in and security');
+      stopWatch(); ++generation; const token = generation; content.replaceChildren(); shell.scrollTop = 0; title.textContent = tr('Вход и защита', 'Sign-in and security');
       notice(tr('Загружаем…', 'Loading…'));
       try {
         const snapshot = await request('/api/account/security');
@@ -316,24 +354,47 @@
           return item;
         };
         if (security.password_auth) {
-          const risk = security.password_leaked;
-          if (risk) {
-            const alert = button('', passwordPage, 'identity-summary leaked');
-            alert.append(icon('shield'), tr('Аккаунт под угрозой  ›','Account at risk  ›')); content.append(alert);
-          } else if (security.protected) {
-            const ok = make('div','identity-summary protected');
-            ok.append(icon('shield'),tr('Аккаунт хорошо защищён','Account well protected')); content.append(ok);
-          }
+          const alert = button('', passwordPage, 'identity-summary leaked');
+          alert.append(icon('shield'), tr('Аккаунт под угрозой  ›','Account at risk  ›'));
+          const ok = make('div','identity-summary protected');
+          ok.append(icon('shield'),tr('Аккаунт хорошо защищён','Account well protected'));
           group(tr('Способы входа','Sign-in methods'));
-          row('key', tr('Пароль Такта','Takt password'), tr('Сменить','Change'),passwordPage, risk ? 'leaked' : '',
-              risk ? tr('Пароль найден в утечках','Password found in breaches') : '')
-            .setAttribute('aria-label',tr('Пароль Такта. Сменить пароль','Takt password. Change password') + (risk ? tr('. Пароль найден в утечках','. Password found in breaches') : ''));
+          const password = row('key', tr('Пароль Такта','Takt password'), tr('Сменить','Change'), passwordPage);
+          const hint = make('small');
+          const renderRisk = () => {
+            const risk = security.password_leaked;
+            alert.remove(); ok.remove();
+            if (risk) content.prepend(alert);
+            else if (security.protected) content.prepend(ok);
+            password.classList.toggle('leaked', !!risk);
+            const warning = tr('Пароль найден в утечках','Password found in breaches');
+            hint.textContent = risk ? warning : '';
+            if (risk) password.querySelector('.method-copy').append(hint);
+            else hint.remove();
+            password.setAttribute('aria-label',tr('Пароль Такта. Сменить пароль','Takt password. Change password') + (risk ? '. ' + warning : ''));
+          };
+          renderRisk();
           const on = tr('Вкл.', 'On'), off = tr('Выкл.', 'Off'), linked = tr('Подключён','Connected');
           if (security.google_available || security.google_linked)
             row('google','Google',security.google_linked ? linked : tr('Подключить','Connect'), () => security.google_linked ? methodPage('Google','google-off') : googleLinkPage(),security.google_linked ? 'connected' : '');
           if (security.has_passkey || window.TaktIdentity?.supportsKey(security))
             row('user',tr('Ключ доступа','Passkey'),security.has_passkey ? linked : tr('Добавить','Add'), () => methodPage(tr('Ключ доступа','Passkey'),security.has_passkey ? 'key-off' : 'key-start'));
           group(tr('Дополнительная защита','Extra protection'));
+          if (security.password_monitor) {
+            const monitor = row('search', monitorTitle, '', () => methodPage(monitorTitle, 'check-password'),
+              'password-monitor', monitorHint(security.password_monitor));
+            const update = () => {
+              const watch = security.password_monitor;
+              monitor.querySelector('small').textContent = monitorHint(watch);
+              monitor.disabled = watch.status === 'disabled';
+              monitor.toggleAttribute('data-unavailable', monitor.disabled);
+              monitor.querySelector('.account-security-chevron').hidden = monitor.disabled;
+              monitor.querySelector('.method-status').textContent = watch.status === 'active' && !security.password_leaked
+                ? tr('Утечек не найдено','No match') : '';
+            };
+            update();
+            watchPassword(token, () => { renderRisk(); update(); });
+          }
           const factor = tr('Двухфакторная защита','Two-factor authentication');
           row('shield',factor,security.two_factor ? on : off, () => methodPage(factor,security.two_factor ? 'otp-off' : 'otp-start'));
           row('expand', tr('Код восстановления','Recovery code'), security.recovery_ready ? tr('Создан','Created') : tr('Создать','Create'),recoveryPage);

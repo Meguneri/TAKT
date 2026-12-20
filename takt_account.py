@@ -143,7 +143,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         device_id = request_device_id()
         db.execute('UPDATE users SET password_hash=? WHERE id=?', (password_hash, user['id']))
         db.execute('UPDATE account_security SET recovery_hash=NULL,recovery_used_at=? WHERE user_id=?', (now, user['id']))
-        takt_identity.remember(db, user['id'], leaked, changed=True)
+        takt_identity.remember(db, user['id'], leaked, password=password, changed=True)
         revoke_credentials(db, user['id'], now, preserve_device=device_id)
         # Rotate the cookie binding too, making copies of the old cookie unusable.
         token = establish_session(int(user['id']), device_id=device_id)
@@ -190,7 +190,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         db.execute('UPDATE account_security SET recovery_hash=NULL,recovery_used_at=? WHERE user_id=?', (now, row['id']))
         db.execute('UPDATE users SET password_hash=? WHERE id=?', (password_hash, row['id']))
         db.execute('DELETE FROM login_protection WHERE user_id=?', (row['id'],))
-        takt_identity.remember(db, row['id'], leaked, changed=True)
+        takt_identity.remember(db, row['id'], leaked, password=password, changed=True)
         revoke_credentials(db, row['id'], now)
         token = establish_session(int(row['id']))
         return private_response({'ok': True, 'authenticated': True, 'csrf_token': token})

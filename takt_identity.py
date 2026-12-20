@@ -9,6 +9,9 @@ import secrets
 import time
 from urllib.parse import urlencode, urlsplit
 
+import takt_breach
+from takt_breach import check_password, remember
+
 import pyotp
 import qrcode
 import requests
@@ -35,30 +38,6 @@ CREATE TABLE IF NOT EXISTS identity_challenges (
     value TEXT NOT NULL, expires INTEGER NOT NULL
 );
 """
-
-
-def check_password(password):
-    if not current_app.config.get('BREACH_CHECK'):
-        return None
-    # SHA-1 is the range service's lookup format only. Never store the digest.
-    digest = hashlib.sha1(password.encode(), usedforsecurity=False).hexdigest().upper()
-    try:
-        reply = requests.get('https://api.pwnedpasswords.com/range/' + digest[:5],
-                             headers={'Add-Padding': 'true'}, timeout=(2, 3), allow_redirects=False)
-        if reply.status_code != 200:
-            return None
-        lines = reply.text.splitlines()
-        if not lines or any(not re.fullmatch(r'[A-Fa-f0-9]{35}:[0-9]{1,16}', line) for line in lines):
-            return None
-        return any(line[:35].upper() == digest[5:] and int(line[36:]) > 0 for line in lines)
-    except requests.RequestException:
-        return None
-
-
-def remember(db, uid, leaked, *, changed=False):
-    if leaked is not None or changed:
-        db.execute('''INSERT INTO login_protection(user_id,leaked) VALUES(?,?)
-            ON CONFLICT(user_id) DO UPDATE SET leaked=excluded.leaked''', (uid, leaked))
 
 
 def leak_warning(leaked, payload):
@@ -110,8 +89,9 @@ def protection(db, uid):
 
 def info(db, uid):
     row = protection(db, uid)
-    return dict(**features(), password_leaked=bool(row.get('leaked')),
-                protected=row.get('leaked') == 0 and bool(row.get('otp')),
+    monitor = takt_breach.status(db, uid)
+    return dict(**features(), password_monitor=monitor, password_leaked=bool(row.get('leaked')),
+                protected=monitor['status'] == 'active' and row.get('leaked') == 0 and bool(row.get('otp')),
                 two_factor=bool(row.get('otp')), google_linked=bool(row.get('google_sub')),
                 has_passkey=bool(row.get('credential')), login_alerts=bool(row.get('alerts', 1)),
                 sessions=db.execute('SELECT count(*) FROM app_sessions WHERE user_id=? AND revoked_at IS NULL', (uid,)).fetchone()[0])
@@ -333,8 +313,17 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
         user, failure = authenticated_password(payload)
         if failure:
             return failure
+        if action == 'check-password':
+            if not takt_breach.enabled():
+                return bad()
+            password = str(payload['current_password'])
+            leaked = check_password(password)
         if error := lock_authenticated_mutation(user):
             return error
+        if action == 'check-password':
+            remember(db, uid, leaked, password=password)
+            db.commit()
+            return reply({'ok': True})
         db.execute('INSERT OR IGNORE INTO login_protection(user_id) VALUES(?)', (uid,))
         row = protection(db, uid)
         result = {'ok': True}

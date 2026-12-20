@@ -232,3 +232,12 @@ html[data-theme="dark"] :is(.auth-dialog .auth-shell,.native-update-shell) butto
   .settings-shell[data-page="home"] > button[data-mobile-group]:has(b[hidden])::after {margin-left:auto}
   .settings-shell[data-page="home"] > button[data-mobile-group="3"].danger-action {color:#ef637d!important}
 }
+.identity-list .password-monitor .method-copy small {line-height:1.4}
+.identity-list .password-monitor .method-status {color:var(--text)}
+.identity-list .password-monitor:disabled {cursor:default;opacity:1}
+@media (max-width:520px) {
+  .identity-list .password-monitor .method-copy {grid-column:2 / 4}
+  .identity-list .password-monitor .method-status {grid-column:2 / 4;grid-row:2;margin-top:-8px;justify-self:start}
+  .identity-list .password-monitor .method-status:empty {display:none}
+  .identity-list .password-monitor .account-security-chevron {grid-column:4;grid-row:1}
+}

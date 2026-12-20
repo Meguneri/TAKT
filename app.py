@@ -64,6 +64,7 @@ from takt_push_delivery import push_delivery_pool
 import takt_search
 import takt_account
 import takt_identity
+import takt_breach
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
@@ -112,7 +113,7 @@ MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 45
+DATABASE_SCHEMA_VERSION = 46
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -1311,7 +1312,7 @@ def init_database(app: Flask) -> None:
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
         ).fetchone() is not None
         connection.execute("BEGIN IMMEDIATE")
-        for statement in sql_statements(SCHEMA + takt_account.SCHEMA + takt_identity.SCHEMA):
+        for statement in sql_statements(SCHEMA + takt_account.SCHEMA + takt_identity.SCHEMA + takt_breach.SCHEMA):
             connection.execute(statement)
         migrate_database(connection)
         takt_push_queue.ensure_schema(connection)
@@ -1338,7 +1339,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0045_account_identity", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0046_password_monitor", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2425,6 +2426,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return compressed_static(f'packs/hots/{filename}')
 
     app.extensions['event_wakeups'] = EventWakeups()
+    app.extensions['breach_start_lock'] = threading.Lock()
     app.extensions['feed_poller_start_lock'] = threading.Lock()
     original_static = app.view_functions['static']
     client_source, script_bundles = client_assets(Path(app.root_path))
@@ -2516,10 +2518,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     if app.config["TESTING"] and (not test_config or "FEEDS_POLLING_ENABLED" not in test_config):
         app.config["FEEDS_POLLING_ENABLED"] = False
     exposed_host = str(app.config["BIND_HOST"]).strip().lower() not in {"127.0.0.1", "localhost", "::1"}
+    # Local development can still run one-off checks without storing a monitor token.
+    app.config["BREACH_MONITOR"] = bool(app.secret_key and app.secret_key != DEFAULT_SECRET_KEY)
     if (app.config["PRODUCTION_MODE"] or exposed_host) and app.config["SECRET_KEY"] == DEFAULT_SECRET_KEY:
         raise RuntimeError("TAKT_SECRET_KEY must be set for production or a non-loopback TAKT_HOST")
     app.teardown_appcontext(close_db)
     init_database(app)
+    takt_breach.init_monitor(app)
 
     def enforce_request_limit(scope: str, subject: str, limit: int, window_seconds: int) -> tuple[Response, int] | None:
         allowed, remaining, retry_after = consume_rate_limit(
@@ -3557,7 +3562,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 "INSERT INTO users (username, display_name, avatar, password_hash, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (username, display_name, avatar_for(display_name), generate_password_hash(password), utc_now(), utc_now()),
             )
-            takt_identity.remember(connection, cursor.lastrowid, leaked, changed=True)
+            takt_identity.remember(connection, cursor.lastrowid, leaked, password=password, changed=True)
             if 'ticket' in payload and not takt_identity.link_google(connection, cursor.lastrowid, payload, 'register'):
                 connection.rollback()
                 return jsonify({'error': 'Не удалось привязать Google. Повторите вход или проверьте привязку.'}), 409
@@ -3598,7 +3603,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Неверный логин или пароль"}), 401
         if error := takt_identity.require_factor(connection, user['id'], payload):
             return jsonify(error), 403
-        takt_identity.remember(connection, user['id'], leaked)
+        takt_identity.remember(connection, user['id'], leaked, password=password)
         reactivate_next_session_inbox(connection, int(user["id"]))
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
@@ -4448,6 +4453,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.before_request
     def start_push_background_work() -> None:
         start_push_queue(app.config)
+
+    @app.before_request
+    def start_password_monitor() -> None:
+        takt_breach.start_poller(app, get_db)
 
     @app.before_request
     def start_feed_background_work() -> None:

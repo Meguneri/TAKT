@@ -99,3 +99,46 @@ test('call history filters missed calls and video, then offers a choice before d
   await page.locator('.redial').click();
   assert.deepEqual(await page.evaluate(()=>window.dials),[8]);
 });
+
+test('existing accounts can activate password checks, see last result and retry state', async t => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  for (const width of [320,1280]) {
+    const page=await browser.newPage({viewport:{width,height:850}});
+    await page.setContent('<!doctype html><html lang="ru" data-theme="dark"><style>'+css+'</style><body>'+icons+'<main class="messenger-app">'+settings+'</main></body></html>');
+    await page.addScriptTag({content:read('static/js/account-security.js')});
+    await page.evaluate(async () => {
+      window.state={password_auth:true,password_monitor:{status:'needs_password'}};
+      const ui=TaktAccountUI({root:document.querySelector('main'),user:()=>({id:5}),tr:ru=>ru,openDialog:d=>d.showModal(),
+        request:async (url,options)=>{
+          if(url==='/api/account/security')return structuredClone(state);
+          if(url==='/api/account/identity'){
+            window.data=JSON.parse(options.body);
+            state.password_monitor={status:'active',checked_at:1700000000};
+            return {ok:true};
+          }
+          throw Error(url);
+        }});
+      await ui.open();
+    });
+    const row=page.locator('.password-monitor');
+    assert.match(await row.innerText({timeout:1500}),/Подтвердите пароль/);
+    await row.click();
+    await page.locator('[name=current_password]').fill('current-test');
+    await page.locator('.account-security-content [type=submit]').click();
+    await page.locator('.password-monitor').waitFor({timeout:1500});
+    assert.deepEqual(await page.evaluate(()=>window.data),{action:'check-password',current_password:'current-test'});
+    assert.match(await row.innerText(),/6 ч/);
+    assert.match(await row.innerText(),/2023/);
+    assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if (process.env.TAKT_SHOTS) await page.screenshot({path:process.env.TAKT_SHOTS+'/monitor-'+width+'.png'});
+    await page.evaluate(()=>{
+      state.password_monitor.status='retry';
+      state.password_leaked=true;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.match(await row.innerText(),/15 мин/);
+    assert.ok(await page.locator('.identity-summary.leaked').isVisible());
+    await page.close();
+  }
+});

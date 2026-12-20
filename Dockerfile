@@ -25,7 +25,7 @@ COPY takt_media.py ./
 COPY takt_realtime.py takt_realtime_routes.py ./
 COPY takt_push_delivery.py ./
 COPY takt_push_queue.py ./
-COPY takt_account.py takt_identity.py ./
+COPY takt_account.py takt_identity.py takt_breach.py ./
 COPY takt_feeds.py ./
 COPY takt_hero_packs.py ./
 COPY takt_spotify.py takt_dispute.py takt_aestryon.py ./

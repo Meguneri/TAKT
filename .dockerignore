@@ -27,4 +27,4 @@ docs
 *.jks
 *.keystore
 *.p12
-
+*.breach-key
