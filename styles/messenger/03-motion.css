@@ -96,7 +96,8 @@ html[data-theme="dark"] .quiet-mode:hover, html[data-theme="dark"] .user-avatar:
     border-color var(--motion-ui) ease,
     box-shadow var(--motion-ui) var(--ease-out);
 }
-.inbox-card:hover, .view-card:hover { transform: translateX(2px); }
+/* Keep the list aligned as rows pass under a stationary pointer. */
+.inbox-list :is(.inbox-card, .view-card) { transition-property: transform, opacity; }
 .inbox-card:active, .view-card:active, .space-card:active { transform: scale(.992); transition-duration: var(--motion-instant); }
 .inbox-card.is-resolving { opacity: .45; transform: translateX(8px) scale(.99); pointer-events: none; }
 .inbox-card.is-active::before, .view-card.is-active::before { transition: inset var(--motion-ui) var(--ease-out), opacity var(--motion-ui) ease; }

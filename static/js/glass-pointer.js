@@ -14,7 +14,7 @@
   sidebar.setAttribute('aria-hidden', 'true');
 
   const bubble = '.message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble';
-  let listeners, active, pending, frame = 0;
+  let listeners, active, pending, frame = 0, scrollingUntil = 0;
 
   function reset() {
     cancelAnimationFrame(frame);
@@ -43,7 +43,7 @@
 
   function track(event) {
     // A click is not an exit. Hold the material still while selecting or dragging.
-    if (event.pointerType === 'touch' || event.buttons) return;
+    if (event.pointerType === 'touch' || event.buttons || performance.now() < scrollingUntil) return;
     pending = event;
     if (!frame) frame = requestAnimationFrame(paint);
   }
@@ -66,7 +66,10 @@
     messageArea.addEventListener('pointerleave', reset, options);
     messageArea.addEventListener('pointercancel', reset, options);
     // Cancel a highlight moving away with its row, without reading any layout.
-    messageArea.addEventListener('scroll', reset, options);
+    messageArea.addEventListener('scroll', () => {
+      scrollingUntil = performance.now() + 120;
+      if (active || pending) reset();
+    }, options);
     document.addEventListener('keydown', reset, options);
     document.addEventListener('visibilitychange', reset, options);
     window.addEventListener('blur', reset, options);

@@ -558,9 +558,14 @@
         if (dirty) draw();
       }
     }
+    // Retain the last wallpaper frame during direct manipulation. Keep
+    // input and tilt targets live and resume without advancing by the gap.
+    let quietUntil = 0;
+    function yieldWallpaper() { quietUntil = performance.now() + 320; }
     function tick(now) {
       if (!active() || reduced.matches) return;
       frame = requestAnimationFrame(tick);
+      if (now < quietUntil) { previous = now; return; }
       if (busy || resizeTimer) return;
       const elapsed = now - previous;
       const moving = point || abs(dx-tx) + abs(dy-ty) > .001;
@@ -621,6 +626,15 @@
       tx = ty = 0;
     }
     const opts = {signal:listeners.signal,passive:true};
+    if (wallpaper) {
+      for (const scroller of document.querySelectorAll('.message-area, .inbox-list')) {
+        scroller.addEventListener('scroll', yieldWallpaper, opts);
+      }
+      const composer = document.querySelector('.composer');
+      composer?.addEventListener('input', yieldWallpaper, opts);
+      composer?.addEventListener('keydown', yieldWallpaper, opts);
+      composer?.addEventListener('pointerdown', yieldWallpaper, opts);
+    }
     const handheld = wallpaper && (document.documentElement.dataset.nativePlatform === 'android'
       || matchMedia('(pointer: coarse)').matches);
     if (handheld) {

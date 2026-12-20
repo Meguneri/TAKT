@@ -113,3 +113,38 @@ test('phone wallpaper responds to motion and ignores pointer coordinates',async 
   await page.waitForFunction(()=>window.target[0]>.1,null,{timeout:4000});
   await page.evaluate(()=>window.stopSky());
 });
+
+test('chat interaction yields the wallpaper renderer until scrolling or typing settles', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:480,height:320}});
+  await page.setContent('<canvas></canvas><div class="message-area"></div><div class="composer"><input></div>');
+  await page.addScriptTag({content:script});
+  await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    window.paints = 0;
+    const ctx = canvas.getContext('2d');
+    const draw = ctx.drawImage.bind(ctx);
+    ctx.drawImage = (...args) => { window.paints++; return draw(...args); };
+    window.stopScene = TaktAurora.mount(canvas, {input:window, wallpaper:true});
+  });
+  await page.waitForFunction(() => window.paints > 0);
+  for (const [selector,event] of [['.message-area','scroll'],['.composer input','input']]) {
+    const count = await page.evaluate(async ([selector,event]) => {
+      const target = document.querySelector(selector);
+      for (let i=0;i<10;i++) {
+        target.dispatchEvent(new Event(event,{bubbles:event!=='scroll'}));
+        await new Promise(requestAnimationFrame);
+      }
+      const start = window.paints;
+      for (let i=0;i<10;i++) {
+        target.dispatchEvent(new Event(event,{bubbles:event!=='scroll'}));
+        await new Promise(requestAnimationFrame);
+      }
+      return window.paints - start;
+    },[selector,event]);
+    assert.equal(count, 0);
+    await page.waitForFunction(last => window.paints > last, await page.evaluate(()=>window.paints));
+  }
+  await page.evaluate(()=>window.stopScene());
+});

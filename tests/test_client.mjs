@@ -491,6 +491,21 @@ test('dimension backfills and receipts do not reconstruct media rows, content ch
   assert.equal(h.messageSignature(gif), h.messageSignature({ media: { ...gif.media, width: 480, height: 360 } }));
 });
 
+test('reordered reply fields from history preserve the confirmed message and its animation', () => {
+  const h = mediaHarness();
+  const msg = {id:10,reply:{body:'Чо',id:9,media:null,sender:'Алексей'}};
+  assert.equal(h.messageSignature(msg), h.messageSignature({id:10,reply:{id:9,body:'Чо',sender:'Алексей',media:null}}));
+  assert.notEqual(h.messageSignature(msg), h.messageSignature({...msg,reply:{...msg.reply, quote:'Выдержка'}}));
+});
+
+test('leaving the send queue only updates the receipt, including replies', () => {
+  const h = mediaHarness();
+  const msg = { id: 'pending-local', body: 'Тест', pending: true, queued: true, reply: {id: 9, body:'Ответ'} };
+  assert.equal(h.messageSignature(msg), h.messageSignature({...msg, queued:false}));
+  assert.notEqual(h.messageSignature(msg), h.messageSignature({...msg, failed:true}));
+  assert.notEqual(h.messageSignature(msg), h.messageSignature({...msg, reply:null}));
+});
+
 test('attachment upload progress updates in place without flashing its media node', () => {
   const h = mediaHarness();
   const first = {
@@ -1392,6 +1407,22 @@ test('reload remains at the exact end after chrome, draft and media layout settl
   h.flush();
   assert.equal(h.area.scrollTop, 3060);
   assert.equal(h.earlierLoads(), 0);
+});
+
+test('a wheel burst in history does not measure the end on every input or rescan saved rows', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd(); h.flush();
+  h.emit('wheel', {deltaY:-80});
+  h.area.scrollTop = 720; h.emit('scroll'); h.flush();
+  let reads = 0, queries = 0;
+  Object.defineProperty(h.area, 'scrollHeight', {get() { reads++; return 2000; }});
+  const find = h.area.querySelector;
+  h.area.querySelector = selector => { queries++; return find(selector); };
+  for (let index = 0; index < 24; index++) h.emit('wheel', {deltaY:-6});
+  assert.equal(reads, 0);
+  h.emit('scroll'); h.flush();
+  assert.ok(queries <= 1);
+  assert.equal(h.followsEnd(), false);
 });
 
 test('manual wheel scroll preserves history instead of chasing late media', () => {

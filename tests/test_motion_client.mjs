@@ -86,6 +86,16 @@ test('local send is visible immediately and settles at the sending edge on both 
     assert.equal(h.played.length, 1);
     const { target, keyframes: [from, to], options } = h.played[0];
     assert.equal(target, row);
+    if (!mobile) {
+      assert.equal(from.opacity, .8);
+      assert.equal(to.opacity, 1);
+      assert.equal(from.overflow, 'clip');
+      assert.equal(to.overflow, 'clip');
+      assert.equal(from.transform, undefined);
+      assert.equal(options.duration, 210);
+      assert.equal(options.delay ?? 0, 0);
+      continue;
+    }
     assert.equal(from.opacity, .65);
     assert.equal(from.transform, 'translateY(7px) scale(.97)');
     assert.equal(from.transformOrigin, mobile ? 'right center' : 'left center');
@@ -122,4 +132,37 @@ test('desktop entrance keeps the conversation backdrop at full opacity', () => {
   const h = harness();
   h.animateConversation();
   assert.ok(h.played[0].keyframes.every(frame => (frame.opacity ?? 1) === 1));
+});
+
+test('desktop send moves the visible history and new content together from the pre-send position', () => {
+  const h = harness();
+  const {messageArea} = h;
+  const attach = (top, height) => {
+    const content = h.node(top, height);
+    const row = Object.assign(h.node(top, height), {
+      matches: s => s.includes('.message-row'), children: [content], lastElementChild: content,
+      previousElementSibling: messageArea.lastElementChild, parentElement: messageArea,
+    });
+    messageArea.lastElementChild = row;
+    return row;
+  };
+  messageArea.getBoundingClientRect = () => ({top:0,bottom:450,height:450});
+  const old = attach(-200,50), visible = attach(300,70), anchor = attach(370,60);
+  const settle = h.captureSendMotion();
+  // 110px for the new row, minus 48px reclaimed from the composer.
+  anchor.lastElementChild.getBoundingClientRect = () => ({top:308,bottom:368,height:60});
+  const next = attach(368,110);
+  settle();
+  const shifts = h.played.filter(p => p.keyframes[0].transform === 'translateY(62px)');
+  assert.deepEqual(new Set(shifts.map(p=>p.target)), new Set([visible.lastElementChild,anchor.lastElementChild,next.lastElementChild]));
+  assert.ok(!h.played.some(p => p.target === old.lastElementChild));
+  assert.ok(shifts.every(p=>p.options.duration <= 240 && p.keyframes.at(-1).transform === 'translateY(0)'));
+});
+
+test('no history measurement for reduced motion, hidden views, or mobile sends', () => {
+  for (const flags of [{reduced:true},{hidden:true},{mobile:true},{initializing:true}]) {
+    const h = harness(flags);
+    h.messageArea.getBoundingClientRect = () => assert.fail('Unexpected layout read');
+    assert.equal(h.captureSendMotion(), undefined);
+  }
 });

@@ -121,6 +121,14 @@ window.TaktConversationRender = ({
         if (row.dataset.outboxClientId !== undefined) existingByClientId.set(row.dataset.outboxClientId, row);
       }
       const desiredIds = new Set(visibleMessages.map((message) => String(message.id)));
+      // Keep the optimistic row as a cursor target until its server ID is
+      // applied. Moving an already ordered row detaches it during its entrance.
+      if (existingByClientId.size) {
+        for (const message of visibleMessages) {
+          const pending = message.client_id && existingByClientId.get(message.client_id);
+          if (pending && !existingRows.has(String(message.id))) desiredIds.add(pending.dataset.messageId);
+        }
+      }
       const skipDateDividers = (node) => {
         // Rows about to leave the window are not insertion targets. Skipping
         // them keeps selected text, editors and players attached in place.

@@ -66,7 +66,7 @@ try {
   }
   await setup.close();
   for (const [name, width, height, theme] of [
-    ['desktop-cosmos', 1280, 900, 'cosmos'], ['mobile-cosmos', 390, 844, 'cosmos'],
+    ['desktop-aurora', 1120, 820, 'aurora'], ['desktop-cosmos', 1280, 900, 'cosmos'], ['mobile-cosmos', 390, 844, 'cosmos'],
     ['mobile-light', 320, 740, 'light'], ['desktop-graphite', 1280, 900, 'graphite'],
   ]) {
     const context = await browser.newContext({viewport: {width, height}, isMobile: width < 821, hasTouch: width < 821, serviceWorkers: 'block'});
@@ -83,6 +83,18 @@ try {
     await row(linkReply.id).waitFor();
     await page.waitForFunction(theme => document.documentElement.dataset.theme === (theme === 'light' ? 'light' : 'dark')
       && (theme === 'light' || document.documentElement.dataset.themeVariant === theme), theme);
+    const simple = row(dottedReply.id).locator('.message-quote');
+    const layout = await simple.evaluate(el => {
+      const bar = getComputedStyle(el, '::before');
+      const author = el.querySelector('.message-quote-author').getBoundingClientRect();
+      const text = el.querySelector('.message-quote-text').getBoundingClientRect();
+      return {gap: text.left - el.getBoundingClientRect().left - parseFloat(bar.left) - parseFloat(bar.width),
+        aligned: Math.abs(author.left - text.left), height: el.getBoundingClientRect().height};
+    });
+    if (!baseline) {
+      assert.ok(layout.gap >= 8 && layout.aligned < 1, JSON.stringify(layout));
+      assert.ok(layout.height >= 44, JSON.stringify(layout));
+    }
     const fullQuote = row(fullReply.id).locator('.message-quote-copy > span');
     assert.equal(await fullQuote.textContent(), fullText);
     assert.ok(await fullQuote.evaluate(el => el.clientHeight >= el.scrollHeight - 1), 'Full quote must remain visible');

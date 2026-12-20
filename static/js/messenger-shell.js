@@ -101,7 +101,7 @@ window.TaktMessengerShell = (runtime) => {
   });
 
   const { motionValue, easingValue, playMotion, animateCollection, animateConversation, animateConversationClose,
-    animateMessage, animateMessages, cancelMotion, animateBrandMessage, syncBrandVisibility } = window.TaktMessengerMotion({
+    captureSendMotion, animateMessage, animateMessages, cancelMotion, animateBrandMessage, syncBrandVisibility } = window.TaktMessengerMotion({
     app, list, chatPanel, messageArea, motionPreference, mobileLayoutPreference,
   });
 
@@ -155,7 +155,7 @@ window.TaktMessengerShell = (runtime) => {
     showToast, syncNativeUpdateUI, renderConnectionState, getConnectionState, syncSoundControl, mediaPicker,
     renderMediaPicker, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds,
     canReachServer, playSound, getDevicePublicKey, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
-    releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, animateMessage, scrollConversationToEnd,
+    releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd,
     normalizedImageFile, prepareVideoThumbnail, retainMessageMedia, hasHotsEmoji, stopTyping, openStandaloneMedia,
     compactMessagePreviewText, appendHotsText, quoteNeedsExpansion, compactMediaPreview, mediaDimensionCache,
     mediaDimensionCacheLimit, resetMediaCaches, nativeUpdateState, presenceSurfaceActive, cancelStartupJson,

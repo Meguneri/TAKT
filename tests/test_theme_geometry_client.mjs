@@ -197,3 +197,60 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
     await page.close();
   }
 });
+
+test('desktop history avoids blur on flat bubbles and hidden actions, retains frosted dates and wallpaper contrast', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<html data-theme="dark" class="has-glass-fog"><style>${css}</style>
+    <div class="messenger-app"><div class="message-area"><time class="date-divider">Сегодня</time>
+    <article class="message-row outgoing"><div class="message-bubble">Текст
+    <div class="message-quick-actions"><button>Меню</button></div></div></article></div></div></html>`);
+  const filters = () => page.evaluate(() => ['.message-bubble','.message-quick-actions button','.date-divider']
+    .map(q=>getComputedStyle(document.querySelector(q)).backdropFilter));
+  const [plain,button,date] = await filters();
+  assert.equal(plain, 'none');
+  assert.equal(button, 'none');
+  assert.match(date, /blur/);
+  await page.evaluate(()=>document.documentElement.dataset.themeVariant='aurora');
+  assert.equal((await filters())[0], 'none');
+  await page.evaluate(()=>document.documentElement.dataset.themeVariant='aestryon');
+  assert.match((await filters())[0], /blur/);
+});
+
+test('scrolling does not repaint the glass highlight on every bubble passing under the pointer', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await page.setContent('<div id="messenger-app"><div class="app-shell"><div class="message-area"><div class="message-row"><div class="message-bubble">Привет</div></div></div></div></div>');
+  await page.addScriptTag({content: read('static/js/glass-pointer.js')});
+  const light = await page.evaluate(async () => {
+    const area = document.querySelector('.message-area'), bubble = area.querySelector('.message-bubble');
+    const move = async () => {
+      bubble.dispatchEvent(new PointerEvent('pointermove',{bubbles:true, pointerType:'mouse',clientX:34,clientY:11}));
+      await new Promise(requestAnimationFrame);
+      return bubble.hasAttribute('data-glass-active');
+    };
+    const initial = await move();
+    area.dispatchEvent(new Event('scroll'));
+    const during = await move();
+    await new Promise(done => setTimeout(done, 240));
+    return [initial, during, await move()];
+  });
+  assert.deepEqual(light, [true,false,true]);
+});
+
+test('desktop list hover stays aligned while scrolling over the Aurora background', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await page.setContent(`<html class="has-glass-fog" data-theme="dark" data-theme-variant="aurora"><style>${css}</style>
+    <div class="messenger-app"><div class="app-shell"><div class="glass-fog"></div><div class="list-panel">
+    <div class="inbox-list"><div class="view-card">Чат</div></div></div></div></div></html>`);
+  const card = page.locator('.view-card');
+  const left = (await card.boundingBox()).x;
+  await card.hover();
+  await card.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  assert.ok(Math.abs((await card.boundingBox()).x - left) < 0.1);
+  assert.equal(await page.locator('.glass-fog').evaluate(el=>getComputedStyle(el).backdropFilter), 'none');
+});

@@ -64,7 +64,8 @@ window.TaktMessageRows = ({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
     edited_at: message.edited_at, deleted_at: message.deleted_at,
-    deleted: message.deleted, pending: message.pending, queued: message.queued, failed: message.failed, send_error: message.send_error,
+    // Queue and transfer progress update the existing receipt in place.
+    deleted: message.deleted, pending: message.pending, failed: message.failed, send_error: message.send_error,
     attachment: attachmentContentSignature(message.attachment),
     attachments: message.attachments?.map(attachmentContentSignature),
     media: message.media ? {
@@ -72,7 +73,9 @@ window.TaktMessageRows = ({
       kind: message.media.kind, url: message.media.url, preview_url: message.media.preview_url,
       title: message.media.title,
     } : null,
-    reply: message.reply, forward: message.forward, transcript: message.transcript,
+    // POST and history serialize the same quote fields in different orders.
+    reply: message.reply && Object.keys(message.reply).sort().map(key => [key, message.reply[key]]),
+    forward: message.forward, transcript: message.transcript,
   });
 
   const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim())

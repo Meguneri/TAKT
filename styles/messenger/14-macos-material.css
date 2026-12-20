@@ -74,6 +74,11 @@ html:is([data-app-shell="native"][data-native-platform="macos"], [data-theme-var
   -webkit-backdrop-filter: blur(3px) saturate(1.05);
   backdrop-filter: blur(3px) saturate(1.05);
 }
+/* The animated Aurora canvas already supplies a soft background. */
+html[data-theme-variant="aurora"]:not([data-personal-wallpaper], [data-custom-theme]) .app-shell > .glass-fog {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 /* When slow compositing has already triggered the panorama cache, keep
    the translucent sidebar without re-blurring its whole height each frame. */
 html[data-theme-variant="cosmos"]:not([data-personal-wallpaper]) .cosmos-parallax:has(> canvas.cosmos-panorama) ~ .messenger-app .app-shell > .glass-fog {
@@ -106,11 +111,16 @@ html[data-theme].has-glass-fog .messenger-app :is(.app-shell, .chat-panel, .mess
 }
 html.has-glass-fog .messenger-app :is(
   .pinned-message-bar, .pinterest-toolbar,
-  .conversation-jump-bottom, .message-quick-actions button,
-  .message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble,
+  .conversation-jump-bottom, .message-row:is(:hover, :focus-within) .message-quick-actions button,
   .theme-picker, .attachment-popover, .header-menu, .message-menu, .profile-popover,
   .chat-card-menu, .media-picker, dialog[open] .dialog-shell
 ) {
+  -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+}
+/* Plain chat backgrounds need no per-row backdrop layer. Preserve the
+   frosted finish over artwork without filtering invisible menu buttons. */
+html.has-glass-fog:is([data-personal-wallpaper], [data-theme-variant="aurora"], [data-theme-variant="aestryon"], [data-theme-variant="kda-firestar"], [data-theme-variant="cosmos"])
+  .message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble {
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
 }
 /* Filtering a header or composer itself traps the window buttons and fixed

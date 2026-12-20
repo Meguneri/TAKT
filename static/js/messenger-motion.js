@@ -90,14 +90,55 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
     return slide;
   };
 
-  // Only the outbox starts this effect. Rows span the full chat width, so
-  // scaling about the centre would pull short messages away from their edge.
+  const sendTiming = { duration: 210, easing: 'cubic-bezier(.2,.7,.25,1)' };
   const animateMessage = (row) => {
-    const transformOrigin = mobileLayoutPreference.matches ? 'right center' : 'left center';
+    if (!mobileLayoutPreference.matches) {
+      // Clip the arriving content to its final row so the motion cannot
+      // increase scrollHeight and trigger another end-position correction.
+      return playMotion(row, [
+        { opacity: .8, overflow: 'clip' }, { opacity: 1, overflow: 'clip' },
+      ], sendTiming);
+    }
+    const transformOrigin = 'right center';
     return playMotion(row, [
       { opacity: .65, transform: 'translateY(7px) scale(.97)', transformOrigin },
       { opacity: 1, transform: 'translateY(0) scale(1)', transformOrigin },
     ], { duration: 210, easing: 'ease-out' });
+  };
+
+  // Measure before the reply preview and multiline input collapse. The
+  // scrollport stays pinned to its real end throughout the visual movement.
+  const captureSendMotion = () => {
+    if (mobileLayoutPreference.matches || motionPreference.matches || document.hidden
+        || app.classList.contains('is-initializing')) return;
+    const anchor = messageArea.lastElementChild;
+    if (!anchor?.matches('.message-row') || !anchor.lastElementChild) return;
+    const bounds = messageArea.getBoundingClientRect();
+    const start = anchor.lastElementChild.getBoundingClientRect();
+    if (start.bottom < bounds.top || start.bottom > bounds.bottom + 2) return;
+    const visible = [];
+    for (let row = anchor; row && visible.length < 36; row = row.previousElementSibling) {
+      if (row.getBoundingClientRect().bottom < bounds.top) break;
+      if (row.matches('.message-row, .date-divider')) visible.push(row);
+    }
+    return () => {
+      const next = messageArea.lastElementChild;
+      if (anchor.parentElement !== messageArea || next === anchor || !next?.matches('.message-row')) return;
+      // A rapid second send takes over at the previous visual position.
+      activeAnimations.get(anchor.lastElementChild)?.cancel();
+      const shift = start.top - anchor.lastElementChild.getBoundingClientRect().top;
+      if (shift < 1 || shift > Math.min(220, bounds.height * .65)) return;
+      const frames = [{transform: `translateY(${shift}px)`}, {transform: 'translateY(0)'}];
+      for (const row of [...visible, next]) {
+        if (row.classList.contains('date-divider')) {
+          playMotion(row, frames, sendTiming);
+          continue;
+        }
+        for (const child of row.children) {
+          if (!child.classList.contains('message-author-spacer')) playMotion(child, frames, sendTiming);
+        }
+      }
+    };
   };
 
   const animateMessages = (rows) => {
@@ -143,6 +184,6 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
   };
 
   return { motionValue, easingValue, playMotion, animateCollection, animateConversation,
-    animateConversationClose, animateMessage, animateMessages, animateBrandMessage, syncBrandVisibility, cancelMotion: (element) => activeAnimations.get(element)?.cancel() };
+    animateConversationClose, captureSendMotion, animateMessage, animateMessages, animateBrandMessage, syncBrandVisibility, cancelMotion: (element) => activeAnimations.get(element)?.cancel() };
 };
 })();

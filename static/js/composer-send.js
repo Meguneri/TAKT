@@ -6,7 +6,7 @@ window.TaktComposerSend = ({
   localComposerDrafts, draftSyncChains, outboxMemory, outboxChannel, outboxTabId, composerKey, captureLocalComposer,
   androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
   writeComposerRecord, writeComposerJournal, listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
-  renderOutboxItem, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
+  renderOutboxItem, captureSendMotion, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
   clearReply, closeFloatingMenus, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
   messageTextLength, messageTextLimit, waitForClientOperation, openChat, getState, getChatId, getCompressUploads,
   prepareAttachmentForUpload, renderComposerAttachments, clearComposerAttachments, syncHotsComposerPreview,
@@ -111,9 +111,12 @@ window.TaktComposerSend = ({
     // Once the durable outbox is visible, render without another async gap:
     // otherwise cleanup can replay a stale queued row over an active upload.
     if (Number(getState()?.current_user?.id) === snapshot.userId) scheduleOutboxFlush();
+    const settleSend = beforeRender && Number(getChatId()) === snapshot.chatId
+      && queuedAdditions.length && captureSendMotion?.();
     beforeRender?.();
     if (Number(getState()?.current_user?.id) === snapshot.userId) {
       queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
+      if (settleSend) settleSend();
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
     }
     // The outbox and transfer journal already protect this send. Cleanup may

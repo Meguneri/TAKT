@@ -10,6 +10,7 @@ window.TaktConversationViewport = ({
   const conversationViewportStorageKey = 'takt.conversation.viewport.v1';
 
   let lastStoredViewport = '';
+  let storedUserId = 0, storedChatId = 0;
 
   const readConversationViewport = (userId) => {
     try {
@@ -34,6 +35,8 @@ window.TaktConversationViewport = ({
       if (serialized === lastStoredViewport) return;
       sessionStorage.setItem(conversationViewportStorageKey, serialized);
       lastStoredViewport = serialized;
+      storedUserId = viewport.userId;
+      storedChatId = viewport.chatId;
     } catch {}
   };
 
@@ -49,6 +52,8 @@ window.TaktConversationViewport = ({
   };
 
   const scheduleConversationViewportCapture = () => {
+    // We persist the chat identity, not each scroll offset.
+    if (storedChatId && storedChatId === Number(getActiveChatId()) && storedUserId === Number(getUserId())) return;
     window.cancelAnimationFrame(conversationViewportFrame);
     conversationViewportFrame = window.requestAnimationFrame(captureConversationViewport);
   };
@@ -104,6 +109,8 @@ window.TaktConversationViewport = ({
   };
 
   const releaseConversationEnd = () => {
+    // Subsequent wheel/touch events are already detached from the live end.
+    if (!followsEnd() && conversationHasLeftEnd && !getPendingViewport()) return;
     setFollowsEnd(false);
     // Input arrives before the browser applies its default scroll. A queued
     // event from the old bottom position must not cancel that reading intent.
@@ -156,6 +163,7 @@ window.TaktConversationViewport = ({
     conversationResizeObserver?.disconnect();
     observed.clear();
     lastStoredViewport = '';
+    storedUserId = storedChatId = 0;
     sessionStorage.removeItem(conversationViewportStorageKey);
   };
 

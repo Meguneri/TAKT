@@ -84,7 +84,7 @@ body { font-size: var(--font-ui); }
   .message-meta { gap: 5px; margin-top: 5px; font-size: 11px; }
   .message-row.is-compact .message-bubble { padding: 11px 14px 8px; }
   .message-row.is-compact .message-meta { margin-top: 4px; }
-  .message-quote { gap: 10px; min-width: min(220px, 100%); margin-bottom: 8px; padding: 7px 10px; }
+  .message-quote { min-width: min(220px, 100%); }
   .message-quote-preview { width: 40px; height: 40px; border-radius: 8px; }
   .message-quote strong { font-size: 12.5px; }
   .message-quote-copy > span { max-width: min(470px, 60vw); font-size: 13.5px; }

@@ -41,6 +41,13 @@ let browser, page;
 // Capture short effects in the browser even if Playwright is busy receiving a response.
 function observeFeedback() {
   window.feedback = {sends:[], flights:[], waves:[]};
+  const sentRows = new WeakSet();
+  window.feedback.detached = [];
+  new MutationObserver(records => {
+    for (const {removedNodes} of records) for (const row of removedNodes) {
+      if (sentRows.has(row)) window.feedback.detached.push(row.dataset.messageBody);
+    }
+  }).observe(document.querySelector('.message-area'), {childList:true});
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
     if (this.matches('.saved-card-wave')) {
@@ -56,6 +63,7 @@ function observeFeedback() {
       });
     }
     if (this.matches('.message-row.outgoing')) {
+      sentRows.add(this);
       window.feedback.sends.push({body:this.dataset.messageBody, pending:this.classList.contains('is-pending'), duration:options.duration});
     }
     return animate.call(this, frames, options);
@@ -164,7 +172,8 @@ async function auditDevice(name, width, height) {
       await source.locator('.saved-message-confirmation').waitFor();
     }
     await page.locator('.saved-message-flight, .saved-card-ripple, .saved-message-confirmation').first().waitFor({state:'detached'});
-    const {sends,flights} = await page.evaluate(() => window.feedback);
+    const {sends,flights,detached} = await page.evaluate(() => window.feedback);
+    assert.deepEqual(detached, [], 'Confirmation must keep live outgoing text rows attached');
     Object.assign(result, {sends, flights:flights.slice(before)});
     assert.deepEqual(sends, expectedMotion.map(body => ({body, pending:true, duration:210})));
     assert.equal(result.flights.length, reduced || mobile ? 0 : 1);
