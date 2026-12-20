@@ -157,6 +157,9 @@ class MainActivity : TauriActivity() {
     appUpdateBridge.attach(webView)
     webView.addJavascriptInterface(appUpdateBridge, "TaktAppUpdates")
     super.onWebViewCreate(webView)
+    // Only the media viewer handles two-finger zoom, through its pointer events.
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
     ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
   }
 }

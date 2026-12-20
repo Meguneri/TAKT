@@ -396,3 +396,6 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     margin-bottom: var(--takt-navigation-height, 76px); padding-bottom: 2px;
   }
 }
+
+/* Disable viewport zoom only in the Android shell. The viewer handles its own pinch. */
+html[data-app-shell="native"][data-native-platform="android"] { touch-action: pan-x pan-y; }

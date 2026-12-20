@@ -2501,6 +2501,26 @@ html[data-theme="dark"] .quiet-mode:hover, html[data-theme="dark"] .user-avatar:
   transform-origin: top right;
   animation: popover-enter 180ms var(--ease-soft) both;
 }
+/* Keep feedback visible while Android hands off to its system file picker. */
+.attachment-popover button, .attach-button { touch-action: manipulation; }
+.attachment-popover button:is(:active, [aria-busy="true"]), .attach-button:active {
+  background: var(--soft-blue);
+  transition-duration: 45ms;
+}
+.attachment-popover button[aria-busy="true"] > span { position: relative; }
+.attachment-popover button[aria-busy="true"] > span::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  border: 2px solid var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .attachment-popover button:active > span { transform: scale(.91); }
+  .attachment-popover button > span { transition: transform 110ms var(--ease-out); }
+  .attachment-popover button[aria-busy="true"] > span::after {
+    inset: 2px; border-radius: 50%; border-color: var(--primary) transparent;
+    animation: attachment-opening .8s linear infinite;
+  }
+}
+@keyframes attachment-opening { to { transform: rotate(1turn); } }
 .attachment-popover:not([hidden]) { transform-origin: bottom left; }
 .media-picker:not([hidden]) { transform-origin: bottom right; }
 .profile-popover:not([hidden]) { transform-origin: bottom left; }
@@ -3544,6 +3564,9 @@ html[data-app-shell="native"][data-native-platform="macos"] :is(.list-header-act
     margin-bottom: var(--takt-navigation-height, 76px); padding-bottom: 2px;
   }
 }
+
+/* Disable viewport zoom only in the Android shell. The viewer handles its own pinch. */
+html[data-app-shell="native"][data-native-platform="android"] { touch-action: pan-x pan-y; }
 /* Playing a preview expands only its message, within the conversation width. */
 .message-bubble-line > .message-bubble-stack:has(.has-youtube-player) { width: 680px; max-width: calc(100% - 8px); }
 .message-bubble-line > .message-bubble-stack:has(.has-native-video-player) { width: min(var(--inline-player-width, 420px), calc(100% - 8px)); }

@@ -65,6 +65,50 @@ window.TaktMessengerInteractions = ({
   const openCard = (card) => card.dataset.inboxMessageId
     ? openInboxSource(card) : navigateToChat(Number(card.dataset.chatId));
 
+  let pendingPicker = null;
+  const openAttachmentPicker = button => {
+    if (pendingPicker) return;
+    dismissMobileKeyboard();
+    const photo = button.dataset.attachment === 'photo';
+    fileInput.dataset.asFile = String(!photo);
+    fileInput.accept = photo ? 'image/*,video/*' : '';
+    if (document.documentElement.dataset.nativePlatform !== 'android') {
+      attachmentPopover.hidden = true;
+      fileInput.click();
+      return;
+    }
+
+    const hint = button.querySelector('small');
+    const previous = hint.textContent;
+    const finish = () => {
+      if (pendingPicker !== finish) return;
+      pendingPicker = null;
+      clearTimeout(timer);
+      fileInput.removeEventListener('change', finish);
+      fileInput.removeEventListener('cancel', finish);
+      document.removeEventListener('visibilitychange', finish);
+      window.removeEventListener('blur', finish);
+      attachmentPopover.hidden = true;
+      button.removeAttribute('aria-busy');
+      hint.textContent = previous;
+    };
+    pendingPicker = finish;
+    button.setAttribute('aria-busy', 'true');
+    hint.textContent = photo ? tr('Открываем галерею…', 'Opening gallery…') : tr('Открываем файлы…', 'Opening files…');
+    fileInput.addEventListener('change', finish);
+    fileInput.addEventListener('cancel', finish);
+    document.addEventListener('visibilitychange', finish);
+    window.addEventListener('blur', finish);
+    // Some WebViews omit cancel. Never leave the action locked in that case.
+    const timer = setTimeout(finish, 3000);
+    // The synthetic input click is inside this action, not an outside menu click.
+    const keepOpen = event => event.stopPropagation();
+    fileInput.addEventListener('click', keepOpen);
+    try { fileInput.click(); } // Keep Android's transient user activation.
+    catch { finish(); showToast(tr('Не удалось открыть выбор файла', 'Could not open the file picker')); }
+    finally { fileInput.removeEventListener('click', keepOpen); }
+  };
+
   const bindMessengerInteractions = () => {
     app.addEventListener('click', (event) => {
       if (handleComposerAttachmentClick(event)) return;
@@ -124,6 +168,7 @@ window.TaktMessengerInteractions = ({
         closeSearch();
         void openCard(chatCard);
       }
+      if (actionTarget?.dataset.action === 'attach' && pendingPicker) { pendingPicker(); return; }
       handleAction(actionTarget?.dataset.action, actionTarget, event);
       const authTab = event.target.closest('[data-auth-mode]');
       if (authTab) setAuthMode(authTab.dataset.authMode);
@@ -131,14 +176,12 @@ window.TaktMessengerInteractions = ({
       if (laterOption) saveReminder(laterOption);
       const attachment = event.target.closest('[data-attachment]');
       if (attachment) {
-        attachmentPopover.hidden = true;
-        if (attachment.dataset.attachment === 'voice') void startRecording();
-        else {
-          dismissMobileKeyboard();
-          fileInput.dataset.asFile = String(attachment.dataset.attachment === 'file');
-          fileInput.accept = attachment.dataset.attachment === 'photo' ? 'image/*,video/*' : '';
-          fileInput.click();
-        }
+        if (pendingPicker) return;
+        if (attachment.dataset.attachment === 'voice') {
+          attachmentPopover.hidden = true;
+          void startRecording();
+        } else openAttachmentPicker(attachment);
+        return;
       }
       handleMediaPickerClick(event);
       const person = event.target.closest('[data-person-username]');
