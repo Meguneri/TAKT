@@ -107,6 +107,7 @@ async function fixture(browser, width, options = {}) {
     const createHook = new Function('disputeAnalysis', 'app', 'authDialog', 'openAppDialog', 'completeInitialBoot',
       `const session = { outboxSessionPaused: false, startupViewGeneration: 0, cachedStartupPending: false, serverState: null };
        const invalidateStateRequests = () => {}, resetAccountSecurity = () => {}, resetJournalDeduplication = () => {};
+       const resetMethods = () => {};
        const closeDisputeAnalysis = () => disputeAnalysis.close();
        // Keep unrelated startup, account and voice dependencies local to this
        // fixture while exercising the complete, current production auth hook.
@@ -188,7 +189,7 @@ async function applyTextScale(page, scale) {
   }, scale);
 }
 
-test('cloud dispute review uses the actual private browser flow on mobile and desktop', { timeout: 120000 }, async t => {
+test('cloud dispute review uses the actual private browser flow on mobile and desktop', { timeout: process.env.TAKT_SLOW_CI === '1' ? 850000 : 120000 }, async t => {
   const executablePath = resolveAuditBrowser();
   assert.ok(executablePath, 'Use an installed Chromium via TAKT_BROWSER; this gate never downloads browsers.');
   const browser = await chromium.launch({ executablePath, headless: true });

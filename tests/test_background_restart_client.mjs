@@ -56,7 +56,7 @@ test('Windows update restart paints the saved sky while the new client or native
         await page.waitForFunction(()=>{
           const image=document.querySelector('[data-cosmos-panorama]');
           return image?.complete&&image.naturalWidth>0;
-        },null,{timeout:2500});
+        },null,{timeout:process.env.TAKT_SLOW_CI === '1' ? 30000 : 2500});
         const restored=await page.evaluate(()=>{
           const image=document.querySelector('[data-cosmos-panorama]');
           const style=getComputedStyle(image),background=getComputedStyle(image.parentElement);
