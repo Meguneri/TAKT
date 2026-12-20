@@ -177,28 +177,101 @@ window.TaktConversationList = ({
     }
   };
 
+  let callFilter = 'all';
   const renderCalls = () => {
     list.removeAttribute('aria-busy');
     list.hidden = false;
     list.replaceChildren();
-    const calls = getState()?.calls || [];
-    if (!calls.length) {
+    const state = getState(), calls = state?.calls || [];
+    const incoming = call => Number(call.initiator_id) !== Number(state.current_user?.id);
+    const missed = call => incoming(call) && (call.missed || call.status === 'declined');
+    const day = date => {
+      const now = new Date();
+      if (date.toDateString() === now.toDateString()) return tr('Сегодня','Today');
+      now.setDate(now.getDate() - 1);
+      if (date.toDateString() === now.toDateString()) return tr('Вчера','Yesterday');
+      return date.toLocaleDateString(getLocale(), {day:'numeric',month:'long',...(date.getFullYear() !== new Date().getFullYear() && {year:'numeric'})});
+    };
+    const detail = call => {
+      const mode = call.mode === 'video' ? tr('Видео', 'Video') : tr('Аудио', 'Audio');
+      if (missed(call)) return tr('Пропущенный','Missed') + ' · ' + mode;
+      if (call.status === 'ringing') return tr('Ожидает ответа','Ringing');
+      if (call.status === 'active') return tr('Идёт сейчас','In progress');
+      if (call.status === 'declined') return tr('Отклонён','Declined');
+      if (call.missed) return tr('Без ответа','No answer');
+      const seconds = Math.floor((Date.parse(call.ended_at)-Date.parse(call.answered_at))/1000);
+      const duration = Number.isFinite(seconds) && seconds >= 0 ? ' · ' + Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0') : '';
+      return mode + duration;
+    };
+    const dial = async call => {
+      const id = Number(call.chat_id);
+      try {
+        await navigateToChat(id);
+        if (Number(getActiveChatId()) === id && state.current_user?.id === getState()?.current_user?.id) {
+          app.querySelector('[data-action="call"]')?.click();
+        }
+      } catch (error) { showToast(error.message); }
+    };
+    const profile = call => {
+      const dialog = make('dialog','call-details');
+      dialog.setAttribute('aria-label',tr('Об абоненте','Call details'));
+      const shell = make('section','dialog-shell');
+      const close = make('button','','×'); close.type = 'button';
+      close.setAttribute('aria-label',tr('Закрыть','Close'));
+      close.onclick = () => dialog.close();
+      const header = make('header','dialog-header');
+      header.append(make('h2','',tr('Об абоненте','Call details')),close);
+      const hero = make('div','caller-hero');
+      const phone = make('button','',tr('Позвонить','Call'));
+      const chat = make('button','',tr('Написать','Message'));
+      phone.type = chat.type = 'button';
+      phone.onclick = () => { dialog.close(); void dial(call); };
+      chat.onclick = () => { dialog.close(); void navigateToChat(Number(call.chat_id)); };
+      hero.append(makeAvatar('avatar avatar-blue',call.avatar || 'Т',call.title),make('strong','',call.title),phone,chat);
+      shell.append(header,hero,make('h3','',tr('История звонков','Call history')));
+      for (const item of calls.filter(c => c.chat_id === call.chat_id)) {
+        const entry = make('div','caller-entry' + (missed(item) ? ' missed' : ''));
+        entry.append(make('strong','',missed(item) ? tr('Пропущенный','Missed') : incoming(item) ? tr('Входящий','Incoming') : tr('Исходящий','Outgoing')),
+          make('span','',day(new Date(item.created_at)) + ' · ' + formatTime(item.created_at)),make('small','',detail(item)));
+        shell.append(entry);
+      }
+      dialog.append(shell); app.append(dialog);
+      dialog.addEventListener('close', () => dialog.remove(), {once:true}); dialog.showModal();
+    };
+    if (calls.length) {
+      const tabs = make('div','call-filters');
+      for (const [filter,label] of [['all',tr('Все','All')],['missed',tr('Пропущенные','Missed')],['video',tr('Видео','Video')]]) {
+        const tab = make('button','',label); tab.type = 'button';
+        tab.setAttribute('aria-pressed',String(callFilter === filter));
+        tab.onclick = () => { callFilter = filter; renderCalls(); list.querySelector('.call-filters [aria-pressed=true]')?.focus(); };
+        tabs.append(tab);
+      }
+      list.append(tabs);
+    }
+    const visible = calls.filter(c => callFilter === 'all' || (callFilter === 'missed' ? missed(c) : c.mode === 'video'));
+    if (!visible.length) {
       const empty = make('div', 'empty-state');
-      empty.innerHTML = `<span>${iconMarkup('phone')}</span><strong>${tr('Звонков пока нет', 'No calls yet')}</strong><p>${tr('Откройте личный чат и нажмите кнопку звонка.', 'Open a direct chat and press the call button.')}</p>`;
+      empty.innerHTML = '<span>' + iconMarkup('phone') + '</span>';
+      empty.append(make('strong','',tr('Звонков пока нет','No calls yet')));
+      if (!calls.length) empty.append(make('p','',tr('Откройте личный чат и нажмите кнопку звонка.', 'Open a direct chat and press the call button.')));
       list.append(empty); return;
     }
-    calls.forEach((call) => {
-      const card = make('article', 'call-card');
-      const avatar = makeAvatar(`avatar avatar-${call.accent || 'blue'}`, call.avatar || 'Т', call.title);
-      const copy = make('div', 'call-card-copy');
-      const result = call.status === 'declined' ? tr('Отклонён', 'Declined') : call.status === 'ended' ? tr('Завершён', 'Ended') : call.status === 'active' ? tr('Идёт сейчас', 'In progress') : tr('Ожидает ответа', 'Waiting for answer');
-      copy.append(make('strong', '', call.title), make('span', '', `${call.mode === 'video' ? tr('Видео', 'Video') : tr('Аудио', 'Audio')} · ${result} · ${formatTime(call.created_at)}`));
-      const button = make('button', ''); button.type = 'button'; button.dataset.chatId = call.chat_id;
-      copy.title = [call.title, copy.lastChild.textContent].join(' · ');
-      button.title = tr('Открыть чат', 'Open chat');
-      button.setAttribute('aria-label', button.title + ' · ' + call.title);
-      button.innerHTML = iconMarkup('chat');
-      card.append(avatar, copy, button); list.append(card);
+    let previous;
+    visible.forEach(call => {
+      const date = day(new Date(call.created_at));
+      if (date !== previous) list.append(make('h3','call-date',date));
+      previous = date;
+      const card = make('article', 'call-card history-call' + (missed(call) ? ' missed' : ''));
+      const info = make('button','caller-info'); info.type = 'button';
+      const copy = make('span', 'call-card-copy');
+      copy.append(make('strong', '', call.title), make('span', '', (incoming(call) ? '↙ ' : '↗ ') + detail(call)));
+      info.append(makeAvatar('avatar avatar-' + (call.accent || 'blue'), call.avatar || 'Т', call.title),copy,make('time','',formatTime(call.created_at)));
+      info.onclick = () => profile(call);
+      const button = make('button','redial'); button.type = 'button';
+      button.setAttribute('aria-label',tr('Позвонить','Call') + ' · ' + call.title);
+      button.innerHTML = iconMarkup('phone');
+      button.onclick = () => void dial(call);
+      card.append(info, button); list.append(card);
     });
   };
 

@@ -69,6 +69,7 @@ window.TaktMessengerBindings = (runtime) => {
   } = runtime.account;
 
   const settingsCommands = window.TaktSettingsCommands({
+    session,
     app, tr, profilePopover, settingsDialog, privacyDialog, themeChoices, realtime, iconMarkup, showToast,
     setTheme, setMessageColor, setLauncherIcon, setThemePickerOpen, closeFloatingMenus, togglePopover, refreshCacheSettingsHint, clearCache,
     openAppDialog, installApp, openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar,

@@ -34,7 +34,7 @@ window.TaktClientSession = ({
     closeDisputeAnalysis();
     session.outboxSessionPaused = true;
     app.classList.add('is-locked');
-    if (!authDialog.open) openAppDialog(authDialog);
+    if (!authDialog.open) { resetMethods(); openAppDialog(authDialog); }
     completeInitialBoot();
   };
 
@@ -73,6 +73,7 @@ window.TaktClientSession = ({
   const setAuthMode = (mode) => {
     if (mode !== session.authMode && (mode === 'recover' || session.authMode === 'recover')) authForm.elements.password.value = '';
     session.authMode = mode;
+    resetMethods();
     authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
     app.querySelector('#auth-title').textContent = mode === 'recover' ? tr('Восстановить доступ', 'Recover account') : mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти в Такт', 'Sign in to Takt');
     app.querySelector('[data-auth-name]').hidden = mode !== 'register';
@@ -89,6 +90,41 @@ window.TaktClientSession = ({
     authError.hidden = true;
   };
 
+  const identity = window.TaktIdentity = {
+    supportsKey: value => value?.passkey_origin === location.origin && !!window.PublicKeyCredential?.parseRequestOptionsFromJSON && !!window.PublicKeyCredential?.parseCreationOptionsFromJSON,
+    google: async mode => {
+      const native = window.__TAURI__?.core?.invoke;
+      const tab = native ? null : window.open('about:blank', '_blank');
+      if (tab) tab.opener = null;
+      try {
+        const data = await requestJson('/api/auth/google/start', {method: 'POST', body: JSON.stringify({mode})});
+        if (new URL(data.url).origin !== 'https://accounts.google.com') throw new Error('Google OAuth');
+        if (native) await native('open_external_url', {url: data.url});
+        else if (tab) tab.location.replace(data.url);
+        else throw new Error(tr('Разрешите открытие новой вкладки для Google', 'Allow a new tab for Google'));
+        return data.ticket;
+      } catch (error) { tab?.close(); throw error; }
+    },
+  };
+  let capabilities = {}, googleTicket = '', alternative = null;
+  const updateMethods = () => {
+    const google = authForm.querySelector('[data-google]');
+    if (!google) return;
+    google.hidden = !capabilities.google_available || session.authMode === 'recover' || session.hostedAuth;
+    authForm.querySelector('[data-key]').hidden = session.authMode !== 'login' || !identity.supportsKey(capabilities) || session.hostedAuth;
+  };
+  const resetMethods = () => {
+    googleTicket = ''; alternative = null;
+    authForm.querySelectorAll('[data-identity-field]').forEach(node => {
+      node.hidden = true;
+      const input = node.querySelector('input');
+      if (input.type === 'checkbox') input.checked = false;
+      else input.value = '';
+      input.required = false;
+    });
+    authForm.querySelectorAll('[data-local-login]').forEach(node => { node.hidden = false; node.querySelector('input').disabled = false; });
+    updateMethods();
+  };
   const syncStartupConnection = () => renderConnectionState(navigator.onLine === false ? 'offline' : 'unavailable');
   const restoreCachedStartup = async () => {
     const generation = session.startupViewGeneration;
@@ -126,6 +162,7 @@ window.TaktClientSession = ({
   const establishFrontendSession = async () => {
     const sessionData = await requestStartupJson('/api/session');
     session.hostedAuth = Boolean(sessionData.hosted_auth);
+    capabilities = sessionData; updateMethods();
     app.querySelector('[data-action="account-security"]').hidden = session.hostedAuth;
     app.querySelector('[data-auth-recover-link]').hidden = session.hostedAuth || session.authMode === 'recover';
     if (demoAuth) demoAuth.hidden = !sessionData.demo_available;
@@ -199,21 +236,69 @@ window.TaktClientSession = ({
   };
 
   const bindAuthForm = () => {
+    const submit = app.querySelector('[data-auth-submit]');
+    const showError = error => {
+      const field = error.code === 'OTP_REQUIRED' ? 'otp' : error.code === 'PASSWORD_LEAKED' ? 'accept_risk' : '';
+      if (field) {
+        const input = authForm.elements[field];
+        input.closest('label').hidden = false;
+        input.required = true;
+        input.focus();
+      }
+      authError.textContent = error.message;
+      authError.hidden = false;
+    };
+    const begin = async method => {
+      resetMethods(); authError.hidden = true; submit.disabled = true;
+      const mode = session.authMode;
+      try {
+        if (method === 'google') {
+          const ticket = await identity.google(mode);
+          if (mode !== session.authMode || !authDialog.open) return;
+          googleTicket = ticket;
+          const input = authForm.elements.proof;
+          input.closest('label').hidden = false;
+          input.required = true;
+          input.focus();
+        } else {
+          const {ticket, options} = await requestJson('/api/auth/passkey/start', {method:'POST', body:'{}'});
+          const credential = await navigator.credentials.get({publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options)});
+          if (!authDialog.open || mode !== session.authMode) return;
+          alternative = {method, credential:credential.toJSON(), ticket};
+        }
+        if (mode === 'login') authForm.querySelectorAll('[data-local-login]').forEach(node => { node.hidden = true; node.querySelector('input').disabled = true; });
+      } catch (error) { showError(error); }
+      finally { submit.disabled = false; }
+      if (alternative) authForm.requestSubmit();
+    };
+    authForm.querySelector('[data-google]')?.addEventListener('click', () => void begin('google'));
+    authForm.querySelector('[data-key]')?.addEventListener('click', () => void begin('key'));
+    authForm.elements.password.addEventListener('input', () => {
+      const box = authForm.elements.accept_risk;
+      if (!box) return;
+      box.checked = box.required = false; box.closest('label').hidden = true;
+      authError.hidden = true;
+    });
     authForm.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const submit = app.querySelector('[data-auth-submit]');
+      if (submit.disabled) return;
       submit.disabled = true; authError.hidden = true;
-      const payload = { username: authForm.elements.username.value, password: authForm.elements.password.value };
-      if (session.authMode === 'register') payload.display_name = authForm.elements.display_name.value;
-      if (session.authMode === 'recover') {
+      const mode = session.authMode;
+      const sso = mode === 'login' && (googleTicket || alternative);
+      const payload = sso ? {...alternative} : { username: authForm.elements.username.value, password: authForm.elements.password.value };
+      if (googleTicket) Object.assign(payload, {method:'google', ticket:googleTicket, proof:authForm.elements.proof.value});
+      if (authForm.elements.otp?.required) payload.otp = authForm.elements.otp.value;
+      if (authForm.elements.accept_risk?.checked) payload.accept_risk = true;
+      if (mode === 'register') payload.display_name = authForm.elements.display_name.value;
+      if (mode === 'recover') {
         payload.new_password = payload.password; delete payload.password;
         payload.recovery_code = authForm.elements.recovery_code.value;
       }
       try {
-        const data = await requestJson(`/api/auth/${session.authMode}`, { method: 'POST', body: JSON.stringify(payload) });
+        const data = await requestJson('/api/auth/' + (sso ? 'identity' : mode), { method: 'POST', body: JSON.stringify(payload) });
         session.accountSwitchPending = false; app.querySelector('[data-cancel-account-switch]').hidden = true;
-        resetStateSynchronization(); session.csrfToken = data.csrf_token || ''; authForm.reset(); hideAuth(); await bootAuthenticated();
-      } catch (error) { authError.textContent = error.message; authError.hidden = false; }
+        resetStateSynchronization(); session.csrfToken = data.csrf_token || ''; authForm.reset(); resetMethods(); hideAuth(); await bootAuthenticated();
+      } catch (error) { if (mode === session.authMode) showError(error); }
       finally { submit.disabled = false; }
     });
   };

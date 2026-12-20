@@ -24,6 +24,7 @@ takt_realtime_routes.py
 takt_push_delivery.py
 takt_push_queue.py
 takt_account.py
+takt_identity.py
 takt_feeds.py
 takt_hero_packs.py
 takt_spotify.py

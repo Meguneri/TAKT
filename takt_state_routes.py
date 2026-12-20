@@ -107,6 +107,8 @@ def register_state_routes(
         calls = connection.execute(
             """
             SELECT calls.*, chats.title, chats.kind AS chat_kind, chats.avatar, chats.accent,
+                   EXISTS(SELECT 1 FROM messages m WHERE m.sender_id=calls.initiator_id AND m.chat_id=calls.chat_id
+                          AND m.client_id='call-' || calls.id AND m.kind='system') AS missed,
                    initiator.display_name AS initiator_name
             FROM calls JOIN chats ON chats.id = calls.chat_id
             JOIN chat_members membership ON membership.chat_id = calls.chat_id AND membership.user_id = ?

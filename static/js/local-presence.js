@@ -3,7 +3,7 @@
 
 window.TaktLocalPresence = ({
   getState, getChatId, getNativeAppForeground, requestJson, messageInput, confirmReadWhileComposing,
-  markChatReadAfterIdle,
+  markChatReadAfterIdle, onLoginAlert,
 }) => {
   let presenceTimer = 0;
   let presenceInactiveTimer = 0;
@@ -96,7 +96,9 @@ window.TaktLocalPresence = ({
     if (!presenceWindowActive()) { suspendPresence(true); return; }
     presenceHeartbeatBusy = true;
     try {
-      await publishPresence(true);
+      const owner = getState()?.current_user?.id;
+      const data = await publishPresence(true);
+      if (data?.login_alert && owner === getState()?.current_user?.id) onLoginAlert?.();
     } catch { /* the realtime reconnect loop also detects connectivity */ }
     finally {
       presenceHeartbeatBusy = false;

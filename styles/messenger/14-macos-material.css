@@ -92,8 +92,8 @@ html[data-theme].has-glass-fog {
   --fog-tint: transparent;
 }
 html[data-theme="light"].has-glass-fog {
-  --fog-tint: color-mix(in srgb, var(--primary) 13%, transparent);
-  --glass-light: color-mix(in srgb, var(--primary) 20%, transparent);
+  --fog-tint: color-mix(in srgb, var(--blue) 13%, transparent);
+  --glass-light: color-mix(in srgb, var(--blue) 20%, transparent);
 }
 html[data-theme].has-glass-fog[data-personal-wallpaper] {
   --glass-sidebar: color-mix(in srgb, var(--surface-solid) 54%, transparent);

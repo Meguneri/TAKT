@@ -163,7 +163,7 @@ test('only a selected Cosmos theme eagerly loads its original panorama', () => {
   }
 });
 
-test('unchanged dates retain their elements and equal widths without another layout measurement', () => {
+test('unchanged dates retain their elements without any layout measurement', () => {
   let reads = 0;
   const node = (day = '', id = '') => ({
     dateTime: day, dataset: {messageId:id}, textContent: '', attributes: {}, parentNode: null,
@@ -197,8 +197,7 @@ test('unchanged dates retain their elements and equal widths without another lay
   context.sync(messages);
   assert.deepEqual(area.querySelectorAll('.date-divider'),first);
   assert.equal(reads,measured,'receipt updates must not measure unchanged date labels');
-  assert.equal(first[0].style.values.get('--date-divider-inline-size'),first[1].style.values.get('--date-divider-inline-size'));
-  assert.equal(indicator.style.values.get('--date-divider-inline-size'),first[0].style.values.get('--date-divider-inline-size'));
+  assert.equal(measured,0,'date widths should be intrinsic from the first render');
   context.sync(messages.slice(2));
   assert.equal(area.querySelectorAll('.date-divider').length,1);
   // Server ID order can revisit a date, for example after a delayed album send.

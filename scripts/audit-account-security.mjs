@@ -86,7 +86,7 @@ try {
     assert.ok(!stored.includes(code), 'Recovery code must never be persisted');
     await page.getByRole('button', {name: 'Я сохранил код', exact: true}).click();
     assert.equal(await page.locator('.account-recovery-code').count(), 0);
-    await page.getByRole('button', {name: 'Пароль Сменить пароль', exact: false}).click();
+    await page.getByRole('button', {name: 'Пароль Такта. Сменить пароль', exact: false}).click();
     const form = page.locator('[data-account-password-form]');
     await form.locator('[name="current_password"]').fill('wrong-password');
     await form.locator('[name="new_password"]').fill('changed-password');
@@ -104,7 +104,7 @@ try {
     await page.getByRole('button', {name: 'Я сохранил код', exact: true}).click();
     await page.getByRole('button', {name: 'Мои жалобы', exact: false}).click();
     await page.getByText(name === 'desktop' ? 'Сообщение удалено' : 'Жалоб пока нет', {exact: true}).waitFor();
-    await page.locator('[data-account-security-dialog] .dialog-header button').click();
+    await page.locator('[data-account-security-dialog] .security-close').click();
     // A clean browser must recover via the visible login form, not an API shortcut.
     const recovered = await browser.newContext({viewport: {width, height}, isMobile: width < 821, hasTouch: width < 821, serviceWorkers: 'block'});
     const login = await recovered.newPage(); login.on('pageerror', error => report.errors.push(error.message));
@@ -143,7 +143,7 @@ try {
     assert.equal((await recovered.request.get(base + '/api/account/security')).status(), 200, 'Cancel must preserve the account');
     await login.getByRole('button', {name: 'Удалить мой аккаунт', exact: true}).click();
     await login.locator('[data-confirm-accept]').click();
-    await login.waitForFunction(() => document.querySelector('[data-auth-dialog]').open);
+    await login.locator('[data-auth-dialog][open]').waitFor({state:'visible'});
     assert.equal((await recovered.request.get(base + '/api/account/security')).status(), 401);
     const retained = await login.evaluate(async (id) => {
       const db = await new Promise(resolve => { const request=indexedDB.open('takt-composer');request.onsuccess=()=>resolve(request.result); });

@@ -35,12 +35,12 @@ if (useVerifiedReleaseReceipt()) {
   try {
     // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
     const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_dispute_ui_client.mjs']);
-    const deadline = Date.now() + 300000;
+    const deadline = Date.now() + (process.env.TAKT_SLOW_CI === '1' ? 1800000 : 300000);
     const run = async (files, concurrency) => {
       if (!files.length) return;
       const timeout = deadline - Date.now();
       if (timeout <= 0) throw new Error('Client regression deadline reached');
-      await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=' + concurrency, '--test-timeout=180000', ...files], {
+      await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=' + concurrency, process.env.TAKT_SLOW_CI === '1' ? '--test-timeout=600000' : '--test-timeout=180000', ...files], {
         cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout, killSignal: 'SIGKILL', windowsHide: true,
       });
     };

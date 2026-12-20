@@ -12,6 +12,7 @@ import secrets
 from pathlib import Path
 
 from flask import jsonify, request, session
+import takt_identity
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS account_security (
 def register_routes(app, *, get_db, login_required, csrf_required, current_user_id,
                     establish_session, request_device_id, utc_now, enforce_request_limit,
                     client_network_address, normalize_username, is_service_moderator,
-                    emit_chat_event, unlink_if_available, session_credentials_revoked):
+                    emit_chat_event, unlink_if_available, session_credentials_revoked, reactivate):
     def private_response(payload, status=200):
         response = jsonify(payload)
         response.headers['Cache-Control'] = 'no-store'
@@ -74,7 +75,17 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         if not current or current['username'] != user['username'] or current['password_hash'] != user['password_hash']:
             db.rollback()
             return private_response({'error': 'Подтвердите текущий пароль', 'code': 'REAUTH_REQUIRED'}, 403)
+        payload = request.get_json(silent=True) or {}
+        if not (request.endpoint == 'identity_change' and payload.get('action') == 'key-start'):
+            if error := takt_identity.require_factor(db, user['id'], payload):
+                return private_response(error, 403)
         return None
+
+    takt_identity.register(app, get_db=get_db, login_required=login_required, csrf_required=csrf_required,
+                           current_user_id=current_user_id, authenticated_password=authenticated_password,
+                           lock_authenticated_mutation=lock_authenticated_mutation, reply=private_response,
+                           limit=enforce_request_limit, address=client_network_address,
+                           establish_session=establish_session, reactivate=reactivate)
 
     def password_error(password):
         return not 8 <= len(password) <= 1024
@@ -86,6 +97,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         row = db.execute('SELECT recovery_hash,recovery_created_at,recovery_used_at FROM account_security WHERE user_id=?', (user_id,)).fetchone()
         user = db.execute('SELECT password_hash FROM users WHERE id=?', (user_id,)).fetchone()
         return private_response({
+            **takt_identity.info(db, user_id),
             'password_auth': bool(user and user['password_hash']),
             'recovery_ready': bool(row and row['recovery_hash'] and not row['recovery_used_at']),
             'recovery_created_at': row['recovery_created_at'] if row else None,
@@ -121,6 +133,9 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         user, error = authenticated_password(payload)
         if error:
             return error
+        leaked = takt_identity.check_password(password)
+        if warning := takt_identity.leak_warning(leaked, payload):
+            return private_response(warning, 409)
         password_hash = generate_password_hash(password)
         if error := lock_authenticated_mutation(user):
             return error
@@ -128,6 +143,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         device_id = request_device_id()
         db.execute('UPDATE users SET password_hash=? WHERE id=?', (password_hash, user['id']))
         db.execute('UPDATE account_security SET recovery_hash=NULL,recovery_used_at=? WHERE user_id=?', (now, user['id']))
+        takt_identity.remember(db, user['id'], leaked, changed=True)
         revoke_credentials(db, user['id'], now, preserve_device=device_id)
         # Rotate the cookie binding too, making copies of the old cookie unusable.
         token = establish_session(int(user['id']), device_id=device_id)
@@ -161,6 +177,9 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         row = recovery_snapshot()
         if not valid_recovery(row):
             return private_response({'error': 'Логин или код восстановления не подходит', 'code': 'RECOVERY_INVALID'}, 401)
+        leaked = takt_identity.check_password(password)
+        if warning := takt_identity.leak_warning(leaked, payload):
+            return private_response(warning, 409)
         password_hash = generate_password_hash(password)
         db.execute('BEGIN IMMEDIATE')
         current = recovery_snapshot()
@@ -170,6 +189,8 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         now = utc_now()
         db.execute('UPDATE account_security SET recovery_hash=NULL,recovery_used_at=? WHERE user_id=?', (now, row['id']))
         db.execute('UPDATE users SET password_hash=? WHERE id=?', (password_hash, row['id']))
+        db.execute('DELETE FROM login_protection WHERE user_id=?', (row['id'],))
+        takt_identity.remember(db, row['id'], leaked, changed=True)
         revoke_credentials(db, row['id'], now)
         token = establish_session(int(row['id']))
         return private_response({'ok': True, 'authenticated': True, 'csrf_token': token})
@@ -230,6 +251,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         db.execute('UPDATE chat_invites SET revoked_at=?,revoked_by=? WHERE created_by=? AND revoked_at IS NULL', (now, user_id, user_id))
         db.execute('UPDATE chat_members SET removed_at=? WHERE user_id=?', (now, user_id))
         db.execute('DELETE FROM push_deliveries WHERE user_id=?', (user_id,))
+        db.execute("DELETE FROM login_protection WHERE user_id=?", (user_id,))
         db.execute("UPDATE users SET username=?,display_name='Удалённый аккаунт',avatar='×',bio='',password_hash=NULL,platform_user_id=NULL,last_seen=NULL WHERE id=?",
                    ('deleted_' + secrets.token_hex(16), user_id))
         db.execute('''INSERT INTO account_security(user_id,deleted_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET

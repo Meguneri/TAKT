@@ -3717,14 +3717,11 @@ test('phone chat list removes redundant headings and uses compact conversation r
   assert.match(css, /\.list-header:is\(\[data-list-view="chats"\], \[data-list-view="spaces"\]\) ~ \.inbox-list \.view-card \.avatar \{ width: 38px; height: 38px; \}/);
 });
 
-test('conversation date dividers share the width of the longest visible label', () => {
+test('conversation date dividers fit their text without measuring the history', () => {
   const dateSource = readFileSync(new URL('../static/js/conversation-dates.js', import.meta.url), 'utf8');
   assert.match(html, /class="date-scroll-indicator" data-date-scroll-indicator hidden aria-hidden="true"/);
-  assert.match(css, /\.date-divider \{[^}]*inline-size: var\(--date-divider-inline-size, max-content\);[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 9px;/);
-  assert.match(dateSource, /missing\.forEach\(\(divider\) => divider\.style\.removeProperty\('--date-divider-inline-size'\)\);/);
-  assert.match(dateSource, /context\.measureText\(label\)\.width \+ padding/);
-  assert.match(dateSource, /document\.fonts\.ready\.then\(\(\) => window\.requestAnimationFrame/);
-  assert.match(dateSource, /dividers\.forEach\(\(divider\) => divider\.style\.setProperty\('--date-divider-inline-size', `\$\{widestDivider\}px`\)\)/);
+  assert.match(css, /\.date-divider, \.date-scroll-indicator \{[^}]*inline-size: max-content;[^}]*max-inline-size: calc\(100% - 32px\);[^}]*padding: 4px 13px;/);
+  assert.doesNotMatch(dateSource, /measureText|scrollWidth|--date-divider-inline-size/);
   assert.match(dateSource, /const syncConversationDateIndicator = \(\) => \{[\s\S]*?dateScrollIndicator\.textContent = activeDivider\.textContent;[\s\S]*?dateScrollIndicator\.hidden = false;/);
   assert.match(historyControlsSource, /messageArea\.addEventListener\('scroll',[\s\S]*?syncConversationDateIndicator\(\);[\s\S]*?dateScrollIndicator\.hidden = true;[\s\S]*?\}, 650\);/);
 });

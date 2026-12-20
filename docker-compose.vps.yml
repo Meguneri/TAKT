@@ -14,6 +14,10 @@ services:
         max-file: "3"
     environment:
       TAKT_PRODUCTION: "1"
+      TAKT_BREACH_CHECK: "${TAKT_BREACH_CHECK:-1}"
+      TAKT_AUTH_ORIGIN: "${TAKT_AUTH_ORIGIN:-}"
+      TAKT_GOOGLE_CLIENT_ID: "${TAKT_GOOGLE_CLIENT_ID:-}"
+      TAKT_GOOGLE_CLIENT_SECRET: "${TAKT_GOOGLE_CLIENT_SECRET:-}"
       TAKT_SECRET_KEY: "${TAKT_SECRET_KEY}"
       TAKT_DATABASE: /data/takt.sqlite3
       TAKT_UPLOAD_FOLDER: /data/uploads

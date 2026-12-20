@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Такт · Вход через Google</title>
+<style nonce="{{ nonce }}">
+*{box-sizing:border-box}
+body{margin:0;padding:18px;min-height:100vh;min-height:100dvh;display:grid;place-items:center;color:#f4f5ff;background:radial-gradient(ellipse at 15% 10%,#302762,transparent 60%),radial-gradient(ellipse at bottom right,#173e50,transparent 54%),#101427;font:16px/1.5 system-ui,sans-serif}
+main{width:min(100%,430px);min-width:0;padding:clamp(18px,6vw,32px);background:#171e34ed;border:1px solid #ffffff21;border-radius:24px;box-shadow:0 16px 65px #0002}
+header{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:750}
+h1{font-size:21px;margin:24px 0 10px}p{color:#c5cce5;margin:0 0 20px}small{display:block;color:#b5bdd8;margin-top:16px}
+input,button{display:block;width:100%;border:1px solid #ffffff20;border-radius:12px;color:inherit;padding:12px}
+input{font:clamp(11px,3.2vw,16px) ui-monospace,monospace;background:#0c1224;text-align:center;user-select:all}
+button{margin-top:12px;background:#7967e6;font:inherit;cursor:pointer;font-weight:600}
+button:hover{background:#8978ee}button:disabled{background:#354058}
+</style>
+<main>
+<header><svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><path fill="#a08eff" d="M7 20Q7 6 21 6H43Q57 6 57 21L12 37Q7 38 7 32Z"/><path fill="#57c6d4" d="M57 44Q57 58 43 58H21Q7 58 7 43L52 27Q57 26 57 32Z"/></svg>Такт</header>
+{% if proof %}
+<h1>{{ heading }}</h1>
+<p>Скопируйте код и вставьте его в окно Такта, где вы начали {{ operation }}.</p>
+<input readonly value="{{ proof }}" aria-label="Одноразовый код" autocomplete="off" spellcheck="false">
+<button type="button">Скопировать код</button>
+<small role="status">Код действует 3 минуты. Никому его не отправляйте, даже службе поддержки.</small>
+{% else %}
+<h1>{{ heading }}</h1>
+<p>Вернитесь в Такт и заново нажмите кнопку входа через Google.</p>
+{% endif %}
+</main>
+<script nonce="{{ nonce }}">
+history.replaceState(null, '', location.pathname);
+const code = document.querySelector('input'), copy = document.querySelector('button');
+if (code) {
+  const expire = () => {
+    code.value = ''; copy.disabled = true; copy.textContent = 'Код недействителен';
+    document.querySelector('small').textContent = 'Начните заново в Такте.';
+  };
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(code.value); copy.textContent = 'Код скопирован'; }
+    catch { code.focus(); code.select(); copy.textContent = 'Скопируйте выделенный код'; }
+  };
+  setTimeout(expire, 180000);
+  addEventListener('pagehide', expire, {once:true});
+}
+</script>
+</html>

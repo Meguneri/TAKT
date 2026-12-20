@@ -47,6 +47,7 @@ window.TaktMessengerShell = (runtime) => {
     getState, getChatId: getActiveChatId, getNativeAppForeground: () => ui.nativeAppForeground,
     messageInput, requestJson: (...args) => requestJson(...args),
     confirmReadWhileComposing: (chatId) => runtime.data.confirmReadWhileComposing(chatId),
+    onLoginAlert: () => showToast(tr('Новый вход в аккаунт. Проверьте устройства в настройках.', 'New sign-in. Review devices in Settings.')),
     markChatReadAfterIdle() {
       if (conversationCanMarkRead(navigation.activeChatId) && !manuallyUnreadChats.has(Number(navigation.activeChatId))) {
         void runtime.conversations.openChat(navigation.activeChatId, true, true).catch(() => {});

@@ -1,10 +1,11 @@
+import hashlib
 import json
 import re
 import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, request, session
 
 
 def register_realtime_routes(
@@ -134,8 +135,12 @@ def register_realtime_routes(
         online = user_is_online(connection, user_id)
         if online != was_online:
             emit_presence_event(connection, user_id, online)
+        alert = False
+        if active:
+            digest = hashlib.sha256(session.get("csrf_token", "").encode()).hexdigest()
+            alert = connection.execute("DELETE FROM pending_login_alerts WHERE binding=?", (digest,)).rowcount > 0
         connection.commit()
-        return jsonify({"ok": True, "online": online, "last_seen": now})
+        return jsonify({"ok": True, "online": online, "last_seen": now, "login_alert": alert})
 
     @app.post("/api/chats/<int:chat_id>/typing")
     @login_required

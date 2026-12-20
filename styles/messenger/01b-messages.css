@@ -91,6 +91,7 @@
 .message-receipt[data-status="queued"]::before { content: ""; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; box-shadow: inset 0 0 0 2px transparent; }
 .message-receipt[data-status="queued"]::after { content: ""; position: absolute; width: 1px; height: 3px; background: currentColor; transform: translateY(-1px); transform-origin: 50% 100%; }
 .outgoing .message-meta { color: #6682bf; }
+html[data-theme="light"] .message-meta { color: var(--muted); }
 .message-row.is-compact .message-bubble { padding: 9px 11px 7px; }
 .message-row.is-compact .message-bubble > p { line-height: 1.4; }
 .message-row.is-compact .message-meta { margin-top: 2px; }

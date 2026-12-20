@@ -25,7 +25,7 @@ COPY takt_media.py ./
 COPY takt_realtime.py takt_realtime_routes.py ./
 COPY takt_push_delivery.py ./
 COPY takt_push_queue.py ./
-COPY takt_account.py ./
+COPY takt_account.py takt_identity.py ./
 COPY takt_feeds.py ./
 COPY takt_hero_packs.py ./
 COPY takt_spotify.py takt_dispute.py takt_aestryon.py ./
@@ -42,4 +42,4 @@ USER takt
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gevent", "--worker-connections", "256", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gevent", "--worker-connections", "256", "--timeout", "120", "--access-logfile", "-", "--access-logformat", "%(h)s %(t)s %(m)s %(U)s %(s)s %(b)s", "--error-logfile", "-", "app:app"]

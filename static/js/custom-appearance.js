@@ -28,10 +28,15 @@
     if (!theme) {
       for (const name of properties) if (root.style.getPropertyValue(name)) root.style.removeProperty(name);
       if (root.dataset.customTheme) delete root.dataset.customTheme;
+      delete root.dataset.customLight;
       return;
     }
     root.dataset.theme = 'dark'; root.dataset.themeVariant = 'kda-firestar'; root.dataset.customTheme = theme.id;
     const foreground = readable(theme.background);
+    // Custom themes share the dark artwork shell even for near-white palettes.
+    const light = luminance(theme.background) >= .6;
+    if (light) root.dataset.customLight = 'true';
+    else delete root.dataset.customLight;
     const contrast = (Math.max(luminance(theme.accent),luminance(theme.background))+.05)/(Math.min(luminance(theme.accent),luminance(theme.background))+.05);
     const ink = contrast >= 4.5 ? theme.accent : foreground;
     const nativeMix = globalThis.CSS?.supports?.('color', 'color-mix(in srgb, black, white)');
@@ -43,7 +48,7 @@
       });
       return `rgb(${channels.join(',')})`;
     };
-    const values = [theme.background,theme.accent,ink,foreground,labelColor(72),labelColor(58),ink,ink,theme.background,readable(theme.accent)];
+    const values = [theme.background,theme.accent,ink,foreground,labelColor(light ? 78 : 72),labelColor(light ? 68 : 58),ink,ink,theme.background,readable(theme.accent)];
     properties.forEach((name,i)=>{ if(root.style.getPropertyValue(name)!==values[i]) root.style.setProperty(name,values[i]); });
   };
   const refresh = () => { apply(); document.dispatchEvent(new Event('takt:custom-appearance')); };

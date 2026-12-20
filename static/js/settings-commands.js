@@ -1,7 +1,120 @@
 (() => {
 'use strict';
 
+const mountSettingsNav = (dialog, settings, user, tr) => {
+  if (!settings) return;
+  dialog.querySelector('.settings-nav')?.remove();
+  const rail = document.createElement('nav');
+  rail.className = 'settings-nav';
+  const main = dialog === settings;
+  const shell = settings.querySelector('.settings-shell');
+  if (main) {
+    shell.querySelector('.mobile-settings-search')?.remove();
+    const mobile = document.createElement('input');
+    mobile.type = 'search';
+    mobile.className = 'mobile-settings-search';
+    mobile.placeholder = tr('Поиск по настройкам', 'Search settings');
+    mobile.setAttribute('aria-label', mobile.placeholder);
+    shell.querySelector('header').after(mobile);
+    const filter = () => {
+      const query = mobile.value.trim().toLowerCase();
+      let label = null;
+      for (const item of shell.children) {
+        if (item === mobile || item.matches('header')) continue;
+        if (item.matches('.settings-section-label')) {
+          label = item;
+          label.classList.toggle('settings-filtered', !!query);
+          continue;
+        }
+        const keywords = item.dataset.action === 'account-security' ? 'google 2fa пароль код вход восстановление password безопасность' : '';
+        const text = [label?.textContent,item.textContent,item.getAttribute('aria-label'),keywords].join(' ').toLowerCase();
+        const matches = text.includes(query);
+        item.classList.toggle('settings-filtered', !matches);
+        if (matches && !item.hidden) label?.classList.remove('settings-filtered');
+      }
+    };
+    mobile.addEventListener('input', filter);
+    filter();
+  }
+  const add = (tag, label, action, icon) => {
+    const node = document.createElement(tag);
+    if (icon) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      const use = document.createElementNS(ns,'use'); use.setAttribute('href','#icon-' + icon);
+      svg.setAttribute('class','ui-icon'); svg.append(use); node.append(svg);
+    }
+    node.append(label);
+    if (action) {
+      node.type = 'button';
+      node.addEventListener('click', action);
+    }
+    rail.append(node);
+    return node;
+  };
+  add('h2', tr('Настройки','Settings'));
+  const search = document.createElement('input');
+  search.type = 'search'; search.placeholder = tr('Поиск по настройкам','Search settings');
+  search.setAttribute('aria-label', search.placeholder); rail.append(search);
+  const targets = [];
+  function go(target, click) {
+    if (dialog.querySelector('[aria-busy="true"]')) return;
+    if (!main) {
+      dialog.close();
+      if (!settings.open) settings.showModal();
+      const mobile = shell.querySelector('.mobile-settings-search');
+      if (mobile) { mobile.value = ''; mobile.dispatchEvent(new Event('input')); }
+    }
+    if (click) target.click();
+    else {
+      target.scrollIntoView({block:'start'});
+      target.tabIndex = -1; target.focus({preventScroll:true});
+    }
+  }
+  const shortcut = (selector, label, icon, click = true, aliases = '') => {
+    const target = shell.querySelector(selector);
+    if (!target || target.hidden) return;
+    const item = add('button', label, () => go(target, click), icon);
+    targets.push([item, (label + ' ' + aliases).toLocaleLowerCase()]);
+    return item;
+  };
+  const profile = shortcut('[data-action="profile-settings"]', user?.display_name || tr('Мой профиль','My profile'), 'user',true,'профиль profile');
+  if (profile && user?.username) {
+    const handle = document.createElement('small'); handle.textContent = '@' + user.username;
+    profile.append(handle); profile.className = 'nav-profile';
+  }
+  add('small',tr('Аккаунт','Account'));
+  if (main) shortcut('[data-action="account-security"]',tr('Вход и защита','Sign-in and security'),'shield',true,'Google пароль ключ код password безопасность');
+  else {
+    const current = add('button',tr('Вход и защита','Sign-in and security'), () => dialog.dispatchEvent(new Event('securityhome')), 'shield');
+    current.className = 'is-current';
+    targets.push([current,'google 2fa пароль ключ безопасность код вход и защита sign-in security password']);
+  }
+  shortcut('[data-action="sessions"]',tr('Устройства','Devices'),'grid',true,'сеансы sessions');
+  shortcut('[data-action="privacy"]',tr('Приватность','Privacy'),'user');
+  add('small',tr('Приложение','Application'));
+  shortcut('.appearance-scope',tr('Оформление','Appearance'),'stars',false,'темы обои цвет фон theme wallpaper');
+  shortcut('[data-action="notifications"]',tr('Уведомления','Notifications'),'bell');
+  shortcut('[data-action="notification-sounds"]',tr('Звуки уведомлений','Notification sounds'),'volume');
+  shortcut('[data-action="trash"]',tr('Корзина','Trash'),'trash');
+  add('small',tr('Система','System'));
+  shortcut('[data-action="clear-cache"]',tr('Данные и память','Data and storage'),'file',false,'очистить кэш cache export экспорт');
+  shortcut('[data-action="language"]',tr('Язык','Language'),'chat',false);
+  shortcut('[data-action="switch-account"]',tr('Сменить аккаунт','Switch account'),'user');
+  if (!main) shortcut('.settings-dialog-header',tr('Все настройки','All settings'),'grid',false);
+  const empty = add('p',tr('Ничего не найдено','No results')); empty.hidden = true;
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    rail.querySelectorAll(':scope > small').forEach(item => { item.hidden = !!query; });
+    targets.forEach(([node, text]) => { node.hidden = !text.includes(query); });
+    empty.hidden = targets.some(([node]) => !node.hidden);
+  });
+  dialog.prepend(rail);
+};
+window.TaktSettingsNav = mountSettingsNav;
+
 window.TaktSettingsCommands = ({
+  session,
   app, tr, profilePopover, settingsDialog, privacyDialog, themeChoices, realtime, iconMarkup, showToast,
   setTheme, setMessageColor, setLauncherIcon, setThemePickerOpen, closeFloatingMenus, togglePopover, refreshCacheSettingsHint, clearCache,
   openAppDialog, installApp, openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar,
@@ -30,6 +143,8 @@ window.TaktSettingsCommands = ({
     'clear-cache': (target) => { void clearCache(target); },
     'settings': () => {
       void refreshCacheSettingsHint();
+      mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr);
+      settingsDialog.querySelector('.settings-shell').scrollTop = 0;
       closeFloatingMenus(); openAppDialog(settingsDialog);
     },
     'close-settings': () => { settingsDialog.close(); },

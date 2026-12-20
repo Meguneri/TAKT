@@ -63,6 +63,7 @@ from takt_state_routes import register_state_routes
 from takt_push_delivery import push_delivery_pool
 import takt_search
 import takt_account
+import takt_identity
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
@@ -111,7 +112,7 @@ MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 44
+DATABASE_SCHEMA_VERSION = 45
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -417,7 +418,8 @@ CREATE TABLE IF NOT EXISTS calls (
     mode TEXT NOT NULL CHECK (mode IN ('audio', 'video')),
     status TEXT NOT NULL CHECK (status IN ('ringing', 'active', 'declined', 'ended')),
     created_at TEXT NOT NULL,
-    ended_at TEXT
+    ended_at TEXT,
+    answered_at TEXT
 );
 CREATE TABLE IF NOT EXISTS call_signals (
     id INTEGER PRIMARY KEY,
@@ -1149,6 +1151,8 @@ def migrate_database(connection: sqlite3.Connection) -> None:
     ):
         if name not in table_columns(connection, "users"):
             connection.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+    if "answered_at" not in table_columns(connection, "calls"):
+        connection.execute("ALTER TABLE calls ADD COLUMN answered_at TEXT")
     if "joined_at" not in table_columns(connection, "chat_members"):
         connection.execute("ALTER TABLE chat_members ADD COLUMN joined_at TEXT")
     if "trashed_at" not in table_columns(connection, "chat_members"):
@@ -1307,7 +1311,7 @@ def init_database(app: Flask) -> None:
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
         ).fetchone() is not None
         connection.execute("BEGIN IMMEDIATE")
-        for statement in sql_statements(SCHEMA + takt_account.SCHEMA):
+        for statement in sql_statements(SCHEMA + takt_account.SCHEMA + takt_identity.SCHEMA):
             connection.execute(statement)
         migrate_database(connection)
         takt_push_queue.ensure_schema(connection)
@@ -1334,7 +1338,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0044_inbox_reminders", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0045_account_identity", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -1463,6 +1467,9 @@ def establish_session(user_id: int, device_id: str | None = None) -> str:
     connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
                        (utc_now(), device_id, user_id))
     connection.execute("UPDATE app_sessions SET revoked_at = NULL WHERE id = ? AND user_id = ?", (device_id, user_id))
+    connection.execute("""INSERT OR IGNORE INTO pending_login_alerts(binding)
+        SELECT token_hash FROM app_session_bindings WHERE user_id=? AND revoked_at IS NULL
+        AND COALESCE((SELECT alerts FROM login_protection WHERE user_id=?),1)=1""", (user_id, user_id))
     session.clear()
     session["user_id"] = user_id
     session["auth_version"] = 1
@@ -2476,6 +2483,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         FCM_SERVICE_ACCOUNT_B64=os.getenv("TAKT_FCM_SERVICE_ACCOUNT_B64", "").strip(),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         SERVICE_MODERATOR_IDS=os.getenv("TAKT_SERVICE_MODERATOR_IDS", ""),
+        BREACH_CHECK=env_flag("TAKT_BREACH_CHECK", production_mode),
+        AUTH_ORIGIN=os.getenv("TAKT_AUTH_ORIGIN", "").rstrip("/"),
+        GOOGLE_CLIENT_ID=os.getenv("TAKT_GOOGLE_CLIENT_ID", ""),
+        GOOGLE_CLIENT_SECRET=os.getenv("TAKT_GOOGLE_CLIENT_SECRET", ""),
         DEMO_MODE=env_flag("TAKT_DEMO_MODE", not production_mode),
         MAX_CONTENT_LENGTH=UPLOAD_REQUEST_MAX_BYTES,
         ATTACHMENT_MAX_BYTES=ATTACHMENT_MAX_BYTES,
@@ -2518,7 +2529,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
 
     takt_account.register_routes(
         app, get_db=get_db, login_required=login_required, csrf_required=csrf_required,
-        current_user_id=current_user_id, establish_session=establish_session,
+        reactivate=reactivate_next_session_inbox, current_user_id=current_user_id, establish_session=establish_session,
         request_device_id=request_device_id, utc_now=utc_now, enforce_request_limit=enforce_request_limit,
         client_network_address=client_network_address, normalize_username=normalize_username,
         is_service_moderator=is_service_moderator, emit_chat_event=emit_chat_event,
@@ -2779,20 +2790,20 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_session() -> Response:
         user_id = current_user_id()
         if user_id is None:
-            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
+            return jsonify({"authenticated": False, "hosted_auth": False, **takt_identity.features(), "demo_available": bool(app.config["DEMO_MODE"])})
         connection = get_db()
         user = connection.execute("SELECT id, username, display_name, avatar, bio FROM users WHERE id = ?", (user_id,)).fetchone()
         if not user:
             session.clear()
-            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"])})
+            return jsonify({"authenticated": False, "hosted_auth": False, **takt_identity.features(), "demo_available": bool(app.config["DEMO_MODE"])})
         device = touch_app_session(connection, user_id)
         if device and device["revoked"]:
-            return jsonify({"authenticated": False, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "session_revoked": True})
+            return jsonify({"authenticated": False, "hosted_auth": False, **takt_identity.features(), "demo_available": bool(app.config["DEMO_MODE"]), "session_revoked": True})
         reactivate_next_session_inbox(connection, user_id)
         connection.execute("UPDATE users SET last_seen = ? WHERE id = ?", (utc_now(), user_id))
         connection.commit()
         g.renew_session_cookie = True
-        return jsonify({"authenticated": True, "hosted_auth": False, "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
+        return jsonify({"authenticated": True, "hosted_auth": False, **takt_identity.features(), "demo_available": bool(app.config["DEMO_MODE"]), "csrf_token": session.get("csrf_token"), "user": serialize_user(user), "session_id": device["id"] if device else None})
 
     @app.patch("/api/profile")
     @login_required
@@ -3535,16 +3546,24 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Логин: 3–32 буквы, цифры или _"}), 400
         if not 2 <= len(display_name) <= 60:
             return jsonify({"error": "Укажите имя длиной от 2 до 60 символов"}), 400
-        if len(password) < 8:
-            return jsonify({"error": "Пароль должен содержать не меньше 8 символов"}), 400
+        if not 8 <= len(password) <= 1024:
+            return jsonify({"error": "Пароль должен содержать от 8 до 1024 символов"}), 400
+        leaked = takt_identity.check_password(password)
+        if warning := takt_identity.leak_warning(leaked, payload):
+            return jsonify(warning), 409
         connection = get_db()
         try:
             cursor = connection.execute(
                 "INSERT INTO users (username, display_name, avatar, password_hash, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (username, display_name, avatar_for(display_name), generate_password_hash(password), utc_now(), utc_now()),
             )
+            takt_identity.remember(connection, cursor.lastrowid, leaked, changed=True)
+            if 'ticket' in payload and not takt_identity.link_google(connection, cursor.lastrowid, payload, 'register'):
+                connection.rollback()
+                return jsonify({'error': 'Не удалось привязать Google. Повторите вход или проверьте привязку.'}), 409
             connection.commit()
         except sqlite3.IntegrityError:
+            connection.rollback()
             return jsonify({"error": "Этот логин уже занят"}), 409
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(cursor.lastrowid))}), 201
 
@@ -3561,8 +3580,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return limited
         connection = get_db()
         user = connection.execute("SELECT id, password_hash FROM users WHERE username = ? AND NOT EXISTS(SELECT 1 FROM account_security WHERE user_id=users.id AND deleted_at IS NOT NULL)", (username,)).fetchone()
-        if not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
+        if len(password) > 1024 or not user or not user["password_hash"] or not check_password_hash(user["password_hash"], password):
             return jsonify({"error": "Неверный логин или пароль"}), 401
+        leaked = takt_identity.check_password(password)
         # Keep the expensive password check outside SQLite's writer lock, then
         # bind the new session only if that exact credential is still current.
         # Recovery/password change/deletion and session creation must serialize;
@@ -3576,6 +3596,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not current or current["password_hash"] != user["password_hash"]:
             connection.rollback()
             return jsonify({"error": "Неверный логин или пароль"}), 401
+        if error := takt_identity.require_factor(connection, user['id'], payload):
+            return jsonify(error), 403
+        takt_identity.remember(connection, user['id'], leaked)
         reactivate_next_session_inbox(connection, int(user["id"]))
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
@@ -3590,8 +3613,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         user = connection.execute("SELECT id FROM users WHERE username = 'alexey'").fetchone()
         if not user:
             return jsonify({"error": "Демонстрационный аккаунт недоступен"}), 404
+        connection.execute("BEGIN IMMEDIATE")
+        if error := takt_identity.require_factor(connection, user['id'], request.get_json(silent=True) or {}):
+            return jsonify(error), 403
         reactivate_next_session_inbox(connection, int(user["id"]))
-        connection.commit()
         return jsonify({"authenticated": True, "csrf_token": establish_session(int(user["id"]))})
 
     @app.post("/api/auth/logout")
@@ -4330,7 +4355,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if status not in {"active", "declined", "ended"}:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
         ended_at = utc_now() if status in {"declined", "ended"} else None
-        updated = connection.execute("UPDATE calls SET status = ?, ended_at = ? WHERE id = ? AND status IN ('ringing', 'active')", (status, ended_at, call_id))
+        updated = connection.execute("""UPDATE calls SET status = ?, ended_at = ?, answered_at = COALESCE(answered_at, ?)
+            WHERE id = ? AND status IN ('ringing', 'active')""", (status, ended_at, utc_now() if status == 'active' else None, call_id))
         if not updated.rowcount:
             terminal = connection.execute("SELECT status FROM calls WHERE id = ?", (call_id,)).fetchone()["status"]
             if status == "active":

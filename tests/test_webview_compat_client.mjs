@@ -150,18 +150,25 @@ test('video controls preserve focused actions without the focus-visible selector
 test('custom themes keep muted and faint labels in WebViews without CSS color-mix', () => {
   for (const [background, muted, faint] of [
     ['#000000', 'rgb(184,180,184)', 'rgb(148,145,148)'],
-    ['#ffffff', 'rgb(83,83,89)', 'rgb(116,116,121)'],
+    ['#ffffff', 'rgb(69,69,75)', 'rgb(92,92,98)'],
   ]) {
     const context = makeWindow(), values = new Map();
     context.CSS = {supports: () => false};
     context.document.readyState = 'loading';
     context.document.documentElement.style = {
       getPropertyValue: key => values.get(key), setProperty: (key, value) => values.set(key, value),
+      removeProperty: key => values.delete(key),
     };
     const theme = {id: 'local', name: 'Local', background, accent: '#aabbcc'};
     context.localStorage.setItem('takt.custom-appearance.v1', JSON.stringify({themes: [theme], theme: theme.id}));
     vm.runInContext(script('custom-appearance'), context);
     assert.equal(values.get('--muted'), muted);
     assert.equal(values.get('--faint'), faint);
+    assert.equal(context.document.documentElement.dataset.customLight, background === '#ffffff' ? 'true' : undefined);
+    context.document.dispatchEvent = () => {};
+    context.Event = Event;
+    context.TaktCustomAppearance.clearTheme();
+    assert.equal(context.document.documentElement.dataset.customLight, undefined);
+    assert.equal(values.has('--faint'), false);
   }
 });

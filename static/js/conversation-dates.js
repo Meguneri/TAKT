@@ -4,13 +4,12 @@
 window.TaktConversationDates = ({
   messageArea, dateScrollIndicator, getLocale, calendarDateKey, formatConversationDate, make,
 }) => {
-  const state = { widths: new Map(), locale: '', fontPending: false };
+  const state = { locale: '' };
 
   const syncConversationDateDividers = (messages) => {
     const currentLocale = getLocale();
     if (state.locale !== currentLocale) {
       state.locale = currentLocale;
-      state.widths.clear();
       state.formatter = new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' });
     }
     const existing = messageArea.querySelectorAll('.date-divider');
@@ -21,7 +20,6 @@ window.TaktConversationDates = ({
     }
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .map((row) => [row.dataset.messageId, row]));
-    const dividers = [];
     const today = calendarDateKey(new Date());
     let changed = false;
     let previousDay = '';
@@ -42,43 +40,11 @@ window.TaktConversationDates = ({
         changed = true;
       }
       if (divider.nextSibling !== row) { messageArea.insertBefore(divider, row); changed = true; }
-      dividers.push(divider);
     });
     for (const unused of byDay.values()) {
       for (const divider of unused) { divider.remove(); changed = true; }
     }
-    const syncDividerWidths = (remeasure = false) => {
-      if (remeasure) state.widths.clear();
-      if (!state.measure) {
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d');
-        if (context) {
-          const style = getComputedStyle(dateScrollIndicator);
-          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-          const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
-            + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth) + 4;
-          state.measure = (label) => Math.ceil(context.measureText(label).width + padding);
-        }
-      }
-      const missing = dividers.filter((divider) => !state.widths.has(divider.textContent));
-      // Text metrics do not trigger layout of the newly inserted history rows.
-      if (!state.measure) missing.forEach((divider) => divider.style.removeProperty('--date-divider-inline-size'));
-      missing.forEach((divider) => state.widths.set(divider.textContent, state.measure
-        ? state.measure(divider.textContent) : Math.ceil(divider.scrollWidth + 4)));
-      const widestDivider = Math.max(0, ...state.widths.values());
-      if (!widestDivider) return;
-      dividers.forEach((divider) => divider.style.setProperty('--date-divider-inline-size', `${widestDivider}px`));
-      dateScrollIndicator.style.setProperty('--date-divider-inline-size', `${widestDivider}px`);
-    };
-    state.syncWidth = syncDividerWidths;
-    if (changed) { dateScrollIndicator.hidden = true; syncDividerWidths(); }
-    if (document.fonts?.status === 'loading' && !state.fontPending) {
-      state.fontPending = true;
-      document.fonts.ready.then(() => window.requestAnimationFrame(() => {
-        state.fontPending = false;
-        state.syncWidth?.(true);
-      }));
-    }
+    if (changed) dateScrollIndicator.hidden = true;
   };
 
   const syncConversationDateIndicator = () => {

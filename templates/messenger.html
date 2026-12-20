@@ -539,7 +539,7 @@
         </div>
         <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp,image/gif" hidden data-profile-avatar-input>
         <label class="form-field"><span>Имя</span><input name="display_name" minlength="2" maxlength="60" autocomplete="name" required></label>
-        <label class="form-field"><span>Логин</span><input name="username" readonly data-profile-username></label>
+        <label class="form-field" data-local-login><span>Логин</span><input name="username" readonly data-profile-username></label>
         <label class="form-field"><span>О себе <small>до 160 символов</small></span><textarea name="bio" rows="3" maxlength="160" placeholder="Пара слов о себе"></textarea></label>
         <p class="form-error" hidden data-profile-error></p>
         <button class="primary-action" type="submit" data-profile-save>Сохранить</button>
@@ -774,13 +774,18 @@
           <button class="is-active" type="button" data-auth-mode="login">Вход</button>
           <button type="button" data-auth-mode="register">Регистрация</button>
         </div>
+        <button class="identity-signin" type="button" data-google hidden><strong aria-hidden="true">G</strong> Продолжить с Google</button>
+        <button class="identity-signin" type="button" data-key hidden>Войти с ключом доступа</button>
+        <label class="form-field" data-identity-field hidden><span>Код из вкладки Google</span><input name="proof" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="48"></label>
         <label class="form-field auth-name" hidden data-auth-name><span>Ваше имя</span><input name="display_name" maxlength="60" autocomplete="name" placeholder="Алексей Соколов"></label>
-        <label class="form-field"><span>Логин</span><input name="username" maxlength="32" autocomplete="username" placeholder="alexey"></label>
-        <label class="form-field"><span data-auth-password-label>Пароль</span><input name="password" minlength="8" maxlength="1024" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
+        <label class="form-field" data-local-login><span>Логин</span><input name="username" maxlength="32" autocomplete="username" placeholder="alexey"></label>
+        <label class="form-field" data-local-login><span data-auth-password-label>Пароль</span><input name="password" minlength="8" maxlength="1024" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
         <div data-auth-recovery hidden>
           <p class="auth-recovery-copy">Нужен код, который вы заранее сохранили в настройках безопасности. Если кода нет, но вход сохранился на другом устройстве, создайте код там.</p>
           <label class="form-field"><span>Код восстановления</span><input name="recovery_code" maxlength="200" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled></label>
         </div>
+        <label class="form-field" data-identity-field hidden><span>Код из приложения</span><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"></label>
+        <label class="risk-accept" data-identity-field hidden><input name="accept_risk" type="checkbox">Понимаю риск и хочу использовать этот пароль</label>
         <p class="form-error" hidden data-auth-error></p>
         <button class="primary-action" type="submit" data-auth-submit>Войти</button>
         <button class="demo-action" type="button" data-auth-mode="recover" data-auth-recover-link>Забыли пароль?</button>
@@ -808,7 +813,7 @@
       <p class="settings-section-label">Аккаунт</p>
       <button type="button" data-action="profile-settings"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Настройки профиля</button>
       <button type="button" data-action="sessions"><span><svg class="ui-icon"><use href="#icon-grid"/></svg></span>Активные сеансы <b>1</b></button>
-      <button type="button" data-action="account-security"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Безопасность аккаунта</button>
+      <button type="button" data-action="account-security"><span><svg class="ui-icon"><use href="#icon-shield"/></svg></span>Вход и защита</button>
       <button type="button" data-action="switch-account"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Сменить аккаунт</button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Проверить обновления <b data-native-update-version></b></button>

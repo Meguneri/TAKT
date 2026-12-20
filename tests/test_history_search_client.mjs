@@ -49,13 +49,12 @@ test('time formatting preserves invalid input, formatter reuse and live language
   assert.equal(context.dates.formatConversationDate('broken'), '');
 });
 
-test('conversation dates use one separate scrolling indicator and a measured shared width', () => {
+test('conversation dates use one separate scrolling indicator and compact glass labels', () => {
   assert.match(stylesheet, /\.date-divider\s*\{[^}]*position:\s*relative/);
   assert.doesNotMatch(stylesheet, /\.message-area\.is-scrolling \.date-divider/);
   assert.match(stylesheet, /\.date-scroll-indicator\s*\{[^}]*position:\s*absolute/);
-  assert.match(stylesheet, /\.date-divider\s*\{[^}]*inline-size:\s*var\(--date-divider-inline-size, max-content\)/);
-  assert.match(stylesheet, /\.date-divider\s*\{[^}]*max-inline-size:\s*calc\(100% - 32px\)/);
-  assert.match(stylesheet, /\.date-divider\s*\{[^}]*background:\s*var\(--surface-solid\)/);
+  assert.match(stylesheet, /\.date-divider, \.date-scroll-indicator \{[^}]*inline-size: max-content;[^}]*max-inline-size: calc\(100% - 32px\);[^}]*background: var\(--surface-solid\)/);
+  assert.match(stylesheet, /\.date-scroll-indicator \{[^}]*--date-opacity: 86%/);
 });
 
 function historyHarness() {

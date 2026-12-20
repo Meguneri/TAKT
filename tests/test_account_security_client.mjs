@@ -147,6 +147,6 @@ test('a late password response cannot replace the next account CSRF token', asyn
       window.passwordResponse({csrf_token:'late-old-account-token'});await new Promise(resolve=>setTimeout(resolve,0));
     });
     assert.equal(await page.evaluate(()=>window.csrf),'next-account-token');
-    assert.equal(await page.locator('#account-security-title').innerText(),'Безопасность аккаунта');
+    assert.equal(await page.locator('#account-security-title').innerText(),'Вход и защита');
   } finally { await browser.close(); }
 });

@@ -83,7 +83,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Комментарий', 'Comment'], ['необязательно, до 500 символов', 'optional, up to 500 characters'], ['Коротко опишите проблему', 'Briefly describe the issue'],
     ['Отправить жалобу', 'Send report'],
     ['Безопасность', 'Security'], ['Активные сеансы', 'Active sessions'],
-    ['Безопасность аккаунта', 'Account security'], ['Забыли пароль?', 'Forgot password?'], ['Код восстановления', 'Recovery code'],
+    ['Вход и защита', 'Sign-in and security'], ['Продолжить с Google','Continue with Google'], ['Войти с ключом доступа','Sign in with a passkey'], ['Код из вкладки Google','Code from the Google tab'], ['Код из приложения','Authenticator code'], ['Понимаю риск и хочу использовать этот пароль','I understand the risk and want to use this password'], ['Забыли пароль?', 'Forgot password?'], ['Код восстановления', 'Recovery code'],
     ['Нужен код, который вы заранее сохранили в настройках безопасности. Если кода нет, но вход сохранился на другом устройстве, создайте код там.', 'Use the code you previously saved in security settings. If you do not have one but are still signed in on another device, create a code there.'],
     ['Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.', 'This device has a separate key. End-to-end message encryption is not enabled yet.'],
     ['Защита доступа', 'Access protection'], ['Доступ к аккаунту и чатам проверяется сервером.', 'Access to your account and chats is verified by the server.'],

@@ -16,9 +16,18 @@
     const dialog = make('dialog', 'account-security-dialog');
     dialog.dataset.accountSecurityDialog = ''; dialog.setAttribute('aria-labelledby', 'account-security-title');
     const shell = make('section', 'dialog-shell account-security-shell');
-    const header = make('header', 'dialog-header'), title = make('h2', '', tr('Безопасность аккаунта', 'Account security'));
+    const header = make('header', 'dialog-header'), title = make('h2', '', tr('Вход и защита', 'Sign-in and security'));
     title.id = 'account-security-title';
     const close = make('button', '', '×'); close.type = 'button'; close.setAttribute('aria-label', tr('Закрыть', 'Close'));
+    const back = make('button','security-mobile-back','‹');
+    back.type = 'button'; back.setAttribute('aria-label', tr('К настройкам','Back to settings'));
+    back.addEventListener('click', () => {
+      if (busy) return;
+      dialog.close();
+      const settings = root.querySelector('[data-settings-dialog]');
+      if (settings) openDialog(settings);
+    });
+    if (root.querySelector('[data-settings-dialog]')) header.append(back);
     header.append(title, close);
     const content = make('div', 'account-security-content'), status = make('p', 'account-security-status');
     status.setAttribute('role', 'status'); status.hidden = true; shell.append(header, status, content); dialog.append(shell); root.append(dialog);
@@ -28,7 +37,8 @@
     const button = (label, action, className = 'account-security-action') => {
       const node = make('button', className, label); node.type = 'button'; node.addEventListener('click', action); return node;
     };
-    const reset = () => { ++generation; content.replaceChildren(); status.textContent = ''; status.hidden = true; security = null; busy = false; };
+    const reset = () => { dialog.querySelector('.settings-nav')?.remove(); ++generation; content.replaceChildren(); status.textContent = ''; status.hidden = true; security = null; busy = false; };
+    close.className = 'security-close';
     close.addEventListener('click', () => { if (!busy) dialog.close(); });
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     dialog.addEventListener('close', reset);
@@ -59,19 +69,29 @@
       finally { if (current(token)) setBusy(false); }
     };
     const submit = (form, label, callback, danger = false) => {
+      if (security?.two_factor) otpField(form);
       const node = make('button', danger ? 'primary-action account-security-danger' : 'primary-action', label);
       node.type = 'submit'; form.append(node);
       form.addEventListener('submit', event => { event.preventDefault(); if (form.reportValidity()) callback(); });
     };
     const passwordPage = () => {
       page(tr('Сменить пароль', 'Change password'), tr('Другие устройства выйдут из аккаунта. На этом устройстве вход сохранится.', 'Other devices will be signed out. This device will stay signed in.'));
+      if (security.password_leaked) content.append(make('p','identity-risk-copy',tr('Этот пароль встречается в известных утечках. Это не означает, что ваш аккаунт взломан. Смените пароль везде, где вы его использовали.', 'This password appeared in a breach. This does not mean your account was compromised. Change it everywhere you used it.')));
       const form = make('form'); form.dataset.accountPasswordForm = '';
       const password = field(form, tr('Текущий пароль', 'Current password'), 'current_password');
       const next = field(form, tr('Новый пароль', 'New password'), 'new_password', {autocomplete: 'new-password', minLength: 8});
       const repeat = field(form, tr('Повторите новый пароль', 'Repeat new password'), 'repeat_password', {autocomplete: 'new-password', minLength: 8});
+      const warning = make('label','risk-accept');
+      const accept = make('input'); accept.type = 'checkbox';
+      warning.append(accept,tr('Понимаю риск и хочу использовать этот пароль','I understand the risk and want to use this password'));
+      warning.hidden = true; form.append(warning);
+      next.addEventListener('input', () => { warning.hidden = true; accept.checked = accept.required = false; notice(''); });
       submit(form, tr('Сохранить пароль', 'Save password'), () => {
         if (next.value !== repeat.value) { notice(tr('Новые пароли не совпадают', 'New passwords do not match'), true); repeat.focus(); return; }
-        void perform(() => request('/api/account/password', {method: 'POST', body: JSON.stringify({current_password: password.value, new_password: next.value})}), async () => {
+        void perform(() => request('/api/account/password', {method: 'POST', body: JSON.stringify({otp:form.elements.otp?.value, current_password: password.value, new_password: next.value, accept_risk:accept.checked})}).catch(error => {
+          if (error.code === 'PASSWORD_LEAKED') { warning.hidden = false; accept.required = true; }
+          throw error;
+        }), async () => {
           form.reset(); await home(); notice(tr('Пароль изменён. Другие сеансы завершены. Создайте новый код восстановления.', 'Password changed. Other sessions ended. Create a new recovery code.'));
         });
       }); content.append(form); password.focus();
@@ -80,7 +100,7 @@
       page(tr('Код восстановления', 'Recovery code'), tr('Сохраните код в менеджере паролей или другом безопасном месте. Он позволит войти, если вы забудете пароль. Код действует один раз; новый заменит предыдущий.', 'Save this code in a password manager or another safe place. It lets you sign in if you forget your password. Each code works once; a new code replaces the previous one.'));
       const form = make('form'); form.dataset.accountRecoveryForm = '';
       const password = field(form, tr('Текущий пароль', 'Current password'), 'current_password');
-      submit(form, tr('Создать код', 'Create code'), () => void perform(() => request('/api/account/recovery-code', {method: 'POST', body: JSON.stringify({current_password: password.value})}), data => {
+      submit(form, tr('Создать код', 'Create code'), () => void perform(() => request('/api/account/recovery-code', {method: 'POST', body: JSON.stringify({otp:form.elements.otp?.value, current_password: password.value})}), data => {
         form.reset(); content.replaceChildren();
         content.append(make('p', 'account-security-copy', tr('Этот код показывается только сейчас. Никому его не отправляйте: с ним можно войти в ваш аккаунт.', 'This code is shown only now. Never send it to anyone: it grants access to your account.')));
         const code = make('textarea', 'account-recovery-code'); code.readOnly = true; code.rows = 4; code.value = data.recovery_code;
@@ -108,7 +128,7 @@
         void perform(async () => {
           await beforeDelete?.();
           if (!current(token)) return;
-          try { return await request('/api/account', {method: 'DELETE', body: JSON.stringify({current_password: password.value, confirmation: confirmation.value.trim()})}); }
+          try { return await request('/api/account', {method: 'DELETE', body: JSON.stringify({otp:form.elements.otp?.value, current_password: password.value, confirmation: confirmation.value.trim()})}); }
           catch (error) { if (current(token)) deleteFailed?.(); throw error; }
         }, async () => { form.reset(); content.replaceChildren(); notice(tr('Аккаунт удалён. Завершаем сеанс…', 'Account deleted. Signing out…')); await afterDelete(owner); }, token);
       }, true); content.append(form);
@@ -163,28 +183,140 @@
       };
       await load();
     };
+    const postIdentity = data => request('/api/account/identity', {method:'POST', body:JSON.stringify(data)});
+    const methodPage = (heading, action) => {
+      const setup = action === 'otp-start', google = action === 'google-link', key = action === 'key-start';
+      const copy = setup ? tr('Сначала сохраните код восстановления. Затем подключите приложение для одноразовых кодов.', 'Save a recovery code first, then connect your authenticator.')
+        : google ? tr('Подтвердите пароль Такта и выберите аккаунт Google в браузере.', 'Confirm your Takt password and choose a Google account in your browser.')
+        : key ? tr('Ключ сохранится в менеджере ключей вашего устройства.', 'The key will be stored by your device.')
+        : tr('Для отключения подтвердите пароль Такта.', 'Confirm your password to disconnect.');
+      page(heading, copy);
+      if (setup && !security.recovery_ready) {
+        content.append(button(tr('Создать код восстановления', 'Create recovery code'), recoveryPage));
+      }
+      const form = make('form');
+      const password = field(form, tr('Текущий пароль', 'Current password'), 'current_password');
+      let ticket, proof;
+      submit(form, setup || key || google ? tr('Продолжить', 'Continue') : tr('Отключить', 'Disconnect'), () => {
+        const data = {action, current_password:password.value, otp:form.elements.otp?.value};
+        const token = generation;
+        void perform(async () => {
+          if (google && !ticket) return {googleTicket: await window.TaktIdentity.google('link')};
+          if (google) data.proof = proof.value;
+          const result = await postIdentity({...data, ticket});
+          if (key && current(token)) {
+            const credential = await navigator.credentials.create({publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(result.options)});
+            if (current(token)) return postIdentity({...data, action:'key-confirm', ticket:result.ticket, credential:credential.toJSON()});
+          }
+          return result;
+        }, async result => {
+          if (result.googleTicket || result.qr) {
+            ticket = result.googleTicket || result.ticket;
+            const apply = form.querySelector('button[type=submit]');
+            if (result.qr) {
+              const image = make('img','otp-image');
+              image.alt = tr('QR-код для приложения', 'Authenticator QR code');
+              image.src = 'data:image/png;base64,' + result.qr;
+              form.append(image, make('code','otp-secret',result.secret));
+              otpField(form);
+              action = 'otp-confirm';
+            } else {
+              proof = field(form, tr('Код из вкладки Google', 'Code from the Google tab'), 'proof', {type:'text',autocomplete:'off'});
+              proof.spellcheck = false;
+              proof.focus();
+            }
+            apply.textContent = tr('Подключить', 'Connect'); form.append(apply);
+          } else { form.reset(); await home(); }
+        });
+      });
+      content.append(form); password.focus();
+    };
+    const otpField = form => {
+      const otp = field(form, tr('Код из приложения', 'Authenticator code'), 'otp', {type:'text', autocomplete:'one-time-code'});
+      otp.inputMode = 'numeric'; otp.pattern = '[0-9]{6}'; otp.maxLength = 6;
+    };
+    const icon = name => {
+      const wrap = make('span', 'identity-icon ' + name);
+      wrap.setAttribute('aria-hidden', 'true');
+      if (name === 'google') wrap.append(make('strong','','G'));
+      else {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class','ui-icon');
+        const custom = {key:'M14 13a5 5 0 1 0-3-3L3 18v3h4v-3h3v-2l4-3M16 7h.1', monitor:'M3 4h18v13H3zM12 17v3m-4 0h8'};
+        if (custom[name]) {
+          const path = document.createElementNS(ns,'path'); path.setAttribute('d', custom[name]);
+          svg.setAttribute('viewBox','0 0 24 24'); svg.append(path);
+        } else {
+          const use = document.createElementNS(ns, 'use'); use.setAttribute('href', '#icon-' + name); svg.append(use);
+        }
+        wrap.append(svg);
+      }
+      return wrap;
+    };
     const home = async () => {
-      ++generation; const token = generation; content.replaceChildren(); title.textContent = tr('Безопасность аккаунта', 'Account security');
+      ++generation; const token = generation; content.replaceChildren(); shell.scrollTop = 0; title.textContent = tr('Вход и защита', 'Sign-in and security');
       notice(tr('Загружаем…', 'Loading…'));
       try {
-        security = await request('/api/account/security');
+        const snapshot = await request('/api/account/security');
         if (!current(token)) return;
+        security = snapshot;
         notice('');
-        const row = (label, detail, action, danger = false) => {
-          const item = button('', action, `account-security-row${danger ? ' danger-action' : ''}`);
-          item.append(make('strong', '', label), make('small', '', detail), make('span', 'account-security-chevron', '›')); content.append(item);
+        let list;
+        const group = heading => {
+          list = make('div','identity-list');
+          content.append(make('h3','identity-heading',heading), list);
+        };
+        const row = (name, label, detail, action, style = '', hint = '') => {
+          const item = button('', action, 'account-security-row ' + style);
+          const text = make('span', 'method-copy');
+          text.append(make('strong', '', label));
+          if (hint) text.append(make('small', '', hint));
+          item.append(icon(name), text, make('span','method-status',detail),make('span','account-security-chevron','›'));
+          list.append(item);
+          return item;
         };
         if (security.password_auth) {
-          row(tr('Пароль', 'Password'), tr('Сменить пароль и завершить другие сеансы', 'Change password and end other sessions'), passwordPage);
-          row(tr('Код восстановления', 'Recovery code'), security.recovery_ready ? tr('Создан · можно заменить новым', 'Created · can be replaced') : tr('Не создан · сохраните на случай потери пароля', 'Not created · save one in case you lose your password'), recoveryPage);
+          const risk = security.password_leaked;
+          if (risk) {
+            const alert = button('', passwordPage, 'identity-summary leaked');
+            alert.append(icon('shield'), tr('Аккаунт под угрозой  ›','Account at risk  ›')); content.append(alert);
+          } else if (security.protected) {
+            const ok = make('div','identity-summary protected');
+            ok.append(icon('shield'),tr('Аккаунт хорошо защищён','Account well protected')); content.append(ok);
+          }
+          group(tr('Способы входа','Sign-in methods'));
+          row('key', tr('Пароль Такта','Takt password'), tr('Сменить','Change'),passwordPage, risk ? 'leaked' : '',
+              risk ? tr('Пароль найден в утечках','Password found in breaches') : '')
+            .setAttribute('aria-label',tr('Пароль Такта. Сменить пароль','Takt password. Change password') + (risk ? tr('. Пароль найден в утечках','. Password found in breaches') : ''));
+          const on = tr('Вкл.', 'On'), off = tr('Выкл.', 'Off'), linked = tr('Подключён','Connected');
+          if (security.google_available || security.google_linked)
+            row('google','Google',security.google_linked ? linked : tr('Подключить','Connect'), () => methodPage('Google',security.google_linked ? 'google-off' : 'google-link'),security.google_linked ? 'connected' : '');
+          if (security.has_passkey || window.TaktIdentity?.supportsKey(security))
+            row('user',tr('Ключ доступа','Passkey'),security.has_passkey ? linked : tr('Добавить','Add'), () => methodPage(tr('Ключ доступа','Passkey'),security.has_passkey ? 'key-off' : 'key-start'));
+          group(tr('Дополнительная защита','Extra protection'));
+          const factor = tr('Двухфакторная защита','Two-factor authentication');
+          row('shield',factor,security.two_factor ? on : off, () => methodPage(factor,security.two_factor ? 'otp-off' : 'otp-start'));
+          row('expand', tr('Код восстановления','Recovery code'), security.recovery_ready ? tr('Создан','Created') : tr('Создать','Create'),recoveryPage);
+          if (security.sessions != null) {
+            group(tr('Активность','Activity'));
+            row('monitor',tr('Устройства','Devices'),String(security.sessions), () => root.querySelector('[data-settings-dialog] [data-action="sessions"]')?.click());
+            const alerts = row('bell', tr('Оповещения о входе','Sign-in alerts'),'', () =>
+              void perform(() => postIdentity({action:'alerts',enabled:!security.login_alerts}), home), 'alert-toggle');
+            alerts.setAttribute('role','switch'); alerts.setAttribute('aria-checked', String(security.login_alerts));
+          }
         }
-        row(tr('Мои жалобы', 'My reports'), tr('Статус и результаты рассмотрения', 'Status and review results'), () => void reportsPage());
-        if (security.service_moderator) row(tr('Модерация сервиса', 'Service moderation'), tr('Сообщения, требующие рассмотрения', 'Messages awaiting review'), () => void reportsPage(true));
-        if (security.password_auth) row(tr('Удалить аккаунт', 'Delete account'), tr('Действие нельзя отменить', 'This cannot be undone'), deletePage, true);
+        group(tr('Управление аккаунтом','Account controls'));
+        row('mail', tr('Мои жалобы', 'My reports'), '', () => void reportsPage());
+        if (security.service_moderator) row('shield',tr('Модерация сервиса', 'Service moderation'), '', () => void reportsPage(true));
+        if (security.password_auth) row('trash',tr('Удалить аккаунт', 'Delete account'), '', deletePage, 'danger-action', tr('Действие нельзя отменить', 'This cannot be undone'));
       } catch (error) {
         if (current(token)) { notice(error.message, true); content.append(button(tr('Повторить', 'Retry'), () => void home())); }
       }
     };
-    return {open: () => { owner = Number(user()?.id); openDialog(dialog); return home(); }, reset: () => { reset(); if (dialog.open) dialog.close(); }};
+    dialog.addEventListener('securityhome', () => { if (!busy) void home(); });
+    return {open: () => { owner = Number(user()?.id);
+      window.TaktSettingsNav?.(dialog,root.querySelector('[data-settings-dialog]'),user(),tr);
+      openDialog(dialog); return home(); }, reset: () => { reset(); if (dialog.open) dialog.close(); }};
   };
 })();
