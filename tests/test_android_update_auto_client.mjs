@@ -5,8 +5,14 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/app-update-ui.js', import.meta.url), 'utf8');
 
-function android({late = false, user = {id: 7}, available = false} = {}) {
+function android({late = false, user = {id: 7}, available = false,
+  storage = new Map(), installed = '0.8.202', offline = false} = {}) {
   const window = new EventTarget();
+  window.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: key => storage.delete(key),
+  };
   const document = Object.assign(new EventTarget(), {hidden: false, documentElement: {dataset: {appShell: 'native'}}});
   let now = 1000000, last = 0, id = 0;
   const timers = new Map();
@@ -19,7 +25,7 @@ function android({late = false, user = {id: 7}, available = false} = {}) {
   window.clearTimeout = window.clearInterval = key => timers.delete(key);
   const h = {
     user, checks: 0, downloads: 0, installs: 0, dialogs: 0, available,
-    state: {status: 'idle', installed_version: '0.8.202'},
+    state: {status: 'idle', installed_version: installed},
     advance(ms) {
       const until = now + ms;
       for (;;) {
@@ -48,7 +54,10 @@ function android({late = false, user = {id: 7}, available = false} = {}) {
       if (!force && last && now - last < 300000) return;
       last = now;
       ++h.checks;
-      if (h.available) {
+      if (offline) {
+        h.publish('checking');
+        h.publish('error', {error: 'network'});
+      } else if (h.available) {
         ++h.downloads;
         h.publish('downloading', {version: '0.8.203', progress: 4});
       } else h.publish('current');
@@ -60,6 +69,10 @@ function android({late = false, user = {id: 7}, available = false} = {}) {
   const ctx = vm.createContext({window, document, Date:{now: () => now}});
   vm.runInContext(source, ctx);
   const elements = new Map();
+  h.dialog = Object.assign(new EventTarget(), {
+    close() { this.open = false; this.dispatchEvent(new Event('close')); },
+  });
+  elements.set('[data-native-update-dialog]', h.dialog);
   h.button = {
     dataset: {}, style: {setProperty() {}}, setAttribute() {}, toggleAttribute() {},
     querySelector: key => app.querySelector(key),
@@ -73,7 +86,7 @@ function android({late = false, user = {id: 7}, available = false} = {}) {
     },
   };
   h.ui = window.TaktAppUpdateUI({app, packagedAndroid: true, getCurrentUser: () => h.user, tr: ru => ru,
-    profilePopover: {}, dismissMobileKeyboard() {}, openAppDialog() { ++h.dialogs; }});
+    profilePopover: {}, dismissMobileKeyboard() {}, openAppDialog() { h.dialog.open = true; ++h.dialogs; }});
   h.ui.bindUpdateEvents();
   h.ui.checkNativeAppUpdate(); // The confirmed /api/state response.
   return h;
@@ -161,4 +174,47 @@ test('a manual check still works immediately after an automatic check', () => {
   h.available = true;
   h.ui.openNativeUpdate();
   assert.deepEqual([h.checks, h.downloads, h.installs, h.dialogs], [2, 1, 0, 1]);
+});
+
+test('closing the update dialog restores a missed cancellation and allows another install tap', () => {
+  const h = android({available: true});
+  h.ui.openNativeUpdate();
+  h.publish('ready', {apk_ready: true});
+  h.ui.applyNativeUpdate(h.button);
+  assert.equal(h.installs, 1);
+  h.publish('installing');
+  // The OS returned while the WebView was suspended, without a progress event.
+  h.state = {...h.state, status: 'ready', error: 'cancelled'};
+  h.ui.closeNativeUpdate();
+  assert.equal(h.strip.hidden, false);
+  assert.equal(h.button.dataset.action, 'apply-native-update');
+  assert.equal(h.button.querySelector('.update-strip-label').textContent, 'Повторить установку');
+  assert.equal(h.installs, 1);
+  h.ui.applyNativeUpdate(h.button);
+  assert.deepEqual([h.downloads, h.installs], [1, 2]);
+});
+
+test('an interrupted update survives a cold restart and a failed check as a retry, never as install', () => {
+  const storage = new Map();
+  const first = android({available:true, storage});
+  first.publish('ready', {apk_ready:true});
+  first.ui.applyNativeUpdate(first.button);
+  first.publish('installing');
+  const resumed = android({offline:true, storage});
+  assert.equal(resumed.strip.hidden, false);
+  assert.equal(resumed.button.dataset.action, 'native-update');
+  assert.equal(resumed.installs, 0);
+  resumed.publish('checking');
+  assert.equal(resumed.strip.hidden, false);
+  resumed.publish('current');
+  assert.equal(resumed.strip.hidden, true);
+  assert.equal(android({offline:true, storage}).strip.hidden, true);
+});
+
+test('a successful APK replacement clears the old offer even when startup is offline', () => {
+  const storage = new Map();
+  android({available:true, storage});
+  const next = android({storage, installed:'0.8.203', offline:true});
+  assert.equal(next.strip.hidden, true);
+  assert.equal(next.installs, 0);
 });

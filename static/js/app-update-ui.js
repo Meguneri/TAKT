@@ -78,6 +78,8 @@ window.TaktAppUpdateUI = ({
     if (state?.status === 'installing') label = tr('Установка…', 'Installing…');
     if (state?.status === 'ready' || state?.status === 'permission') label = view.label;
     if (state?.status === 'error') label = tr('Ошибка обновления', 'Update failed');
+    if (state?.status === 'idle') label = tr('Проверить обновление', 'Check for update');
+    if (state?.status === 'error' && !state.version) label = tr('Повторить проверку', 'Retry check');
     const detail = downloading ? `${progress}%` : state?.version || '';
     button.querySelector('.update-strip-label').textContent = label;
     button.querySelector('.update-strip-detail').textContent = detail;
@@ -85,6 +87,27 @@ window.TaktAppUpdateUI = ({
     button.style.setProperty('--update-progress', String(progress / 100));
     button.title = [label, detail].filter(Boolean).join(' ');
     button.setAttribute('aria-label', button.title);
+  };
+  // A new Android process can lose the candidate before it can reach the
+  // server again. Remember only the installed build that had a pending update.
+  // This hint may offer a check, never a download or installation.
+  const pendingKey = 'takt.android.pendingUpdateFor';
+  let pendingFor;
+  const pendingAndroidCheck = (state, offered) => {
+    if (!state.installed_version) return false;
+    if (pendingFor === undefined) {
+      try { pendingFor = window.localStorage.getItem(pendingKey); } catch { pendingFor = null; }
+    }
+    const installed = state.installed_version;
+    const next = state.status !== 'current' && (offered || pendingFor === installed) ? installed : null;
+    if (next !== pendingFor) {
+      pendingFor = next;
+      try {
+        if (next) window.localStorage.setItem(pendingKey, next);
+        else window.localStorage.removeItem(pendingKey);
+      } catch { /* Keep the hint for this WebView only. */ }
+    }
+    return Boolean(next) && !offered && ['idle', 'checking', 'error'].includes(state.status);
   };
   const syncNativeUpdateUI = () => {
     const state = nativeUpdateState();
@@ -99,6 +122,7 @@ window.TaktAppUpdateUI = ({
       return;
     }
     const view = nativeUpdatePresentation(state);
+    const retryCheck = !packagedDesktop && packagedAndroid && pendingAndroidCheck(state, view.offered);
     nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${state.installed_version || state.version || ''}`.trim();
     nativeUpdateStatus.textContent = view.message;
     nativeUpdateApply.textContent = view.label;
@@ -110,10 +134,11 @@ window.TaktAppUpdateUI = ({
     const ready = state.status === 'ready';
     for (const banner of updateBanners) {
       const mobile = banner.parentElement?.hasAttribute('data-mobile-update-slot');
-      banner.hidden = !webUpdateAvailable && (!view.offered || (view.busy && !mobile));
+      const offered = view.offered || (mobile && retryCheck);
+      banner.hidden = !webUpdateAvailable && (!offered || (view.busy && !mobile));
       const button = banner.querySelector('button');
       const direct = ready || (mobile && state.status === 'available');
-      button.dataset.action = direct ? 'apply-native-update' : view.offered ? 'native-update' : 'reload-app';
+      button.dataset.action = direct ? 'apply-native-update' : offered ? 'native-update' : 'reload-app';
       if (mobile && !banner.hidden) {
         renderUpdateStrip(button, state, view);
         continue;
@@ -293,6 +318,7 @@ window.TaktAppUpdateUI = ({
   const bindUpdateEvents = () => {
     window.addEventListener('takt-native-update', syncNativeUpdateUI);
     if (packagedAndroid) {
+      nativeUpdateDialog.addEventListener('close', syncNativeUpdateUI);
       window.addEventListener('takt-native-app-state', (event) => {
         androidActive = event.detail?.active !== false;
         if (androidActive) checkNativeAppUpdate(false, 'resume');
