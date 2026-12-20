@@ -80,7 +80,7 @@ window.TaktMessengerShell = (runtime) => {
     extractMessageLinks, firstMessageUrl, replyLinkPresentation, safeInlineVideoUrl, messageLinkPreview,
     hasSelectedTextWithin, clearMobileMessageSelection, bindMessageLinks, playYoutubeCard, stopInlinePlayback, closeInlineVideoFullscreen,
   } = window.TaktMessengerMedia({
-    app, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize,
+    app, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize, topAppDialog,
     packagedDesktop, packagedAndroid, packagedMac, nativeShellDetected, motionPreference, mobileLayoutPreference,
     getLocale, getState, getUserId, getActiveChatId, getMenuMessage: () => ui.menuMessage,
     getMessages: () => conversationWindows.get(Number(navigation.activeChatId))?.messages, canReachServer: () => canReachServer(),

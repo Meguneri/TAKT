@@ -47,35 +47,75 @@ window.TaktMessengerDialogs = (runtime) => {
     syncNavigationSemantics, navigateToChat, make, makeAvatar, openAppDialog, messageTextLength, scheduleDraftSave, tr, showToast,
   });
 
+  const rippleSavedCard = (avatar) => {
+    const card = avatar.closest('.view-card.is-saved');
+    if (!card?.isConnected || document.hidden || runtime.context.motionPreference.matches) return;
+    const bounds = card.getBoundingClientRect(), icon = avatar.getBoundingClientRect();
+    const x = icon.left + icon.width / 2 - bounds.left - card.clientLeft;
+    const y = icon.top + icon.height / 2 - bounds.top - card.clientTop;
+    const radius = Math.ceil(Math.hypot(Math.max(x, card.clientWidth - x), Math.max(y, card.clientHeight - y)) * 1.5);
+    const clip = make('span', 'saved-card-ripple');
+    clip.setAttribute('aria-hidden', 'true');
+    const wave = make('span', 'saved-card-wave');
+    Object.assign(wave.style, {width: radius*2+'px', height: radius*2+'px', left: x-radius+'px', top: y-radius+'px'});
+    clip.append(wave);
+    card.append(clip);
+    avatar.animate([{scale:'1'}, {scale:'1.17', offset:.32}, {scale:'.97', offset:.76}, {scale:'1'}], {duration:320});
+    const ripple = wave.animate([
+      {transform:'scale(.05)', opacity:.95},
+      {opacity:1, offset:.62},
+      {transform:'scale(1)', opacity:0},
+    ], {duration:540, easing:'cubic-bezier(.18,.55,.32,1)'});
+    ripple.onfinish = ripple.oncancel = () => clip.remove();
+  };
+
   const { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, syncSavedAction, saveMessage } = window.TaktMessageForwarding({
     app, getState, make, makeAvatar, formatPresence, tr, openAppDialog, getActiveChatId, getSessionGeneration, conversationDirty,
     onSaved: (message, source) => {
-      if (runtime.context.motionPreference.matches || document.hidden) return;
+      if (document.hidden) return;
       const origin = source ? source() : messageArea.querySelector(`.message-row[data-message-id="${message.id}"] .message-bubble`);
       if (!origin?.isConnected || !origin.animate || origin.closest('[hidden], [inert]')) return;
       const from = origin.getBoundingClientRect();
       const viewer = origin.closest('dialog[open]');
       if (!from.width || from.bottom < 0 || from.top > innerHeight || (!viewer && mediaViewer.open)) return;
-      const saved = !viewer && !mobileLayoutPreference.matches && app.querySelector('.view-card.is-saved .avatar');
-      let to = saved ? saved.getBoundingClientRect() : null;
-      if (!to?.width || to.top < 0 || to.bottom > innerHeight || !saved.closest('.list-panel')?.contains(document.elementFromPoint(to.left + to.width/2, to.top + to.height/2))) {
-        to = app.querySelector('[data-toast-icon]')?.getBoundingClientRect();
+      const reduced = runtime.context.motionPreference.matches;
+      if (viewer) {
+        const button = viewer.querySelector('[data-viewer-save].is-saved');
+        if (!reduced) button?.animate([{scale:'1'}, {scale:'1.18'}, {scale:'1'}], {duration:300});
+        return;
       }
-      if (!to?.width) return;
+      const saved = !reduced && !mobileLayoutPreference.matches && app.querySelector('.view-card.is-saved .avatar');
+      const to = saved ? saved.getBoundingClientRect() : null;
       const star = make('span', 'saved-message-flight');
-      star.setAttribute('aria-hidden', 'true');
       star.innerHTML = iconMarkup('star');
+      if (!to?.width || to.top < 0 || to.bottom > innerHeight
+        || !saved.closest('.view-card').contains(document.elementFromPoint(to.left + to.width/2, to.top + to.height/2))) {
+        star.className = 'saved-message-confirmation';
+        star.setAttribute('role', 'status');
+        star.setAttribute('aria-label', tr('В избранном', 'In Saved Messages'));
+        origin.append(star);
+        if (!reduced) star.animate([{scale:'.48', opacity:0}, {scale:'1.15', offset:.6}, {scale:'1', opacity:1}], {duration:260});
+        window.setTimeout(() => star.remove(), 1500);
+        return;
+      }
+      star.setAttribute('aria-hidden', 'true');
       const x = from.left + from.width/2, y = (Math.max(0, from.top) + Math.min(innerHeight, from.bottom))/2;
       const dx = to.left + to.width/2 - x, dy = to.top + to.height/2 - y;
       star.style.left = (x - 11) + 'px'; star.style.top = (y - 11) + 'px';
-      const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
-      (fullscreen && viewer?.contains(fullscreen) ? fullscreen : viewer || document.body).append(star);
-      const flight = star.animate([
-        {transform: 'scale(.64)', opacity: .74},
-        {transform: `translate(${dx*.47}px, ${dy*.47 - Math.min(65, y*.4)}px) scale(1.14)`, opacity: 1, offset: .45},
-        {transform: `translate(${dx}px, ${dy}px) scale(.55)`, opacity: .12},
-      ], {duration: 510, easing: 'cubic-bezier(.24,.55,.3,1)'});
-      flight.onfinish = flight.oncancel = () => star.remove();
+      document.body.append(star);
+      const lift = Math.min(65, y * .4, Math.abs(dx) * .2);
+      const path = Array.from({length: 17}, (_, index) => {
+        const t = index / 16;
+        const arc = 4 * t * (1 - t);
+        const transform = `translate(${dx*t}px, ${dy*t - lift*arc}px) scale(${.72 + .45*arc})`;
+        return {transform, opacity:.88 + .12*arc};
+      });
+      const flight = star.animate(path, {duration:510, easing:'cubic-bezier(.27,.12,.58,.9)'});
+      flight.oncancel = () => star.remove();
+      flight.onfinish = () => {
+        star.remove();
+        rippleSavedCard(saved);
+      };
     },
     requestJson, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent), navigateToChat, showToast,
   });

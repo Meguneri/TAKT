@@ -40,9 +40,21 @@ let browser, page;
 
 // Capture short effects in the browser even if Playwright is busy receiving a response.
 function observeFeedback() {
-  window.feedback = {sends:[], flights:[]};
+  window.feedback = {sends:[], flights:[], waves:[]};
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
+    if (this.matches('.saved-card-wave')) {
+      const card = this.closest('.view-card.is-saved');
+      const avatar = card.querySelector('.avatar').getBoundingClientRect();
+      const circle = this.getBoundingClientRect();
+      window.feedback.waves.push({
+        landed: !document.querySelector('.saved-message-flight'),
+        centered: Math.abs(circle.left+circle.width/2-avatar.left-avatar.width/2)<2
+          && Math.abs(circle.top+circle.height/2-avatar.top-avatar.height/2)<2,
+        covers:circle.width/2 >= card.clientWidth - (avatar.left-card.getBoundingClientRect().left),
+        clipped:getComputedStyle(this.parentElement).overflow === 'hidden',
+      });
+    }
     if (this.matches('.message-row.outgoing')) {
       window.feedback.sends.push({body:this.dataset.messageBody, pending:this.classList.contains('is-pending'), duration:options.duration});
     }
@@ -142,21 +154,28 @@ async function auditDevice(name, width, height) {
     await settleAuditLayout(code => page.evaluate(code));
     assert.equal(await page.evaluate(() => window.feedback.flights.length), before);
     assert.ok([200,201].includes(await save()));
-    await page.locator('[data-toast][data-tone="saved"]').waitFor();
-    if (!reduced) {
+    assert.equal(await page.locator('[data-toast][data-tone="saved"]').isVisible(), false);
+    if (!reduced && !mobile) {
       await page.waitForFunction(() => window.feedback.flights.length > 0);
       await page.screenshot({path:resolve(output, `${name}-star.png`)});
+      await page.waitForFunction(() => window.feedback.waves.length > 0);
+      await page.screenshot({path:resolve(output, name+'-wave.png')});
+    } else {
+      await source.locator('.saved-message-confirmation').waitFor();
     }
-    await page.locator('.saved-message-flight').waitFor({state:'detached'});
+    await page.locator('.saved-message-flight, .saved-card-ripple, .saved-message-confirmation').first().waitFor({state:'detached'});
     const {sends,flights} = await page.evaluate(() => window.feedback);
     Object.assign(result, {sends, flights:flights.slice(before)});
     assert.deepEqual(sends, expectedMotion.map(body => ({body, pending:true, duration:210})));
-    assert.equal(result.flights.length, reduced ? 0 : 1);
+    assert.equal(result.flights.length, reduced || mobile ? 0 : 1);
+    assert.deepEqual(await page.evaluate(() => window.feedback.waves), mobile ? [] : [
+      {landed:true, centered:true, covers:true, clipped:true}
+    ]);
     for (const flight of result.flights) {
       assert.equal(flight.duration, 510);
       assert.equal(flight.hidden, 'true');
       assert.equal(flight.icon, true);
-      const target = await page.locator(mobile ? '[data-toast-icon]' : '.view-card.is-saved .avatar').boundingBox();
+      const target = await page.locator('.view-card.is-saved .avatar').boundingBox();
       assert.ok(target && flight.x >= target.x && flight.x <= target.x + target.width
         && flight.y >= target.y && flight.y <= target.y + target.height, JSON.stringify({target,flight}));
     }

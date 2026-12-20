@@ -2,6 +2,7 @@
 'use strict';
 
 window.TaktMediaViewer = ({
+  app, topAppDialog, iconMarkup,
   mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
   tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
   loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
@@ -345,7 +346,8 @@ window.TaktMediaViewer = ({
     }
   };
 
-  const { downloadViewerMedia } = window.TaktMediaDownload({
+  const { downloadViewerMedia, resetDownloadStatus } = window.TaktMediaDownload({
+    app, topAppDialog, iconMarkup,
     getItem: () => viewerItems[viewerIndex], mediaViewerDownload, mediaViewerVideoDownload,
     waitForClientOperation, heroStickerBlob, formatSize, showToast, tr,
   });
@@ -640,7 +642,7 @@ window.TaktMediaViewer = ({
   return {
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerItem, getViewerSource,
     toggleViewerVideoPlayback, toggleViewerMute, retryViewerVideo, openViewerVideoFullscreen,
-    downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
+    resetDownloadStatus, downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
   };
 };
 })();

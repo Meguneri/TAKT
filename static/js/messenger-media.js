@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktMessengerMedia = ({
-  app, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize,
+  app, topAppDialog, list, messageArea, messageInput, messageMenu, attachmentPopover, mediaViewer, make, tr, iconMarkup, formatSize,
   packagedDesktop, packagedAndroid, packagedMac, nativeShellDetected, motionPreference, mobileLayoutPreference,
   getLocale, getState, getUserId, getActiveChatId, getMenuMessage, getMessages, canReachServer,
   canSaveMessage, syncSavedAction, saveMessage,
@@ -98,8 +98,9 @@ window.TaktMessengerMedia = ({
   const {
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerItem, getViewerSource,
     toggleViewerVideoPlayback, toggleViewerMute, retryViewerVideo, openViewerVideoFullscreen,
-    downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
+    resetDownloadStatus, downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
   } = window.TaktMediaViewer({
+    app, topAppDialog, iconMarkup,
     mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
     tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
     loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
@@ -116,6 +117,7 @@ window.TaktMessengerMedia = ({
   });
 
   const resetMediaCaches = () => {
+    resetDownloadStatus();
     clearReadyMediaPreviews();
     revealedSpoilers.clear();
     mediaDimensionCache.clear();

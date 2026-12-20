@@ -1,19 +1,136 @@
 (() => {
 'use strict';
 
+// A transfer outlives the viewer that started it. Keep the live region in the
+// current top layer, including while Android is publishing a completed file.
+function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
+  const active = new Set(), results = [];
+  const panel = document.createElement('div');
+  panel.dataset.downloadStatus = '';
+  panel.innerHTML = `<span class="download-symbol"></span>
+    <div class="download-caption"><strong role="status"></strong><bdi dir="auto"></bdi>
+      <progress max="100"></progress></div>
+    <span class="download-amount"></span>
+    <button type="button" data-download-dismiss>${iconMarkup('close')}</button>`;
+  const icon = panel.querySelector('.download-symbol'), title = panel.querySelector('strong');
+  const file = panel.querySelector('bdi'), bar = panel.querySelector('progress');
+  const amount = panel.querySelector('.download-amount'), dismiss = panel.querySelector('button');
+  dismiss.setAttribute('aria-label', tr('Закрыть', 'Dismiss'));
+  const chat = app.querySelector('.chat-header'), list = app.querySelector('.list-header');
+  let timer, current;
+  const place = () => {
+    if (!current) return;
+    const dialog = topAppDialog();
+    const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+    const host = fullscreen || dialog || app;
+    if (panel.parentElement !== host) {
+      panel.removeAttribute('popover');
+      host.append(panel);
+      panel.classList.toggle('in-dialog', host !== app);
+      if (host === app && panel.showPopover) {
+        panel.setAttribute('popover', 'manual');
+        panel.showPopover();
+      }
+    }
+    if (host !== app) return;
+    const header = [chat,list].find(el => el && !el.closest('[hidden], [inert], .has-no-chat')
+      && el.offsetWidth && getComputedStyle(el).visibility !== 'hidden');
+    const bounds = header?.getBoundingClientRect() || app.getBoundingClientRect();
+    panel.style.setProperty('--download-x', (bounds.left + bounds.width/2)+'px');
+    panel.style.setProperty('--download-y', ((header ? bounds.bottom : bounds.top)+10)+'px');
+    panel.style.setProperty('--download-width', Math.max(1,bounds.width-24)+'px');
+  };
+  const resize = new ResizeObserver(place);
+  const dialogs = new MutationObserver(place);
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!document.hidden && results.length) timer = setTimeout(next, results[0].tone === 'error' ? 6500 : 4000);
+  };
+  const reset = () => {
+    clearTimeout(timer);
+    current = null;
+    active.clear();
+    results.length = 0;
+    resize.disconnect();
+    dialogs.disconnect();
+    document.removeEventListener('fullscreenchange', place);
+    document.removeEventListener('webkitfullscreenchange', place);
+    document.removeEventListener('visibilitychange', schedule);
+    panel.remove();
+  };
+  const render = () => {
+    const job = results[0] || Array.from(active).at(-1);
+    if (!job) return reset();
+    if (!current) {
+      for (const el of [app,chat,list]) if (el) resize.observe(el);
+      dialogs.observe(app, {subtree:true,attributes:true,attributeFilter:['open','inert']});
+      document.addEventListener('fullscreenchange', place);
+      document.addEventListener('webkitfullscreenchange', place);
+      document.addEventListener('visibilitychange', schedule);
+    }
+    const finished = job === results[0];
+    if (current !== job || panel.dataset.tone !== job.tone) {
+      current = job;
+      panel.dataset.tone = job.tone;
+      icon.innerHTML = iconMarkup(job.tone === 'success' ? 'check' : job.tone === 'error' ? 'close' : 'download');
+      file.textContent = job.name;
+      bar.setAttribute('aria-label', job.name);
+      dismiss.hidden = !finished;
+      place();
+      schedule();
+    }
+    if (title.textContent !== job.label) title.textContent = job.label;
+    const extra = active.size - (finished ? 0 : 1);
+    amount.textContent = [job.amount, extra ? '+' + extra : ''].filter(Boolean).join(' · ');
+    bar.hidden = finished || job.percent === 100;
+    if (job.percent == null) bar.removeAttribute('value');
+    else bar.value = job.percent;
+  };
+  function next() {
+    results.shift();
+    render();
+  }
+  dismiss.addEventListener('click', event => { event.stopPropagation(); next(); });
+  const start = name => {
+    const job = {name, label:tr('Скачивание', 'Downloading'), tone:'busy'};
+    active.add(job);
+    render();
+    return {
+      update(amount, percent) {
+        if (!active.has(job)) return;
+        Object.assign(job, {amount, percent});
+        if (percent === 100) job.label = tr('Сохраняем…', 'Saving…');
+        if (job === current) render();
+      },
+      finish(label, tone = 'info', actualName = name) {
+        if (!active.delete(job)) return;
+        if (label) results.push({name:actualName, label, tone});
+        render();
+      },
+    };
+  };
+  return {start, reset};
+}
+
 window.TaktMediaDownload = ({
+  app, topAppDialog, iconMarkup,
   getItem, mediaViewerDownload, mediaViewerVideoDownload, waitForClientOperation, heroStickerBlob, formatSize, showToast, tr,
 }) => {
   const extensionByMime = {
     'image/gif': 'gif', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png',
     'video/mp4': 'mp4', 'video/webm': 'webm',
   };
-  const notifyDownload = (label, tone) => showToast(label, { tone, placement: 'bottom' });
+  const status = app && createDownloadStatus(app, topAppDialog, iconMarkup, tr);
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || getItem();
     const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
     const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-(?:v1|heroes-v2-0[1-7])\.svg#/.test(item.url || '');
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
+    let transfer;
+    const notifyDownload = (label, tone, name) => {
+      if (transfer) transfer.finish(label, tone, name);
+      else showToast(label, { tone, placement: 'bottom' });
+    };
     const originalTitles = downloadButtons.map((button) => button.title);
     downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
     try {
@@ -25,18 +142,21 @@ window.TaktMediaDownload = ({
         .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
       const existingExtension = rawName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
       const nativeFileName = item.kind === 'file' ? rawName : `${safeBaseName}.${existingExtension || guessedExtension}`;
+      transfer = status?.start(nativeFileName);
       let lastProgress;
       const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, ({ received, total }) => {
-        const progress = total ? `${Math.min(100, Math.round(received / total * 100))}%` : formatSize(received);
+        const percent = total ? Math.min(100, Math.floor(received / total * 100)) : null;
+        const progress = percent == null ? formatSize(received) : `${percent}%`;
         if (progress === lastProgress) return;
         lastProgress = progress;
+        transfer?.update(progress, percent);
         downloadButtons.forEach((button) => {
           button.title = `${tr('Скачивание', 'Downloading')} · ${progress}`;
           button.dataset.downloadProgress = progress;
         });
       });
       if (nativeResult) {
-        if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success');
+        if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success', nativeResult.fileName);
         return;
       }
       const nativeUrl = new URL(sourceUrl);
@@ -68,7 +188,7 @@ window.TaktMediaDownload = ({
       if (bundledSticker) {
         const result = await window.TaktNativeDownloads?.saveStickerPng?.(blob, fileName);
         if (result) {
-          if (result.status === 'saved') notifyDownload(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'), 'success');
+          if (result.status === 'saved') notifyDownload(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'), 'success', result.fileName);
           return;
         }
       }
@@ -88,9 +208,11 @@ window.TaktMediaDownload = ({
       link.href = objectUrl; link.download = fileName;
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+      notifyDownload(tr('Скачивание началось', 'Download started'), 'info', fileName);
     } catch {
-      notifyDownload(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'));
+      notifyDownload(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'), 'error');
     } finally {
+      transfer?.finish();
       downloadButtons.forEach((button, index) => {
         button.disabled = false;
         button.title = originalTitles[index] || '';
@@ -100,6 +222,6 @@ window.TaktMediaDownload = ({
     }
   };
 
-  return { downloadViewerMedia };
+  return { downloadViewerMedia, resetDownloadStatus: () => status?.reset() };
 };
 })();

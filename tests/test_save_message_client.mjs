@@ -65,8 +65,7 @@ test('regular forwarding still opens the chosen destination, even when explicitl
 test('save a post to the owner chat in place, ignoring double activation and lookalike chat names', async () => {
   const h = fixture();
   await Promise.all([h.saveMessage(message), h.saveMessage(message)]);
-  assert.deepEqual(h.calls, [['/api/messages/31/forward', 'POST', {chat_id: 4, client_id: 'unique-id'}],
-    'Сохранено в «Избранное»']);
+  assert.deepEqual(h.calls, [['/api/messages/31/forward', 'POST', {chat_id: 4, client_id: 'unique-id'}]]);
   assert.deepEqual([...h.conversationDirty], [4]);
   assert.equal(h.navigation.activeChatId, 5);
   h.navigation.activeChatId = 3;

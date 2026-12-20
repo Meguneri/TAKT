@@ -109,16 +109,16 @@ const showControls = async page => {
   await page.mouse.move(20, 20);
 };
 const dismissToast = async page => {
-  const dismiss = page.locator('[data-toast-dismiss]');
+  const dismiss = page.locator('[data-download-dismiss]:visible, [data-toast-dismiss]:visible').first();
   if (await dismiss.isVisible()) {
     await dismiss.click();
-    await page.locator('[data-toast]').waitFor({ state: 'hidden' });
+    await page.locator('[data-download-status]:visible, [data-toast]:visible').first().waitFor({ state: 'hidden' });
     assert.equal(await page.locator('[data-media-viewer]').evaluate(viewer => viewer.open && !viewer.dataset.closing), true,
       'Dismissing a download toast closed the media viewer');
   }
 };
 const assertDownloadToast = async (page, bottomControls, fullscreen = false) => {
-  const toast = page.locator('[data-toast].is-visible[data-tone="success"]');
+  const toast = page.locator('[data-download-status][data-tone="success"]');
   await toast.waitFor();
   assert.match(await toast.innerText(), /Файл сохранён|File saved/);
   const shape = await toast.evaluate((el, selector) => {
@@ -356,7 +356,7 @@ try {
     await page.screenshot({path:resolve(output,name+'-photo.png')});
     await page.locator('[data-viewer-save]').click({timeout:4000});
     await page.locator('[data-viewer-save].is-saved').waitFor({timeout:4000});
-    assert.equal(await page.locator('[data-toast][data-tone="saved"]').isVisible(),true);
+    assert.equal(await page.locator('[data-toast][data-tone="saved"]').isVisible(),false);
     await dismissToast(page);
     const savedPhoto = page.locator('[data-viewer-save].is-saved:enabled');
     assert.equal(await savedPhoto.getAttribute('aria-pressed'), 'true');

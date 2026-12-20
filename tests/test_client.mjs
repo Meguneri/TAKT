@@ -868,7 +868,7 @@ test('macOS native video uses a complete authenticated blob while other clients 
   assert.match(source, /url\.searchParams\.set\('__takt_native_complete', '1'\)/);
   assert.match(source, /fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', signal \}\)/);
   assert.match(source, /URL\.createObjectURL\(await response\.blob\(\)\)/);
-  assert.match(section('  const renderMediaViewer =', '  const { downloadViewerMedia }', viewerSource), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
+  assert.match(section('  const renderMediaViewer =', '  const { downloadViewerMedia,', viewerSource), /prepareViewerVideoSource\(\{ \.\.\.item, url \}, token, signal\)/);
   assert.match(readFileSync(new URL('../src-tauri/src/native_api/transport.rs', import.meta.url), 'utf8'),
     /let cache_identity = if complete_media \{\s*None\s*\} else \{/);
 });

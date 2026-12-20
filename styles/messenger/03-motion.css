@@ -294,3 +294,21 @@ html.theme-transitioning:not(.theme-gradient-transition) :where(body, body *, bo
 @media (prefers-reduced-motion: reduce) {
   .message-row.is-reply-focus .message-bubble::after { animation: none !important; }
 }
+
+.saved-card-ripple {
+  position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none;
+}
+.saved-card-wave {
+  position: absolute; border-radius: 50%; color: var(--primary);
+  background: radial-gradient(closest-side,
+    transparent 26%, color-mix(in srgb, currentColor 18%, transparent) 49%,
+    color-mix(in srgb, currentColor 38%, transparent) 55%, transparent 59%,
+    color-mix(in srgb, currentColor 16%, transparent) 74%,
+    color-mix(in srgb, currentColor 52%, transparent) 88%, transparent 93%);
+}
+.saved-message-confirmation {
+  position: absolute; top: 3px; right: 3px; z-index: 2; display: grid; place-items: center;
+  width: 23px; height: 23px; border-radius: 50%; color: var(--primary); background: var(--surface-solid);
+  pointer-events: none; box-shadow: 0 1px 5px #0002;
+}
+.saved-message-confirmation .ui-icon { width: 15px; height: 15px; fill: currentColor; }

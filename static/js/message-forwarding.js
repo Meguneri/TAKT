@@ -86,12 +86,10 @@ window.TaktMessageForwarding = ({
       remember(key, copyId ? null : result?.message?.id);
       // Refresh only Saved on its next open. Keep the current draft, list and reading position intact.
       conversationDirty.add(Number(chatId));
-      const feedback = source ? {placement:'bottom'} : {avoidMessageId:message.id};
       if (copyId) {
-        showToast(tr('Удалено из «Избранного»', 'Removed from Saved Messages'), feedback);
+        showToast(tr('Удалено из «Избранного»', 'Removed from Saved Messages'), source ? {placement:'bottom'} : {avoidMessageId:message.id});
         return false;
       }
-      showToast(tr('Сохранено в «Избранное»', 'Added to Saved Messages'), {tone:'saved', ...feedback});
     } catch (error) {
       if (generation !== getSessionGeneration() || error.name === 'AbortError') return;
       if (copyId && error.status === 409) {
