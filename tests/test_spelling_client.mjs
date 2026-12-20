@@ -231,7 +231,11 @@ test('late worker results and dictionary failures cannot modify or annotate a re
     });
     assert.equal(await page.locator('.spelling-mistake').count(), 0);
     assert.equal(await page.locator('textarea').inputValue(), 'hello ');
-    await page.waitForFunction(() => window.workers[0].requests.length === 2);
+    // A slow browser may also have submitted the intermediate draft before
+    // the replacement. Wait specifically for the new text and reject duplicates.
+    await page.waitForFunction(() => window.workers[0].requests.at(-1)?.text === 'hello ');
+    assert.deepEqual(await page.evaluate(() => workers[0].requests.map(r => r.text).filter(text => text !== 'превет ещё ')),
+      ['превет ', 'hello ']);
     await page.evaluate(() => workers[0].onerror({preventDefault() {}}));
     assert.equal(await page.evaluate(() => workers[0].terminated), true);
     assert.equal(await page.locator('textarea').evaluate(el => el.spellcheck), true);

@@ -69,7 +69,7 @@ try {
       await page.getByText('Ожидает рассмотрения',{exact:true}).waitFor();
       await page.getByRole('button',{name:'← Безопасность',exact:true}).click();
       await page.getByRole('button',{name:'Модерация сервиса',exact:false}).click();
-      await page.getByText('Suspicious message <script>not executable</script>',{exact:true}).waitFor();
+      await page.getByLabel('Модерация сервиса',{exact:true}).getByText('Suspicious message <script>not executable</script>',{exact:true}).waitFor();
       await page.screenshot({path:resolve(output,'desktop-moderation.png')});
       await page.getByRole('button',{name:'Удалить сообщение',exact:true}).click();
       await page.locator('[data-confirm-accept]').click();
