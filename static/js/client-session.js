@@ -106,9 +106,15 @@ window.TaktClientSession = ({
       try {
         let return_to = location.origin;
         if (!tab) {
-          channel = new bridge.Channel();
-          channel.onmessage = finish;
-          return_to = await bridge.invoke('begin_google_return', {onReturn: channel});
+          // Tauri can reject with a plain string. Keep IPC diagnostics out of both forms.
+          try {
+            channel = new bridge.Channel();
+            channel.onmessage = finish;
+            return_to = await bridge.invoke('begin_google_return', {onReturn: channel});
+          } catch {
+            throw new Error(tr('Не удалось начать вход через Google. Повторите попытку.', 'Could not start Google sign-in. Please try again.'));
+          }
+          if (signal?.aborted) throw new Error(cancelled);
         }
         const data = await requestJson('/api/auth/google/start', {method:'POST', body:JSON.stringify({mode, return_to}), signal});
         const url = new URL(data.url);
@@ -122,7 +128,12 @@ window.TaktClientSession = ({
           window.addEventListener('message', receive);
           tab.location.replace(data.url);
           closed = setInterval(() => { if (tab.closed) cancel(); }, 800);
-        } else await bridge.invoke('open_external_url', {url:data.url});
+        } else {
+          try { await bridge.invoke('open_external_url', {url:data.url}); }
+          catch {
+            throw new Error(tr('Не удалось открыть браузер для входа через Google. Проверьте браузер по умолчанию.', 'Could not open Google sign-in. Check your default browser.'));
+          }
+        }
         const proof = await completion;
         if (signal?.aborted || typeof proof !== 'string' || !/^[a-zA-Z0-9_-]{32}$/.test(proof)) throw new Error(cancelled);
         return {ticket:data.ticket, proof};
@@ -279,7 +290,7 @@ window.TaktClientSession = ({
         input.required = true;
         input.focus();
       }
-      authError.textContent = error.message;
+      authError.textContent = error.message || tr('Не удалось войти. Попробуйте ещё раз.', 'Could not sign in. Please try again.');
       authError.hidden = false;
     };
     const begin = async method => {
@@ -310,6 +321,7 @@ window.TaktClientSession = ({
       } catch (error) {
         if (attempt && attempt !== googleAttempt) return;
         if (note) note.hidden = true;
+        if (attempt) authForm.querySelector('[data-google-cancel]').hidden = true;
         showError(error);
       } finally {
         if (!attempt || googleAttempt === attempt) {

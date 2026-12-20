@@ -3,6 +3,8 @@
 .chat-profile-trigger:focus-visible { border-radius: 12px; outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 3px; }
 .chat-profile-trigger[data-pointer-focus="true"]:focus { outline: none; }
 .chat-profile-trigger:disabled { opacity: 1; cursor: default; }
+/* Keep the preview row stable when a thumbnail replaces a line of text. */
+.view-card[data-chat-id]:not(.feed-card) .chat-card-preview { min-block-size: 22px; }
 .chat-card-preview { display: flex; align-items: center; gap: 6px; }
 .chat-card-preview-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-card-media-thumb { width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 74%, transparent); }

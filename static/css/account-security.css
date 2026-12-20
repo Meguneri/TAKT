@@ -62,7 +62,8 @@
 .identity-icon.bell {color:#e9a764}
 .identity-icon.shield,.protected,.connected .method-status {color:#39c7b4}
 .identity-icon.google {background:white}
-.identity-icon.google strong,.identity-signin strong {font:bold 22px Arial;background:conic-gradient(from -45deg,#ea4335 0 24%,#4285f4 24% 50%,#34a853 50% 78%,#fbbc05 78% 91%,#ea4335 91%);background-clip:text;color:transparent}
+/* Original Google G from FirebaseUI Web 6.1.0, image/google.svg. */
+.google-mark {display:inline-block;width:20px;height:20px;flex:none;background:center/contain no-repeat url('../icons/google.svg')}
 .identity-summary {display:flex;align-items:center;gap:5px;min-height:34px;justify-self:start;font-size:.87rem;background:transparent;border:0;padding:0}
 .identity-summary .identity-icon {color:inherit;background:none;width:24px}
 :root {--risk-text:#ff8f9d}

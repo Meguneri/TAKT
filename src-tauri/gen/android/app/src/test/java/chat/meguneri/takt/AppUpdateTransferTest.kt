@@ -7,6 +7,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdateTransferTest {
+  @Test fun acceptsOnlyExactRangesAndRestartsWhenServerIgnoresRange() {
+    assertEquals(4L, AppUpdateTransfer.startOffset(4, 10, 206, "bytes 4-9/10", 6))
+    assertEquals(0L, AppUpdateTransfer.startOffset(4, 10, 200, null, 10))
+    for (range in listOf(null, "bytes 0-9/10", "bytes 4-8/10", "bytes 4-9/11")) {
+      assertThrows(AppUpdateTransfer.InvalidSize::class.java) { AppUpdateTransfer.startOffset(4, 10, 206, range, -1) }
+    }
+    assertThrows(AppUpdateTransfer.InvalidSize::class.java) { AppUpdateTransfer.startOffset(4, 10, 206, "bytes 4-9/10", 10) }
+    assertThrows(AppUpdateTransfer.InvalidSize::class.java) { AppUpdateTransfer.startOffset(0, 10, 206, "bytes 0-9/10", 10) }
+  }
+
+  @Test fun resumesShortReadAcrossRestartsOnlyForTheSamePackage() {
+    val dir = java.nio.file.Files.createTempDirectory("takt-update").toFile()
+    try {
+      val hash = AppUpdateTransfer.sha256("abcdefghij".byteInputStream())
+      val file = AppUpdateTransfer.partial(dir, hash)
+      assertThrows(AppUpdateTransfer.Incomplete::class.java) {
+        file.outputStream().use { AppUpdateTransfer.copy("abcd".byteInputStream(), it, 10, { false }, {}) }
+      }
+      val resumed = AppUpdateTransfer.partial(dir, hash)
+      assertEquals(4L, resumed.length())
+      val progress = mutableListOf<Int>()
+      java.io.FileOutputStream(resumed, true).use {
+        AppUpdateTransfer.copy("efghij".byteInputStream(), it, 10, { false }, { n -> progress.add(n) }, resumed.length())
+      }
+      assertEquals(100, progress.last())
+      assertTrue(AppUpdateTransfer.matches(resumed, 10, hash))
+      assertFalse(AppUpdateTransfer.partial(dir, "b".repeat(64)).exists())
+      assertFalse(file.exists())
+    } finally { dir.deleteRecursively() }
+  }
+
+  @Test fun aScreenLockAllowsOneRetryIncludingWhenTheSocketFailsAfterWake() {
+    val wake = AppUpdateWakeRetry()
+    assertFalse(wake.defer {})
+    wake.pause()
+    assertTrue(wake.defer {})
+    assertNull(wake.takeRetry())
+    wake.resume()
+    assertNotNull(wake.takeRetry())
+    assertNull(wake.takeRetry())
+    assertFalse(wake.defer {})
+    wake.pause()
+    wake.resume()
+    assertTrue(wake.defer {})
+    assertNotNull(wake.takeRetry())
+    wake.pause()
+    wake.resume()
+    wake.start()
+    assertFalse(wake.defer {})
+  }
   @Test fun oldPackageIsNotReadyForANewCandidateEvenWithTheSameSize() {
     val file = java.io.File.createTempFile("takt-package-test", ".apk")
     try {

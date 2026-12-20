@@ -684,7 +684,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-link-preview-copy small { color: var(--chosen-message-meta); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote { color: var(--chosen-message-meta); border-color: var(--chosen-message-foreground); background: var(--chosen-message-quote-background); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote strong { color: var(--chosen-message-foreground); }
-html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote::before { background: linear-gradient(var(--chosen-message-foreground), color-mix(in srgb, var(--chosen-message-foreground) 45%, transparent)); }
+html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote::before { border-inline-start-color: var(--chosen-message-foreground); }
 html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .message-quote-icon { color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {

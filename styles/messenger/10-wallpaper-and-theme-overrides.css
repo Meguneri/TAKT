@@ -42,7 +42,7 @@ html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) :is(
 html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-quote {
   background: color-mix(in srgb, var(--wallpaper-surface) 30%, transparent);
 }
-html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-quote::before { background: var(--wallpaper-ink); }
+html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-quote::before { border-inline-start-color: var(--wallpaper-ink); }
 html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-row:not(.outgoing):not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: color-mix(in srgb, var(--wallpaper-surface) 82%, transparent); border-color: var(--line); color: var(--text); }
 html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]):not([data-message-color]) .message-row.outgoing:not(.is-failed):not(.is-single-emoji):not(.is-hero-sticker) .message-bubble { background: linear-gradient(145deg, color-mix(in srgb, var(--wallpaper-accent) 62%, transparent), color-mix(in srgb, var(--wallpaper-surface) 85%, transparent)); border-color: var(--line-strong); color: var(--text); }
 html:is([data-theme-variant="kda-firestar"], [data-theme-variant="aurora"]) .message-meta { color: var(--muted); }

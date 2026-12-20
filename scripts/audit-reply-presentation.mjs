@@ -88,10 +88,14 @@ try {
       const bar = getComputedStyle(el, '::before');
       const author = el.querySelector('.message-quote-author').getBoundingClientRect();
       const text = el.querySelector('.message-quote-text').getBoundingClientRect();
-      return {gap: text.left - el.getBoundingClientRect().left - parseFloat(bar.left) - parseFloat(bar.width),
+      const box = getComputedStyle(el);
+      return {gap: text.left - el.getBoundingClientRect().left - parseFloat(bar.borderLeftWidth),
+        rounded: [box, bar].every(style => parseFloat(style.borderTopLeftRadius) >= 9 && parseFloat(style.borderBottomLeftRadius) >= 9),
+        accent: parseFloat(bar.borderLeftWidth),
         aligned: Math.abs(author.left - text.left), height: el.getBoundingClientRect().height};
     });
     if (!baseline) {
+      assert.ok(layout.rounded && layout.accent === 3, JSON.stringify(layout));
       assert.ok(layout.gap >= 8 && layout.aligned < 1, JSON.stringify(layout));
       assert.ok(layout.height >= 44, JSON.stringify(layout));
     }

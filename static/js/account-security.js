@@ -277,7 +277,7 @@
     const icon = name => {
       const wrap = make('span', 'identity-icon ' + name);
       wrap.setAttribute('aria-hidden', 'true');
-      if (name === 'google') wrap.append(make('strong','','G'));
+      if (name === 'google') wrap.append(make('span','google-mark'));
       else {
         const ns = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(ns, 'svg');

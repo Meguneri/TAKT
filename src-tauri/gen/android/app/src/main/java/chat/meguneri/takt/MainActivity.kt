@@ -80,6 +80,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onPause() {
+    appUpdateBridge.onPause()
     textSelectionMenu?.close()
     appStateBridge.persistSession()
     TaktFirebaseMessagingService.appForeground = false

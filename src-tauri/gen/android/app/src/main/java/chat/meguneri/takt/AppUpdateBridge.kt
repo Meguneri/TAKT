@@ -18,6 +18,8 @@ import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -35,6 +37,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
   private var progress = 0
   private var candidate: Candidate? = null
   @Volatile private var lastCheck = 0L
+  private val wake = AppUpdateWakeRetry()
   private val installFlow = AppUpdateInstallFlow()
   private val installer by lazy { AppUpdateInstaller(activity.applicationContext) }
   private var legacyInstallerOpened = false
@@ -106,7 +109,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
     }
   }
 
-  private fun open(path: String): HttpURLConnection {
+  private fun open(path: String, offset: Long = 0): HttpURLConnection {
     val url = AppUpdatePolicy.ORIGIN + path
     val request = URL(url).openConnection() as HttpURLConnection
     connection = request
@@ -114,11 +117,12 @@ class AppUpdateBridge(private val activity: MainActivity) {
     request.connectTimeout = 15_000; request.readTimeout = 30_000
     request.setRequestProperty("Accept-Encoding", "identity")
     request.setRequestProperty("Cache-Control", "no-cache")
+    if (offset > 0) request.setRequestProperty("Range", "bytes=$offset-")
     val cookie = if (bundledPage) nativeSessionCookie() else CookieManager.getInstance().getCookie(AppUpdatePolicy.ORIGIN)
     cookie?.let { request.setRequestProperty("Cookie", it) }
     val code = request.responseCode
     if (code == 401 || code == 403) throw UpdateFailure("auth")
-    if (code != 200) throw UpdateFailure("network")
+    if (code != 200 && !(offset > 0 && code == 206)) throw UpdateFailure("network")
     return request
   }
 
@@ -158,16 +162,31 @@ class AppUpdateBridge(private val activity: MainActivity) {
       cookie
     }
   } catch (_: Exception) { null }
+  private fun resumeTransfer() {
+    wake.takeRetry()?.invoke()
+  }
+
   private fun work(action: () -> Unit) {
+    wake.start()
     executor.execute {
       try { action() }
       catch (failure: Exception) {
+        // Keep the existing progress and install intent if Android suspended the
+        // network. A late socket timeout after unlock must also resume once.
+        val interrupted = failure is AppUpdateTransfer.Incomplete ||
+          (failure is IOException && failure !is AppUpdateTransfer.InvalidSize) ||
+          (failure is UpdateFailure && failure.reason == "network")
+        if (!closed && interrupted && status in setOf("checking", "downloading") && wake.defer { work(action) }) {
+          onPage { resumeTransfer() }
+          return@execute
+        }
         installFlow.finish()
         installAfterCheck = false
         permissionContinuationCode = 0L
         if (failure is UpdateFailure && failure.reason == "auth") lastCheck = 0L
         if (!closed) publish("error", when (failure) {
           is UpdateFailure -> failure.reason
+          is AppUpdateTransfer.Incomplete -> "network"
           is AppUpdateTransfer.InvalidSize -> "invalid"
           else -> "network"
         })
@@ -186,7 +205,12 @@ class AppUpdateBridge(private val activity: MainActivity) {
     publish("checking")
     work {
       val request = open("/api/app-updates/android")
-      val bytes = request.inputStream.use { it.readBytesBounded(16_384) }
+      val bytes = try {
+        val declared = request.contentLengthLong
+        val response = request.inputStream.use { it.readBytesBounded(16_384) }
+        if (response.isEmpty() || response.size.toLong() < declared) throw AppUpdateTransfer.Incomplete()
+        response
+      } finally { request.disconnect(); connection = null }
       val record = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("update")
       if (record == null) {
         installAfterCheck = false; permissionContinuationCode = 0L
@@ -246,18 +270,22 @@ class AppUpdateBridge(private val activity: MainActivity) {
 
   private fun downloadPackage(update: Candidate, install: Boolean) {
     apkReady = false
-    if (!install) publish("downloading")
     if (!directory.isDirectory && !directory.mkdirs()) throw UpdateFailure("storage")
-    if (directory.usableSpace < update.size * 2) throw UpdateFailure("storage")
-    val partial = File(directory, "update.part")
+    val partial = AppUpdateTransfer.partial(directory, update.hash)
+    val offset = partial.length()
     try {
-      val request = open(update.path)
-      val declared = request.contentLengthLong
-      if (declared >= 0 && declared != update.size) throw UpdateFailure("invalid")
-      request.inputStream.use { input -> partial.outputStream().use { output ->
-        AppUpdateTransfer.copy(input, output, update.size,
-          { closed || Thread.currentThread().isInterrupted }, { publish("downloading", percent = it) })
-      } }
+      if (offset > update.size) throw UpdateFailure("invalid")
+      if (directory.usableSpace < update.size * 2 - offset) throw UpdateFailure("storage")
+      if (offset < update.size) {
+        publish("downloading", percent = (offset * 100 / update.size).toInt())
+        val request = open(update.path, offset)
+        val start = AppUpdateTransfer.startOffset(offset, update.size, request.responseCode,
+          request.getHeaderField("Content-Range"), request.contentLengthLong)
+        request.inputStream.use { input -> FileOutputStream(partial, start > 0).use { output ->
+          AppUpdateTransfer.copy(input, output, update.size,
+            { closed || Thread.currentThread().isInterrupted }, { publish("downloading", percent = it) }, start)
+        } }
+      }
       publish("verifying")
       verify(partial, update)
       if (apk.exists() && !apk.delete()) throw UpdateFailure("storage")
@@ -265,7 +293,12 @@ class AppUpdateBridge(private val activity: MainActivity) {
       apkReady = true
       publish("ready")
       if (install) onPage { showInstaller() }
-    } finally { partial.delete() }
+    } catch (failure: Exception) {
+      // Preserve only resumable data. Invalid packages must be fetched afresh.
+      if ((failure is UpdateFailure && failure.reason == "invalid") ||
+          (failure is AppUpdateTransfer.InvalidSize && failure !is AppUpdateTransfer.Incomplete)) partial.delete()
+      throw failure
+    }
   }
 
   @Suppress("DEPRECATION") private fun signers(info: PackageInfo): Set<String> {
@@ -383,14 +416,24 @@ class AppUpdateBridge(private val activity: MainActivity) {
     }
   }
 
-  fun onResume(): Unit = onPage {
-    if (legacyInstallerOpened) return@onPage
-    if (pendingLegacyInstaller) { openLegacyInstaller(); return@onPage }
+  fun onPause() = wake.pause()
+
+  fun onResume() {
+    wake.resume()
+    onPage {
+      resumeTransfer()
+      if (status != "checking" && status != "downloading") recoverInstaller()
+    }
+  }
+
+  private fun recoverInstaller() {
+    if (legacyInstallerOpened) return
+    if (pendingLegacyInstaller) { openLegacyInstaller(); return }
     installer.recover(versionCode(installed()))
     if (installFlow.requested && status == "permission" && !installFlow.waitingPermission && installationPermitted()) {
       installer.forgetPermission()
       installUpdate()
-      return@onPage
+      return
     }
     val continuation = installer.pendingPermission(versionCode(installed()))
     if (!installer.active && !installFlow.requested && continuation > 0) {
@@ -399,7 +442,7 @@ class AppUpdateBridge(private val activity: MainActivity) {
         permissionContinuationCode = continuation
         installAfterCheck = true
         checkForUpdate(true)
-        return@onPage
+        return
       }
     }
     if (installer.status.isNotEmpty()) handleInstallerState()

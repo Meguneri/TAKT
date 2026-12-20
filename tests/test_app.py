@@ -476,6 +476,10 @@ def test_android_updates_require_login_and_keep_private_download_access_separate
     assert client.get(f"/downloads/files/{filename}").status_code == 401
     ranged = client.get(update["url"], headers={"Range": "bytes=0-5"})
     assert ranged.status_code == 206 and ranged.data == b"signed"
+    resumed = client.get(update["url"], headers={"Range": "bytes=6-"})
+    assert resumed.status_code == 206 and resumed.data == b"-apk"
+    assert resumed.headers["Content-Range"] == "bytes 6-9/10"
+    assert resumed.content_length == 4
 
 
 def test_android_update_selection_is_numeric_and_excludes_unpublished_files(tmp_path):

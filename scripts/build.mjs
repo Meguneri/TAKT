@@ -116,6 +116,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/account-security.js', 'text/javascript; charset=utf-8'],
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
     ['css/account-security.css', 'text/css; charset=utf-8'],
+    ['icons/google.svg', 'image/svg+xml'],
     ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
     ...taktEmojiPacks.map(pack => [`packs/takt/${pack.id}-v1.svg`, 'image/svg+xml']),
     ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
@@ -177,6 +178,7 @@ await syncGeneratedTree(dist, ({copy: cp, write: writeFile}) => {
   cp(hostingConfigPath, resolve(dist, '.openai', 'hosting.json'));
   cp(faviconPath, resolve(dist, 'assets', 'favicon.svg'));
   cp(manifestPath, resolve(dist, 'assets', 'manifest.webmanifest'));
+  cp(resolve(root, 'static/icons/google.svg'), resolve(dist, 'assets/icons/google.svg'));
   cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
   cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
   cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
