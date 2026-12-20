@@ -1932,7 +1932,10 @@ test('packaged apps use native notification permission and FCM delivery outside 
 
 test('Android message notifications show the sender avatar with a Takt app badge', () => {
   assert.match(androidPushService, /Person\.Builder\(\)\s*\.setName\(senderName\)/);
-  assert.match(androidPushService, /IconCompat\.createWithAdaptiveBitmap\(it\)/);
+  assert.match(androidPushService, /IconCompat\.createWithAdaptiveBitmap\(portrait\)/);
+  assert.match(androidPushService, /IconCompat\.createWithBitmap\(portrait\)/);
+  assert.match(androidPushService, /val portrait = avatar \?: initialsIcon\(senderName\)/);
+  assert.match(androidPushService, /delivery\.awaitPortrait\(\)/);
   assert.match(androidPushService, /NotificationCompat\.MessagingStyle\(localUser\)/);
   assert.match(androidPushService, /MessagingStyle\.Message\(body, postedAt, sender\)/);
   assert.match(androidPushService, /\.setGroupConversation\(group\)/);
@@ -1945,7 +1948,7 @@ test('Android message notifications show the sender avatar with a Takt app badge
   assert.match(androidPushService, /\.setIsConversation\(\)/);
   assert.match(androidPushService, /ShortcutManagerCompat\.pushDynamicShortcut\(this, shortcut\)/);
   assert.match(androidPushService, /\.setShortcutInfo\(shortcut\)/);
-  assert.match(androidPushService, /avatar\?\.let\(builder::setLargeIcon\)/);
+  assert.match(androidPushService, /builder\.setLargeIcon\(portrait\)/);
   assert.doesNotMatch(androidPushService, /Build\.VERSION\.SDK_INT < Build\.VERSION_CODES\.P/);
   assert.doesNotMatch(androidPushService, /BigTextStyle\(\)\.bigText\(body\)/);
 });

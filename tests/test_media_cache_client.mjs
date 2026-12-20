@@ -5,8 +5,8 @@ import { imageSources, mediaPreviews } from './helpers/image-context.mjs';
 function setup(){
   let now=0;const loads=[];
   class Image {constructor(){this.dataset={};}addEventListener(){}}
-  const context=vm.createContext({window:{},Image,Date:{now:()=>now},URL,location:{href:'https://takt.test/'},
-    document:{createElement:()=>new Image()},previewableAttachmentKind:()=> 'image',
+  const context=vm.createContext({window:{},queueMicrotask,Image,Date:{now:()=>now},URL,location:{href:'https://takt.test/'},
+    document:{createElement:()=>new Image()},previewableAttachmentKind:type=>type.startsWith('video')?'video':'image',
     loadImageSource:(image,url)=>{loads.push(url);image.src=url;}});
   vm.runInContext(imageSources + mediaPreviews, context);
   context.api = context.window.TaktMediaPreviews({
@@ -59,4 +59,44 @@ test('temporary outbox Blob previews do not occupy the persistent decoded cache'
   const {api}=setup(),url='blob:temporary-outbox';
   api.rememberMediaPreview(url,{naturalWidth:1280,naturalHeight:960},0);
   assert.equal(api.cachedMediaPreview(url),null);
+});
+
+for (const kind of ['image','video']) test('remounting a decoded '+kind+' tile immediately paints a warm frame',()=>{
+  const {api,loads}=setup();
+  const url='https://takt.test/api/attachments/8?preview=display';
+  const node={naturalWidth:960,naturalHeight:540};
+  api.rememberMediaPreview(url,node,0);
+  const cached=api.cachedMediaPreview(url);
+  Object.assign(cached,node,{complete:true});
+  let visible;
+  const frame=api.attachmentPreviewImage({url:'/api/attachments/8',content_type:kind==='video'?'video/mp4':'image/jpeg'},'display',image=>visible=image);
+  assert.equal(frame,cached);
+  assert.equal(visible,frame);
+  assert.equal(loads.length,0);
+  assert.notEqual(api.cachedMediaPreview(url),frame,'the cache must never hold a mounted row');
+});
+
+test('a scroll back through large previews can immediately use a small cached poster',()=>{
+  const {api,loads}=setup();
+  const url='https://takt.test/api/attachments/1?preview=thumb';
+  const small={naturalWidth:160,naturalHeight:120};
+  api.rememberMediaPreview(url,small,0);
+  const cached=Object.assign(api.cachedMediaPreview(url),small,{complete:true});
+  for(let i=1;i<=5;i++)api.rememberMediaPreview('https://takt.test/api/attachments/'+i+'?preview=display',{naturalWidth:1280,naturalHeight:1280},0);
+  assert.ok(api.getMediaPreviewBytes()<=16*1024*1024);
+  assert.equal(api.cachedMediaPreview(url.replace('thumb','display')),null);
+  let ready;
+  const frame=api.attachmentPreviewImage({url:'/api/attachments/1',content_type:'video/mp4'},'display',img=>ready=img);
+  assert.equal(ready,cached);
+  assert.equal(frame.dataset.previewQuality,'thumb');
+  assert.equal(loads.length,0);
+  frame.isConnected=false;
+});
+
+test('failed detached frames release their bytes and cannot mask the thumbnail',()=>{
+  const {api}=setup();
+  api.rememberMediaPreview('test',{naturalWidth:10,naturalHeight:10},0);
+  Object.assign(api.cachedMediaPreview('test'),{complete:true,naturalWidth:0});
+  assert.equal(api.cachedMediaPreview('test'),null);
+  assert.equal(api.getMediaPreviewBytes(),0);
 });

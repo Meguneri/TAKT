@@ -37,6 +37,16 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
       await page.screenshot({path:output+'/frame.png'});writeFileSync(output+'/report.json',JSON.stringify({width,frames:frames.length,gaps:frames.filter(v=>!v).length,displayRequests}));
       assert.ok(frames.length>20);assert.equal(frames.filter(v=>!v).length,0,`Displayed photo vanished at ${width}px`);
       assert.deepEqual(await page.evaluate(()=>({loading:document.querySelector('figure').classList.contains('is-loading'),notifications:window.previewNotifications})),{loading:false,notifications:1});
+      // The server rejects another display request. Recreate a virtualized
+      // row and inspect the same JS turn, before an image load could finish.
+      const remounted=await page.evaluate(()=>{
+        figure.classList.add('is-loading');
+        button.replaceChildren();
+        const frame=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>figure.classList.remove('is-loading'));
+        button.append(frame);
+        return {ready:frame.complete && frame.naturalWidth>0,quality:frame.dataset.previewQuality,opacity:getComputedStyle(frame).opacity};
+      });
+      assert.deepEqual(remounted,{ready:true,quality:'display',opacity:'1'});
       await page.close();
     }
   }finally{await browser?.close();await new Promise(done=>{server.close(done);server.closeAllConnections();});}

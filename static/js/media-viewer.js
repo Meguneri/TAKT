@@ -9,7 +9,7 @@ window.TaktMediaViewer = ({
 }) => {
   const mediaViewerStage = mediaViewer.querySelector('[data-media-viewer-stage]');
   const photoRetry = mediaViewer.querySelector('[data-viewer-photo-retry]');
-  const mediaViewerImage = mediaViewer.querySelector('[data-media-viewer-image]');
+  let mediaViewerImage = mediaViewer.querySelector('[data-media-viewer-image]');
   const mediaViewerVideo = mediaViewer.querySelector('[data-media-viewer-video]');
   const mediaViewerVideoControls = mediaViewer.querySelector('[data-media-viewer-video-controls]');
   const mediaViewerVideoProgress = mediaViewer.querySelector('[data-viewer-video-progress]');
@@ -185,7 +185,6 @@ window.TaktMediaViewer = ({
     const lastItem = viewerIndex >= viewerItems.length - 1;
     if (mediaViewerPrevious.disabled !== firstItem) mediaViewerPrevious.disabled = firstItem;
     if (mediaViewerNext.disabled !== lastItem) mediaViewerNext.disabled = lastItem;
-    const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
     let revealed = false;
     let attemptedOriginal = false;
     const hasPhotoPreview = item.kind === 'image' && item.previewUrl && item.previewUrl !== item.url;
@@ -214,6 +213,7 @@ window.TaktMediaViewer = ({
       mediaViewerVideoRetry.hidden = true;
       if (revealed) return;
       revealed = true;
+      const viewerMedia = isVideo ? mediaViewerVideo : mediaViewerImage;
       if (animateFromSource && !item.resumeInline && !(isVideo && mobileLayoutPreference.matches)) animateViewerMediaFrom(item.trigger, viewerMedia);
       else if (direction) playMotion(viewerMedia, [
         { opacity: .45, transform: `translateX(${direction > 0 ? '18px' : '-18px'}) scale(.99)` },
@@ -328,14 +328,10 @@ window.TaktMediaViewer = ({
           try { await full.decode(); } catch { failed(); return; }
           if (token !== viewerRenderToken || attemptedOriginal) return;
           attemptedOriginal = true;
-          // Invalidate any scheduled preview retries. The visible image's
-          // load event clears the status, not this offscreen decode.
-          loadImageSource(mediaViewerImage, item.url, { onError: () => {
-            if (token !== viewerRenderToken) return;
-            attemptedOriginal = false;
-            failed();
-            loadImageSource(mediaViewerImage, item.previewUrl, { onError: showError });
-          } });
+          // A second src assignment can drop the preview and refetch the
+          // original in WebView. Promote the frame we just decoded instead.
+          mediaViewerImage = adoptViewerImage(full);
+          reveal();
         }, { once: true });
         loadImageSource(full, item.url, { onError: failed });
       };
@@ -600,7 +596,7 @@ window.TaktMediaViewer = ({
     else mediaViewerVideo.playbackRate = rate;
     showViewerVideoControls();
   });
-  const { resetViewerTransform, viewerPointHitsMedia, viewerMediaBounds } = window.TaktMediaViewerGestures({
+  const { resetViewerTransform, viewerPointHitsMedia, viewerMediaBounds, adoptViewerImage } = window.TaktMediaViewerGestures({
     mediaViewer, mediaViewerStage, mediaViewerImage, mediaViewerVideo, mobileLayoutPreference, onVideoTransform: scheduleVideoLayout,
     tr, closeMediaViewer, navigateMediaViewer, toggleViewerVideoPlayback, openViewerVideoFullscreen, showViewerVideoControls,
   });

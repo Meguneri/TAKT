@@ -23,7 +23,7 @@ function harness({kind='image',url='/api/attachments/99',decode='pending',isVide
   }
   const context=vm.createContext({Image:FakeImage,item:{kind,url,previewUrl},isVideo,token:5,viewerRenderToken:5,attemptedOriginal:false,
     hasPhotoPreview:kind==='image',photoRetry:{},revealed:true,upgradeFailed:false,syncPhotoQuality(){},
-    mediaViewerImage:{src:previewUrl},loadImageSource:(image,url)=>{image.src=url;requests.push(url);}});
+    mediaViewerImage:{src:previewUrl},adoptViewerImage:image=>image,reveal(){},loadImageSource:(image,url)=>{image.src=url;requests.push(url);}});
   vm.runInContext(upgrade,context);
   return {context,images,requests,resolveDecode,rejectDecode,get decodeCalls(){return decodeCalls;},load:()=>images[0].listeners.load()};
 }
@@ -35,6 +35,8 @@ test('viewer keeps the visible preview until the original is decoded',async()=>{
   assert.equal(h.context.mediaViewerImage.src,'/api/attachments/99?preview=display');
   assert.equal(h.context.attemptedOriginal,false);
   h.resolveDecode();await loading;
+  assert.equal(h.context.mediaViewerImage,h.images[0]);
+  assert.deepEqual(h.requests,['/api/attachments/99']);
   assert.equal(h.context.mediaViewerImage.src,'/api/attachments/99');
   assert.equal(h.context.attemptedOriginal,true);
 });

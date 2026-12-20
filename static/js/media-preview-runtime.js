@@ -10,9 +10,24 @@ window.TaktMediaPreviewRuntime = () => {
     const cached = readyMediaPreviews.get(url);
     if (!cached) return null;
     readyMediaPreviews.delete(url);
-    if (Date.now() - cached.at > 86400000) { readyMediaPreviewBytes -= cached.bytes; return null; }
+    if (Date.now() - cached.at > 86400000 || (cached.image.complete && !cached.image.naturalWidth)) {
+      readyMediaPreviewBytes -= cached.bytes;
+      return null;
+    }
     readyMediaPreviews.set(url, cached);
     return cached.image;
+  };
+  // Hand a decoded frame to the row before its first paint. Only a clean,
+  // detached image stays in the cache; row listeners and references never do.
+  const takeMediaPreview = (url) => {
+    const image = cachedMediaPreview(url);
+    if (!image?.complete || !image.naturalWidth || image.isConnected) return null;
+    const entry = readyMediaPreviews.get(url);
+    const next = new Image();
+    next.decoding = 'async';
+    next.src = url;
+    entry.image = next;
+    return image;
   };
   const rememberMediaPreview = (url, image, epoch) => {
     // Outbox Blob URLs are revoked on acknowledgement. Keeping a second Image
@@ -32,7 +47,14 @@ window.TaktMediaPreviewRuntime = () => {
     readyMediaPreviews.set(url, { image: retained, bytes, at: now });
     readyMediaPreviewBytes += bytes;
     while (readyMediaPreviewBytes > 16 * 1024 * 1024 || readyMediaPreviews.size > 64) {
-      const oldest = readyMediaPreviews.keys().next().value;
+      let oldest = readyMediaPreviews.keys().next().value;
+      // Keep the small 160px posters useful when full frames crowd out
+      // earlier messages. The same byte and entry caps still apply.
+      if (readyMediaPreviewBytes > 16 * 1024 * 1024) {
+        for (const [key, frame] of readyMediaPreviews) {
+          if (key !== url && frame.bytes > 160 * 160 * 4) { oldest = key; break; }
+        }
+      }
       readyMediaPreviewBytes -= readyMediaPreviews.get(oldest).bytes;
       readyMediaPreviews.delete(oldest);
     }
@@ -120,7 +142,7 @@ window.TaktMediaPreviewRuntime = () => {
   };
 
   return {
-    cachedMediaPreview, rememberMediaPreview, probeMediaPreview, clear,
+    cachedMediaPreview, takeMediaPreview, rememberMediaPreview, probeMediaPreview, clear,
     getMediaPreviewBytes: () => readyMediaPreviewBytes, getMediaPreviewEpoch: () => readyMediaPreviewEpoch,
     queueAttachmentPreviewUpgrade, observeAttachmentPreviewConsumer,
   };

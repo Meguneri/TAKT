@@ -125,10 +125,32 @@ window.TaktMediaViewerGestures = ({
     if (viewerPointerType === 'touch') { event.preventDefault(); return; }
     if (mediaViewer.open && viewerPointHitsMedia(event, mediaViewerVideo)) openViewerVideoFullscreen();
   });
-  mediaViewerImage.addEventListener('keydown', (event) => {
+  const onImageKey = (event) => {
     if (!['Enter', ' '].includes(event.key)) return;
     event.preventDefault(); toggleViewerZoom();
-  });
+  };
+  mediaViewerImage.addEventListener('keydown', onImageKey);
+  // Keep a zoom or pointer gesture alive when its preview is replaced.
+  const adoptViewerImage = (image) => {
+    const previous = mediaViewerImage;
+    const focused = document.activeElement === previous;
+    for (const { name, value } of previous.attributes) {
+      if (name !== 'src' && name !== 'data-image-load-token') image.setAttribute(name, value);
+    }
+    previous.onload = null;
+    delete previous.dataset.imageLoadToken;
+    previous.removeEventListener('keydown', onImageKey);
+    image.addEventListener('keydown', onImageKey);
+    if (viewerClickMedia === previous) viewerClickMedia = image;
+    for (const pointer of viewerPointers.values()) if (pointer.media === previous) pointer.media = image;
+    for (const animation of previous.getAnimations?.() || []) {
+      if (animation.effect?.target === previous && animation.constructor.name === 'Animation') animation.effect.target = image;
+    }
+    mediaViewerImage = image;
+    previous.replaceWith(image);
+    if (focused) image.focus({ preventScroll: true });
+    return image;
+  };
   mediaViewer.addEventListener('pointerdown', (event) => {
     viewerSuppressClick = false;
     viewerClickMedia = null;
@@ -252,6 +274,6 @@ window.TaktMediaViewerGestures = ({
   });
 
 
-  return { resetViewerTransform, viewerPointHitsMedia, viewerMediaBounds };
+  return { resetViewerTransform, viewerPointHitsMedia, viewerMediaBounds, adoptViewerImage };
 };
 })();

@@ -10,6 +10,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.media.ThumbnailUtils
+import java.util.concurrent.Executor
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -40,6 +44,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     super.onMessageReceived(message)
     val data = message.data
+    val delivery = NotificationAvatarPolicy.Delivery(avatarPool)
     synchronized(NotificationReadState) {
       if (!acceptsAccount(data)) return
       if (data["type"] == "read_sync") {
@@ -59,8 +64,11 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
           appForeground, forceShow, userId, chatId, visibleUserId, visibleChatId,
           quietForeground = pushPreferences.getBoolean(KEY_QUIET_FOREGROUND, false),
         )) return
-      if (data["type"] == "reaction") showReactionNotification(data) else showNotification(data)
+      if (data["type"] == "reaction") showReactionNotification(data, avatarUpdates = delivery)
+      else showNotification(data, avatarUpdates = delivery)
     }
+    // Never wait for network or decoding while holding the read-state lock.
+    delivery.awaitPortrait()
   }
 
   override fun onDeletedMessages() {
@@ -69,7 +77,8 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
 
   private fun showReactionNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
                                        refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
-                                       channelId: String = NotificationTone.channelId(this)) {
+                                       channelId: String = NotificationTone.channelId(this),
+                                       avatarUpdates: Executor = avatarPool) {
     if (!acceptsAccount(data) || !canPostNotifications(this)) return
     val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
     val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
@@ -99,7 +108,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       .setStyle(NotificationCompat.BigTextStyle().bigText(data["body"].orEmpty().take(500)))
       .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(refresh)
       .setWhen(postedAt).setPriority(NotificationCompat.PRIORITY_HIGH)
-    avatar?.let(builder::setLargeIcon)
+    builder.setLargeIcon(avatar ?: initialsIcon(data["title"].orEmpty()))
     if (Build.VERSION.SDK_INT < 26 && NotificationTone.selected(this) != "system")
       builder.setSound(NotificationTone.soundUri(this, NotificationTone.selected(this)))
     val tag = "takt-reaction-$user-$chat"
@@ -120,7 +129,8 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
 
   private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
                                refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
-                               channelId: String = NotificationTone.channelId(this)) {
+                               channelId: String = NotificationTone.channelId(this),
+                               avatarUpdates: Executor = avatarPool) {
     // Rechecked for asynchronous portrait updates after logout/account switch.
     if (!acceptsAccount(data)) return
     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -157,10 +167,11 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val group = data["chat_kind"] == "group"
     val body = data["body"].orEmpty().ifBlank { "Новое сообщение" }.take(500)
     val badgeCount = data["badge_count"]?.toIntOrNull()?.coerceIn(0, 999) ?: 0
+    val portrait = avatar ?: initialsIcon(senderName)
     val sender = Person.Builder()
       .setName(senderName)
       .setKey("takt-sender-${data["sender_id"] ?: chatId ?: "general"}")
-      .setIcon(avatar?.let { IconCompat.createWithAdaptiveBitmap(it) })
+      .setIcon(IconCompat.createWithBitmap(portrait))
       .build()
     val localUser = Person.Builder().setName("Вы").build()
     val incoming = NotificationCompat.MessagingStyle.Message(body, postedAt, sender).apply {
@@ -184,8 +195,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
         .setActivity(ComponentName(this, MainActivity::class.java))
         .setShortLabel(title.take(40))
         .setLongLabel(title)
-        .setIcon(avatar?.let { bitmap -> IconCompat.createWithAdaptiveBitmap(bitmap) }
-          ?: IconCompat.createWithResource(this, R.mipmap.ic_launcher_round))
+        .setIcon(IconCompat.createWithAdaptiveBitmap(portrait))
         .setPerson(sender)
         .setIntent(intent)
         .setIsConversation()
@@ -223,7 +233,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     if (shortcut != null) builder.setShortcutInfo(shortcut)
     // Keep the portrait as the standard large-icon fallback for OEM layouts
     // while the small monochrome Takt icon remains the application badge.
-    avatar?.let(builder::setLargeIcon)
+    builder.setLargeIcon(portrait)
     val notification = builder.build()
     val notificationTag = NotificationConversationPolicy.tag(userId, chatId?.toLongOrNull() ?: 0L)
     val notificationId = if (notificationTag != null) 0 else messageId?.hashCode() ?: requestCode
@@ -257,6 +267,35 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       ReadNotificationPolicy.id(data["user_id"]), !saved.getString(KEY_REGISTRATION_KEY, null).isNullOrEmpty())
   }
 
+  private fun initialsIcon(name: String): Bitmap {
+    val size = NotificationAvatarPolicy.ICON_SIZE
+    val initial = NotificationAvatarPolicy.initial(name)
+    return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { icon ->
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = size * .43f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+      }
+      Canvas(icon).apply {
+        drawColor(0xff514882.toInt())
+        drawText(initial, size / 2f, (size - paint.ascent() - paint.descent()) / 2f, paint)
+      }
+    }
+  }
+
+  private fun decodePortrait(bytes: ByteArray): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val sample = NotificationAvatarPolicy.sampleSize(options.outWidth, options.outHeight)
+    if (sample == 0) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = sample
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val size = NotificationAvatarPolicy.ICON_SIZE
+    return ThumbnailUtils.extractThumbnail(decoded, size, size)
+  }
+
   private fun cachedNotificationAvatar(value: String?): Bitmap? {
     val cached = avatarCache.get(value.orEmpty().substringBefore('?')) ?: return null
     return cached.second.takeIf { android.os.SystemClock.elapsedRealtime() - cached.first < 60_000 }
@@ -268,10 +307,11 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     var connection: HttpsURLConnection? = null
     return try {
       connection = URL(PRODUCTION_ORIGIN + path).openConnection() as HttpsURLConnection
+      connection.instanceFollowRedirects = false
       connection.connectTimeout = 3_000
       connection.readTimeout = 4_000
       connection.setRequestProperty("Accept", "image/*")
-      if (connection.responseCode != 200) return null
+      if (connection.responseCode != 200 || connection.contentLength > NotificationAvatarPolicy.MAX_BYTES) return null
       val output = ByteArrayOutputStream()
       connection.inputStream.use { input ->
         val buffer = ByteArray(16 * 1024)
@@ -280,11 +320,11 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
           val read = input.read(buffer)
           if (read < 0) break
           total += read
-          if (total > 768 * 1024) return null
+          if (total > NotificationAvatarPolicy.MAX_BYTES) return null
           output.write(buffer, 0, read)
         }
       }
-      output.toByteArray().let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.also {
+      decodePortrait(output.toByteArray())?.also {
         avatarCache.put(path.substringBefore('?'), Pair(android.os.SystemClock.elapsedRealtime(), it))
       }
     } catch (_: Exception) {
@@ -296,7 +336,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
 
   companion object {
     private val avatarCache = LruCache<String, Pair<Long, Bitmap>>(32)
-    private val avatarUpdates = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+    private val avatarPool = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
       ArrayBlockingQueue<Runnable>(32), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     const val KEY_FCM_TOKEN = "fcm_token"
     const val KEY_REGISTERED_USER_ID = "registered_user_id"

@@ -36,6 +36,7 @@ test('a photo preview remains usable with a quality status until decode, failure
       const decode=Image.prototype.decode;
       Image.prototype.decode=async function(){
         await decode.call(this);
+        window.decodedImage=this;
         await new Promise(resolve=>{window.finishDecode=resolve;});
       };
       window.viewer=TaktMediaViewer({
@@ -58,8 +59,20 @@ test('a photo preview remains usable with a quality status until decode, failure
     assert.match(await status.innerText(),/полном качестве/);
     const box=await status.boundingBox(),area=await stage.boundingBox();
     assert.ok(box.y>area.y+area.height/2 && box.x>=area.x && box.x+box.width<=area.x+area.width+1);
+    const image=page.locator('[data-media-viewer-image]');
+    await image.focus();
+    const waitZoom=value=>page.waitForFunction(expected=>
+      document.querySelector('[data-media-viewer-image]').getAttribute('aria-pressed')===expected,value);
+    await image.press('Enter');
+    await waitZoom('true');
     await page.evaluate(()=>finishDecode());
     await waitImage(3000);
+    assert.ok(await image.evaluate(el=>el===window.decodedImage && document.activeElement===el),
+      'the full decoded frame replaces the preview without reloading or losing keyboard focus');
+    assert.equal(await image.getAttribute('aria-pressed'),'true');
+    assert.equal(await image.evaluate(el=>el.style.getPropertyValue('--viewer-scale')),'2');
+    await image.press('Enter');
+    await waitZoom('false');
     await status.waitFor({state:'hidden'});
     assert.equal(await stage.getAttribute('aria-busy'),'false');
     fail=true;

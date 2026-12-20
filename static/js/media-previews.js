@@ -36,7 +36,7 @@ window.TaktMediaPreviews = ({
   const outboxObjectUrls = new Map();
   const outboxPreparedFrames = new Map();
   const {
-    cachedMediaPreview, rememberMediaPreview, probeMediaPreview, clear: clearPreviewRuntime,
+    cachedMediaPreview, takeMediaPreview, rememberMediaPreview, probeMediaPreview, clear: clearPreviewRuntime,
     getMediaPreviewBytes, getMediaPreviewEpoch, queueAttachmentPreviewUpgrade, observeAttachmentPreviewConsumer,
   } = window.TaktMediaPreviewRuntime();
 
@@ -51,10 +51,14 @@ window.TaktMediaPreviews = ({
     const previewUrl = attachmentPreviewUrl(attachment, variant);
     const prepared = outboxPreparedFrames.get(previewUrl);
     outboxPreparedFrames.delete(previewUrl);
-    const image = prepared || document.createElement('img');
-    image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+    const thumbUrl = variant === 'display' ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
+    const warm = prepared || takeMediaPreview(previewUrl);
+    const fallback = !warm && thumbUrl !== previewUrl && takeMediaPreview(thumbUrl);
+    const image = warm || fallback || document.createElement('img');
+    image.alt = ''; image.decoding = 'async';
+    if (!warm && !fallback) image.loading = 'lazy';
     if (kind === 'video') image.className = 'video-thumbnail';
-    const initialUrl = !prepared && variant === 'display' && !cachedMediaPreview(previewUrl) ? attachmentPreviewUrl(attachment, 'thumb') : previewUrl;
+    const initialUrl = warm || (!fallback && cachedMediaPreview(previewUrl)) ? previewUrl : thumbUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
     let thumbnailReady = false;
     let readyNotified = false;
@@ -172,7 +176,7 @@ window.TaktMediaPreviews = ({
     image.retryClearPreview = () => {
       if (current() && thumbnailReady && image.dataset.previewQuality === 'thumb') upgradeDisplay();
     };
-    image.addEventListener('load', async () => {
+    if (!warm && !fallback) image.addEventListener('load', async () => {
       thumbnailReady = true;
       if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
       try { await image.decode?.(); } catch {}
@@ -180,7 +184,9 @@ window.TaktMediaPreviews = ({
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
       if (timing) recordUiMetric('media_preview_ms', kind, timing.duration);
       notifyReady(image);
-      if (image.src === previewUrl && image.dataset.previewQuality === 'display') rememberMediaPreview(previewUrl, image, cacheEpoch);
+      // Keep tiny posters too. They cost little and cover a display-cache
+      // miss on the next trip through a long, virtualized conversation.
+      if (image.src === initialUrl && initialUrl !== attachment.url) rememberMediaPreview(initialUrl, image, cacheEpoch);
     }, { once: true });
     const useOriginal = () => {
       image.dataset.previewQuality = 'display';
@@ -212,11 +218,11 @@ window.TaktMediaPreviews = ({
         else useOriginal();
       }, url, 2);
     } });
-    if (prepared) {
-      // The composer remains visible until this bounded frame is decoded.
-      // Use that exact node; reassigning src would restart the first paint.
+    if (warm || fallback) {
       thumbnailReady = true;
       notifyReady(image);
+      // The figure is still detached while the message row is constructed.
+      if (fallback) queueMicrotask(() => upgradeDisplay());
     } else loadPreview(initialUrl);
     return image;
   };
