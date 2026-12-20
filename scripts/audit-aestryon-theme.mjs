@@ -295,6 +295,7 @@ async function checkGlassContrast(page, art) {
       sample('.list-header [data-action="new-chat"]', [''], 4);
       sample('.empty-conversation', ['strong', 'p']);
       sample('.aestryon-source-empty', ['']);
+      sample('.aestryon-save-empty', ['']);
       return results;
     }, png.toString('base64'));
   };
@@ -457,6 +458,10 @@ try {
     await context.addInitScript(() => {
       localStorage.setItem('takt.theme', 'aestryon');
       window.open = url => { window.auditOpenedSource = url; };
+      window.TaktNativeDownloads = {download:async url => {
+        window.auditDownloadPath = new URL(url).pathname;
+        return {status:'cancelled'};
+      }};
     });
     const page = await context.newPage();
     await setAppearanceMedia(page, {});
@@ -476,15 +481,16 @@ try {
       assert.equal(new URL(route.request().url()).searchParams.get('layout'), mode);
       const slot = new URL(route.request().url()).searchParams.get('slot');
       if (slot) {
+        if (slot === '2') return route.fulfill({status:503});
         manualRequests.push(slot);
         return offline ? route.fulfill({status:503}) : route.fulfill({json:{
           image:frames[1], type:'image/webp', original:original.replace('original', 'manual'),
-          source_page:sourcePage + '6', slot:1, slots:3,
+          download:'/api/appearance/aestryon/original/second.test.key', source_page:sourcePage + '6', slot:1, slots:3,
         }});
       }
       return offline ? route.fulfill({status: 503}) : route.fulfill({
         json: {image: frames[frame], type: 'image/webp', slot:0, slots:3, original: frame ? original.replace('original', 'art-' + frame) : original,
-          source_page: mobile ? 'https://unapproved.test/post' : sourcePage},
+          download:'/api/appearance/aestryon/original/first.test.key', source_page: mobile ? 'https://unapproved.test/post' : sourcePage},
       });
     });
     await page.goto(base);
@@ -504,6 +510,11 @@ try {
       await page.locator('.art-corner [data-art-step="1"]').click({timeout:3000});
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
       await checkSource(emptySource, sourcePage + '6');
+      const save = page.locator('.art-corner [data-action="save-aestryon-original"]');
+      await page.mouse.move(5, 5);
+      assert.deepEqual(await glassPaint(save), await glassPaint(emptySource));
+      await save.click();
+      assert.equal(await page.evaluate(() => window.auditDownloadPath), '/api/appearance/aestryon/original/second.test.key');
       await page.locator('.art-corner [data-art-step="-1"]').click();
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-art-loading'));
       await checkSource(emptySource, sourcePage);
@@ -568,6 +579,9 @@ try {
     assert.equal(await page.locator('.has-no-chat .empty-conversation').isVisible(), false);
     if (mobile) {
       assert.equal(await page.locator('.aestryon-original-desktop').isVisible(), false);
+      await page.locator('[data-action="chat-menu"]').click();
+      await page.locator('[data-header-menu] [data-action="save-aestryon-original"]').click();
+      assert.equal(await page.evaluate(() => window.auditDownloadPath), '/api/appearance/aestryon/original/first.test.key');
       await page.locator('[data-action="chat-menu"]').click();
       await checkSource(page.locator(`[data-header-menu] ${control}`), original);
       assert.equal(await page.locator('[data-header-menu]').isVisible(), false);

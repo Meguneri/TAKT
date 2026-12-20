@@ -65,7 +65,7 @@ window.TaktMessengerBindings = (runtime) => {
   const {
     setTheme, setMessageColor, setThemePickerOpen, refreshCacheSettingsHint, clearCache, openAccountSecurity,
     exportData, switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, setAuthMode, bindAuthForm,
-    bindThemePicker, resumeStartupSession, loadState, currentTheme, startSession, wallpaperSource,
+    bindThemePicker, resumeStartupSession, loadState, currentTheme, startSession, wallpaperSource, wallpaperOriginal,
   } = runtime.account;
 
   const settingsCommands = window.TaktSettingsCommands({
@@ -83,6 +83,12 @@ window.TaktMessengerBindings = (runtime) => {
     showComposerSaveError, openNativeUpdate, closeNativeUpdate, applyNativeUpdate, notificationsDialog, toggleDeviceNotifications,
     testDeviceNotification, switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, closeSessions, getSessionGeneration,
   });
+  settingsCommands['save-aestryon-original'] = button => {
+    const item = wallpaperOriginal();
+    if (!item) return;
+    hidePopover(headerMenu);
+    void downloadViewerMedia(item, button);
+  };
   settingsCommands['open-aestryon-original'] = () => {
     const url = wallpaperSource();
     if (!url) return;

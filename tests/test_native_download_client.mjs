@@ -71,3 +71,16 @@ test('returning from a suspended WebView reports a completed Android save before
   assert.equal((await h.download('takt-api://localhost/api/attachments/7','original.bin')).status,'saved');
   await assert.rejects(bridge({handoff:true,status:'pending',clockStep:11*60*1000}).download('takt-api://localhost/api/attachments/7','file'),/timed out/);
 });
+
+test('saving Aestryon uses only a local artwork ticket and waits for Android publication',async()=>{
+  const h=bridge({handoff:true});
+  const path='/api/appearance/aestryon/original/.abc_123.TK-1.sign';
+  assert.equal(await h.download('https://example.org'+path,'wallpaper.png'),null);
+  assert.equal(await h.download(path+'/other','wallpaper.png'),null);
+  assert.equal(h.calls.length,0);
+  const result=await h.download(path,'wallpaper.png');
+  assert.equal(result.status,'saved');
+  assert.equal(h.calls[0].args.wallpaperTicket,'.abc_123.TK-1.sign');
+  assert.equal(h.calls[0].args.attachmentId,undefined);
+  assert.equal(h.calls[1][0],'handoff');
+});

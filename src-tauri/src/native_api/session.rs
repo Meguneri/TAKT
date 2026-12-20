@@ -60,11 +60,24 @@ impl NativeApi {
         if attachment_id == 0 || attachment_id > i64::MAX as u64 {
             return Err("Invalid attachment".to_owned());
         }
+        self.original_response(&format!("/api/attachments/{attachment_id}?download=1"))
+    }
+
+    pub fn wallpaper_response(&self, ticket: &str) -> Result<reqwest::blocking::Response, String> {
+        if ticket.is_empty()
+            || ticket.len() > 3072
+            || matches!(ticket, "." | "..")
+            || !ticket.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        {
+            return Err("Invalid wallpaper ticket".to_owned());
+        }
+        self.original_response(&format!("/api/appearance/aestryon/original/{ticket}"))
+    }
+
+    fn original_response(&self, path: &str) -> Result<reqwest::blocking::Response, String> {
         let response = self
             .client
-            .get(format!(
-                "{PRODUCTION_ORIGIN}/api/attachments/{attachment_id}?download=1"
-            ))
+            .get(format!("{PRODUCTION_ORIGIN}{path}"))
             .send()
             .map_err(|_| "Attachment is unavailable")?;
         // A full original is required. Never save a partial response or an error page.

@@ -154,7 +154,8 @@ impl Drop for DownloadSlot {
 pub async fn native_download_attachment(
     app: tauri::AppHandle,
     api: tauri::State<'_, Arc<NativeApi>>,
-    attachment_id: u64,
+    attachment_id: Option<u64>,
+    wallpaper_ticket: Option<String>,
     file_name: String,
     on_progress: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<DownloadResult, String> {
@@ -175,7 +176,11 @@ pub async fn native_download_attachment(
             .map_err(|_| "Download cache is unavailable")?
             .join("takt-downloads");
         fs::create_dir_all(&directory).map_err(|_| "Cannot create download folder")?;
-        let mut response = api.download_response(attachment_id)?;
+        let mut response = match (attachment_id, wallpaper_ticket.as_deref()) {
+            (Some(id), None) => api.download_response(id)?,
+            (None, Some(ticket)) => api.wallpaper_response(ticket)?,
+            _ => return Err("Expected a single download source".to_owned()),
+        };
         let expected = response.content_length();
         let mime = response
             .headers()
@@ -217,7 +222,16 @@ pub async fn native_download_attachment(
             .as_file()
             .sync_all()
             .map_err(|_| "Cannot finish saving the file")?;
-        let file_name = safe_file_name(&file_name);
+        let file_name = if wallpaper_ticket.is_some() {
+            match mime.as_str() {
+                "image/jpeg" => "Aestryon.jpg".to_owned(),
+                "image/png" => "Aestryon.png".to_owned(),
+                "image/webp" => "Aestryon.webp".to_owned(),
+                _ => return Err("Invalid wallpaper type".to_owned()),
+            }
+        } else {
+            safe_file_name(&file_name)
+        };
         #[cfg(not(target_os = "android"))]
         let result = {
             let path = publish_file(temporary, &directory, &file_name)

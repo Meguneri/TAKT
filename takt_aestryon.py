@@ -9,7 +9,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
-from flask import jsonify, request
+from flask import jsonify, request, send_file
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from PIL import Image, ImageOps
 
 from takt_spotify import NoRedirects
@@ -140,6 +141,38 @@ def wallpaper(layout, period, slot=0):
 
 
 def install(app):
+    # Keep a download bound to the displayed original even when another worker
+    # has rotated its feed. Never accept a client-provided URL or redirect.
+    def tickets():
+        return URLSafeTimedSerializer(app.secret_key, salt="takt-aestryon-original-v1")
+
+    @app.get("/api/appearance/aestryon/original/<ticket>")
+    def aestryon_original(ticket):
+        if len(ticket) > 3072:
+            return "", 404
+        try:
+            url = tickets().loads(ticket, max_age=7 * 86400)
+        except BadSignature:
+            return "", 404
+        if not any(allowed_image(url, host) for _, host, _ in SOURCES.values()):
+            return "", 404
+        try:
+            data, mime = download(url, ORIGINAL_LIMIT)
+            if not raster_matches(data, mime):
+                raise ValueError("Invalid image")
+            with Image.open(BytesIO(data)) as image:
+                if max(image.size) > 8192 or image.width * image.height > MAX_PIXELS:
+                    raise ValueError("Unsupported wallpaper dimensions")
+                image.verify()
+        except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+            return "", 503, {"Cache-Control": "no-store"}
+        ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[mime]
+        response = send_file(BytesIO(data), mimetype=mime, as_attachment=True,
+                             download_name=f"Aestryon.{ext}", conditional=False)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     @app.get("/api/appearance/aestryon")
     def aestryon_wallpaper():
         layout = request.args.get("layout")
@@ -151,4 +184,5 @@ def install(app):
         art = wallpaper(layout, int(time.time() // 300), int(slot))
         if art is None:
             return jsonify({"error": "Aestryon temporarily unavailable"}), 503, {"Cache-Control": "no-store"}
-        return jsonify(art), 200, {"Cache-Control": "public, max-age=120"}
+        ticket = tickets().dumps(art["original"])
+        return jsonify({**art, "download": f"/api/appearance/aestryon/original/{ticket}"}), 200, {"Cache-Control": "public, max-age=120"}

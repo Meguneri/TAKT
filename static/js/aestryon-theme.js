@@ -105,6 +105,67 @@
     let position = -1;
     let timer = 0, fadeTimer = 0, due = 0, generation = 0;
     const layout = () => root.dataset.nativePlatform === 'android' || mobile.matches ? 'mobile' : 'desktop';
+    // A single low-priority request at a time. Keep only compressed display
+    // images ahead of the cursor; decoding and palette sampling stay in paint.
+    const ahead = new Map();
+    let pending = null, idle = null, collection = new WeakSet();
+    const visited = slot => history.find(item => item.slot === slot && collection.has(item));
+    const stopWarming = (clear = false) => {
+      if (idle !== null) {
+        if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+        else clearTimeout(idle);
+        idle = null;
+      }
+      pending?.controller.abort();
+      pending = null;
+      if (clear) { ahead.clear(); collection = new WeakSet(); }
+    };
+    const fetchArt = async (mode, offset, signal, background = false) => {
+      const url = `/api/appearance/aestryon?layout=${mode}` + (offset ? '&slot=' + offset : '');
+      const response = await fetch(url, {signal, cache:'no-cache', priority:background ? 'low' : 'auto'});
+      if (!response.ok || signal.aborted) return null;
+      const {image, type, original, source_page: page, slot: index, slots, download} = await response.json();
+      const source = originalUrl(original);
+      if (signal.aborted || !source || !types.has(type) || typeof image !== 'string' || image.length > 5_592_408) return null;
+      let bytes;
+      if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(image);
+      else {
+        const binary = atob(image);
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      }
+      const size = Number.isInteger(slots) && slots >= 1 && slots <= 8 ? slots : 8;
+      const slot = Number.isInteger(index) && index >= 0 && index < size ? index : (offset + 8*size) % size;
+      return {source, slot, slots:size, page:artworkPage(source, page), download, blob:new Blob([bytes], {type})};
+    };
+    const canWarm = () => enabled && !request && !document.hidden && navigator.onLine !== false
+      && !navigator.connection?.saveData && current && !current.cached && current.mode === layout();
+    const warmNext = () => {
+      if (!canWarm() || idle !== null || pending) return;
+      const {slot, slots} = history[position];
+      const wanted = Array.from({length: Math.min(5, slots-1)}, (_, i) => (slot+i+1) % slots);
+      for (const key of ahead.keys()) if (!wanted.includes(key)) ahead.delete(key);
+      const todo = wanted.filter(key => !ahead.has(key) && !visited(key));
+      const scheduleOne = () => {
+        if (!todo.length || !canWarm()) return;
+        const run = async () => {
+          idle = null;
+          if (!canWarm()) return;
+          const key = todo.shift(), controller = new AbortController();
+          const deadline = setTimeout(() => controller.abort(), 22_000);
+          const task = fetchArt(layout(), key, controller.signal, true).catch(() => null);
+          pending = {key, controller, task};
+          const art = await task;
+          clearTimeout(deadline);
+          if (pending?.task !== task) return;
+          pending = null;
+          if (art && art.slots === slots && art.source !== current?.source) ahead.set(key, art);
+          scheduleOne();
+        };
+        idle = window.requestIdleCallback ? window.requestIdleCallback(run, {timeout:1200}) : setTimeout(run, 180);
+      };
+      scheduleOne();
+    };
     const dispose = image => {
       if (!image) return;
       image.parentElement?.remove();
@@ -116,7 +177,9 @@
       outgoing = null;
     };
     const showSource = url => {
-      for (const control of controls) control.hidden = !url;
+      for (const control of controls) {
+        control.hidden = control.dataset.action === 'save-aestryon-original' ? !current?.original : !url;
+      }
     };
     const resetImage = () => {
       clearOutgoing();
@@ -161,7 +224,10 @@
         frame.className = 'aestryon-frame';
         frame.append(candidate);
         layer.append(frame);
-        current = {image: candidate, source, page, mode, cached};
+        const original = typeof art.download === 'string'
+          && /^\/api\/appearance\/aestryon\/original\/[A-Za-z0-9._-]{1,3072}$/.test(art.download)
+          ? {url:art.download, kind:'file', download:'Aestryon.' + source.split('.').at(-1).toLowerCase()} : null;
+        current = {image: candidate, source, page, mode, cached, original};
         const known = history.indexOf(art);
         if (known >= 0) position = known;
         else if (history[position]?.source === source) history[position] = art;
@@ -196,6 +262,7 @@
       request = controller;
       if (direction) root.dataset.artLoading = 'true';
       const mode = layout();
+      if (!direction) stopWarming(true);
       if (!direction && !current) {
         const revision = generation;
         void cachedWallpaper(mode).then(art => revision === generation && paint(art, mode, controller, true)).catch(() => {});
@@ -210,23 +277,30 @@
       };
       try {
         const adjacent = direction && history[position + direction];
-        if (adjacent) { await display(adjacent); return; }
+        if (adjacent) { stopWarming(); await display(adjacent); return; }
         const previous = history[position];
         const count = previous?.slots || 8;
         const next = direction ? ((previous?.slot || 0) + direction + count) % count : 0;
         // A negative offset also tells the server which way to skip unavailable images.
         const offset = direction < 0 && next ? next - count : next;
-        const url = `/api/appearance/aestryon?layout=${mode}` + (offset ? '&slot=' + offset : '');
-        const response = await fetch(url, {signal: controller.signal, cache: 'no-cache'});
-        if (!response.ok) return;
-        const {image, type, original, source_page: page, slot: index, slots} = await response.json();
-        const source = originalUrl(original);
-        if (!source || !types.has(type) || typeof image !== 'string' || image.length > 5_592_408) return;
-        if (current?.source === source && (direction || !current.cached)) return;
-        const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
-        const size = Number.isInteger(slots) && slots >= 1 && slots <= 8 ? slots : 8;
-        const resolved = Number.isInteger(index) && index >= 0 && index < size ? index : next % size;
-        await display({source, slot: resolved, slots: size, page: artworkPage(source, page), blob: new Blob([bytes], {type})});
+        // A wrapped slot can already be in history. Reuse its Blob but give
+        // the new visit its own cursor position, so Back still works.
+        const previousVisit = direction > 0 && visited(next);
+        let art = previousVisit ? {...previousVisit} : direction > 0 && ahead.get(next);
+        if (direction > 0 && pending?.key === next) {
+          // Promote the already started request, without fetching the slot twice.
+          const shared = pending;
+          pending = null;
+          controller.signal.addEventListener('abort', () => shared.controller.abort(), {once:true});
+          art = await shared.task;
+          if (request !== controller || controller.signal.aborted) return;
+        }
+        stopWarming();
+        ahead.delete(next);
+        if (!art) art = await fetchArt(mode, offset, controller.signal);
+        if (!art || request !== controller || (current?.source === art.source && (direction || !current.cached))) return;
+        collection.add(art);
+        await display(art);
       } catch { /* Keep the current art and retry when the service recovers. */ }
       finally {
         clearTimeout(deadline);
@@ -235,11 +309,13 @@
           delete root.dataset.artLoading;
           if (direction && delay === retryDelay) onUnavailable?.();
           if (enabled) schedule(delay);
+          if (delay === rotationDelay) warmNext();
         }
       }
     };
     const cancel = () => {
       generation += 1;
+      stopWarming(true);
       clearTimeout(timer);
       request?.abort();
       request = null;
@@ -254,10 +330,18 @@
       void refresh();
     });
     document.addEventListener('visibilitychange', () => {
-      if (enabled && !document.hidden && Date.now() >= due) void refresh();
+      if (document.hidden) stopWarming();
+      else if (enabled && Date.now() >= due) void refresh();
+      else warmNext();
+    });
+    window.addEventListener('offline', () => stopWarming());
+    navigator.connection?.addEventListener?.('change', () => {
+      if (navigator.connection.saveData) stopWarming();
+      else warmNext();
     });
     window.addEventListener('online', () => {
       if (enabled && (!current || Date.now() >= due)) void refresh();
+      else warmNext();
     });
     return {
       setActive(active) {
@@ -266,6 +350,7 @@
         if (active) { due = 0; void refresh(); }
         else { cancel(); resetImage(); }
       },
+      original: () => current?.original || null,
       source: () => current?.page || '',
       step: direction => refresh(direction),
     };

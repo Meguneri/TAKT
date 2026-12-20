@@ -86,10 +86,17 @@ window.TaktMessengerAccount = (runtime) => {
     nativeFcmSupported, nativeFcmBridge, setStoredNativeFcmToken,
   });
 
+  for (const button of app.querySelectorAll('.aestryon-action')) {
+    const label = button.dataset.action === 'save-aestryon-original'
+      ? tr('Сохранить оригинал', 'Save original') : tr('Открыть источник', 'Open source');
+    const caption = button.querySelector('span');
+    if (caption) caption.textContent = label;
+    else { button.title = label; button.setAttribute('aria-label', label); }
+  }
   const aestryonTheme = window.TaktAestryonTheme?.create({
     root: document.documentElement,
     layer: app.querySelector('[data-aestryon-wallpaper]'),
-    controls: app.querySelectorAll('[data-action="open-aestryon-original"]'),
+    controls: app.querySelectorAll('.aestryon-action'),
     mobile: mobileLayoutPreference,
     onUnavailable: () => showToast(tr('Другой арт пока недоступен', 'No other artwork available yet')),
   });
@@ -143,6 +150,7 @@ window.TaktMessengerAccount = (runtime) => {
 
   return {
     wallpaperSource: () => aestryonTheme?.source(),
+    wallpaperOriginal: () => aestryonTheme?.original(),
     syncThemeControls, setAuthMode, resumeStartupSession, showAuth, loadState, getCommittedEventCursor,
     getStateRequestSequence, bootAuthenticated, setTheme, setMessageColor, setThemePickerOpen,
     refreshCacheSettingsHint, clearCache, openAccountSecurity, exportData, switchAccount, cancelAccountSwitch,

@@ -17,6 +17,7 @@ function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
   const amount = panel.querySelector('.download-amount'), dismiss = panel.querySelector('button');
   dismiss.setAttribute('aria-label', tr('Закрыть', 'Dismiss'));
   const chat = app.querySelector('.chat-header'), list = app.querySelector('.list-header');
+  const corner = app.querySelector('.art-corner');
   let timer, current;
   const place = () => {
     if (!current) return;
@@ -35,9 +36,11 @@ function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
     if (host !== app) return;
     const header = [chat,list].find(el => el && !el.closest('[hidden], [inert], .has-no-chat')
       && el.offsetWidth && getComputedStyle(el).visibility !== 'hidden');
-    const bounds = header?.getBoundingClientRect() || app.getBoundingClientRect();
+    const empty = corner?.offsetWidth && corner.closest('.has-no-chat:not([inert])');
+    const bounds = (empty || header || app).getBoundingClientRect();
+    const top = empty ? corner.getBoundingClientRect().bottom : header ? bounds.bottom : bounds.top;
     panel.style.setProperty('--download-x', (bounds.left + bounds.width/2)+'px');
-    panel.style.setProperty('--download-y', ((header ? bounds.bottom : bounds.top)+10)+'px');
+    panel.style.setProperty('--download-y', (top+10)+'px');
     panel.style.setProperty('--download-width', Math.max(1,bounds.width-24)+'px');
   };
   const resize = new ResizeObserver(place);
@@ -62,7 +65,7 @@ function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
     const job = results[0] || Array.from(active).at(-1);
     if (!job) return reset();
     if (!current) {
-      for (const el of [app,chat,list]) if (el) resize.observe(el);
+      for (const el of [app,chat,list,corner]) if (el) resize.observe(el);
       dialogs.observe(app, {subtree:true,attributes:true,attributeFilter:['open','inert']});
       document.addEventListener('fullscreenchange', place);
       document.addEventListener('webkitfullscreenchange', place);
@@ -159,6 +162,7 @@ window.TaktMediaDownload = ({
         if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success', nativeResult.fileName);
         return;
       }
+      const wallpaper = sourceUrl.origin === location.origin && sourceUrl.pathname.startsWith('/api/appearance/aestryon/original/');
       const nativeUrl = new URL(sourceUrl);
       if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
       if (nativeUrl.origin === location.origin && /^\/api\/attachments\/\d+$/.test(nativeUrl.pathname)) {
@@ -192,7 +196,7 @@ window.TaktMediaDownload = ({
           return;
         }
       }
-      if (typeof File === 'function' && navigator.share && navigator.canShare) {
+      if (!wallpaper && typeof File === 'function' && navigator.share && navigator.canShare) {
         const file = new File([blob], fileName, { type: blob.type || guessedMime });
         if (navigator.canShare({ files: [file] })) {
           try {

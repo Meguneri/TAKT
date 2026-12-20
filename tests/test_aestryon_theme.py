@@ -35,6 +35,7 @@ def test_only_explicitly_safe_approved_raster_art_matches_the_layout():
 def test_manual_pages_share_the_rotation_and_ignore_untrusted_offsets(monkeypatch):
     from flask import Flask
     app = Flask(__name__)
+    app.secret_key = "fixture"
     theme.install(app)
     client = app.test_client()
     items = [{**art(3840, 2160), "original": f"https://safebooru.org/{n}.png"} for n in range(3)]
@@ -125,3 +126,30 @@ def test_mobile_keeps_a_sharp_sample_when_the_original_is_unavailable(monkeypatc
         assert result["source_page"] == portrait["original"]
     finally:
         theme.wallpaper.cache_clear()
+
+
+def test_download_keeps_exact_original_after_rotation_and_rejects_forged_links(monkeypatch):
+    from flask import Flask
+    app = Flask(__name__)
+    app.secret_key = "fixture"
+    theme.install(app)
+    client = app.test_client()
+    raw = BytesIO()
+    Image.new("RGB", (2700, 1500), "#789abc").save(raw, "PNG")
+    original = "https://safebooru.org/files/first.png"
+    item = {"original": original, "image": "display only", "type": "image/webp"}
+    calls = []
+    monkeypatch.setattr(theme, "wallpaper", lambda *_: item)
+    monkeypatch.setattr(theme, "download", lambda url, limit: (
+        calls.append((url, limit)) or raw.getvalue(), "image/png"))
+    path = client.get("/api/appearance/aestryon?layout=desktop").json["download"]
+    item["original"] = "https://safebooru.org/files/second.png"
+    assert client.get(path+"no").status_code == 404
+    assert calls == []
+    response = client.get(path)
+    assert response.status_code == 200 and response.data == raw.getvalue()
+    assert response.content_type == "image/png"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert calls == [(original, theme.ORIGINAL_LIMIT)]
+    monkeypatch.setattr(theme, "download", lambda *_: (b"<html>Not a file</html>", "image/png"))
+    assert client.get(path).status_code == 503

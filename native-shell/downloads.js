@@ -26,12 +26,14 @@
         || (url.protocol === 'takt-api:' && url.hostname === 'localhost')
         || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost');
       const match = local && url.pathname.match(/^\/api\/attachments\/(\d+)$/);
-      if (!match) return null;
-      const attachmentId = Number(match[1]);
-      if (!Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new Error('Invalid attachment');
+      const wallpaper = local && url.pathname.match(/^\/api\/appearance\/aestryon\/original\/([A-Za-z0-9._-]{1,3072})$/);
+      if (!match && !wallpaper) return null;
+      const attachmentId = match && Number(match[1]);
+      if (match && (!Number.isSafeInteger(attachmentId) || attachmentId <= 0)) throw new Error('Invalid attachment');
+      const source = wallpaper ? {wallpaperTicket: wallpaper[1]} : {attachmentId};
       const progress = new Channel();
       progress.onmessage = (value) => onProgress?.(value);
-      const result = await invoke('native_download_attachment', { attachmentId, fileName, onProgress: progress });
+      const result = await invoke('native_download_attachment', { ...source, fileName, onProgress: progress });
       if (result.handoffId) {
         if (!window.TaktDownloads?.publish?.(result.handoffId, result.fileName, result.mime)) throw new Error('Download destination unavailable');
         const deadline = Date.now() + 10 * 60 * 1000;
