@@ -166,7 +166,7 @@ html[data-theme] .has-no-chat .empty-conversation p { color: var(--text); font-s
 .art-pager, .art-corner, .aestryon-source-empty { display: none; }
 .chat-panel.has-no-chat .art-corner {
   position: absolute; inset-block-start: 14px; inset-inline-end: 14px; z-index: 3;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 5px;
 }
 .art-pager {
   align-items: center; border-radius: 999px;

@@ -512,8 +512,11 @@ try {
       await checkSource(emptySource, sourcePage + '6');
       const save = page.locator('.art-corner [data-action="save-aestryon-original"]');
       await page.mouse.move(5, 5);
+      let previous = await page.locator('.art-corner .art-pager').boundingBox();
       for (const [button, icon] of [[save, '#icon-download'],[emptySource, '#icon-external-link']]) {
         const rect = await button.boundingBox();
+        assert.equal(rect.x - previous.x - previous.width, 5, 'Keep a visible gap between wallpaper controls');
+        previous = rect;
         assert.equal(rect.width, rect.height);
         assert.ok(rect.width >= 32 && rect.width <= 36);
         assert.equal(await button.innerText(), '');
