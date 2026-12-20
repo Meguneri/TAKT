@@ -9,7 +9,68 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
   const main = dialog === settings;
   const shell = settings.querySelector('.settings-shell');
   if (main) {
-    shell.querySelector('.mobile-settings-search')?.remove();
+    shell.querySelectorAll('.mobile-settings-search, [data-settings-page], [data-settings-back]').forEach(item => item.remove());
+    const labels = [...shell.querySelectorAll(':scope > .settings-section-label')];
+    const header = shell.querySelector('header');
+    const back = document.createElement('button');
+    back.type = 'button'; back.dataset.settingsBack = ''; back.setAttribute('aria-label',tr('Назад','Back'));
+    back.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-left"/></svg>';
+    header.querySelector('.settings-header-leading').append(back);
+    const title = header.querySelector('h2');
+    const showPage = (name, label) => {
+      shell.dataset.page = name;
+      title.textContent = label;
+      shell.scrollTop = 0;
+    };
+    const home = () => showPage('home',tr('Настройки','Settings'));
+    back.onclick = home;
+    dialog.oncancel = event => {
+      if (back.offsetWidth) { event.preventDefault(); home(); }
+    };
+    home();
+    for (const [index, name, icon, label] of [
+      [2,'appearance','stars',tr('Оформление','Appearance')],
+      [3,'data','file',tr('Данные и память','Data and storage')],
+    ]) {
+      const section = labels[index];
+      if (!section) continue;
+      const link = document.createElement('button');
+      link.type = 'button'; link.dataset.settingsPage = name;
+      link.innerHTML = '<span><svg class="ui-icon" aria-hidden="true"><use href="#icon-'+icon+'"/></svg></span>';
+      link.append(label);
+      link.onclick = () => { showPage(name,label); back.focus({preventScroll:true}); };
+      section.before(link);
+      for (let item = section; item && item !== labels[index+1]; item = item.nextElementSibling) {
+        if (!item.matches('[data-action="language"]')) item.dataset.subpage = name;
+      }
+    }
+    const profileRow = shell.querySelector('[data-action="profile-settings"]');
+    profileRow?.querySelector('.mobile-profile')?.remove();
+    if (user?.username && profileRow) {
+      profileRow.dataset.account = '';
+      const copy = document.createElement('span');
+      copy.className = 'mobile-profile';
+      const name = document.createElement('strong'), handle = document.createElement('small');
+      name.textContent = user.display_name || user.username; handle.textContent = '@' + user.username;
+      copy.append(name,handle); profileRow.append(copy);
+    } else if (profileRow) delete profileRow.dataset.account;
+    const groups = [
+      ['profile-settings','account-security','sessions','privacy'],
+      ['appearance','notifications','sounds','notification-sounds','trash'],
+      ['data','language','native-update','install-app'],
+      ['switch-account','logout']
+    ];
+    groups.forEach((group, i) => {
+      const rows = group.map(action => shell.querySelector(':scope > [data-action="'+action+'"],:scope > [data-settings-page="'+action+'"]')).filter(Boolean);
+      const visible = rows.filter(node => !node.hidden);
+      rows.forEach((node,j) => {
+        node.classList.toggle('group-first', node === visible[0]);
+        node.classList.toggle('group-last', node === visible.at(-1));
+        node.dataset.mobileGroup = String(i);
+        node.style.setProperty('--settings-position', String(i*20+j+2));
+      });
+    });
+    labels.forEach((label,i) => label.style.setProperty('--settings-position', String((i === 4 ? 3 : i)*20+1)));
     const mobile = document.createElement('input');
     mobile.type = 'search';
     mobile.className = 'mobile-settings-search';
@@ -18,6 +79,7 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
     shell.querySelector('header').after(mobile);
     const filter = () => {
       const query = mobile.value.trim().toLowerCase();
+      shell.classList.toggle('search-active', !!query);
       let label = null;
       for (const item of shell.children) {
         if (item === mobile || item.matches('header')) continue;
@@ -142,8 +204,10 @@ window.TaktSettingsCommands = ({
     'close-profile-popover': () => { profilePopover.hidden = true; },
     'clear-cache': (target) => { void clearCache(target); },
     'settings': () => {
-      void refreshCacheSettingsHint();
+      openSessions?.prefetch?.();
+      if (!window.matchMedia?.('(max-width:820px)').matches) void refreshCacheSettingsHint();
       mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr);
+      settingsDialog.querySelector('[data-settings-page="data"]')?.addEventListener('click', () => void refreshCacheSettingsHint());
       settingsDialog.querySelector('.settings-shell').scrollTop = 0;
       closeFloatingMenus(); openAppDialog(settingsDialog);
     },

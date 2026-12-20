@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/appearance-sync.js', import.meta.url), 'utf8');
-const themes=['dark','graphite','cosmos','kda-firestar','light'],colors=['auto','blue','rose'];
+const themes=['dark','graphite','cosmos','kda-firestar','aurora','aestryon','light'],colors=['auto','blue','rose'];
 const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',clock=Date,request=async(_url,options)=>({appearance:JSON.parse(options.body)})}={})=>{
   const root={dataset:{messageColor:color}};
   const appliedThemes=[];
@@ -348,4 +348,20 @@ test('an offline theme and a newer remote color merge independently after restar
   restarted.sync(latest);await restarted.flush();
   assert.equal(restarted.theme(),'kda-firestar');assert.equal(restarted.root.dataset.messageColor,'rose');
   assert.deepEqual(writes[1].fields,['theme']);
+});
+
+test('native upgrade preserves previous account device choice before a different synchronized snapshot',()=>{
+  for (const platform of ['android','windows']) {
+    const storage = new Map([['takt.startup.account.v1','7'],['takt.theme','aurora'],['takt.message-color','blue']]);
+    const first = harness({storage,theme:'aurora',color:'blue'});
+    Object.assign(first.root.dataset,{appShell:'native',nativePlatform:platform,shellVersion:'0.8.202'});
+    first.sync({theme:'aestryon',message_color:'rose',updated_at:'2026-12-20T18:00:00Z'});
+    assert.equal(first.theme(),'aurora');
+    assert.equal(first.root.dataset.messageColor,'blue');
+    assert.equal(first.dirty(),false);
+    const other = harness({storage,userId:8,theme:'aurora',color:'blue'});
+    Object.assign(other.root.dataset,{appShell:'native',nativePlatform:platform,shellVersion:'0.8.202'});
+    other.sync({theme:'light',message_color:'auto',updated_at:'2026-12-20T18:00:00Z'});
+    assert.equal(other.theme(),'light');
+  }
 });

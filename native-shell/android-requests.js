@@ -3,7 +3,7 @@
   const originalFetch = window.fetch.bind(window);
   const mutation = (method) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(method).toUpperCase());
   const androidSyncRead = (path) => /Android/i.test(navigator.userAgent)
-    && /^\/api\/(?:events|state|session|version|chats\/\d+\/messages)(?:\?|$)/.test(path || '');
+    && /^\/api\/(?:events|state|sessions?|account\/security|notifications\/settings|privacy|version|chats\/\d+\/messages)(?:\?|$)/.test(path || '');
   const apiPath = (input) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const local = url.origin === location.origin || (['http:', 'https:'].includes(url.protocol) && url.hostname === 'takt-api.localhost') || (url.protocol === 'takt-api:' && url.hostname === 'localhost');

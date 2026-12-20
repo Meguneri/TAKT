@@ -184,10 +184,57 @@
       await load();
     };
     const postIdentity = data => request('/api/account/identity', {method:'POST', body:JSON.stringify(data)});
+    const googleLinkPage = grant => {
+      const start = async () => {
+        page('Google', tr('Выберите аккаунт в браузере. Подтверждение вернётся в Такт автоматически.',
+          'Choose your account in the browser. Takt will receive confirmation automatically.'));
+        const token = generation;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        dialog.addEventListener('close', cancel, {once:true});
+        content.querySelector('button').addEventListener('click', cancel, {once:true});
+        try {
+          const result = await window.TaktIdentity.google('link', controller.signal);
+          if (current(token)) googleLinkPage(result);
+        } catch (error) {
+          if (current(token)) { googleLinkPage(); notice(error.message, true); }
+        } finally { dialog.removeEventListener('close', cancel); }
+      };
+      if (!grant) {
+        page('Google', tr('Выберите аккаунт Google в браузере, затем подтвердите привязку паролем Такта.',
+          'Choose a Google account in your browser and confirm with your Takt password.'));
+        content.append(button(tr('Выбрать аккаунт Google', 'Choose a Google account'), start, 'primary-action'));
+        return;
+      }
+      page('Google', tr('Подтвердите привязку паролем, с которым входите в Такт.',
+        'Confirm with the password you use to sign in to Takt.'));
+      const form = make('form');
+      const password = field(form, tr('Пароль Такта', 'Takt password'), 'current_password');
+      password.addEventListener('input', () => {
+        if (password.hasAttribute('aria-invalid')) { password.removeAttribute('aria-invalid'); notice(''); }
+      });
+      submit(form, tr('Подключить', 'Connect'), () => {
+        const token = generation;
+        void perform(async () => {
+          try {
+            return await postIdentity({action:'google-link', ticket:grant.ticket, proof:grant.proof,
+              current_password:password.value, otp:form.elements.otp?.value});
+          } catch (error) {
+            if (!current(token) || error.code !== 'REAUTH_REQUIRED') throw error;
+            password.value = '';
+            password.setAttribute('aria-invalid','true');
+            throw new Error(tr('Пароль Такта не подошёл. Введите его ещё раз.', 'Incorrect Takt password. Please try again.'));
+          }
+        }, async () => { form.reset(); await home(); }, token).then(() => {
+          if (current(token) && password.hasAttribute('aria-invalid')) password.focus();
+        });
+      });
+      content.append(form, button(tr('Выбрать другой аккаунт', 'Choose another account'), start, 'account-security-back'));
+      password.focus();
+    };
     const methodPage = (heading, action) => {
-      const setup = action === 'otp-start', google = action === 'google-link', key = action === 'key-start';
+      const setup = action === 'otp-start', key = action === 'key-start';
       const copy = setup ? tr('Сначала сохраните код восстановления. Затем подключите приложение для одноразовых кодов.', 'Save a recovery code first, then connect your authenticator.')
-        : google ? tr('Подтвердите пароль Такта и выберите аккаунт Google в браузере.', 'Confirm your Takt password and choose a Google account in your browser.')
         : key ? tr('Ключ сохранится в менеджере ключей вашего устройства.', 'The key will be stored by your device.')
         : tr('Для отключения подтвердите пароль Такта.', 'Confirm your password to disconnect.');
       page(heading, copy);
@@ -196,13 +243,11 @@
       }
       const form = make('form');
       const password = field(form, tr('Текущий пароль', 'Current password'), 'current_password');
-      let ticket, proof;
-      submit(form, setup || key || google ? tr('Продолжить', 'Continue') : tr('Отключить', 'Disconnect'), () => {
+      let ticket;
+      submit(form, setup || key ? tr('Продолжить', 'Continue') : tr('Отключить', 'Disconnect'), () => {
         const data = {action, current_password:password.value, otp:form.elements.otp?.value};
         const token = generation;
         void perform(async () => {
-          if (google && !ticket) return {googleTicket: await window.TaktIdentity.google('link')};
-          if (google) data.proof = proof.value;
           const result = await postIdentity({...data, ticket});
           if (key && current(token)) {
             const credential = await navigator.credentials.create({publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(result.options)});
@@ -210,21 +255,15 @@
           }
           return result;
         }, async result => {
-          if (result.googleTicket || result.qr) {
-            ticket = result.googleTicket || result.ticket;
+          if (result.qr) {
+            ticket = result.ticket;
             const apply = form.querySelector('button[type=submit]');
-            if (result.qr) {
-              const image = make('img','otp-image');
-              image.alt = tr('QR-код для приложения', 'Authenticator QR code');
-              image.src = 'data:image/png;base64,' + result.qr;
-              form.append(image, make('code','otp-secret',result.secret));
-              otpField(form);
-              action = 'otp-confirm';
-            } else {
-              proof = field(form, tr('Код из вкладки Google', 'Code from the Google tab'), 'proof', {type:'text',autocomplete:'off'});
-              proof.spellcheck = false;
-              proof.focus();
-            }
+            const image = make('img','otp-image');
+            image.alt = tr('QR-код для приложения', 'Authenticator QR code');
+            image.src = 'data:image/png;base64,' + result.qr;
+            form.append(image, make('code','otp-secret',result.secret));
+            otpField(form);
+            action = 'otp-confirm';
             apply.textContent = tr('Подключить', 'Connect'); form.append(apply);
           } else { form.reset(); await home(); }
         });
@@ -291,7 +330,7 @@
             .setAttribute('aria-label',tr('Пароль Такта. Сменить пароль','Takt password. Change password') + (risk ? tr('. Пароль найден в утечках','. Password found in breaches') : ''));
           const on = tr('Вкл.', 'On'), off = tr('Выкл.', 'Off'), linked = tr('Подключён','Connected');
           if (security.google_available || security.google_linked)
-            row('google','Google',security.google_linked ? linked : tr('Подключить','Connect'), () => methodPage('Google',security.google_linked ? 'google-off' : 'google-link'),security.google_linked ? 'connected' : '');
+            row('google','Google',security.google_linked ? linked : tr('Подключить','Connect'), () => security.google_linked ? methodPage('Google','google-off') : googleLinkPage(),security.google_linked ? 'connected' : '');
           if (security.has_passkey || window.TaktIdentity?.supportsKey(security))
             row('user',tr('Ключ доступа','Passkey'),security.has_passkey ? linked : tr('Добавить','Add'), () => methodPage(tr('Ключ доступа','Passkey'),security.has_passkey ? 'key-off' : 'key-start'));
           group(tr('Дополнительная защита','Extra protection'));
@@ -300,7 +339,8 @@
           row('expand', tr('Код восстановления','Recovery code'), security.recovery_ready ? tr('Создан','Created') : tr('Создать','Create'),recoveryPage);
           if (security.sessions != null) {
             group(tr('Активность','Activity'));
-            row('monitor',tr('Устройства','Devices'),String(security.sessions), () => root.querySelector('[data-settings-dialog] [data-action="sessions"]')?.click());
+            const devices = row('monitor',tr('Устройства','Devices'),String(security.sessions), () => root.querySelector('[data-settings-dialog] [data-action="sessions"]')?.click());
+            devices.querySelector('.method-status').dataset.securitySessionCount = '';
             const alerts = row('bell', tr('Оповещения о входе','Sign-in alerts'),'', () =>
               void perform(() => postIdentity({action:'alerts',enabled:!security.login_alerts}), home), 'alert-toggle');
             alerts.setAttribute('role','switch'); alerts.setAttribute('aria-checked', String(security.login_alerts));

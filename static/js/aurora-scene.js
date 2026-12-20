@@ -621,11 +621,38 @@
       tx = ty = 0;
     }
     const opts = {signal:listeners.signal,passive:true};
-    input.addEventListener('pointermove',move,opts);
-    input.addEventListener('pointerdown',move,opts);
-    input.addEventListener('pointerup',rest,opts);
-    input.addEventListener('pointercancel',rest,opts);
-    (input === window ? document.documentElement : input).addEventListener('pointerleave',rest,opts);
+    const handheld = wallpaper && (document.documentElement.dataset.nativePlatform === 'android'
+      || matchMedia('(pointer: coarse)').matches);
+    if (handheld) {
+      let base = null;
+      const reset = () => { base = null; tx = ty = 0; };
+      // Gravity follows tilt, while the acceleration component adds a small
+      // displacement when walking. The existing frame loop eases both axes.
+      const motion = event => {
+        const a = event.accelerationIncludingGravity;
+        if (!active() || reduced.matches || !a || ![a.x,a.y,a.z].every(Number.isFinite)) return;
+        base ||= {x:a.x,y:a.y,z:a.z};
+        const x = (a.x-base.x)/5, y = (a.y-base.y-(a.z-base.z)*.5)/5;
+        const angle = (screen.orientation?.angle || 0)*PI/180;
+        const axis = v => abs(v)<.035 ? 0 : max(-1,min(1,v));
+        tx = axis(x*cos(angle)-y*sin(angle)); ty = axis(-y*cos(angle)-x*sin(angle));
+      };
+      const track = () => {
+        reset();
+        window.removeEventListener('devicemotion',motion);
+        if (active() && !reduced.matches) window.addEventListener('devicemotion',motion,opts);
+      };
+      document.addEventListener('visibilitychange',track,opts);
+      reduced.addEventListener('change',track,opts);
+      screen.orientation?.addEventListener?.('change',reset,opts);
+      track();
+    } else {
+      input.addEventListener('pointermove',move,opts);
+      input.addEventListener('pointerdown',move,opts);
+      input.addEventListener('pointerup',rest,opts);
+      input.addEventListener('pointercancel',rest,opts);
+      (input === window ? document.documentElement : input).addEventListener('pointerleave',rest,opts);
+    }
     window.addEventListener('blur',rest,opts);
     window.addEventListener('resize',resize,opts);
     document.addEventListener('visibilitychange',sync,opts);

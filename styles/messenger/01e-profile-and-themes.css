@@ -723,8 +723,6 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .rail-button small { overflow-wrap: anywhere; }
   .rail-button b { top: 1px; right: calc(50% - 24px); }
   .list-panel { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
-  [data-mobile-update-slot] { position: absolute; left: 12px; bottom: calc(var(--takt-navigation-height, 76px) + 8px); z-index: 13; display: grid; place-items: center; width: 44px; height: 44px; pointer-events: none; }
-  [data-mobile-update-slot] .update-banner { margin: 0; pointer-events: auto; }
   .list-header { padding-top: max(20px, env(safe-area-inset-top)); }
   .attention-summary { grid-template-columns: auto 1fr; }
   .attention-summary > button { display: none; }
@@ -755,3 +753,19 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
 html:not([data-theme-variant="kda-firestar"]) .settings-shell [data-wallpaper-settings] { display: none; }
+
+.sessions-dialog { --session-danger: #ac243b; }
+html[data-theme="dark"] .sessions-dialog { --session-danger: #ff99a8; }
+.sessions-dialog [data-end-other-sessions]:not([hidden]) {
+  display: flex; width: 100%; align-items: center; justify-content: center; gap: 9px; padding: 9px 12px;
+  min-height: 44px; margin-top: 16px; border: 1px solid color-mix(in srgb,var(--session-danger) 24%, transparent);
+  background: color-mix(in srgb,var(--session-danger) 9%, transparent); color: var(--session-danger);
+  border-radius: 13px; font-size: .89rem; font-weight: 600; cursor: pointer;
+}
+.sessions-dialog [data-end-other-sessions] .ui-icon { width: 18px; height: 18px; flex: none; }
+.sessions-dialog [data-end-other-sessions]:not([hidden]):is(:hover,:focus-visible) { background: color-mix(in srgb,var(--session-danger) 16%, transparent); }
+.sessions-dialog [data-end-other-sessions]:not([hidden]) + .session-list { margin-top: 10px; }
+.sessions-dialog .session-row .danger-action { color: var(--session-danger) !important; }
+.sessions-dialog .session-row strong { overflow-wrap: anywhere; }
+.session-history summary { font-size: .85rem; color: var(--muted); padding: 12px 4px; cursor: pointer; }
+.session-history .session-row + .session-row { margin-top: 6px; }

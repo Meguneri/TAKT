@@ -8,6 +8,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
   const getLocale = () => currentLocale;
   const tr = (ru, en) => getLocale() === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['или', 'or'], ['Завершить все другие сеансы', 'End all other sessions'],
     ['Поделиться пином', 'Share a pin'], ['Открыть Pinterest ↗', 'Open Pinterest ↗'],
     ['Откройте Pinterest в браузере, где вы уже вошли в аккаунт. Скопируйте адрес пина и вставьте его сюда.', 'Open Pinterest in the browser where you are signed in. Copy the pin address and paste it here.'],
     ['В браузере ↗', 'In browser ↗'], ['Пин в чат', 'Share pin'], ['Выбрать чат', 'Choose a chat'],
@@ -140,7 +141,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Доступно обновление — обновить страницу', 'Update available — refresh page'],
     ['Обновить', 'Refresh'], ['Повторить подключение', 'Retry connection'], ['Поиск (Ctrl/⌘+F)', 'Search (Ctrl/⌘+F)'],
     ['Обновление приложения', 'App updates'], ['Проверить обновления', 'Check for updates'], ['Загрузка обновления', 'Downloading update'],
-    ['Общение', 'Communication'], ['Выход из аккаунта', 'Sign out'],
+    ['Приложение', 'App'], ['Выход из аккаунта', 'Sign out'],
     ['Скачать новую версию', 'Download latest version'], ['Медиа', 'Media'], ['В избранное', 'Add to favorites'], ['Открыть оригинал', 'Open original'], ['Скачать', 'Download'],
     ['Предыдущее медиа', 'Previous media'], ['Следующее медиа', 'Next media'], ['Двойное нажатие — увеличить', 'Double click to zoom'],
     ['Переписка с Антоном', 'Conversation with Anton'], ['в сети · уведомления спокойные', 'online · calm notifications'],

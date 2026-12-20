@@ -2,7 +2,7 @@ use crate::native_api::NativeApi;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{ipc::Channel, AppHandle, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const UPDATE_ENDPOINT: &str =
@@ -120,10 +120,19 @@ pub async fn desktop_update_install(
         .as_ref()
         .filter(|staged| staged.update.version == version)
         .ok_or_else(|| "There is no verified pending update".to_owned())?;
-    staged
-        .update
-        .install(&staged.bytes)
-        .map_err(|error| format!("Installation failed: {error}"))?;
+    // Only hide the window after saving drafts and locating the verified
+    // package. On Windows the updater starts NSIS and exits the process.
+    let main = app.get_webview_window("main");
+    if let Some(window) = &main {
+        let _ = window.hide();
+    }
+    if let Err(error) = staged.update.install(&staged.bytes) {
+        if let Some(window) = main {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        return Err(format!("Installation failed: {error}"));
+    }
     *slot = None;
     drop(slot);
     #[cfg(not(target_os = "windows"))]

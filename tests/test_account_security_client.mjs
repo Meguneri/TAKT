@@ -150,3 +150,54 @@ test('a late password response cannot replace the next account CSRF token', asyn
     assert.equal(await page.locator('#account-security-title').innerText(),'Вход и защита');
   } finally { await browser.close(); }
 });
+
+test('Google linking asks for the Takt password only at confirmation and lets the user correct it', async t => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  t.after(() => browser.close());
+  for (const width of [1280,390]) {
+    const page = await browser.newPage({viewport:{width,height:820}});
+    await page.setContent('<main></main>');
+    await page.addScriptTag({content:component});
+    await page.evaluate(async two_factor => {
+      const state = {password_auth:true,google_available:true,two_factor};
+      window.calls = [];
+      window.TaktIdentity = {supportsKey:()=>false,google:async mode => {
+        calls.push(mode);
+        return {ticket:'test-ticket',proof:'example-code'};
+      }};
+      const ui = TaktAccountUI({root:document.querySelector('main'),user:()=>({id:1}),tr:ru=>ru,
+        openDialog:d=>d.showModal(),request:async (url,opts)=>{
+          if (url==='/api/account/security') return state;
+          if (url!=='/api/account/identity') throw new Error('Unexpected request');
+          const data = JSON.parse(opts.body);
+          calls.push(data);
+          if (data.current_password!=='correct') throw Object.assign(new Error('Подтвердите текущий пароль'),{code:'REAUTH_REQUIRED'});
+          state.google_linked=true;
+          return {ok:true};
+        }});
+      await ui.open();
+    },width===390);
+    const password=page.locator('[name=current_password]'), proof=page.locator('[name=proof]');
+    await page.getByRole('button',{name:/Google.*Подключить/}).click();
+    assert.equal(await password.count(),0);
+    assert.equal(await page.locator('[name=otp]').count(),0);
+    await page.getByRole('button',{name:'Выбрать аккаунт Google'}).click();
+    assert.equal(await proof.count(),0);
+    assert.deepEqual(await page.evaluate(()=>calls),['link']);
+    await page.getByLabel('Пароль Такта',{exact:true}).fill('wrong');
+    if (width===390) await page.locator('[name=otp]').fill('123456');
+    const submit=page.getByRole('button',{name:'Подключить',exact:true});
+    await submit.click();
+    await page.getByRole('status').filter({hasText:'Пароль Такта не подошёл'}).waitFor();
+    assert.equal(await password.inputValue(),'');
+    assert.equal(await proof.count(),0);
+    await password.fill('correct');
+    await submit.click();
+    await page.getByRole('button',{name:/Google.*Подключён/}).waitFor();
+    const last=await page.evaluate(()=>calls.at(-1));
+    assert.deepEqual(last,{action:'google-link',ticket:'test-ticket',proof:'example-code',current_password:'correct',
+      ...(width===390?{otp:'123456'}:{})});
+    assert.equal(await proof.count(),0);
+    await page.close();
+  }
+});

@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktAppChrome = ({ app, profilePopover, installAppButton, launcherIconSettings, launcherIconChoices,
-  mobileLayoutPreference, tr, showToast }) => {
+  mobileLayoutPreference, syncNativeUpdateUI, tr, showToast }) => {
   let deferredInstallPrompt = null;
 
   const standaloneDisplay = window.matchMedia('(display-mode: standalone)');
@@ -76,7 +76,10 @@ window.TaktAppChrome = ({ app, profilePopover, installAppButton, launcherIconSet
   const desktopUpdateSlot = app.querySelector('.rail-bottom');
   const placeUpdateIndicator = () => {
     const destination = mobileLayoutPreference.matches ? mobileUpdateSlot : desktopUpdateSlot;
-    if (indicator && destination && indicator.parentElement !== destination) destination.prepend(indicator);
+    if (indicator && destination && indicator.parentElement !== destination) {
+      destination.prepend(indicator);
+      syncNativeUpdateUI?.();
+    }
   };
 
   const bindAppChrome = () => {

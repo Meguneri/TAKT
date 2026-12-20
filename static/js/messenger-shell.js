@@ -36,7 +36,7 @@ window.TaktMessengerShell = (runtime) => {
 
   const { bindAppChrome, installApp, setLauncherIcon } = window.TaktAppChrome({
     app, profilePopover, installAppButton, launcherIconSettings, launcherIconChoices,
-    mobileLayoutPreference, tr, showToast: (...args) => showToast(...args),
+    mobileLayoutPreference, syncNativeUpdateUI, tr, showToast: (...args) => showToast(...args),
   });
   const { setChatPanelOpen, bindMobileLayout } = window.TaktMobileLayout({
     app, navRail, listPanel, chatPanel, list, mobileLayoutPreference,
@@ -47,7 +47,7 @@ window.TaktMessengerShell = (runtime) => {
     getState, getChatId: getActiveChatId, getNativeAppForeground: () => ui.nativeAppForeground,
     messageInput, requestJson: (...args) => requestJson(...args),
     confirmReadWhileComposing: (chatId) => runtime.data.confirmReadWhileComposing(chatId),
-    onLoginAlert: () => showToast(tr('Новый вход в аккаунт. Проверьте устройства в настройках.', 'New sign-in. Review devices in Settings.')),
+    onLoginAlert: () => showToast(tr('Новый вход в аккаунт. Проверьте устройства в настройках.', 'New sign-in. Review devices in Settings.'), {tone:'security'}),
     markChatReadAfterIdle() {
       if (conversationCanMarkRead(navigation.activeChatId) && !manuallyUnreadChats.has(Number(navigation.activeChatId))) {
         void runtime.conversations.openChat(navigation.activeChatId, true, true).catch(() => {});

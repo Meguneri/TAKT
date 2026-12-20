@@ -231,3 +231,12 @@ test('cancelled Android read never falls back and native fallback remains cancel
   await assert.rejects(h.window.fetch('/api/state',{signal:controller.signal}),{name:'AbortError'});
   assert.equal(h.calls.length,before);
 });
+
+test('settings reads on Android skip the WebView queue immediately',async()=>{
+  const h=harness({platform:'Android'});
+  for (const path of ['/api/sessions','/api/account/security','/api/notifications/settings']){
+    assert.equal((await h.window.fetch(path)).status,200);
+  }
+  assert.deepEqual(h.webviewReads,[]);
+  assert.equal(h.calls.filter(call=>call.command==='native_request_start').length,3);
+});

@@ -462,3 +462,13 @@ html .toast[popover][data-dock="list"] {
 .download-caption progress::-moz-progress-bar { background: var(--primary); }
 .download-amount { font-variant-numeric: tabular-nums; font-weight: 600; }
 .download-amount:empty, [data-download-status] [hidden] { display: none; }
+
+html .toast[popover][data-placement="top"] {
+  inset: calc(12px + var(--takt-native-safe-top, env(safe-area-inset-top, 0px))) 0 auto;
+  margin-inline: auto; max-width: min(410px, calc(100vw - 28px)); padding: 8px 8px 8px 12px;
+  font-size: .875rem; font-weight: 500; line-height: 1.4; border-radius: 16px;
+  background: color-mix(in srgb,var(--surface-solid) 92%,transparent);
+  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+html[data-native-platform="windows"] .toast[popover][data-placement="top"] { top: 48px; }
+.toast[data-tone="security"] .toast-icon { color: var(--primary); background: color-mix(in srgb,var(--primary) 14%,transparent); }

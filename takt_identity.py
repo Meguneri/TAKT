@@ -81,7 +81,7 @@ def origin():
 GOOGLE_CALLBACK = '/api/auth/google/callback'
 
 
-def google_page(mode=None, proof=None, error=None):
+def google_page(mode=None, proof=None, error=None, return_to=None):
     nonce = secrets.token_urlsafe(24)
     heading, operation = {
         'login': ('Завершите вход', 'вход'),
@@ -89,7 +89,7 @@ def google_page(mode=None, proof=None, error=None):
         'register': ('Продолжите регистрацию', 'регистрацию'),
     }.get(mode, (error, ''))
     return Response(render_template('google-return.html', nonce=nonce, proof=proof,
-                                    heading=heading, operation=operation),
+                                    heading=heading, operation=operation, return_to=return_to),
                     status=400 if error else 200, headers={
                         'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                         'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex',
@@ -213,11 +213,19 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
         mode = payload.get('mode') if isinstance(payload, dict) else None
         if not features()['google_available'] or mode not in ('login', 'register', 'link'):
             return bad()
+        return_to = payload.get('return_to')
+        if return_to is not None:
+            if not isinstance(return_to, str):
+                return bad()
+            local = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{4,5})/takt/[a-f0-9]{48}', return_to)
+            if return_to not in (origin(), 'https://151.243.181.177') and not (
+                    local and 1024 <= int(local[1]) <= 65535):
+                return bad()
         db = get_db()
         # The browser gets only state. The originating app keeps a separate,
         # unguessable ticket and must also present the browser's one-time proof.
         verifier, nonce, ticket = [secrets.token_urlsafe(32) for _ in range(3)]
-        state = issue(db, 'oauth', json.dumps([mode, verifier, nonce, ticket]))
+        state = issue(db, 'oauth', json.dumps([mode, verifier, nonce, ticket, return_to]))
         db.commit()
         query = urlencode(dict(client_id=app.config['GOOGLE_CLIENT_ID'], response_type='code', scope='openid',
                               redirect_uri=origin() + GOOGLE_CALLBACK, state=state, nonce=nonce,
@@ -234,18 +242,19 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
         db.commit()
         if not data:
             return google_page(error='Срок входа истёк или ссылка уже использована')
+        mode, verifier, nonce, ticket, *target = json.loads(data)
+        return_to = target[0] if target else None
         if request.args.get('error') or not request.args.get('code'):
-            return google_page(error='Вход через Google отменён')
-        mode, verifier, nonce, ticket = json.loads(data)
+            return google_page(error='Вход через Google отменён', return_to=return_to)
         try:
             subject = exchange_google(app.config, request.args['code'], verifier, nonce)
         except Exception:
-            return google_page(error='Google не подтвердил вход')
+            return google_page(error='Google не подтвердил вход', return_to=return_to)
         proof = secrets.token_urlsafe(24)
         db.execute('INSERT INTO identity_challenges VALUES(?,?,?,?,?)', (
             ticket, 'google-' + mode, hashlib.sha256(proof.encode()).hexdigest(), subject, int(time.time()) + 180))
         db.commit()
-        return google_page(mode, proof)
+        return google_page(mode, proof, return_to=return_to)
 
     @app.post('/api/auth/passkey/start')
     def passkey_start():

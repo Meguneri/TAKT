@@ -206,3 +206,12 @@ test('desktop audio fallback remains available behind a game without enabling hi
  context.packagedDesktop=true;context.soundsEnabled=false;context.play('incoming');assert.equal(started.length,2);
  context.soundsEnabled=true;context.audioUnlocked=false;context.play('incoming');assert.equal(started.length,2);
 });
+
+test('global notices retain the requested top placement outside dialogs',()=>{
+  const h=harness();
+  h.showToast('New sign-in');
+  assert.equal(h.toast.dataset.placement,'top');
+  assert.notEqual(h.toast.dataset.dock,'list');
+  h.showToast('Saved',{placement:'bottom'});
+  assert.equal(h.toast.dataset.placement,'bottom');
+});

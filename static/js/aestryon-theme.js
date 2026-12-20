@@ -78,6 +78,14 @@
     } catch { return ''; }
   };
 
+  // Native transport rewrites API paths and adds a process-local token.
+  // Keep only the signed path in history and IndexedDB, including on restart.
+  const originalPath = value => {
+    if (typeof value !== 'string') return '';
+    const match = value.match(/^(?:(?:https?:\/\/takt-api\.localhost|takt-api:\/\/localhost))?(\/api\/appearance\/aestryon\/original\/[A-Za-z0-9._-]{1,3072})(?:\?__takt_native_token=[A-Za-z0-9%_.~-]+)?$/);
+    return match?.[1] || '';
+  };
+
   const artworkPage = (original, page) => typeof page === 'string' && page.length <= 2048
     && sourcePages.get(new URL(original).hostname).test(page) ? page : original;
 
@@ -136,7 +144,7 @@
       }
       const size = Number.isInteger(slots) && slots >= 1 && slots <= 8 ? slots : 8;
       const slot = Number.isInteger(index) && index >= 0 && index < size ? index : (offset + 8*size) % size;
-      return {source, slot, slots:size, page:artworkPage(source, page), download, blob:new Blob([bytes], {type})};
+      return {source, slot, slots:size, page:artworkPage(source, page), download:originalPath(download), blob:new Blob([bytes], {type})};
     };
     const canWarm = () => enabled && !request && !document.hidden && navigator.onLine !== false
       && !navigator.connection?.saveData && current && !current.cached && current.mode === layout();
@@ -224,9 +232,8 @@
         frame.className = 'aestryon-frame';
         frame.append(candidate);
         layer.append(frame);
-        const original = typeof art.download === 'string'
-          && /^\/api\/appearance\/aestryon\/original\/[A-Za-z0-9._-]{1,3072}$/.test(art.download)
-          ? {url:art.download, kind:'file', download:'Aestryon.' + source.split('.').at(-1).toLowerCase()} : null;
+        const url = originalPath(art.download);
+        const original = url ? {url, kind:'file', download:'Aestryon.' + source.split('.').at(-1).toLowerCase()} : null;
         current = {image: candidate, source, page, mode, cached, original};
         const known = history.indexOf(art);
         if (known >= 0) position = known;

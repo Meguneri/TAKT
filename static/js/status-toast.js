@@ -120,17 +120,18 @@ window.TaktStatusToast = ({
     stopTrackingClearance();
     const label = String(text);
     copy.textContent = label;
-    icon.innerHTML = iconMarkup(tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
+    icon.innerHTML = iconMarkup(tone === 'security' ? 'shield' : tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
     dismiss.setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
     toast.dataset.tone = tone;
     delete toast.dataset.dock;
-    toast.dataset.duration = String(Math.min(8000, Math.max(3200, label.length * 38)));
+    toast.dataset.duration = String(tone === 'security' ? 7000 : Math.min(8000, Math.max(3200, label.length * 38)));
     const dialog = topAppDialog();
     const fullscreen = globalThis.document?.fullscreenElement || globalThis.document?.webkitFullscreenElement;
     const host = placement === 'bottom' && fullscreen && dialog?.contains(fullscreen) ? fullscreen : dialog || app;
     if (toast.parentElement !== host) host.append(toast);
     const dialogToast = host !== app;
-    toast.dataset.placement = dialogToast ? placement : 'bottom';
+    const contextual = Number.isSafeInteger(avoidMessageId);
+    toast.dataset.placement = !dialogToast && contextual ? 'bottom' : placement;
     toast.classList.toggle('is-dialog-toast', dialogToast);
     if (dialogToast) {
       closePopover();
@@ -143,7 +144,7 @@ window.TaktStatusToast = ({
     if (!dialogToast && typeof toast.showPopover === 'function') {
       if (!toast.matches(':popover-open')) toast.showPopover();
     }
-    if (!dialogToast) trackClearance(placement !== 'bottom', avoidMessageId);
+    if (!dialogToast && (contextual || placement === 'bottom')) trackClearance(contextual && placement !== 'bottom', avoidMessageId);
     toast.classList.add('is-visible');
     const enterOffset = toast.dataset.placement === 'bottom' && toast.dataset.dock !== 'chat-top' ? 8 : -8;
     playMotion(toast, [{ opacity: 0, transform: `translateY(${enterOffset}px) scale(.97)` }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });

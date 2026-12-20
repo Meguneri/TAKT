@@ -74,6 +74,7 @@ window.TaktClientSession = ({
     if (mode !== session.authMode && (mode === 'recover' || session.authMode === 'recover')) authForm.elements.password.value = '';
     session.authMode = mode;
     resetMethods();
+    app.querySelector('[data-auth-submit]').disabled = false;
     authForm.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('is-active', button.dataset.authMode === mode));
     app.querySelector('#auth-title').textContent = mode === 'recover' ? tr('Восстановить доступ', 'Recover account') : mode === 'register' ? tr('Создать аккаунт', 'Create account') : tr('Войти в Такт', 'Sign in to Takt');
     app.querySelector('[data-auth-name]').hidden = mode !== 'register';
@@ -92,21 +93,48 @@ window.TaktClientSession = ({
 
   const identity = window.TaktIdentity = {
     supportsKey: value => value?.passkey_origin === location.origin && !!window.PublicKeyCredential?.parseRequestOptionsFromJSON && !!window.PublicKeyCredential?.parseCreationOptionsFromJSON,
-    google: async mode => {
-      const native = window.__TAURI__?.core?.invoke;
-      const tab = native ? null : window.open('about:blank', '_blank');
-      if (tab) tab.opener = null;
+    google: async (mode, signal) => {
+      const bridge = window.__TAURI__?.core;
+      const tab = bridge?.invoke ? null : window.open('about:blank', '_blank');
+      if (!bridge?.invoke && !tab) throw new Error(tr('Разрешите открытие новой вкладки для Google', 'Allow a new tab for Google'));
+      let timeout, closed, receive, channel;
+      const cancelled = tr('Вход через Google отменён. Попробуйте ещё раз.', 'Google sign-in cancelled. Please try again.');
+      let finish;
+      const completion = new Promise(resolve => { finish = resolve; });
+      const cancel = () => finish(null);
+      signal?.addEventListener('abort', cancel, {once:true});
       try {
-        const data = await requestJson('/api/auth/google/start', {method: 'POST', body: JSON.stringify({mode})});
-        if (new URL(data.url).origin !== 'https://accounts.google.com') throw new Error('Google OAuth');
-        if (native) await native('open_external_url', {url: data.url});
-        else if (tab) tab.location.replace(data.url);
-        else throw new Error(tr('Разрешите открытие новой вкладки для Google', 'Allow a new tab for Google'));
-        return data.ticket;
-      } catch (error) { tab?.close(); throw error; }
+        let return_to = location.origin;
+        if (!tab) {
+          channel = new bridge.Channel();
+          channel.onmessage = finish;
+          return_to = await bridge.invoke('begin_google_return', {onReturn: channel});
+        }
+        const data = await requestJson('/api/auth/google/start', {method:'POST', body:JSON.stringify({mode, return_to}), signal});
+        const url = new URL(data.url);
+        if (url.origin !== 'https://accounts.google.com' || signal?.aborted) throw new Error(cancelled);
+        timeout = setTimeout(cancel, 180000);
+        if (tab) {
+          const origin = new URL(url.searchParams.get('redirect_uri')).origin;
+          receive = event => {
+            if (event.source === tab && event.origin === origin && event.data?.type === 'takt-google') finish(event.data.proof);
+          };
+          window.addEventListener('message', receive);
+          tab.location.replace(data.url);
+          closed = setInterval(() => { if (tab.closed) cancel(); }, 800);
+        } else await bridge.invoke('open_external_url', {url:data.url});
+        const proof = await completion;
+        if (signal?.aborted || typeof proof !== 'string' || !/^[a-zA-Z0-9_-]{32}$/.test(proof)) throw new Error(cancelled);
+        return {ticket:data.ticket, proof};
+      } finally {
+        clearTimeout(timeout); clearInterval(closed);
+        signal?.removeEventListener('abort', cancel);
+        if (receive) window.removeEventListener('message', receive);
+        tab?.close();
+      }
     },
   };
-  let capabilities = {}, googleTicket = '', alternative = null;
+  let capabilities = {}, alternative = null, googleAttempt = null;
   const updateMethods = () => {
     const google = authForm.querySelector('[data-google]');
     if (!google) return;
@@ -114,7 +142,13 @@ window.TaktClientSession = ({
     authForm.querySelector('[data-key]').hidden = session.authMode !== 'login' || !identity.supportsKey(capabilities) || session.hostedAuth;
   };
   const resetMethods = () => {
-    googleTicket = ''; alternative = null;
+    googleAttempt?.abort(); googleAttempt = null; alternative = null;
+    const google = authForm.querySelector('[data-google]');
+    if (google) google.disabled = false;
+    const note = authForm.querySelector('[data-google-status]');
+    if (note) note.hidden = true;
+    const cancel = authForm.querySelector('[data-google-cancel]');
+    if (cancel) cancel.hidden = true;
     authForm.querySelectorAll('[data-identity-field]').forEach(node => {
       node.hidden = true;
       const input = node.querySelector('input');
@@ -251,15 +285,21 @@ window.TaktClientSession = ({
     const begin = async method => {
       resetMethods(); authError.hidden = true; submit.disabled = true;
       const mode = session.authMode;
+      let attempt;
+      const google = authForm.querySelector('[data-google]');
+      const note = authForm.querySelector('[data-google-status]');
       try {
         if (method === 'google') {
-          const ticket = await identity.google(mode);
-          if (mode !== session.authMode || !authDialog.open) return;
-          googleTicket = ticket;
-          const input = authForm.elements.proof;
-          input.closest('label').hidden = false;
-          input.required = true;
-          input.focus();
+          attempt = googleAttempt = new AbortController();
+          google.disabled = true;
+          note.hidden = false;
+          authForm.querySelector('[data-google-cancel]').hidden = false;
+          note.textContent = tr('Выберите аккаунт в браузере…', 'Choose an account in your browser…');
+          const grant = await identity.google(mode, attempt.signal);
+          if (attempt !== googleAttempt || mode !== session.authMode || !authDialog.open) return;
+          alternative = {method, ...grant};
+          note.textContent = tr('Google подтвердил вход', 'Google sign-in confirmed');
+          if (mode === 'register') authForm.elements.username.focus();
         } else {
           const {ticket, options} = await requestJson('/api/auth/passkey/start', {method:'POST', body:'{}'});
           const credential = await navigator.credentials.get({publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options)});
@@ -267,10 +307,20 @@ window.TaktClientSession = ({
           alternative = {method, credential:credential.toJSON(), ticket};
         }
         if (mode === 'login') authForm.querySelectorAll('[data-local-login]').forEach(node => { node.hidden = true; node.querySelector('input').disabled = true; });
-      } catch (error) { showError(error); }
-      finally { submit.disabled = false; }
-      if (alternative) authForm.requestSubmit();
+      } catch (error) {
+        if (attempt && attempt !== googleAttempt) return;
+        if (note) note.hidden = true;
+        showError(error);
+      } finally {
+        if (!attempt || googleAttempt === attempt) {
+          if (google) google.disabled = false;
+          submit.disabled = false;
+        }
+      }
+      if (mode === 'login' && alternative) authForm.requestSubmit();
     };
+    authForm.querySelector('[data-google-cancel]')?.addEventListener('click', () => setAuthMode(session.authMode));
+    authDialog.addEventListener('close', () => { if (!authDialog.open) resetMethods(); });
     authForm.querySelector('[data-google]')?.addEventListener('click', () => void begin('google'));
     authForm.querySelector('[data-key]')?.addEventListener('click', () => void begin('key'));
     authForm.elements.password.addEventListener('input', () => {
@@ -284,9 +334,9 @@ window.TaktClientSession = ({
       if (submit.disabled) return;
       submit.disabled = true; authError.hidden = true;
       const mode = session.authMode;
-      const sso = mode === 'login' && (googleTicket || alternative);
+      const sso = mode === 'login' && alternative;
       const payload = sso ? {...alternative} : { username: authForm.elements.username.value, password: authForm.elements.password.value };
-      if (googleTicket) Object.assign(payload, {method:'google', ticket:googleTicket, proof:authForm.elements.proof.value});
+      if (mode === 'register' && alternative?.method === 'google') Object.assign(payload, alternative);
       if (authForm.elements.otp?.required) payload.otp = authForm.elements.otp.value;
       if (authForm.elements.accept_risk?.checked) payload.accept_risk = true;
       if (mode === 'register') payload.display_name = authForm.elements.display_name.value;

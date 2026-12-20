@@ -23,7 +23,7 @@ try {
     const context=await browser.newContext({viewport:{width,height:844},isMobile:width<821,hasTouch:width<821,serviceWorkers:'block'});
     await context.request.post(base+'/api/auth/demo');
     await context.addInitScript(()=>{
-      window.__updateAudit={state:{status:'available',installed_version:'0.8.149',version:'0.8.150',apk_ready:false},calls:[]};
+      window.__updateAudit={state:{status:'available',installed_version:'0.8.201',version:'0.8.202',apk_ready:false},calls:[]};
       const emit=patch=>{Object.assign(window.__updateAudit.state,patch);window.dispatchEvent(new Event('takt-native-update'));};
       window.__updateAudit.emit=emit;
       window.TaktAppUpdates={getState:()=>JSON.stringify(window.__updateAudit.state),
@@ -36,14 +36,31 @@ try {
     page.on('popup',()=>external++);page.on('download',()=>external++);
     page.on('pageerror',error=>report.errors.push(`${width}: ${error.message}`));
     await page.goto(base);await page.locator('.view-card[data-chat-id="1"]').waitFor();
-    await page.locator('[data-action="native-update"]:visible').first().click();
+    const banner=page.locator('[data-update-banner] button');
     const dialog=page.locator('[data-native-update-dialog]'),apply=dialog.locator('[data-native-update-apply]');
-    await dialog.waitFor({state:'visible'});
+    await banner.waitFor({state:'visible'});
     // Focus/foreground may independently check metadata. Count only transfer
     // and install commands: neither may be duplicated by one user action.
     const actions=()=>page.evaluate(()=>window.__updateAudit.calls.filter(action=>action!=='check'));
     await page.evaluate(()=>{window.__updateAudit.calls=[];});
-    await apply.click();
+    const captureStrip=state=>page.screenshot({path:resolve(output,`mobile-${state}.png`),clip:{x:0,y:684,width,height:160}});
+    if(width===390) {
+      await page.locator('[data-mobile-theme-choice="aurora"]').evaluate(el=>el.click());
+      await page.locator('canvas.aurora-wallpaper[data-painted]').waitFor();
+      await page.evaluate(()=>document.fonts.ready);
+      await captureStrip('available');
+      await banner.tap();
+      assert.equal(await dialog.isVisible(),false);
+      assert.equal(await banner.locator('.update-strip-detail').textContent(),'42%');
+      assert.equal(await banner.evaluate(el=>el.style.getPropertyValue('--update-progress')),'0.42');
+      await banner.evaluate(async el=>Promise.all(el.getAnimations().filter(a=>a.transitionProperty==='transform').map(a=>a.finished)));
+      await captureStrip('downloading');
+      await banner.tap();
+    } else {
+      await banner.click();
+      await apply.click();
+    }
+    await dialog.waitFor({state:'visible'});
     assert.deepEqual(await actions(),['download']);
     assert.equal(await apply.isDisabled(),true);
     assert.equal(await dialog.locator('progress').getAttribute('value'),'42');
@@ -52,12 +69,15 @@ try {
     // A ready package is applied directly from the banner with a single tap.
     await dialog.locator('[data-action="close-native-update"]').click();
     await page.evaluate(()=>window.__updateAudit.emit({status:'ready',apk_ready:true}));
-    await page.locator('[data-update-banner] button:visible').first().click();
+    await banner.click();
     await page.waitForFunction(()=>window.__updateAudit.state.status==='installing');
     assert.deepEqual(await actions(),['download','install']);
     assert.equal(await dialog.isVisible(),false);
-    await page.evaluate(()=>{window.__updateAudit.emit({status:'available'});});
-    await page.locator('[data-action="native-update"]:visible').first().click();
+    // A fresh available state must not inherit the previous APK-ready flag:
+    // a foreground check would otherwise switch this action back to Install.
+    await page.evaluate(status=>window.__updateAudit.emit({status,apk_ready:false,error:''}),width===390?'verifying':'available');
+    await banner.click();
+    await dialog.waitFor({state:'visible'});
     // Cancelling OS confirmation keeps the same verified APK available.
     await page.evaluate(()=>window.__updateAudit.emit({status:'ready',error:'cancelled',apk_ready:true}));
     assert.match(await dialog.locator('[data-native-update-status]').textContent(),/повторная загрузка не нужна/);

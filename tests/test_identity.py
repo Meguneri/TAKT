@@ -166,3 +166,25 @@ def test_google_link_requires_local_account_and_second_factor(tmp_path, monkeypa
     assert not other.get('/api/session').json['authenticated']
     login['otp'] = otp.at(identity.time.time()+30)
     assert other.post('/api/auth/identity',json=login).status_code == 200
+
+
+def test_google_auto_return_is_local_and_never_displays_a_code(tmp_path, monkeypatch):
+    origin = 'https://chat.example.org'
+    service = make_test_app(tmp_path, DEMO_MODE=False, AUTH_ORIGIN=origin,
+                            GOOGLE_CLIENT_ID='client', GOOGLE_CLIENT_SECRET='test')
+    client = service.test_client()
+    monkeypatch.setattr(identity, 'exchange_google', lambda *args: 'automatic-subject')
+    def start(target):
+        return client.post('/api/auth/google/start', json={'mode':'register', 'return_to':target})
+    for bad in ('https://external.invalid', 'http://localhost:3000', 'http://127.0.0.1:9000/test'):
+        assert start(bad).status_code == 400
+    target = 'http://127.0.0.1:53212/takt/' + 'b' * 48
+    result = start(target).json
+    state = parse_qs(urlsplit(result['url']).query)['state'][0]
+    url = origin+'/api/auth/google/callback?state='+state+'&code=test'
+    response = client.get(url)
+    assert response.status_code == 200 and target in response.text
+    assert '<input' not in response.text and 'clipboard' not in response.text and result['ticket'] not in response.text
+    proof = re.search(r'const proof = "([a-zA-Z0-9_-]{32})"', response.text)[1]
+    assert client.post('/api/auth/register',json={**USER,'method':'google','ticket':result['ticket'],'proof':proof}).status_code == 201
+    assert client.get(url).status_code == 400

@@ -3998,7 +3998,10 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.commit()
         current_id = request_device_id()
         rows = connection.execute("SELECT id, label, public_key, created_at, last_seen, revoked_at FROM app_sessions WHERE user_id = ? ORDER BY last_seen DESC", (user_id,)).fetchall()
-        return jsonify({"sessions": [dict(row) | {"current": row["id"] == current_id} for row in rows]})
+        return jsonify({
+            "can_end_others": True,
+            "sessions": [dict(row) | {"current": row["id"] == current_id} for row in rows],
+        })
 
     @app.get("/api/e2ee/devices")
     @login_required
@@ -4244,28 +4247,58 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Для устройств получателя закончились одноразовые KeyPackage", "code": "KEY_PACKAGES_EXHAUSTED"}), 409
         return jsonify({"user": dict(target_user), "key_packages": claimed})
 
+    def revoke_device_sessions(connection: sqlite3.Connection, user_id: int, device_id: str, *, others: bool) -> int:
+        now = utc_now()
+        operator = "!=" if others else "="
+        args = (user_id, device_id)
+        cursor = connection.execute(
+            f"UPDATE app_sessions SET revoked_at = ? WHERE user_id = ? AND id {operator} ? AND revoked_at IS NULL",
+            (now, *args),
+        )
+        scope = f"user_id = ? AND device_id {operator} ?"
+        connection.execute(f"UPDATE app_session_bindings SET revoked_at = ? WHERE {scope} AND revoked_at IS NULL", (now, *args))
+        connection.execute(f"UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE {scope} AND status != 'revoked'",
+                           (now, *args))
+        connection.execute(f"DELETE FROM mls_key_packages WHERE {scope} AND claimed_at IS NULL", args)
+        connection.execute(f"DELETE FROM native_push_subscriptions WHERE {scope}", args)
+        connection.execute(f"DELETE FROM push_subscriptions WHERE {scope}", args)
+        return cursor.rowcount
+
+    @app.delete("/api/sessions/others")
+    @login_required
+    @csrf_required
+    def api_revoke_other_sessions() -> Response | tuple[Response, int]:
+        connection, user_id = get_db(), int(current_user_id())
+        # Resolve the device from the authenticated binding under the same lock as
+        # revocation. Concurrent requests from two devices must not sign both out.
+        connection.execute("BEGIN IMMEDIATE")
+        token_hash = hashlib.sha256(session["csrf_token"].encode()).hexdigest()
+        current = connection.execute(
+            """SELECT b.device_id FROM app_session_bindings b
+               JOIN app_sessions s ON s.id=b.device_id AND s.user_id=b.user_id
+               WHERE b.token_hash=? AND b.user_id=? AND b.revoked_at IS NULL AND s.revoked_at IS NULL""",
+            (token_hash, user_id),
+        ).fetchone()
+        if not current:
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        revoked = revoke_device_sessions(connection, user_id, current["device_id"], others=True)
+        connection.commit()
+        return jsonify({"ok": True, "revoked": revoked})
+
     @app.delete("/api/sessions/<session_id>")
     @login_required
     @csrf_required
     def api_revoke_session(session_id: str) -> Response | tuple[Response, int]:
-        connection = get_db()
-        now = utc_now()
-        cursor = connection.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?", (now, session_id, int(current_user_id())))
-        if not cursor.rowcount:
+        connection, user_id = get_db(), int(current_user_id())
+        connection.execute("BEGIN IMMEDIATE")
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        if not connection.execute("SELECT 1 FROM app_sessions WHERE id=? AND user_id=?", (session_id, user_id)).fetchone():
             connection.rollback()
             return jsonify({"error": "Сеанс не найден"}), 404
-        connection.execute("UPDATE app_session_bindings SET revoked_at = ? WHERE device_id = ? AND user_id = ?",
-                           (now, session_id, int(current_user_id())))
-        connection.execute(
-            "UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'",
-            (now, session_id, int(current_user_id())),
-        )
-        connection.execute("DELETE FROM mls_key_packages WHERE device_id = ? AND user_id = ? AND claimed_at IS NULL",
-                           (session_id, int(current_user_id())))
-        connection.execute(
-            "DELETE FROM native_push_subscriptions WHERE user_id = ? AND device_id = ? AND platform = 'android'",
-            (int(current_user_id()), session_id),
-        )
+        revoke_device_sessions(connection, user_id, session_id, others=False)
         connection.commit()
         return jsonify({"ok": True})
 

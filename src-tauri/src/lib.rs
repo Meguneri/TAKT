@@ -1,3 +1,4 @@
+mod google_return;
 mod search_shortcut;
 mod crash_diagnostics;
 #[cfg(target_os = "windows")]
@@ -525,6 +526,7 @@ pub fn run() {
             play_native_notification_sound,
             show_native_notification,
             open_external_url,
+            google_return::begin_google_return,
             native_window_control,
             #[cfg(target_os = "macos")]
             pinterest::pinterest_open,

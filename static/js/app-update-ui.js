@@ -39,10 +39,10 @@ window.TaktAppUpdateUI = ({
     if (state.status === 'verifying') message = tr('Проверяем загруженное обновление…', 'Verifying the downloaded update…');
     if (state.status === 'ready') { message = tr(`Версия ${version} готова к установке.`, `Version ${version} is ready to install.`); label = tr('Установить обновление', 'Install update'); action = 'install'; }
     if (state.status === 'ready' && packagedDesktop) {
-      label = tr('Перезапустить Такт', 'Restart Takt');
+      label = tr('Установить обновление', 'Install update');
       message = state.error === 'installer'
         ? tr('Перезапуск не удался. Обновление сохранено, попробуйте ещё раз.', 'Restart failed. The update is saved. Try again.')
-        : tr(`Версия ${version} готова. Перезапустите Такт, чтобы применить обновление.`, `Version ${version} is ready. Restart Takt to apply it.`);
+        : tr(`Версия ${version} готова. Такт перезапустится автоматически.`, `Version ${version} is ready. Takt will restart automatically.`);
     }
     if (state.status === 'ready' && ['cancelled', 'interrupted'].includes(state.error)) {
       message = tr('Установка не завершилась. Обновление сохранено — повторная загрузка не нужна.', 'Installation did not finish. The update is saved; no new download is needed.');
@@ -50,6 +50,8 @@ window.TaktAppUpdateUI = ({
     }
     if (state.status === 'permission') { message = tr('Разрешите «Такту» устанавливать обновления в настройках Android, затем вернитесь в приложение.', 'Allow Takt to install updates in Android settings, then return to the app.'); label = tr('Разрешить установку', 'Allow installation'); action = 'install'; }
     if (state.status === 'installing') message = tr('Устанавливаем обновление. Приложение может перезапуститься или попросить подтверждение.', 'Installing the update. The app may restart or ask for confirmation.');
+    if (busy) label = state.status === 'installing' ? tr('Установка…','Installing…')
+      : state.status === 'downloading' ? tr('Загрузка…','Downloading…') : tr('Проверка…','Checking…');
     if (state.status === 'error') {
       const messages = {
         auth: tr('Войдите в аккаунт, чтобы скачать обновление.', 'Sign in to download the update.'),
@@ -67,10 +69,32 @@ window.TaktAppUpdateUI = ({
     }
     return { message, label, action, busy, offered: Boolean(version) && !['idle', 'current'].includes(state.status) };
   };
+  const renderUpdateStrip = (button, state, view) => {
+    const downloading = state?.status === 'downloading';
+    const progress = downloading ? nativeUpdateProgress.value : 0;
+    let label = tr('Обновить Такт', 'Update Takt');
+    if (downloading) label = tr('Загрузка обновления', 'Downloading update');
+    if (state?.status === 'verifying' || state?.status === 'checking') label = tr('Проверяем…', 'Verifying…');
+    if (state?.status === 'installing') label = tr('Установка…', 'Installing…');
+    if (state?.status === 'ready' || state?.status === 'permission') label = view.label;
+    if (state?.status === 'error') label = tr('Ошибка обновления', 'Update failed');
+    const detail = downloading ? `${progress}%` : state?.version || '';
+    button.querySelector('.update-strip-label').textContent = label;
+    button.querySelector('.update-strip-detail').textContent = detail;
+    button.toggleAttribute('data-downloading', downloading);
+    button.style.setProperty('--update-progress', String(progress / 100));
+    button.title = [label, detail].filter(Boolean).join(' ');
+    button.setAttribute('aria-label', button.title);
+  };
   const syncNativeUpdateUI = () => {
     const state = nativeUpdateState();
     nativeUpdateSettings.hidden = !state && !packagedDesktop;
     if (!state) {
+      if (webUpdateAvailable) {
+        for (const banner of updateBanners) {
+          if (banner.parentElement.hasAttribute('data-mobile-update-slot')) renderUpdateStrip(banner.querySelector('button'));
+        }
+      }
       if (packagedDesktop) nativeUpdateVersion.textContent = `${tr('Версия', 'Version')} ${packagedVersion}`;
       return;
     }
@@ -85,9 +109,15 @@ window.TaktAppUpdateUI = ({
     else nativeUpdateProgress.removeAttribute('value');
     const ready = state.status === 'ready';
     for (const banner of updateBanners) {
-      banner.hidden = !webUpdateAvailable && (!view.offered || view.busy);
+      const mobile = banner.parentElement?.hasAttribute('data-mobile-update-slot');
+      banner.hidden = !webUpdateAvailable && (!view.offered || (view.busy && !mobile));
       const button = banner.querySelector('button');
-      button.dataset.action = ready ? 'apply-native-update' : view.offered ? 'native-update' : 'reload-app';
+      const direct = ready || (mobile && state.status === 'available');
+      button.dataset.action = direct ? 'apply-native-update' : view.offered ? 'native-update' : 'reload-app';
+      if (mobile && !banner.hidden) {
+        renderUpdateStrip(button, state, view);
+        continue;
+      }
       button.setAttribute('aria-label', ready ? view.label : view.offered ? tr('Доступно обновление приложения', 'App update available') : tr('Доступно обновление — обновить страницу', 'Update available — refresh page'));
       button.title = ready ? view.label : tr('Доступно обновление', 'Update available');
     }
@@ -159,13 +189,15 @@ window.TaktAppUpdateUI = ({
   const installPreparedUpdate = async (state) => {
     if (preparingRestart) return;
     preparingRestart = true;
+    nativeUpdateApply.disabled = true;
+    nativeUpdateApply.textContent = tr('Подготовка…', 'Preparing…');
     try {
       if (prepareRestart && !await prepareRestart()) return;
       const current = nativeUpdateState();
       if (current?.version === state.version && current.status === state.status) nativeUpdateBridge().installUpdate();
     } catch {
       showToast(tr('Не удалось подготовить перезапуск. Повторите попытку.', 'Could not prepare to restart. Try again.'));
-    } finally { preparingRestart = false; }
+    } finally { preparingRestart = false; syncNativeUpdateUI(); }
   };
 
   const applyNativeUpdate = (target) => {

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../static/js/aestryon-theme.js',import.meta.url),'utf8');
 
-function fixture({wait,slots=8,saveData=false}={}){
+function fixture({download,wait,slots=8,saveData=false}={}){
   const events={}, idle=new Map(), calls=[], controls=[{dataset:{action:'save-aestryon-original'}}];
   let id=0,decoded=0,peak=0,running=0;
   const listen=(name,cb)=>events[name]=cb;
@@ -20,7 +20,7 @@ function fixture({wait,slots=8,saveData=false}={}){
       calls.push([slot,params.get('layout'),options.priority]);
       peak=Math.max(peak,++running);await wait?.(slot,options.signal);running--;
       return {ok:true,json:async()=>({slot,slots,image:'YQ==',type:'image/webp',original:'https://safebooru.org/'+slot+'.png',
-        download:'/api/appearance/aestryon/original/a.b.'+slot,source_page:'https://safebooru.org/index.php?page=post&s=view&id='+slot})};
+        download:download??'/api/appearance/aestryon/original/a.b.'+slot,source_page:'https://safebooru.org/index.php?page=post&s=view&id='+slot})};
     }});
   vm.runInContext(source,context);
   const theme=window.TaktAestryonTheme.create({root,layer:{append(){}},controls,mobile});
@@ -32,7 +32,7 @@ function fixture({wait,slots=8,saveData=false}={}){
     }
     assert.equal(idle.size,0);
   };
-  return {theme,document,mobile,calls,events,flush,drain,decoded:()=>decoded,peak:()=>peak};
+  return {controls,theme,document,mobile,calls,events,flush,drain,decoded:()=>decoded,peak:()=>peak};
 }
 
 test('Aestryon warms five successive slots serially and decodes only the selected wallpaper',async()=>{
@@ -101,4 +101,15 @@ test('wrapping a short collection reuses its first image without asking the serv
   assert.match(f.theme.source(),/id=2$/);
   assert.equal(f.calls.length,3);
   f.theme.setActive(false);
+});
+
+test('original action handles native resource URLs without caching or sharing the resource token',async()=>{
+  const path='/api/appearance/aestryon/original/.abc.def-ghi_T';
+  for(const host of ['https://takt-api.localhost','http://takt-api.localhost','takt-api://localhost','https://invalid.example']){
+    const f=fixture({download:host+path+'?__takt_native_token=test'});
+    f.theme.setActive(true);await f.flush();
+    const valid=!host.includes('invalid');
+    assert.equal(f.controls[0].hidden,!valid);
+    assert.equal(f.theme.original()?.url,valid?path:undefined);
+  }
 });

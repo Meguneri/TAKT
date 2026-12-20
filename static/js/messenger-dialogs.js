@@ -228,7 +228,7 @@ window.TaktMessengerDialogs = (runtime) => {
   });
 
   const { openSessions, closeSessions, endSession } = window.TaktAccountSessions({
-    app, profilePopover, settingsDialog, requestJson, openAppDialog, make, tr, formatTime, showToast,
+    app, profilePopover, settingsDialog, requestJson, openAppDialog, make, tr, formatTime, showToast, requestAppConfirmation, getSessionGeneration,
   });
 
   const { startOutgoingCall, showIncomingCall, acceptIncomingCall, endCurrentCall, cleanupCall,

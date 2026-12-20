@@ -17,6 +17,24 @@ button:hover{background:#8978ee}button:disabled{background:#354058}
 </style>
 <main>
 <header><svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><path fill="#a08eff" d="M7 20Q7 6 21 6H43Q57 6 57 21L12 37Q7 38 7 32Z"/><path fill="#57c6d4" d="M57 44Q57 58 43 58H21Q7 58 7 43L52 27Q57 26 57 32Z"/></svg>Такт</header>
+{% if return_to %}
+<h1>{{ 'Вернитесь в Такт' if proof else heading }}</h1>
+<p>{{ 'Продолжите в приложении. Эту вкладку можно закрыть.' if proof else 'Попробуйте ещё раз в приложении.' }}</p>
+</main>
+<script nonce="{{ nonce }}">
+history.replaceState(null, '', location.pathname);
+const proof = {{ proof|tojson }};
+const target = {{ return_to|tojson }};
+if (target.startsWith('http://127.0.0.1:')) {
+  location.replace(target + '#' + (proof || 'cancel'));
+} else if (window.opener) {
+  window.opener.postMessage({type:'takt-google',proof},target);
+  window.close();
+} else {
+  document.querySelector('p').textContent='Не удалось связаться с Тактом. Повторите вход в приложении.';
+}
+</script>
+{% else %}
 {% if proof %}
 <h1>{{ heading }}</h1>
 <p>Скопируйте код и вставьте его в окно Такта, где вы начали {{ operation }}.</p>
@@ -44,4 +62,5 @@ if (code) {
   addEventListener('pagehide', expire, {once:true});
 }
 </script>
+{% endif %}
 </html>

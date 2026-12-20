@@ -22,6 +22,14 @@ window.TaktAppearanceSync = ({
 
   const pendingAppearanceKey = (userId) => `takt.appearance-pending.v1:${userId}`;
   const deviceAppearanceKey = (userId) => `takt.appearance-device.v1:${userId}`;
+  const scopeKey = userId => 'takt.appearance-scope.v1:' + userId;
+  // Capture ownership before startup saves the incoming account snapshot.
+  const previous = (() => {
+    try {
+      return {userId:Number(localStorage.getItem('takt.startup.account.v1')),
+        theme:localStorage.getItem('takt.theme'), message_color:localStorage.getItem('takt.message-color')};
+    } catch { return {}; }
+  })();
   const readDeviceAppearance = (userId) => {
     try {
       const value = JSON.parse(localStorage.getItem(deviceAppearanceKey(userId)) || 'null');
@@ -37,6 +45,7 @@ window.TaktAppearanceSync = ({
     const userId = Number(getState()?.current_user?.id || 0);
     if (!userId || !['device', 'account'].includes(scope)) return false;
     try {
+      localStorage.setItem(scopeKey(userId),scope);
       if (scope === 'device') {
         localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify(currentAppearance()));
         localStorage.removeItem(pendingAppearanceKey(userId));
@@ -241,6 +250,21 @@ window.TaktAppearanceSync = ({
       appearanceRetryMs = 1000;
       window.clearTimeout(appearanceSaveTimer);
       appearanceSaveTimer = 0;
+    }
+    // Older native clients saved an unscoped pair in addition to the account
+    // revision. Migrate a local difference once, without publishing it to peers.
+    const shell = document.documentElement.dataset;
+    if (firstSync && shell.appShell === 'native' && shell.shellVersion && previous.userId === userId
+        && themeSequence.includes(previous.theme) && !readPendingAppearance(userId) && !readDeviceAppearance(userId)) {
+      try {
+        const known = readAcknowledgedAppearance(userId) || appearance;
+        if (!localStorage.getItem(scopeKey(userId)) && themeSequence.includes(known?.theme)) {
+          const color = messageColorSequence.includes(previous.message_color) ? previous.message_color : 'auto';
+          const different = previous.theme !== known.theme || color !== known.message_color;
+          if (different) localStorage.setItem(deviceAppearanceKey(userId), JSON.stringify({theme:previous.theme,message_color:color}));
+          localStorage.setItem(scopeKey(userId),different ? 'device' : 'account');
+        }
+      } catch {}
     }
     syncAppearanceScopeControl(userId);
     const validRemote = themeSequence.includes(appearance?.theme) && messageColorSequence.includes(appearance?.message_color);

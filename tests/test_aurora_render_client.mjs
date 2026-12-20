@@ -94,3 +94,22 @@ test('cancelling a fallback switch immediately never allocates or repaints the o
   });
   assert.deepEqual(painted,[300,false]);
 });
+
+test('phone wallpaper responds to motion and ignores pointer coordinates',async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({hasTouch:true,viewport:{width:320,height:620}});
+  await page.setContent('<html data-native-platform="android"><canvas></canvas></html>');
+  await page.addScriptTag({content:script.replace('dx += (tx-dx)*follow;', 'window.target=[tx,ty]; dx += (tx-dx)*follow;')});
+  await page.evaluate(()=>{
+    window.stopSky=TaktAurora.mount(document.querySelector('canvas'),{input:window,wallpaper:true});
+    window.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',isPrimary:true,clientX:240,clientY:70}));
+  });
+  await page.waitForFunction(()=>window.target);
+  assert.deepEqual(await page.evaluate(()=>window.target),[0,0]);
+  await page.evaluate(()=>{
+    for (const x of [0,2]) window.dispatchEvent(Object.assign(new Event('devicemotion'),{accelerationIncludingGravity:{x,y:1,z:8}}));
+  });
+  await page.waitForFunction(()=>window.target[0]>.1,null,{timeout:4000});
+  await page.evaluate(()=>window.stopSky());
+});

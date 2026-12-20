@@ -338,3 +338,41 @@ def test_revoking_a_foreign_session_cannot_delete_its_mls_packages(tmp_path):
         assert [row[0] for row in db.execute('SELECT reference FROM mls_key_packages WHERE device_id=?', (device,))] == ['claimed']
         assert db.execute('SELECT status FROM e2ee_devices WHERE device_id=?', (device,)).fetchone()[0] == 'revoked'
     assert owner.get('/api/state').status_code == 401
+
+
+def test_end_other_sessions_preserves_bound_device_and_other_users(tmp_path):
+    application = make_test_app(tmp_path)
+    owner, phone, browser, outsider = [application.test_client() for _ in range(4)]
+    current = 'takt-current-device-01'
+    other = 'takt-android-device-02'
+    token = demo_login(owner, current)
+    phone_token = demo_login(phone, other)
+    demo_login(browser)
+    outsider.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'})
+    with application.app_context():
+        db = module.get_db()
+        for device in (current, other):
+            db.execute("""INSERT INTO push_subscriptions
+                (user_id,device_id,endpoint,p256dh,auth,created_at,last_used_at)
+                VALUES(1,?,?,'key','auth','now','now')""", (device, device))
+            db.execute("""INSERT INTO native_push_subscriptions
+                (user_id,device_id,platform,token,refresh_secret_hash,created_at,last_used_at)
+                VALUES(1,?,'android',?,'hash','now','now')""", (device, device))
+        db.commit()
+    path = '/api/sessions/others'
+    assert owner.delete(path).status_code == 403
+    # Only the authenticated binding may choose which device stays signed in.
+    headers = auth_headers(token) | {'X-Takt-Device-Id': other}
+    response = owner.delete(path, headers=headers, json={'keep': other})
+    assert response.status_code == 200 and response.json['revoked'] == 2
+    assert phone.get('/api/state').status_code == 401
+    assert phone.post('/api/sessions/renew', headers=auth_headers(phone_token)).status_code == 401
+    assert browser.get('/api/state').status_code == 401
+    assert outsider.get('/api/state').status_code == 200
+    assert owner.post('/api/sessions/renew', headers=auth_headers(token)).json['session_id'] == current
+    assert owner.delete(path, headers=headers).json['revoked'] == 0
+    rows = owner.get('/api/sessions').json['sessions']
+    assert [item['id'] for item in rows if not item['revoked_at']] == [current]
+    with application.app_context():
+        for table in ('push_subscriptions', 'native_push_subscriptions'):
+            assert [r[0] for r in module.get_db().execute(f'SELECT device_id FROM {table} WHERE user_id=1')] == [current]

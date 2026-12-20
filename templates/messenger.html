@@ -129,6 +129,9 @@
           <div class="update-banner" data-update-banner hidden role="status" aria-live="polite" aria-atomic="true">
             <button type="button" data-action="reload-app" aria-label="Доступно обновление — обновить страницу" title="Доступно обновление">
               <svg class="ui-icon update-refresh-icon" aria-hidden="true"><use href="#icon-download"/></svg>
+              <span class="update-strip-label" aria-hidden="true"></span>
+              <span class="update-strip-detail" aria-hidden="true"></span>
+              <svg class="ui-icon update-strip-next" aria-hidden="true"><use href="#icon-chevron-right"/></svg>
             </button>
           </div>
           <div class="theme-control" data-theme-control>
@@ -507,6 +510,9 @@
           <div><p class="eyebrow">Безопасность</p><h2 id="sessions-title">Активные сеансы</h2></div>
           <button type="button" data-action="close-sessions" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
         </header>
+        <button type="button" data-end-other-sessions hidden>
+          <svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span></span>
+        </button>
         <div class="session-list" data-session-list></div>
         <p class="security-note">Для этого устройства создаётся отдельный ключ. Сквозное шифрование переписки ещё не включено.</p>
       </section>
@@ -776,7 +782,9 @@
         </div>
         <button class="identity-signin" type="button" data-google hidden><strong aria-hidden="true">G</strong> Продолжить с Google</button>
         <button class="identity-signin" type="button" data-key hidden>Войти с ключом доступа</button>
-        <label class="form-field" data-identity-field hidden><span>Код из вкладки Google</span><input name="proof" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="48"></label>
+        <p role="status" data-google-status hidden></p>
+        <button type="button" data-google-cancel hidden>Отмена</button>
+        <div class="auth-separator" aria-hidden="true">или</div>
         <label class="form-field auth-name" hidden data-auth-name><span>Ваше имя</span><input name="display_name" maxlength="60" autocomplete="name" placeholder="Алексей Соколов"></label>
         <label class="form-field" data-local-login><span>Логин</span><input name="username" maxlength="32" autocomplete="username" placeholder="alexey"></label>
         <label class="form-field" data-local-login><span data-auth-password-label>Пароль</span><input name="password" minlength="8" maxlength="1024" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></label>
@@ -817,7 +825,7 @@
       <button type="button" data-action="switch-account"><span><svg class="ui-icon"><use href="#icon-user"/></svg></span>Сменить аккаунт</button>
       <button type="button" data-action="install-app" data-install-app hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Установить приложение</button>
       <button type="button" data-action="native-update" data-native-update-settings hidden><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Проверить обновления <b data-native-update-version></b></button>
-      <p class="settings-section-label">Общение</p>
+      <p class="settings-section-label">Приложение</p>
       <button type="button" data-action="notifications"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Уведомления</button>
       <button type="button" data-action="sounds"><span><svg class="ui-icon"><use href="#icon-phone"/></svg></span>Звуки <b data-sounds-label>Вкл</b></button>
       <button type="button" data-action="notification-sounds"><span><svg class="ui-icon"><use href="#icon-bell"/></svg></span>Звук уведомлений</button>

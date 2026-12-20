@@ -3898,8 +3898,8 @@ test('update notice lives outside the scrolling chat list with an accessible ref
   assert.match(css, /\.update-banner button \{[^}]*min-height: 44px/);
   assert.match(css, /\.list-panel \{ padding-bottom: calc\(72px \+ env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(script, /list\.addEventListener\(['"](?:wheel|touchmove)/);
-  assert.match(css, /\[data-mobile-update-slot\] \{ position: absolute; left: 12px; bottom: calc\(var\(--takt-navigation-height, 76px\) \+ 8px\);[^}]*width: 44px; height: 44px; pointer-events: none;/);
-  assert.match(css, /\[data-mobile-update-slot\] \.update-banner \{ margin: 0; pointer-events: auto; \}/);
+  assert.match(css, /\[data-mobile-update-slot\] \{ display: contents;/);
+  assert.doesNotMatch(css, /\[data-mobile-update-slot\][^{]*\{[^}]*--takt-navigation-height/);
   const chatPanel = html.slice(html.indexOf('<main class="chat-panel'), html.indexOf('</main>'));
   assert.doesNotMatch(chatPanel, /data-update-banner/);
   assert.doesNotMatch(css, /update-banner-chat/);
