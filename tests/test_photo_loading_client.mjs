@@ -37,8 +37,8 @@ test('photos fade into a stable tile without a moving loading stripe', async () 
       await page.locator('img').evaluate(el => el.getAnimations().filter(item => item.transitionProperty === 'opacity').forEach(item => item.finish()));
       assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).opacity), '1');
       assert.deepEqual(await measure(), before, 'Loading does not move surrounding messages.');
-      assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).filter), 'blur(3px)', 'Tiny thumbnail retains its soft preview.');
-      assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).backfaceVisibility), 'hidden', 'Blurred preview retains a stable compositing surface.');
+      assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).filter), 'none', 'A small poster should not be blurred a second time.');
+      assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).backfaceVisibility), 'hidden', 'Preview retains a stable compositing surface.');
       assert.notEqual(await page.locator('img').evaluate(el => getComputedStyle(el).transform), 'none');
       await page.locator('figure').evaluate(el => el.classList.add('is-spoiler'));
       assert.equal(await page.locator('.message-media-open').evaluate(el => getComputedStyle(el).filter), 'blur(32px)', 'Loading must not reveal spoiler photos.');

@@ -376,7 +376,6 @@ h1, h2, h3, p { margin-top: 0; }
 .message-row { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; column-gap: 10px; margin: 0 0 4px; }
 .conversation-window-spacer { display: block; flex: none; margin: 0; pointer-events: none; overflow-anchor: none; }
 .message-row.is-window-retained { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; overflow: hidden; }
-.message-media img[data-preview-quality="thumb"] { filter: blur(3px); }
 .message-media img[data-preview-quality] { transition: opacity var(--motion-fast) linear, filter var(--motion-fast) ease; }
 [data-action="viewer-download"][data-download-progress] { position: relative; }
 [data-action="viewer-download"][data-download-progress]::after { content: attr(data-download-progress); position: absolute; inset: auto 0 1px; text-align: center; font-size: 9px; line-height: 1; }

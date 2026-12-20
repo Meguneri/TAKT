@@ -58,6 +58,8 @@
 .attachment-video .video-thumbnail,
 .composer-attachment > .video-thumbnail,
 .compact-media-preview > .video-thumbnail { opacity: 1; animation: media-thumbnail-reveal 180ms ease-out both; }
+.attachment-video .video-thumbnail[data-preview-warm],
+.attachment-video .video-thumbnail.attachment-preview-upgrade { animation: none; }
 @keyframes media-placeholder-spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
 @keyframes media-thumbnail-reveal { from { opacity: 0; } }
 

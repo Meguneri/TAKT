@@ -290,7 +290,7 @@ button.message-forwarded-label:hover span, button.message-forwarded-label:focus-
   background: color-mix(in srgb, var(--soft-blue) 55%, var(--surface-solid));
 }
 .message-row.has-media .attachment-image .message-media-open > img {
-  /* Keep the blurred thumbnail on a stable compositing surface during
+  /* Keep the thumbnail on a stable compositing surface during
      async source replacement and the existing filter transition. */
   transform: translateZ(0);
   backface-visibility: hidden;

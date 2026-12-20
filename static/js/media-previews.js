@@ -31,7 +31,18 @@ window.TaktMediaPreviews = ({
       if (previewUrl && entry.target.src !== previewUrl) entry.target.src = previewUrl;
     });
   }, { root: messageArea, rootMargin: '260px 0px' }) : null;
-  const releaseObservedMedia = (root) => root?.querySelectorAll?.('[data-full-media-url]').forEach((image) => mediaFullObserver?.unobserve(image));
+  // Visible tiles shouldn't have to finish a separate, possibly stalled
+  // thumbnail request before asking the native disk cache for a sharp frame.
+  const displayObserver = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (!target.isConnected) displayObserver.unobserve(target);
+      else target.previewVisibility?.(isIntersecting);
+    }
+  }, { rootMargin: '240px 0px', scrollMargin: '240px 0px' }) : null;
+  const releaseObservedMedia = (root) => {
+    root?.querySelectorAll?.('[data-full-media-url]').forEach(image => mediaFullObserver?.unobserve(image));
+    if (displayObserver) root?.querySelectorAll?.('img[data-preview-quality="thumb"]').forEach(image => displayObserver.unobserve(image));
+  };
 
   const outboxObjectUrls = new Map();
   const outboxPreparedFrames = new Map();
@@ -42,6 +53,7 @@ window.TaktMediaPreviews = ({
 
   const clearReadyMediaPreviews = () => {
     outboxPreparedFrames.clear();
+    displayObserver?.disconnect();
     clearPreviewRuntime();
   };
 
@@ -58,6 +70,7 @@ window.TaktMediaPreviews = ({
     image.alt = ''; image.decoding = 'async';
     if (!warm && !fallback) image.loading = 'lazy';
     if (kind === 'video') image.className = 'video-thumbnail';
+    if (warm || fallback) image.dataset.previewWarm = 'true';
     const initialUrl = warm || (!fallback && cachedMediaPreview(previewUrl)) ? previewUrl : thumbUrl;
     image.dataset.previewQuality = initialUrl !== previewUrl ? 'thumb' : 'display';
     let thumbnailReady = false;
@@ -67,7 +80,8 @@ window.TaktMediaPreviews = ({
       readyNotified = true;
       onLoad?.(loaded);
     };
-    const current = () => cacheEpoch === getMediaPreviewEpoch() && image.isConnected !== false;
+    const current = () => cacheEpoch === getMediaPreviewEpoch() && image.isConnected !== false
+      && !image.classList?.contains('attachment-preview-retained');
     const originalVisible = () => previewUrl !== attachment.url && image.getAttribute('src')
       && new URL(image.getAttribute('src'), location.href).href === new URL(attachment.url, location.href).href;
     const retryPreview = async (operation, attempt, exhausted, url, retryLimit = 3) => {
@@ -94,15 +108,28 @@ window.TaktMediaPreviews = ({
       }, 2000 * (attempt + 1));
       else exhausted?.(true);
     };
-    const upgradeDisplay = (attempt = 0) => queueAttachmentPreviewUpgrade((release) => {
-      if (!current() || originalVisible()) { release(); return; }
+    let displayPending = false;
+    let nearViewport = true;
+    const upgradeDisplay = (attempt = 0) => {
+      if (displayPending || !current() || originalVisible() || image.dataset.previewQuality !== 'thumb'
+          || image.parentElement?.querySelector('.attachment-preview-upgrade')) return;
+      displayPending = true;
+      queueAttachmentPreviewUpgrade(release => runUpgrade(attempt, release));
+    };
+    const runUpgrade = (attempt, release) => {
+      // Fast scrolling can move a queued row a long way before a slot opens.
+      // Leave it observed so it gets another turn only when it comes back.
+      if (!current() || !nearViewport || originalVisible()) { displayPending = false; release(); return; }
+      displayObserver?.unobserve(image);
       const display = new Image();
       display.decoding = 'async';
+      display.fetchPriority = 'high';
       let settled = false;
       let stopObserving = () => {};
       const finish = () => {
         if (settled) return false;
         settled = true;
+        displayPending = false;
         window.clearTimeout(deadline);
         stopObserving();
         release();
@@ -129,16 +156,27 @@ window.TaktMediaPreviews = ({
         try { await display.decode?.(); } catch {}
         if (!finish() || !current()) return;
         rememberMediaPreview(previewUrl, display, cacheEpoch);
-        image.closest?.('.message-media')?.classList.remove('is-preview-retry');
+        image.closest?.('.message-media')?.classList.remove('is-preview-retry', 'is-unavailable');
         // A visible animated GIF may already have upgraded to its original.
         if (!originalVisible()) {
           const parent = image.parentElement;
           if (attachment.content_type !== 'image/gif' && parent?.classList.contains('message-media-open') && window.requestAnimationFrame) {
+            display.alt = ''; display.className = image.className;
+            display.dataset.previewQuality = 'display';
+            if (!thumbnailReady) {
+              // The sharp frame won the race. Never paint an empty tile for
+              // the duration of a crossfade or wait for a broken thumbnail.
+              image.replaceWith(display);
+              notifyReady(display);
+              parent.dispatchEvent(new Event('takt-preview-ready'));
+              return;
+            }
             // Crossfade a fully decoded frame above the existing thumbnail.
             // Keeping that thumbnail intact avoids a blank/progressive repaint
             // while the visible image switches its source on Android WebView.
-            display.alt = ''; display.className = image.className; display.classList.add('attachment-preview-upgrade');
-            display.dataset.previewQuality = 'display'; display.style.opacity = '0';
+            display.dataset.previewWarm = 'true';
+            display.classList.add('attachment-preview-upgrade');
+            display.style.opacity = '0';
             display.style.objectFit = window.getComputedStyle(image).objectFit;
             display.setAttribute('aria-hidden', 'true'); parent.append(display);
             // Reconciliation can hand this decoded frame to a newer row while
@@ -170,15 +208,38 @@ window.TaktMediaPreviews = ({
         }
       }, { once: true });
       loadImageSource(display, previewUrl, { retries: 0, onError: failed });
-    });
+    };
+    // The conversation cache detaches rows while loading. A load event may
+    // be consumed there and won't fire a second time when the chat returns.
+    image.resumeMediaPreview = () => {
+      if (!current()) return;
+      if (image.complete && image.naturalWidth) {
+        thumbnailReady = true;
+        notifyReady(image);
+      }
+      if (image.dataset.previewQuality === 'thumb' && !originalVisible()) {
+        if (image.parentElement?.querySelector('.attachment-preview-upgrade')) return;
+        if (displayObserver) displayObserver.observe(image);
+        else upgradeDisplay();
+      } else if (image.complete && !image.naturalWidth && !originalVisible()) {
+        loadPreview(initialUrl);
+      }
+    };
+    image.previewVisibility = visible => {
+      nearViewport = visible;
+      if (visible) upgradeDisplay();
+    };
     // Retry only the clear frame. Rebuilding the figure would discard the
     // thumbnail already on screen and bring back the empty-frame flash.
     image.retryClearPreview = () => {
-      if (current() && thumbnailReady && image.dataset.previewQuality === 'thumb') upgradeDisplay();
+      if (current() && thumbnailReady && image.dataset.previewQuality === 'thumb') {
+        nearViewport = true;
+        upgradeDisplay();
+      }
     };
     if (!warm && !fallback) image.addEventListener('load', async () => {
       thumbnailReady = true;
-      if (initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
+      if (!displayObserver && initialUrl !== previewUrl && image.dataset.previewQuality === 'thumb') upgradeDisplay();
       try { await image.decode?.(); } catch {}
       if (!current()) return;
       const timing = performance.getEntriesByName(image.currentSrc || image.src, 'resource').at(-1);
@@ -204,7 +265,8 @@ window.TaktMediaPreviews = ({
       if (url !== previewUrl) {
         // Display previews may already be available even when the tiny file
         // failed. Try them immediately, using the same four-request queue.
-        upgradeDisplay(); return;
+        if (!displayObserver) upgradeDisplay();
+        return;
       }
       void retryPreview((next) => loadPreview(url, next), attempt, (temporary) => {
         if (temporary) { onUnavailable?.(); return; }
@@ -221,9 +283,15 @@ window.TaktMediaPreviews = ({
     if (warm || fallback) {
       thumbnailReady = true;
       notifyReady(image);
-      // The figure is still detached while the message row is constructed.
-      if (fallback) queueMicrotask(() => upgradeDisplay());
     } else loadPreview(initialUrl);
+    // Wait for the row to mount, and leave discarded render candidates alone.
+    if (initialUrl !== previewUrl && (displayObserver || fallback)) {
+      queueMicrotask(() => {
+        if (!current()) return;
+        if (displayObserver) displayObserver.observe(image);
+        else upgradeDisplay();
+      });
+    }
     return image;
   };
   const videoThumbnailCache = new Map();
@@ -240,15 +308,23 @@ window.TaktMediaPreviews = ({
         video.replaceWith(image);
         video.pause(); video.removeAttribute('src'); video.load();
       };
-      if (image.decode) void image.decode().then(commit, commit);
-      else if (image.addEventListener) image.addEventListener('load', commit, { once: true });
-      else commit();
+      const failed = () => {
+        videoThumbnailCache.delete(source);
+        host()?.classList.remove('is-loading');
+        host()?.classList.add('is-unavailable');
+      };
+      if (image.decode) void image.decode().then(commit, () => image.naturalWidth ? commit() : failed());
+      else if (image.addEventListener) {
+        image.addEventListener('load', commit, { once: true });
+        image.addEventListener('error', failed, { once: true });
+      } else commit();
     };
     if (videoThumbnailCache.has(source)) {
       window.queueMicrotask(() => reveal(videoThumbnailCache.get(source)));
       return;
     }
     let captured = false;
+    let laterDeadline;
     const capture = () => {
       if (captured || video.seeking || video.readyState < 2 || !video.videoWidth) return;
       const canvas = document.createElement('canvas');
@@ -258,10 +334,21 @@ window.TaktMediaPreviews = ({
       try {
         canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
         const url = canvas.toDataURL('image/jpeg', .85);
-        captured = true;
-        videoThumbnailCache.set(source, url);
-        if (videoThumbnailCache.size > 48) videoThumbnailCache.delete(videoThumbnailCache.keys().next().value);
-        reveal(url);
+        const finish = () => {
+          if (captured) return;
+          captured = true;
+          if (laterDeadline) window.clearTimeout(laterDeadline);
+          videoThumbnailCache.set(source, url);
+          if (videoThumbnailCache.size > 48) videoThumbnailCache.delete(videoThumbnailCache.keys().next().value);
+          reveal(url);
+        };
+        const later = !laterDeadline && window.TaktImageSources?.laterPosterTime(video);
+        if (later) {
+          laterDeadline = window.setTimeout(finish, 1800);
+          video.addEventListener('seeked', capture, { once: true });
+          try { video.currentTime = later; return; } catch { /* Keep the available frame. */ }
+        }
+        finish();
       } catch { host()?.classList.add('is-unavailable'); }
     };
     video.addEventListener('loadedmetadata', () => {

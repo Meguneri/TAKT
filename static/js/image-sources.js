@@ -244,7 +244,30 @@
     return url.href;
   };
 
+  // A uniform fade-in makes a poor video cover. Sample just 256 pixels
+  // and use the same brightness and contrast thresholds as the server.
+  const laterPosterTime = (video) => {
+    const target = Math.min(2.5, video.duration * .65);
+    if (!Number.isFinite(video.duration) || target < video.currentTime + .15) return 0;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, 16, 16);
+      const { data } = ctx.getImageData(0, 0, 16, 16);
+      let sum = 0, squares = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const y = data[i] * .299 + data[i + 1] * .587 + data[i + 2] * .114;
+        sum += y;
+        squares += y * y;
+      }
+      const mean = sum / 256;
+      return mean < 12 && squares / 256 - mean * mean < 16 ? target : 0;
+    } catch { return 0; } // A cross-origin video may forbid pixel access.
+  };
+
   window.TaktImageSources = {
+    laterPosterTime,
     isAvatarImage, avatarUserId, isNativeApiResource, loadImageSource, clearAvatarImageCache, imageAttachmentType, normalizedImageFile,
     previewableAttachmentKind, attachmentPreviewUrl, attachmentViewUrl, attachmentPlaybackUrl,
   };

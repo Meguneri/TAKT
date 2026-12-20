@@ -62,6 +62,12 @@ window.TaktConversationCache = ({
     messageArea.replaceChildren(view.fragment);
     messageArea.classList.toggle('has-message-content', Boolean(messageArea.querySelector('.message-row')));
     messageArea.querySelectorAll('[data-full-media-url]').forEach((image) => observeFullMedia(image));
+    messageArea.querySelectorAll('.message-media img').forEach(image => {
+      // Reinsertion restarts CSS animations. Never fade a ready video cover
+      // back up from a black background on every return to this chat.
+      if (image.complete && image.naturalWidth && image.classList.contains('video-thumbnail')) image.dataset.previewWarm = 'true';
+      image.resumeMediaPreview?.();
+    });
     setFollowsEnd(view.atEnd);
     setRenderedChatId(normalizedChatId);
     // Setting scrollTop flushes styles and layout. Let the caller finish

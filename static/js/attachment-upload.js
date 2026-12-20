@@ -85,8 +85,16 @@ window.TaktAttachmentUpload = ({
         const dimensions = () => video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null;
         const timer = window.setTimeout(() => finish(dimensions()), 4000);
         video.preload = 'auto'; video.muted = true; video.playsInline = true;
+        let triedLater = false;
         const capture = async () => {
           if (settled) return;
+          const later = !triedLater && window.TaktImageSources.laterPosterTime(video);
+          if (later) {
+            triedLater = true;
+            video.addEventListener('seeked', capture, { once: true });
+            try { video.currentTime = later; return; }
+            catch { video.removeEventListener('seeked', capture); }
+          }
           const size = dimensions();
           try { finish({ ...size, ...await encodeUploadPreviews(video, size.width, size.height) }); }
           catch { finish(size); }
