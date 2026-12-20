@@ -631,7 +631,7 @@
       const motion = event => {
         const a = event.accelerationIncludingGravity;
         if (!active() || reduced.matches || !a || ![a.x,a.y,a.z].every(Number.isFinite)) return;
-        base ||= {x:a.x,y:a.y,z:a.z};
+        if (!base) base = {x:a.x,y:a.y,z:a.z};
         const x = (a.x-base.x)/5, y = (a.y-base.y-(a.z-base.z)*.5)/5;
         const angle = (screen.orientation?.angle || 0)*PI/180;
         const axis = v => abs(v)<.035 ? 0 : max(-1,min(1,v));
