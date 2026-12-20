@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktAppUpdateUI = ({
-  app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,
+  app, profilePopover, clientRelease, packagedDesktop, packagedMac, packagedAndroid, getCurrentUser,
   prepareRestart, dismissMobileKeyboard, openAppDialog, requestJson, waitForClientOperation, tr, showToast,
 }) => {
   const updateBanners = app.querySelectorAll('[data-update-banner]');
@@ -122,9 +122,47 @@ window.TaktAppUpdateUI = ({
       button.title = ready ? view.label : tr('Доступно обновление', 'Update available');
     }
   };
-  const checkNativeAppUpdate = (force = false) => {
-    if (!getCurrentUser() || (document.hidden && !packagedDesktop)) return;
-    try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retried on the next foreground event */ }
+  let androidActive = true;
+  let androidTimer = 0;
+  let androidUser;
+  let lastAndroidCheck = -Infinity;
+  const scheduleAndroidCheck = (delay) => {
+    window.clearTimeout(androidTimer);
+    androidTimer = window.setTimeout(() => {
+      androidTimer = 0;
+      checkNativeAppUpdate(false, 'timer');
+    }, delay);
+  };
+  const checkNativeAppUpdate = (force = false, trigger = 'state') => {
+    const user = getCurrentUser();
+    if (!user || (document.hidden && !packagedDesktop)) return;
+    if (!packagedAndroid) {
+      try { nativeUpdateBridge()?.checkForUpdate(force); } catch { /* retry on foreground */ }
+      return;
+    }
+    if (!androidActive) return;
+    // Frequent /api/state syncs must neither start extra checks nor reset the timer.
+    const sameUser = androidUser === user.id;
+    if (!force && trigger === 'state' && androidTimer && sameUser) return;
+    androidUser = user.id;
+    const state = nativeUpdateState();
+    if (!state) return scheduleAndroidCheck(5000);
+    const transient = state.status === 'error' && ['network', 'auth'].includes(state.error);
+    if (!force && (state.apk_ready || (!transient && !['idle', 'current'].includes(state.status)))) {
+      // WebView may have missed progress or completion events while suspended.
+      syncNativeUpdateUI();
+      return scheduleAndroidCheck(60000);
+    }
+    if (!force && sameUser && androidTimer && Date.now() - lastAndroidCheck < 5000
+      && !(transient && trigger === 'online')) return;
+    scheduleAndroidCheck(60000);
+    // checkForUpdate stages the APK only. Keep the native backoff for a
+    // failed large transfer, but don't wait five minutes for fresh metadata.
+    const failedTransfer = transient && Boolean(state.version);
+    try {
+      nativeUpdateBridge().checkForUpdate(force || !failedTransfer || trigger === 'online');
+      lastAndroidCheck = Date.now();
+    } catch { scheduleAndroidCheck(5000); }
   };
   const desktopVersionParts = (value) => String(value || '').split('.').map(Number);
   const newerDesktopVersion = (candidate, installed) => {
@@ -247,18 +285,24 @@ window.TaktAppUpdateUI = ({
   };
 
   const resumeWebUpdateChecks = () => { if (!document.hidden) void checkForUpdate(); };
-  const resumeUpdateChecks = () => {
+  const resumeUpdateChecks = (event) => {
     resumeWebUpdateChecks();
-    checkNativeAppUpdate();
+    checkNativeAppUpdate(false, event?.type);
   };
 
   const bindUpdateEvents = () => {
-    if (nativeUpdateBridge()) window.setInterval(() => checkNativeAppUpdate(), 5 * 60 * 1000);
+    window.addEventListener('takt-native-update', syncNativeUpdateUI);
+    if (packagedAndroid) {
+      window.addEventListener('takt-native-app-state', (event) => {
+        androidActive = event.detail?.active !== false;
+        if (androidActive) checkNativeAppUpdate(false, 'resume');
+      });
+      checkNativeAppUpdate();
+    } else if (nativeUpdateBridge()) window.setInterval(() => checkNativeAppUpdate(), 5 * 60 * 1000);
     document.addEventListener('visibilitychange', resumeUpdateChecks);
     window.addEventListener('focus', resumeUpdateChecks);
-    window.addEventListener('pageshow', resumeWebUpdateChecks);
+    window.addEventListener('pageshow', packagedAndroid ? resumeUpdateChecks : resumeWebUpdateChecks);
     window.addEventListener('online', resumeUpdateChecks);
-    window.addEventListener('takt-native-update', syncNativeUpdateUI);
   };
 
   const closeNativeUpdate = () => nativeUpdateDialog.close();

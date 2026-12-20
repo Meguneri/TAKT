@@ -16,7 +16,8 @@ window.TaktMessengerShell = (runtime) => {
 
   const { nativeUpdateState, checkNativeAppUpdate, syncNativeUpdateUI, openNativeUpdate, closeNativeUpdate,
     applyNativeUpdate, checkForUpdate, bindUpdateEvents } = window.TaktAppUpdateUI({
-    app, profilePopover, clientRelease, packagedDesktop, packagedMac, getCurrentUser,
+    app, profilePopover, clientRelease, packagedDesktop, packagedMac, packagedAndroid,
+    getCurrentUser: () => packagedAndroid && session.cachedStartupPending ? null : getCurrentUser(),
     prepareRestart: async () => {
       const userId = getUserId();
       const { composerSendLocks, activeUploadRequests, persistDraft, waitForComposerWrites } = runtime.data;
