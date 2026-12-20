@@ -3792,7 +3792,8 @@ test('a shorter refreshed history never leaves the visible conversation window e
   assert.equal(context.normalize(0, 0), 0);
   const render = renderSource;
   assert.match(render, /windowStart = normalizeConversationWindowStart\(windowStart, combinedMessages\.length\)/);
-  assert.match(render, /combinedMessages\.length - windowStart < conversationRenderChunkSize/);
+  assert.match(render, /Math\.max\(conversationRenderChunkSize,/);
+  assert.match(render, /remaining < minLiveRows/);
 });
 
 test('message backgrounds stay translucent in every theme and selected color', () => {

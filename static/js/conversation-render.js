@@ -52,11 +52,16 @@ window.TaktConversationRender = ({
       windowStart = normalizeConversationWindowStart(undefined, combinedMessages.length);
     } else {
       windowStart = normalizeConversationWindowStart(windowStart, combinedMessages.length);
-      if (nearBottom && !isLoadingEarlier() && combinedMessages.length > conversationRenderChunkSize
-          && (combinedMessages.length - windowStart > Math.min(limit, conversationRenderChunkSize + 6)
-            || combinedMessages.length - windowStart < conversationRenderChunkSize)) {
-        windowStart = Math.max(0, combinedMessages.length - conversationRenderChunkSize);
-      }
+    }
+    if (nearBottom && !isLoadingEarlier() && combinedMessages.length > conversationRenderChunkSize) {
+      // A receipt or append must not collapse an expanded live window to
+      // the initial chunk. Drop only the overflow beyond the current budget.
+      // Allow for compact one-line replies on tall screens on the first paint.
+      const minLiveRows = Math.min(limit, Math.max(conversationRenderChunkSize,
+        Math.ceil(messageArea.clientHeight / 40) + 2));
+      const remaining = combinedMessages.length - windowStart;
+      if (remaining < minLiveRows) windowStart = Math.max(0, combinedMessages.length - minLiveRows);
+      else if (remaining > limit) windowStart = combinedMessages.length - limit;
     }
     const focusedIndex = !preserveScroll && payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));
     if (payload.focus_message_id && focusedIndex >= 0 && !preserveScroll) {

@@ -235,6 +235,31 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       opts.conversationRenderStart.set(7,54);
       refresh();
       const atEnd = !messageArea.querySelector('.is-bottom') && messageArea.querySelector('.is-top').nextElementSibling.dataset.messageId==='55';
+      // A tall viewport at the live edge already has 36 short rows mounted.
+      // A receipt update or a new message must not collapse it to 18 rows.
+      messageArea.style.height = '1030px';
+      const style = document.createElement('style');
+      style.textContent = '.message-row { height: 42px; overflow:hidden }';
+      document.head.append(style);
+      messageArea.scrollTop = messageArea.scrollHeight;
+      const upper = messageArea.querySelector('[data-message-id="70"]');
+      const y = upper.getBoundingClientRect().top;
+      following = true;
+      messages[89].read_at = 'now';
+      refresh();
+      const liveStable = y > messageArea.getBoundingClientRect().top && upper.isConnected && upper.getBoundingClientRect().top === y;
+      messages.push({...messages.at(-1), id:91, body:'Short'});
+      refresh();
+      const liveAppend = upper.isConnected && !!messageArea.querySelector('[data-message-id="91"]')
+        && messageArea.querySelectorAll('.message-row').length === 36;
+      renderMessages({chat:{id:7,kind:'direct'}, messages:structuredClone(messages)}, false, true);
+      messageArea.scrollTop = messageArea.scrollHeight;
+      const fullHeight = messageArea.querySelector('.message-row').getBoundingClientRect().top
+        <= messageArea.getBoundingClientRect().top;
+      following = false;
+      messages.pop();
+      style.remove();
+      messageArea.style.height = '400px';
       opts.conversationRenderStart.set(7,0);
       refresh();
       const atStart = !messageArea.querySelector('.is-top') && messageArea.querySelector('.is-bottom').nextElementSibling.classList.contains('later-messages');
@@ -247,8 +272,8 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       messages.push({...messages.at(-1),id:91,body:'New arrival'});
       refresh();
       const newest = messageArea.querySelector('[data-message-id="91"] .message-body')?.textContent;
-      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, newest};
+      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, liveStable, liveAppend, fullHeight, newest};
     });
-    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,newest:'New arrival'});
+    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,liveStable:true,liveAppend:true,fullHeight:true,newest:'New arrival'});
   } finally { await browser.close(); }
 });
