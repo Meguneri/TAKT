@@ -123,18 +123,39 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик под уведомлением');
-    await page.evaluate(() => window.auditShowToast('Сохранено в «Избранное»', { tone: 'saved' }));
+    const contextualBody='Источник уведомления';
+    const draftInput=page.locator('[data-message-input]');
+    await draftInput.fill(contextualBody);
+    const [sourceResponse]=await Promise.all([
+      page.waitForResponse(response=>response.request().method()==='POST'
+        && new URL(response.url()).pathname==='/api/chats/1/messages'
+        && response.request().postDataJSON()?.body===contextualBody),
+      page.locator('[data-action="send"]').click(),
+    ]);
+    assert.equal(sourceResponse.status(),201);
+    const contextualSourceId=(await sourceResponse.json()).message.id;
+    await page.waitForFunction(id=>{
+      const area=document.querySelector('.message-area'), viewport=area.getBoundingClientRect();
+      const source=area.querySelector(`.message-row[data-message-id="${id}"]`)?.getBoundingClientRect();
+      return source && source.bottom>viewport.top && source.top<viewport.bottom;
+    },contextualSourceId);
+    await draftInput.fill('Черновик под уведомлением');
+    await page.evaluate(avoidMessageId => window.auditShowToast('Удалено из «Избранного»', { avoidMessageId }),contextualSourceId);
     await toast.waitFor();
     await page.waitForTimeout(300);
-    const position = await toast.evaluate(el => {
+    const position = await toast.evaluate((el,id) => {
       const r = el.getBoundingClientRect();
       const sidebar = document.querySelector('.list-panel').getBoundingClientRect();
       const composer = document.querySelector('.composer').getBoundingClientRect();
       const chats = document.querySelector('.inbox-list').getBoundingClientRect();
+      const area = document.querySelector('.message-area');
+      const source = area.querySelector(`.message-row[data-message-id="${id}"]`).getBoundingClientRect();
       return { inList: r.left >= sidebar.left && r.right <= sidebar.right && r.bottom <= sidebar.bottom && r.top >= chats.bottom,
-        aboveInput: r.bottom <= composer.top && r.bottom >= composer.top - 64, belowPins: r.top > innerHeight / 3 };
-    });
-    assert.ok(position.belowPins && (mobile ? position.aboveInput : position.inList), JSON.stringify(position));
+        aboveInput: r.bottom <= composer.top && r.bottom >= composer.top - 64 && r.top >= source.bottom,
+        aboveSource: el.dataset.dock === 'chat-top' && r.top >= area.getBoundingClientRect().top && r.bottom <= source.top,
+        dock: el.dataset.dock, toastTop: r.top, toastBottom: r.bottom, sourceTop: source.top, sourceBottom: source.bottom };
+    },contextualSourceId);
+    assert.ok(mobile ? position.aboveInput || position.aboveSource : position.inList, JSON.stringify(position));
     await page.screenshot({path:resolve(output, name + '-saved.png')});
     await toast.locator('[data-toast-dismiss]').click();
     await page.evaluate(() => window.auditShowToast('Файл сохранён', { placement: 'bottom', tone: 'success' }));
