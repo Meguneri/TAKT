@@ -710,7 +710,9 @@ try {
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
     await chat.waitFor({state:'attached',timeout:15000});
     await chat.evaluate(card=>card.click());
-    const failingMedia=recoveryPage.locator('.message-area .attachment-image').first();
+    // Target the last photo, which stays in view as the newly opened chat
+    // follows its latest messages while the failure retries run.
+    const failingMedia=recoveryPage.locator(auditPhotoTiles).last();
     await failingMedia.waitFor({timeout:15000});
     await scrollToPhoto(failingMedia);
     const retry=failingMedia.locator('.media-load-retry');
