@@ -345,6 +345,9 @@ test('the Aestryon pointer light is visible on both sides with and without backd
         await page.locator('.message-area').dispatchEvent('scroll');
         assert.equal(await page.locator('[data-glass-active]').count(),0);
         assert.deepEqual(await sample(x,y),before);
+        // The real scroll handler deliberately suppresses pointer lighting
+        // for 120 ms. Let that interval end before testing the next bubble.
+        await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 120)));
       }
     });
   }

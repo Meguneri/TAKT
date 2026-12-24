@@ -186,11 +186,13 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
           root.style.setProperty('--sample','linear-gradient(#fff3d0,#6385db)');
         },name);
         const list = await pixels(false);
-        assert.deepEqual(await pixels(true),list,'changed when opening');
-        assert.deepEqual(await pixels(false),list,'changed when closing');
+        // Switching layers may round a composited color by one 8-bit level.
+        const withinColorRounding = colors => colors.every((value,index) => Math.abs(value-list[index]) <= 1);
+        assert.ok(withinColorRounding(await pixels(true)),'changed when opening');
+        assert.ok(withinColorRounding(await pixels(false)),'changed when closing');
         if (name !== 'aurora') {
           await page.evaluate(()=>document.documentElement.style.setProperty('--sample','linear-gradient(black,black)'));
-          assert.notDeepEqual(await pixels(false),list,'wallpaper must still show through');
+          assert.ok(!withinColorRounding(await pixels(false)),'wallpaper must still show through');
         }
       });
     }
@@ -247,6 +249,7 @@ test('desktop list hover stays aligned while scrolling over the Aurora backgroun
   await page.setContent(`<html class="has-glass-fog" data-theme="dark" data-theme-variant="aurora"><style>${css}</style>
     <div class="messenger-app"><div class="app-shell"><div class="glass-fog"></div><div class="list-panel">
     <div class="inbox-list"><div class="view-card">Чат</div></div></div></div></div></html>`);
+  await page.locator('.app-shell').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   const card = page.locator('.view-card');
   const left = (await card.boundingBox()).x;
   await card.hover();
