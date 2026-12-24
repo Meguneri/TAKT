@@ -60,7 +60,9 @@ try {
       const rect=s=>document.querySelector(s).getBoundingClientRect();
       const canvas=s=>{const n=document.querySelector(s),style=getComputedStyle(n,'::before');return {top:n.getBoundingClientRect().top+parseFloat(style.top),height:parseFloat(style.height),width:parseFloat(style.width),background:style.backgroundImage,size:style.backgroundSize};};
       return {header:rect('.chat-header').height,headerTop:rect('.chat-header').top,pinned:rect('.pinned-message-bar').height,composer:rect('.composer').height,
-        canvas:canvas('.messenger-app'),chatCanvas:canvas('.chat-panel'),
+        canvas:canvas('.messenger-app'),
+        chatBackground:getComputedStyle(document.querySelector('.chat-panel')).backgroundColor,
+        chatWallpaper:getComputedStyle(document.querySelector('.chat-panel'),'::before').backgroundImage,
         history:rect('.message-area').height, bottom:rect('.composer').bottom,
         editor: (()=>{const e=document.querySelector('[data-message-input]');return {height:e.clientHeight,scroll:e.scrollHeight,style:e.getAttribute('style'),text:e.textContent.length};})(),
         keyboard:document.documentElement.hasAttribute('data-composer-keyboard'),
@@ -111,8 +113,13 @@ try {
       assert.equal(compact.headerTop,normal.headerTop);
       assert.equal(compact.pinned,normal.pinned,'The pinned message also stays in place');
       assert.deepEqual(compact.canvas,normal.canvas,'The system-bar wallpaper must not rescale behind the keyboard');
-      assert.deepEqual(compact.chatCanvas,normal.chatCanvas,'The chat wallpaper must not rescale behind the keyboard');
-      assert.deepEqual(compact.canvas,compact.chatCanvas,'Status bar and chat must share the exact wallpaper canvas');
+      // The status bar and chat now expose the same app canvas; a second
+      // chat wallpaper would be cropped independently when the keyboard opens.
+      assert.match(compact.canvas.background,/^url\(/);
+      assert.equal(compact.canvas.width,width);
+      assert.ok(compact.canvas.top<=0 && compact.canvas.height>=844);
+      assert.equal(compact.chatBackground,'rgba(0, 0, 0, 0)');
+      assert.equal(compact.chatWallpaper,'none');
       assert.ok(compact.composer<normal.composer);assert.ok(compact.history>=270,JSON.stringify(compact));
       assert.ok(compact.targets.every(t=>t.width>=44 && t.height>=44));
     } else assert.equal(compact.keyboard,false);
