@@ -104,8 +104,11 @@ try {
           lineLeft:line.left,lineRight:line.right,stageLeft:stage.left,stageRight:stage.right,
           cardGlowOpacity:Number(getComputedStyle(cardNode,'::after').opacity),
           statusAnimation:getComputedStyle(status).animationName,
+          statusColor:getComputedStyle(status).color,
+          labelColor:getComputedStyle(status.querySelector('.chat-header-typing-label')).color,
           dots:[...status.querySelectorAll('.chat-header-typing-dots i')].map(dot=>({
             animation:getComputedStyle(dot).animationName,
+            color:getComputedStyle(dot).backgroundColor,
             center:(dot.getBoundingClientRect().top+dot.getBoundingClientRect().bottom)/2,
             offset:new DOMMatrix(getComputedStyle(dot).transform).m42,
           })),
@@ -121,8 +124,10 @@ try {
       assert.ok(Math.abs(geometry.lineLeft-geometry.stageLeft)<=1 && Math.abs(geometry.lineRight-geometry.stageRight)<=1,JSON.stringify({platform,geometry}));
       assert.ok(geometry.lastBottom<=geometry.indicatorTop+1,JSON.stringify({platform,geometry}));
       assert.equal(geometry.statusAnimation,'none');
+      assert.equal(geometry.labelColor,geometry.statusColor);
       assert.equal(geometry.dots.length,3,JSON.stringify({platform,geometry}));
       assert.ok(geometry.dots.every(dot=>dot.animation==='takt-header-typing-dot' &&
+        dot.color===geometry.statusColor &&
         Math.abs(dot.center-dot.offset-geometry.labelCenter)<.1 && dot.offset>=-2 && dot.offset<=0),JSON.stringify({platform,geometry}));
       assert.ok(geometry.paddingBottom<=(width<521?19.5:17.5) && geometry.indicatorTop-geometry.lastBottom<24 && !geometry.overflow,JSON.stringify(geometry));
       await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});

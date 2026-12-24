@@ -430,6 +430,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
 .chat-person > span.is-typing { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+.chat-person > .is-typing > span { color: inherit; }
 .chat-person .chat-header-typing-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
 .chat-person .chat-header-typing-dots { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 10px; }
 .chat-header-typing-dots i { display: block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: takt-header-typing-dot 1.2s ease-in-out infinite; }
