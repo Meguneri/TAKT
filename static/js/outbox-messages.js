@@ -4,7 +4,7 @@
 window.TaktOutboxMessages = ({
   getState, getChatId, getRenderedChatId, outboxOperationsByChat, optimisticMessagesByChat, failedSendsByChat,
   conversationDirty, conversationCache, messageArea, tr, outboxPreviewUrl, messageSignature, isMessageGroupStartAfterRow,
-  syncMessageRowState, messageRow, retainMessageMedia, releaseObservedMedia, animateMessage, scrollConversationToEnd,
+  syncMessageRowState, messageRow, appendConversationDateDivider, retainMessageMedia, releaseObservedMedia, animateMessage, scrollConversationToEnd,
   compareMessagesChronologically, rememberConversation, renderMessages, removeConversationMessage, discardConversationView,
 }) => {
   const registerOutboxOperation = (item) => {
@@ -145,7 +145,9 @@ window.TaktOutboxMessages = ({
     const showIdentity = current ? current.dataset.messageGroupStart !== 'false' : isMessageGroupStartAfterRow(message, previousRow);
     const nextRow = messageRow(message, chatKind, showIdentity, contentSignature);
     if (current) { retainMessageMedia(current, nextRow, message); releaseObservedMedia(current); current.replaceWith(nextRow); } else {
-      messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
+      messageArea.querySelector('.empty-conversation')?.remove();
+      appendConversationDateDivider(message, previousRow);
+      messageArea.append(nextRow);
       // The composer has already collapsed. Keep the end anchored while the
       // row animates instead of racing native smooth scroll with resize events.
       if (animate) { animateMessage(nextRow); scrollConversationToEnd(false); }

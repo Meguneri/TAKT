@@ -42,7 +42,7 @@ window.TaktConversationTimeline = ({
     syncConversationDateIndicator: () => syncConversationDateIndicator(), scheduleConversationViewportCapture,
   });
 
-  const { syncConversationDateDividers, syncConversationDateIndicator } = window.TaktConversationDates({
+  const { appendConversationDateDivider, syncConversationDateDividers, syncConversationDateIndicator } = window.TaktConversationDates({
     messageArea, dateScrollIndicator, getLocale, calendarDateKey, formatConversationDate, make,
   });
 
@@ -93,7 +93,7 @@ window.TaktConversationTimeline = ({
     mergePendingMessagePreviews, latestConfirmedMessageId, loadEarlierHistory, loadLaterHistory,
     discardConversationView, clearConversationViewCache, cacheConversationView, restoreConversationView,
     rememberConversation, scheduleConversationWarm, suspendConversationWarm, bindHistoryScroll,
-    revealEarlierMessages, isLoadingEarlier,
+    revealEarlierMessages, isLoadingEarlier, appendConversationDateDivider,
   };
 };
 })();

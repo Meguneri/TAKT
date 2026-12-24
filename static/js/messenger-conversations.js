@@ -99,7 +99,7 @@ window.TaktMessengerConversations = (runtime) => {
     mergePendingMessagePreviews, latestConfirmedMessageId, loadEarlierHistory, loadLaterHistory,
     discardConversationView, clearConversationViewCache, cacheConversationView, restoreConversationView,
     rememberConversation, scheduleConversationWarm, suspendConversationWarm, bindHistoryScroll,
-    revealEarlierMessages, isLoadingEarlier,
+    revealEarlierMessages, isLoadingEarlier, appendConversationDateDivider,
   } = window.TaktConversationTimeline({
     navigation, messageArea, chatPanel, dateScrollIndicator, make, tr, iconMarkup, getLocale, getState,
     getActiveChatId, getRenderedChatId, getNavigationEpoch, mobileLayoutPreference,
@@ -155,7 +155,7 @@ window.TaktMessengerConversations = (runtime) => {
 
   return {
     switchView, clearConversationViewCache, openChat, messageAuthorKey, isLoadingEarlier, messageSignature,
-    isMessageGroupStartAfterRow, syncMessageRowState, messageRow, compareMessagesChronologically,
+    isMessageGroupStartAfterRow, syncMessageRowState, messageRow, compareMessagesChronologically, appendConversationDateDivider,
     rememberConversation, renderMessages, messageBodyElement, navigateToChat, jumpToReplySource, closeReadInboxItems,
     syncActiveConversationCard, discardConversationView, syncPinnedMessages, mergeLatestChatSummary,
     refreshHeaderStatus, syncChatCardStatus, scheduleTypingExpiry, setSourceResultsContext, formatPresence,

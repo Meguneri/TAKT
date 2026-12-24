@@ -6,12 +6,38 @@ window.TaktConversationDates = ({
 }) => {
   const state = { locale: '' };
 
-  const syncConversationDateDividers = (messages) => {
+  const dateLabelContext = () => {
     const currentLocale = getLocale();
     if (state.locale !== currentLocale) {
       state.locale = currentLocale;
       state.formatter = new Intl.DateTimeFormat(currentLocale, { dateStyle: 'full' });
     }
+    return { currentLocale, today: calendarDateKey(new Date()) };
+  };
+
+  const syncDateLabel = (divider, message, day, { currentLocale, today }) => {
+    const labelKey = `${currentLocale}:${today}:${day}`;
+    if (divider.dataset.dateLabelKey === labelKey) return false;
+    const date = new Date(message.created_at);
+    divider.dateTime = day;
+    divider.textContent = formatConversationDate(date);
+    divider.setAttribute('aria-label', state.formatter.format(date));
+    divider.dataset.dateLabelKey = labelKey;
+    return true;
+  };
+
+  const appendConversationDateDivider = (message, previousRow) => {
+    const day = calendarDateKey(message.created_at);
+    const previousDate = previousRow?.dataset.messageCreatedAt;
+    if (!day || (previousDate && day === calendarDateKey(previousDate))) return;
+    const divider = make('time', 'date-divider');
+    syncDateLabel(divider, message, day, dateLabelContext());
+    messageArea.append(divider);
+    dateScrollIndicator.hidden = true;
+  };
+
+  const syncConversationDateDividers = (messages) => {
+    const labels = dateLabelContext();
     const existing = messageArea.querySelectorAll('.date-divider');
     const byDay = new Map();
     for (const divider of existing) {
@@ -20,7 +46,6 @@ window.TaktConversationDates = ({
     }
     const rows = new Map([...messageArea.querySelectorAll('.message-row[data-message-id]')]
       .map((row) => [row.dataset.messageId, row]));
-    const today = calendarDateKey(new Date());
     let changed = false;
     let previousDay = '';
     messages.forEach((message) => {
@@ -30,15 +55,7 @@ window.TaktConversationDates = ({
       if (!row) return;
       previousDay = day;
       const divider = byDay.get(day)?.shift() || make('time', 'date-divider');
-      const labelKey = `${currentLocale}:${today}:${day}`;
-      if (divider.dataset.dateLabelKey !== labelKey) {
-        const date = new Date(message.created_at);
-        divider.dateTime = day;
-        divider.textContent = formatConversationDate(date);
-        divider.setAttribute('aria-label', state.formatter.format(date));
-        divider.dataset.dateLabelKey = labelKey;
-        changed = true;
-      }
+      if (syncDateLabel(divider, message, day, labels)) changed = true;
       if (divider.nextSibling !== row) { messageArea.insertBefore(divider, row); changed = true; }
     });
     for (const unused of byDay.values()) {
@@ -68,6 +85,6 @@ window.TaktConversationDates = ({
     if (dateScrollIndicator.hidden) dateScrollIndicator.hidden = false;
   };
 
-  return { syncConversationDateDividers, syncConversationDateIndicator };
+  return { appendConversationDateDivider, syncConversationDateDividers, syncConversationDateIndicator };
 };
 })();

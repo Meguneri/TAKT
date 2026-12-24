@@ -1,6 +1,6 @@
 // Exercise outgoing, reply and Saved Messages feedback on a new, loopback-only demo server.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, openSync, closeSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve} from 'node:path';
@@ -31,8 +31,11 @@ const env = {
   TAKT_FCM_SERVICE_ACCOUNT_FILE:'', TAKT_VAPID_PUBLIC_KEY:'', TAKT_VAPID_PRIVATE_KEY:'',
   TAKT_ALERT_WEBHOOK_URL:'', TAKT_AI_SERVICE_URL:'', GIPHY_API_KEY:''
 };
+const python = resolveAuditPython(root);
+const seeded = spawnSync(python, ['-B', 'scripts/seed-performance.py'], {cwd:root, env, encoding:'utf8'});
+assert.equal(seeded.status, 0, seeded.stderr);
 const log = openSync(resolve(output, 'server.log'), 'w');
-const server = spawn(resolveAuditPython(root), ['-B', 'scripts/run-audit-server.py'],
+const server = spawn(python, ['-B', 'scripts/run-audit-server.py'],
   {cwd:root, env, stdio:['pipe',log,log], windowsHide:true});
 closeSync(log);
 const report = {scenarios:[], errors:[]};
@@ -85,6 +88,13 @@ function observeFeedback() {
 
 async function auditDevice(name, width, height) {
   const mobile = width < 821;
+  // Give each viewport a first send after a gap, including a date change.
+  const aged = spawnSync(python, ['-B', '-c', `
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-2 days') WHERE chat_id = 1")
+`, env.TAKT_DATABASE], {encoding:'utf8'});
+  assert.equal(aged.status, 0, aged.stderr);
   const context = await browser.newContext({
     viewport:{width,height}, isMobile:mobile, hasTouch:mobile, deviceScaleFactor:mobile ? 2 : 1,
     serviceWorkers:'block', reducedMotion:'no-preference'
@@ -97,6 +107,10 @@ async function auditDevice(name, width, height) {
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => report.errors.push(`${name}: ${error.message}`));
   await page.goto(base);
+  if (name === 'macos') await page.evaluate(() => {
+    document.documentElement.dataset.appShell = 'native';
+    document.documentElement.dataset.nativePlatform = 'macos';
+  });
   const press = locator => mobile ? locator.tap() : locator.click();
   await press(page.locator('.view-card[data-chat-id="1"]'));
   await page.locator('.message-row').first().waitFor();
@@ -119,6 +133,36 @@ async function auditDevice(name, width, height) {
     }, {theme, variant});
     const body = `Быстрая отправка ${name} ${variant || theme}`;
     expectedMotion.push(body);
+    if (expectedMotion.length === 1) {
+      const url = base + '/api/chats/1/messages';
+      let releaseSend;
+      const holdSend = new Promise(resolve => { releaseSend = resolve; });
+      await page.route(url, async route => { await holdSend; await route.continue(); }, {times:1});
+      const previous = await page.locator('.message-row:not(.is-window-retained)').last().getAttribute('data-message-id');
+      const snapshot = row => row.evaluate((element, previousId) => {
+        const area = element.closest('.message-area');
+        const oldRow = area.querySelector(`.message-row[data-message-id="${previousId}"]`);
+        return { divider: element.previousElementSibling?.matches('.date-divider') || false,
+          previousY: oldRow.getBoundingClientRect().top - area.getBoundingClientRect().top,
+          bottomGap: area.scrollHeight - area.scrollTop - area.clientHeight };
+      }, previous);
+      const row = await send(body);
+      let pending;
+      try {
+        await row.filter({visible:true}).waitFor();
+        await settleAuditLayout(code => page.evaluate(code));
+        pending = await snapshot(row);
+      } finally { releaseSend(); }
+      await page.waitForFunction(sent => Array.from(document.querySelectorAll('.message-row.outgoing'))
+        .some(row => row.dataset.messageBody === sent && Number(row.dataset.messageId) > 0), body);
+      await settleAuditLayout(code => page.evaluate(code));
+      const confirmed = await snapshot(row);
+      report.scenarios.push({name, kind:'first-send-after-date-change', pending, confirmed});
+      assert.ok(pending.divider && confirmed.divider, 'Draw the new date with the pending row, before the server reply');
+      assert.ok(Math.abs(confirmed.previousY - pending.previousY) < 2, 'Confirmation moved the preceding message');
+      assert.ok(pending.bottomGap < 2 && confirmed.bottomGap < 2, 'Keep the newest outgoing message at the bottom');
+      continue;
+    }
     await send(body);
   }
   await page.waitForFunction(sent => sent.every(body => [...document.querySelectorAll('.message-row.outgoing')]
@@ -214,6 +258,7 @@ try {
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   await auditDevice('desktop', 1440, 900);
   await auditDevice('mobile', 390, 844);
+  await auditDevice('macos', 1440, 900);
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = error.stack;
