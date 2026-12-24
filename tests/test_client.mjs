@@ -1486,6 +1486,33 @@ test('jump-to-bottom affordance appears away from the end and hides after return
   assert.equal(h.jumpBottom.hidden, true);
 });
 
+test('receipts and row resizing preserve an in-flight scroll when an incoming reply appears', () => {
+  const h = viewportHarness();
+  h.scrollConversationToEnd(); h.flush();
+  const smoothTargets = [];
+  // Like the browser, defer the first position change until the next frame.
+  h.area.scrollTo = options => smoothTargets.push(options.top);
+  h.area.scrollHeight += 148;
+  h.scrollConversationToEnd(true, { preserveMotion: true });
+  h.resize();
+  h.scrollConversationToEnd(false, { preserveMotion: true });
+  h.flush();
+  assert.equal(h.area.scrollTop, 1400);
+  assert.deepEqual(smoothTargets, [2148]);
+  assert.equal(h.jumpBottom.hidden, true);
+
+  // Media or quote layout can extend the target during the same scroll.
+  h.area.scrollHeight += 20;
+  h.resize();
+  assert.deepEqual(smoothTargets, [2148, 2168]);
+  assert.equal(h.area.scrollTop, 1400);
+  h.releaseConversationEnd();
+  h.area.scrollTop = 1200;
+  h.resize(); h.flush();
+  assert.equal(h.area.scrollTop, 1200);
+  assert.equal(h.jumpBottom.hidden, false);
+});
+
 test('a distant jump reaches the end immediately instead of animating hundreds of messages', () => {
   const h = viewportHarness();
   h.area.scrollHeight = 12000; h.area.scrollTop = 100;

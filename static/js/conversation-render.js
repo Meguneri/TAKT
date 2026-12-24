@@ -216,7 +216,7 @@ window.TaktConversationRender = ({
     else if (isLoadingEarlier()) { /* revealEarlierMessages restores the exact visual anchor */ }
     else if (payload.focus_message_id && !preserveScroll) { /* openChat positions the requested source after render */ }
     else if (!preserveScroll) scrollConversationToEnd(false);
-    else if (nearBottom) scrollConversationToEnd(newRows.length > 0);
+    else if (nearBottom) scrollConversationToEnd(newRows.length > 0, { preserveMotion: true });
     else restoreReadingAnchor(anchor, oldTop);
     observeConversationGeometry();
     syncConversationJumpBottom();
