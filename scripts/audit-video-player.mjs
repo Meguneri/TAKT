@@ -479,7 +479,11 @@ try {
     await qualities.getByRole('option', {name:'720p', exact:true}).click();
     await page.waitForFunction(() => {
       const video = document.querySelector('[data-media-viewer-video]');
-      return video.readyState >= 2 && video.videoWidth === 1280;
+      const stage = document.querySelector('[data-media-viewer-stage]');
+      // Decoded dimensions can advance before the loadedmetadata and seeked
+      // callbacks restore playback state. Sample the released viewer instead.
+      return video.readyState >= 2 && video.videoWidth === 1280 && !video.seeking
+        && stage.getAttribute('aria-busy') === 'false';
     }, null, { timeout: 120000 });
     const retained = await video.evaluate(video => ({ time: video.currentTime, rate: video.playbackRate, paused: video.paused }));
     assert.ok(Math.abs(retained.time - 2) < .2 && retained.rate === 1.5 && retained.paused, JSON.stringify(retained));

@@ -221,6 +221,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       video.pause(); video.removeAttribute('src');
       onQuality(qualities, selected, fallback);
       let failed = false, blocked = false, visibilityResumePending = false, lastTime = resume.time;
+      let metadataLoaded = false;
       const reveal = () => {
         if (!current() || failed || ready || restoring || video.seeking) return;
         ready = true; onReady();
@@ -293,6 +294,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
               option.label = `${video.videoHeight}p`;
               onOptions?.(qualities, option);
             }
+            metadataLoaded = true;
             if (resume.paused || blocked) { clearPlaybackTimer(); reveal(); }
           },
           onloadeddata: () => { if (current()) { reveal(); if (resume.paused || blocked) clearPlaybackTimer(); } },
@@ -303,6 +305,9 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
           },
           ontimeupdate: () => {
             if (!current() || failed || video.currentTime === lastTime) return;
+            // load() can report the reset to 0 before the new metadata
+            // arrives. That reset is not playback progress or a new position.
+            if (!metadataLoaded && !ready) return;
             if (!restoring && !video.seeking && !video.paused && video.currentTime > lastTime) hasPlaybackProgress = true;
             lastTime = video.currentTime;
             clearPlaybackTimer(); onWaiting?.(false); reveal();
