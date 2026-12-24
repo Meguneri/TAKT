@@ -255,8 +255,11 @@ try {
       const center = await page.locator(`.view-card[data-chat-id="${chatId}"]`).evaluate(card => {
         card.scrollIntoView({block:'center'});
         const bounds=card.getBoundingClientRect();
-        return {x:bounds.left+bounds.width/2,y:bounds.top+bounds.height/2};
+        const x=bounds.left+30,y=bounds.top+bounds.height/2;
+        const hit=document.elementFromPoint(x,y);
+        return {x,y,hit:hit?.outerHTML.slice(0,180),cardHit:card.contains(hit)&&!hit.closest('[data-action], button, a, input, details')};
       });
+      assert.ok(center.cardHit,`${name}: next chat card is not a tap target after swipe-close: ${JSON.stringify(center)}`);
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:center.x,y:center.y,id:72}]});
       await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     };
