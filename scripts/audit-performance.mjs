@@ -45,6 +45,39 @@ const report={at:new Date().toISOString(),scenarios:[]};
 const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
   const row=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].find(row=>row.getBoundingClientRect().bottom>rect.top+1 && row.getBoundingClientRect().top<rect.bottom);
   return row?{id:row.dataset.messageId,offset:row.getBoundingClientRect().top-rect.top}:null;});
+const auditPhotoTiles='.message-area figure.attachment-image';
+const visiblePhotoPreviewsReady=({selector,sharp})=>{
+  const tiles=[...document.querySelectorAll(selector)];
+  if(tiles.length!==4)return false;
+  const viewport=document.querySelector('.message-area').getBoundingClientRect();
+  const visible=tiles.filter(tile=>{
+    const box=tile.getBoundingClientRect();
+    return box.top<viewport.bottom && box.bottom>viewport.top;
+  });
+  return visible.length>0 && visible.every(tile=>!tile.classList.contains('is-loading')
+    && [...tile.querySelectorAll('img')].some(image=>image.complete&&image.naturalWidth>0
+      && (!sharp || (image.dataset.previewQuality==='display' && Math.max(image.naturalWidth,image.naturalHeight)>96))));
+};
+const scrollToPhoto=tile=>tile.evaluate(figure=>{
+  const area=figure.closest('.message-area');
+  if(figure.getBoundingClientRect().top<area.getBoundingClientRect().top){
+    area.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-600}));
+  }
+  figure.scrollIntoView({block:'nearest',behavior:'instant'});
+});
+const visitPhotoPreviews=async page=>{
+  const tiles=page.locator(auditPhotoTiles);
+  await tiles.nth(3).waitFor({state:'attached'});
+  assert.equal(await tiles.count(),4,'The fixture must contain all four photos');
+  for(let index=0;index<4;index++){
+    const tile=tiles.nth(index);
+    await scrollToPhoto(tile);
+    const image=page.locator(`${auditPhotoTiles}:not(.is-loading)`).and(tile)
+      .locator('img[data-preview-quality="display"]:not(.attachment-preview-upgrade)');
+    await image.waitFor({state:'visible'});
+    assert.ok(await image.evaluate(async frame=>{await frame.decode();return frame.naturalWidth>96;}));
+  }
+};
 const inspectPeerAvatar=async(page,locator,expectedUserId,label)=>{
   await locator.waitFor({state:'attached',timeout:15000});
   const selector=await locator.evaluate(node=>{
@@ -329,11 +362,23 @@ try {
     assert.equal(await page.evaluate(()=>window.auditEditor.isConnected&&document.activeElement===window.auditEditor),true,'Windowing lost the active editor');
     assert.equal(await editor.evaluate(node=>node.value),'Несохранённое изменение для проверки прокрутки');
     assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
-    await page.keyboard.press('Escape');
-    for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
-    const deleteRow=page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last();
-    const deleteMessageId=await deleteRow.getAttribute('data-message-id');
+    if(name==='mobile')await page.locator('[data-action="inline-edit-cancel"]').click();
+    else await editor.press('Escape');
+    await editor.waitFor({state:'detached'});
+    // The preceding scenario can leave the latest window full of incoming
+    // rows. Send a dedicated target so deletion never depends on which older
+    // outgoing messages are still mounted after the edit ends.
+    const deleteBody=`Проверка удаления: ${name}`;
+    const sentForDeletion=page.waitForResponse(response=>response.request().method()==='POST'
+      && new URL(response.url()).pathname==='/api/chats/1/messages'
+      && response.request().postDataJSON()?.body===deleteBody);
+    await replaceEditorText(page,page.locator('[data-message-input]'),deleteBody);
+    await page.locator('[data-action="send"]').click();
+    const sentResponse=await sentForDeletion;
+    assert.equal(sentResponse.status(),201,`${name}: could not send the deletion target`);
+    const deleteMessageId=String((await sentResponse.json()).message.id);
     assert.match(deleteMessageId,/^\d+$/,'Delete audit requires a persisted outgoing message');
+    const deleteRow=page.locator(`.message-row.outgoing[data-message-id="${deleteMessageId}"]`);
     await deleteRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
     await page.locator('[data-action="menu-delete"]').click();
     await page.locator('[data-confirm-dialog]').waitFor({state:'visible'});
@@ -373,8 +418,8 @@ try {
     if(name==='mobile') {
       // Reopening during the closing transition must not discard its DOM twice.
       await page.locator('[data-action="mobile-back"]').click();
-      await page.locator('.view-card[data-chat-id="1"]').click({force:true});await delay(400);
-      assert.ok(await page.locator('.message-row:not(.is-window-retained)').count()>0);
+      await page.locator('.view-card[data-chat-id="1"]').click();
+      await page.locator('.message-row:not(.is-window-retained)').first().waitFor({state:'visible'});
     }
     // Send an album through the actual composer, preserving its original bytes.
     if(name==='mobile')await page.locator('[data-action="mobile-back"]').click();
@@ -595,13 +640,15 @@ try {
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
   const bootStarted=Date.now();await page.goto(base,{waitUntil:'domcontentloaded'});
   await page.waitForSelector('.view-card[data-chat-id="2"]',{timeout:60000});
+  await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const chatListReadyMs=Date.now()-bootStarted;
   const started=Date.now();await page.locator('.view-card[data-chat-id="2"]').click();
-  await page.waitForFunction(()=>{const images=[...document.querySelectorAll('.message-area .attachment-image img')];return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>0);},null,{timeout:15000});
-  const media={name:`${name}-media`,chatListReadyMs,allPreviewsMs:Date.now()-started};report.scenarios.push(media);
-  assert.ok(media.allPreviewsMs<3500,`Slow previews: ${media.allPreviewsMs}ms`);
-  await page.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image img')]
-    .every(image=>image.dataset.previewQuality==='display'&&image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>96),null,{timeout:15000});
+  // Opening the chat should be fast without forcing offscreen photos to load.
+  // Visit the other tiles explicitly to verify their full previews and cache.
+  await page.waitForFunction(visiblePhotoPreviewsReady,{selector:auditPhotoTiles,sharp:false},{timeout:15000});
+  const media={name:`${name}-media`,chatListReadyMs,visiblePreviewsMs:Date.now()-started};report.scenarios.push(media);
+  assert.ok(media.visiblePreviewsMs<3500,`Slow visible previews: ${media.visiblePreviewsMs}ms`);
+  await visitPhotoPreviews(page);
   media.displayReadyMs=Date.now()-started;
   media.requests=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/attachments/')).map(e=>({url:new URL(e.name).pathname+new URL(e.name).search,bytes:e.encodedBodySize,duration:e.duration})));
   assert.ok(media.requests.every(request=>request.url.includes('preview=')), 'The list or conversation fetched original images');
@@ -618,11 +665,9 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const warmStarted=Date.now();
   await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
-  await page.waitForFunction(()=>{
-    const images=[...document.querySelectorAll('.message-area .attachment-image img')];
-    return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&image.dataset.previewQuality==='display');
-  },null,{timeout:5000});
+  await page.waitForFunction(visiblePhotoPreviewsReady,{selector:auditPhotoTiles,sharp:true},{timeout:5000});
   media.warmPreviewsMs=Date.now()-warmStarted;
+  await visitPhotoPreviews(page);
   media.warmPreviewRequests=await page.evaluate(()=>performance.getEntriesByType('resource')
     .filter(entry=>/\/api\/attachments\/\d+\?preview=/.test(entry.name))
     .map(entry=>({bytes:entry.transferSize,encoded:entry.encodedBodySize,decoded:entry.decodedBodySize})));
@@ -659,10 +704,7 @@ try {
       ? route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}}) : route.continue());
     await recoveryPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
-    await recoveryPage.waitForFunction(()=>{
-      const images=[...document.querySelectorAll('.message-area .attachment-image img')];
-      return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&!image.closest('figure').classList.contains('is-loading'));
-    },null,{timeout:30000});
+    await visitPhotoPreviews(recoveryPage);
     assert.equal(originals,0,'A failed thumbnail fetched an original despite an available display preview');
     mode='all-failed';await recoveryPage.reload({waitUntil:'load'});
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
@@ -670,15 +712,15 @@ try {
     await chat.evaluate(card=>card.click());
     const failingMedia=recoveryPage.locator('.message-area .attachment-image').first();
     await failingMedia.waitFor({timeout:15000});
-    await failingMedia.scrollIntoViewIfNeeded();
-    const retry=recoveryPage.locator('.message-area .media-load-retry:visible').first();
+    await scrollToPhoto(failingMedia);
+    const retry=failingMedia.locator('.media-load-retry');
     await retry.waitFor({timeout:15000});
     await recoveryPage.locator('.chat-header [data-avatar-retry-value]').waitFor({timeout:10000});
     const before=await retry.locator('..').boundingBox();
     await recoveryPage.screenshot({path:resolve(output,`${name}-media-retry.png`)});
     mode='healthy';await retry.click();
-    await recoveryPage.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image')].some(figure=>!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading')),null,{timeout:15000});
-    const loaded=recoveryPage.locator('.message-area .attachment-image:not(.is-unavailable):not(.is-loading)').first();
+    const loaded=failingMedia.and(recoveryPage.locator('.attachment-image:not(.is-unavailable):not(.is-loading)'));
+    await loaded.waitFor({timeout:15000});
     const after=await loaded.boundingBox();
     assert.ok(Math.abs(before.height-after.height)<1,'Retry changed reserved media height');
     await loaded.locator('.message-media-open').click();
@@ -692,7 +734,7 @@ try {
     assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     // Focusing the composer may scroll to the tail; recover an image which is
     // actually visible at the time the network returns.
-    await anotherFailed.scrollIntoViewIfNeeded();
+    await scrollToPhoto(anotherFailed);
     const reconnectedAt=Date.now();
     await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
     await recoveryPage.waitForFunction(id=>{
@@ -759,9 +801,13 @@ try {
       }
     }
     await recoveryPage.evaluate(()=>localStorage.setItem('audit.keep-draft','keep'));
-    const cleared=recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear'));
-    await recoveryPage.locator('[data-action="clear-cache"]').click();
-    assert.equal((await cleared).status(),200);
+    const dataSettings=recoveryPage.locator('[data-settings-page="data"]');
+    if(await dataSettings.isVisible())await dataSettings.click();
+    const [cleared]=await Promise.all([
+      recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear')&&response.request().method()==='POST'),
+      recoveryPage.locator('[data-action="clear-cache"]').click(),
+    ]);
+    assert.equal(cleared.status(),200);
     assert.equal(await recoveryPage.evaluate(()=>localStorage.getItem('audit.keep-draft')),'keep');
     report.scenarios.push({name:`${name}-spoiler-settings-cache`,spoiler:true,stableReveal:true,settingsAligned:true,clearCache:true});
     await closeAuditSurface(recoveryContext);

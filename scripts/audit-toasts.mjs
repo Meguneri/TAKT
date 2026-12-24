@@ -165,6 +165,8 @@ try {
     }, initialHeight, { timeout: 2500 });
     await toast.locator('[data-toast-dismiss]').click();
     await page.locator('.mobile-settings-button[data-action="settings"]').evaluate(el=>el.click());
+    const dataSettings=page.locator('[data-settings-page="data"]');
+    if(await dataSettings.isVisible())await dataSettings.click();
     await page.locator('[data-action="clear-cache"]').click();
     await toast.waitFor();
     assert.equal(await toast.evaluate(el=>el.closest('dialog')?.open),true,'Modal status must remain inside the active dialog');
