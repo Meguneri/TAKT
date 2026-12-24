@@ -186,6 +186,7 @@ html[data-theme="dark"] :is(.auth-dialog .auth-shell,.native-update-shell) butto
 .native-update-shell .primary-action:disabled {opacity:.72;cursor:progress}
 .settings-shell > [data-settings-page], .settings-shell [data-settings-back], .settings-shell .mobile-profile {display:none}
 @media(max-width:820px) {
+  .auth-dialog .auth-shell .auth-language-toggle {min-height:44px}
   dialog[data-settings-dialog] .settings-shell[data-page] {gap:0;padding:12px 14px 20px;scrollbar-width:none;align-content:start}
   .settings-shell[data-page] .settings-header-leading {display:grid;place-items:center}
   .settings-shell[data-page]:not([data-page="home"]) .settings-header-mark {display:none}
@@ -211,6 +212,9 @@ html[data-theme="dark"] :is(.auth-dialog .auth-shell,.native-update-shell) butto
   }
   dialog[data-settings-dialog] .settings-shell > button[data-mobile-group] > span:first-child {
     width:31px;flex-basis:31px;height:31px;border-radius:10px;background:color-mix(in srgb,currentColor 13%,transparent);color:var(--primary)
+  }
+  dialog[data-settings-dialog] .settings-shell > button[data-mobile-group] > .language-code:first-child {
+    width:auto;min-width:31px;flex-basis:auto;height:auto;min-height:31px
   }
   .settings-shell button[data-mobile-group] > span:first-child .ui-icon {width:17px;height:17px}
   dialog[data-settings-dialog] .settings-shell button:is([data-action="privacy"],[data-action="account-security"],[data-action="native-update"]) > span:first-child {color:light-dark(#07715e,#70e4ca)}
