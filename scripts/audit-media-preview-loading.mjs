@@ -94,7 +94,7 @@ const server = createServer((request, response) => {
     if(id === 10 && variant) { response.writeHead(404, {'cache-control': 'no-store'}); response.end(); }
     else if(cold || id === 11 && variant || id === 12 && variant === 'display' && !state.partialReady) { state.preparing++; response.writeHead(503, {'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '2'}); response.end('{"code":"PREVIEW_UNAVAILABLE"}'); }
     else { response.writeHead(200, {'content-type': 'image/png', 'cache-control': 'private, max-age=86400'}); response.end(png); }
-  }, 70);
+  }, variant === 'thumb' ? 30 : 150);
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -118,7 +118,7 @@ try {
     assert.equal(state.originals, 0, 'A temporary preparation response downloaded a full original');
     assert.ok(state.maximum <= 4, `Clear-preview preparation concurrency exceeded four (${state.maximum})`);
     const decoded = await page.evaluate(() => window.decodedUpgrades);
-    assert.equal(decoded.length, 9, 'Every cold photo crossfades a clear preview');
+    assert.equal(decoded.length, 7, 'Only photos with a visible thumbnail crossfade; the two failed thumbnails reveal the clear frame directly');
     assert.ok(decoded.every(Boolean), 'A partial/undecoded image was made visible');
     const visiblePhotos=[];
     for(const index of [0,7,8]) visiblePhotos.push(await assertVisiblePhoto(process.cwd(),page.locator('main img').nth(index),resolve(output,`${viewport.width}-photo-${index+1}.png`)));
