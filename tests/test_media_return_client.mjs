@@ -1,5 +1,6 @@
 import {imageSources, mediaPreviews} from './helpers/image-context.mjs';
 import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 import test from 'node:test';
@@ -40,16 +41,31 @@ test('returning to a cached chat restarts interrupted photo and video previews, 
     const page=await browser.newPage({viewport:{width,height:800}});
     const pending=[], requests=[];
     let hold=true;
-    await page.route('https://takt.test/**',async route=>{
-      const u=new URL(route.request().url());
-      if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><style>'+css+'</style><main style="height:600px;width:100%;overflow:auto"></main>'});
+    // Playwright interception disables the HTTP cache. Use the same response
+    // headers as the attachment route so the request counts reflect the app.
+    const server=createServer((req,res)=>{
+      const u=new URL(req.url,'http://localhost');
+      if(u.pathname==='/'){
+        res.setHeader('content-type','text/html');
+        res.end('<!doctype html><style>'+css+'</style><main style="height:600px;width:100%;overflow:auto"></main>');
+        return;
+      }
+      if(!u.pathname.startsWith('/api/attachments/')){
+        res.writeHead(404).end();
+        return;
+      }
       const thumb=u.searchParams.get('preview')==='thumb', size=thumb?160:720;
       requests.push(u.pathname+'-'+size);
-      const send=()=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="160"><rect width="100%" height="100%" fill="teal"/></svg>'});
+      const send=()=>{
+        res.writeHead(200,{'content-type':'image/svg+xml','cache-control':'private, max-age=86400'});
+        res.end('<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="160"><rect width="100%" height="100%" fill="teal"/></svg>');
+      };
       if((hold && !thumb)|| (thumb && u.pathname.endsWith('/3')))pending.push(send);
-      else await send();
+      else send();
     });
-    await page.goto('https://takt.test/');
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.addScriptTag({content:script});
     for(const id of [1,2]){
       hold=true;
@@ -60,7 +76,7 @@ test('returning to a cached chat restarts interrupted photo and video previews, 
       assert.equal(await page.locator('figure img').first().evaluate(img=>getComputedStyle(img).filter),'none');
       await page.evaluate(()=>leave());
       hold=false;
-      for(const send of pending.splice(0))await send();
+      for(const send of pending.splice(0))send();
       await page.evaluate(()=>reopen());
       await page.waitForFunction(()=>clearReady(),null,{timeout:4500});
       const previous=requests.length;
@@ -71,7 +87,7 @@ test('returning to a cached chat restarts interrupted photo and video previews, 
     }
     await page.evaluate(()=>mount(3,true));
     await page.waitForFunction(()=>clearReady(),null,{timeout:4500});
-    for(const send of pending.splice(0))await send();
+    for(const send of pending.splice(0))send();
     assert.equal(await page.evaluate(()=>clearReady()),true);
     // A far-off tile should not take a clear-frame slot from visible media.
     await page.evaluate(()=>{
