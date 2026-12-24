@@ -24,7 +24,16 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
     if(req.url==='/'){res.setHeader('content-type','text/html');res.end(`<style>figure{width:240px;height:150px}button{position:relative;width:100%;height:100%;padding:0;border:0;background:#33224c}img{position:absolute;inset:0;width:100%;height:100%}.is-loading img{opacity:0}.attachment-preview-upgrade{transition:opacity 220ms}</style><div class="message-row has-media"><figure class="message-media attachment-image is-loading"><button class="message-media-open"></button></figure></div>`);return;}
     const display=req.url.includes('preview=display');if(display)displayRequests++;
     const failed=display?displayRequests>1:thumbFailed;
-    setTimeout(()=>{res.writeHead(failed?503:200,{'content-type':'image/svg+xml','cache-control':'no-store','access-control-allow-origin':'*'});res.end(failed?'temporarily unavailable':svg);},display?90:30);
+    // Match the attachment route: successful previews can warm a detached
+    // frame in the browser cache; temporary failures are never cached.
+    setTimeout(()=>{
+      res.writeHead(failed?503:200,{
+        'content-type':'image/svg+xml',
+        'cache-control':failed?'no-store':'private, max-age=86400',
+        'access-control-allow-origin':'*',
+      });
+      res.end(failed?'temporarily unavailable':svg);
+    },display?90:30);
   });
   await new Promise(done=>server.listen(0,'127.0.0.1',done));let browser;
   try{
@@ -49,6 +58,7 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
         return {ready:frame.complete && frame.naturalWidth>0,quality:frame.dataset.previewQuality,opacity:getComputedStyle(frame).opacity};
       });
       assert.deepEqual(remounted,{ready:true,quality:'display',opacity:'1'});
+      assert.equal(displayRequests,1,`Remount fetched the display preview again at ${width}px`);
       await page.close();
     }
   }finally{await browser?.close();await new Promise(done=>{server.close(done);server.closeAllConnections();});}
