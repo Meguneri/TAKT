@@ -44,8 +44,14 @@ const injected = source.replace('  const { compareMessagesChronologically,', `
       const message = { ...current.messages.find(message => !message.mine), id, sender_id:2, sender:'Аня',
         mine:false, provisional:false, body:'Ответ вместо индикатора', kind:'text', attachments:[], attachment:null,
         media:null, reply:null, reactions:reaction ? [{emoji:'❤️',count:1,mine:true,users:[{id:2,name:'Аня',avatar:''}]}] : [], created_at:new Date().toISOString() };
-      renderMessages({...current,messages:[...current.messages,message]},true);
+      const conversation = {...current,messages:[...current.messages,message]};
+      // Window updates read from the conversation cache, as they do after a
+      // real incoming event. Keep the injected message through those updates.
+      conversationCache.set(Number(getActiveChatId()),conversation);
+      renderMessages(conversation,true);
+      return id;
     },
+    latest() { scrollConversationToEnd(); },
     release() { releaseConversationEnd(); }
   };
   const { compareMessagesChronologically,`);
@@ -199,11 +205,21 @@ try {
       for (const viewportHeight of [height, Math.round(height * .58)]) {
         await page.setViewportSize({width,height:viewportHeight});
         for (const reaction of [false,true]) {
-          const spacing=await page.evaluate(reactionEnabled=>{
-            window.__typingAudit.receive(reactionEnabled);
-            const area=document.querySelector('.message-area'); area.scrollTop=area.scrollHeight;
+          const spacing=await page.evaluate(async reactionEnabled=>{
+            window.__typingAudit.latest();
+            const id=window.__typingAudit.receive(reactionEnabled);
+            const area=document.querySelector('.message-area');
+            const selector='.message-row[data-message-id="'+id+'"]:not(.is-window-retained)';
+            let last;
+            // The bottom spacer can still represent this row until the
+            // scroll handler mounts the latest window on a later frame.
+            for(let frame=0;frame<30;frame++){
+              await new Promise(resolve=>requestAnimationFrame(resolve));
+              last=area.querySelector(selector);
+              if(last&&!area.querySelector('.conversation-window-spacer.is-bottom'))break;
+            }
+            if(!last||area.querySelector('.conversation-window-spacer.is-bottom'))throw new Error('Latest message did not mount');
             window.__typingAudit.type();
-            const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
             for(const animation of last.getAnimations({subtree:true})) if(Number.isFinite(animation.effect.getComputedTiming().endTime)) animation.finish();
             area.scrollTop=area.scrollHeight;
             const reaction=last.querySelector('.message-reaction');
