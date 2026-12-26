@@ -233,16 +233,8 @@ window.TaktMessageRows = ({
     receipt.setAttribute('aria-label', receiptLabel); receipt.title = receiptLabel;
   };
 
-  const syncMessageRowState = (row, message, chatKind = 'direct', contentSignature, groupEnd) => {
+  const syncMessageRowState = (row, message, chatKind = 'direct', contentSignature) => {
     if (!row) return;
-    // A neighbour can change the group boundary without changing the message.
-    // Keep the editor, selection and playing media in the original row.
-    if (groupEnd !== undefined && row.dataset.messageGroupEnd !== undefined
-        && row.dataset.messageGroupEnd !== String(groupEnd)) {
-      row.dataset.messageGroupEnd = String(groupEnd);
-      if (groupEnd) row.prepend(messagePortrait(message, row.dataset.messageSender));
-      else row.querySelector(':scope > .message-author-avatar')?.remove();
-    }
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
     const stateSignature = JSON.stringify([getLocale(), chatKind, canReachServer(), message]);
     if (rowStateSignatures.get(row) === stateSignature) return;
@@ -293,7 +285,7 @@ window.TaktMessageRows = ({
     if (receipt && message.mine) syncReceipt(receipt, message);
   };
 
-  const messageRow = (message, chatKind = 'direct', showIdentity = true, contentSignature = messageSignature(message), groupEnd = true) => {
+  const messageRow = (message, chatKind = 'direct', showIdentity = true, contentSignature = messageSignature(message)) => {
     const visibleBody = message.body;
     if (message.kind === 'system' && String(message.body || '').startsWith('__TAKT_CALL__:')) {
       const [, , mode = 'audio'] = String(message.body).split(':');
@@ -359,7 +351,8 @@ window.TaktMessageRows = ({
     const dialogue = chatKind === 'direct' && !isSavedChat(message.chat_id);
     row.classList.toggle('is-dialogue', dialogue);
     const bubble = make('div', 'message-bubble');
-    if (showIdentity && (dialogue || chatKind !== 'direct')) {
+    if (showIdentity && dialogue) row.setAttribute('aria-label', senderName);
+    if (showIdentity && chatKind !== 'direct') {
       const author = make(message.mine ? 'div' : 'button', `message-author${message.mine ? ' is-mine' : ''}`);
       if (!message.mine) {
         author.type = 'button'; author.dataset.action = 'open-peer-profile'; author.dataset.profileMessageId = message.id;
@@ -367,9 +360,7 @@ window.TaktMessageRows = ({
       }
       author.append(make('strong', '', senderName));
       author.title = senderName;
-      // Media and emoji use the whole bubble as a preview. Keep their label outside.
-      if (dialogue && !row.classList.contains('has-media') && !row.classList.contains('is-single-emoji')) bubble.append(author);
-      else content.append(author);
+      content.append(author);
     }
     const bubbleStack = make('div', 'message-bubble-stack');
     if (message.forward) {
@@ -504,12 +495,8 @@ window.TaktMessageRows = ({
     }
     bubbleLine.append(bubbleStack);
     content.append(bubbleLine);
-    if (dialogue) {
-      row.dataset.messageGroupEnd = String(groupEnd);
-      if (groupEnd) row.append(messagePortrait(message, senderName));
-    } else if (chatKind !== 'direct') {
-      row.append(showIdentity ? messagePortrait(message, senderName) : make('span', 'message-author-spacer'));
-    }
+    if (showIdentity && (dialogue || chatKind !== 'direct')) row.append(messagePortrait(message, senderName));
+    else if (chatKind !== 'direct') row.append(make('span', 'message-author-spacer'));
     row.append(content);
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
     return row;

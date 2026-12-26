@@ -102,9 +102,8 @@ window.TaktConversationRender = ({
       visibleIndexes: [...visibleIndexes].sort((a, b) => a - b) });
     conversationWindows.set(chatId, windowState);
     const visibleMessages = windowState.visibleIndexes.map((index) => combinedMessages[index]);
-    // Share the same boundaries between the first name and the last portrait.
+    // Scrolling a run's first message out of the render window must not move its portrait.
     const starts = windowState.visibleIndexes.map(i => isMessageGroupStart(combinedMessages[i], combinedMessages[i - 1]));
-    const ends = index => starts[index + 1] !== false || windowState.visibleIndexes[index + 1] !== windowState.visibleIndexes[index] + 1;
     const newRows = [];
     messagesById.clear();
 
@@ -114,7 +113,7 @@ window.TaktConversationRender = ({
       syncEarlierMessagesControl(chatId, windowStart, payload.next_before);
       const batch = document.createDocumentFragment();
       visibleMessages.forEach((message, index) => {
-        batch.append(messageRow(message, payload.chat.kind, starts[index], undefined, ends(index)));
+        batch.append(messageRow(message, payload.chat.kind, starts[index]));
       });
       messageArea.append(batch);
     } else {
@@ -158,9 +157,9 @@ window.TaktConversationRender = ({
         const contentSignature = messageSignature(message);
         let row = existing;
         if (settledOptimistic && !message.attachment && !message.media && existing.dataset.messageGroupStart === String(showIdentity)) {
-          syncMessageRowState(existing, message, payload.chat.kind, contentSignature, ends(index));
+          syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
         } else if (!existing || existing.dataset.messageSignature !== contentSignature || existing.dataset.messageGroupStart !== String(showIdentity)) {
-          row = messageRow(message, payload.chat.kind, showIdentity, contentSignature, ends(index));
+          row = messageRow(message, payload.chat.kind, showIdentity, contentSignature);
           if (existing) {
             const replacesCursor = existing === cursor;
             retainMessageAvatar(existing, row, message);
@@ -169,7 +168,7 @@ window.TaktConversationRender = ({
             existing.replaceWith(row);
             if (replacesCursor) cursor = row;
           } else newRows.push(row);
-        } else syncMessageRowState(existing, message, payload.chat.kind, contentSignature, ends(index));
+        } else syncMessageRowState(existing, message, payload.chat.kind, contentSignature);
         row.classList.toggle('is-window-retained', false);
         row.classList.toggle('is-window-protected', sourceIndex < windowStart || sourceIndex >= windowEnd);
         if (row !== cursor) messageArea.insertBefore(row, cursor);

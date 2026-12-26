@@ -49,7 +49,7 @@ test('short direct and group messages, edit hint and keyboard menus fit narrow a
     const page=await fixture(browser,width);
     const rows=page.locator('.message-row');
     assert.equal(await page.locator('.is-direct > .message-author-avatar[data-action="open-peer-profile"]').count(),2);
-    assert.equal(await page.locator('.is-direct .message-author:visible').count(),2);
+    assert.equal(await page.locator('.is-direct .message-author').count(),0);
     assert.equal(await page.locator('.message-row:not(.is-direct) .message-author-avatar').count(),2);
     const layout=await rows.evaluateAll(nodes=>nodes.map(n=>{
       const box=cls=>n.querySelector(cls).getBoundingClientRect();
@@ -57,7 +57,7 @@ test('short direct and group messages, edit hint and keyboard menus fit narrow a
       return {fits:b.right<=innerWidth && m.right<=b.right+1 && p.bottom<=b.bottom+1, inline:p.right<=m.left && m.top<p.bottom, height:b.height};
     }));
     assert.ok(layout.every(r=>r.fits),JSON.stringify(layout));
-    assert.ok(layout.slice(0,2).every(r=>r.inline) && layout[0].height<=68 && layout[1].height<=46,JSON.stringify(layout));
+    assert.ok(layout.slice(0,2).every(r=>r.inline && r.height<=46),JSON.stringify(layout));
     if(width===320){
       const session=await page.context().newCDPSession(page);
       const pos=await rows.first().locator('.message-body').boundingBox();

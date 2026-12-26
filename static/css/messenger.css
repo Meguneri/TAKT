@@ -5965,10 +5965,6 @@ html.has-glass-fog .message-bubble[data-glass-active]::before {
   }
   .messenger-app .rail-nav .rail-button { min-height: 52px; border-radius: 14px; }
 }
-/* A direct conversation already names the peer in its header. Each author
-   keeps the profile button and accessible name, including on group replies. */
-.message-row.is-direct .message-author { display: none; }
-.message-row.is-direct > :is(.message-author-avatar, .message-author-spacer) { align-self: end; }
 .message-area > .message-row.is-direct.has-identity { margin-top: 8px; }
 .message-area > .message-row.is-direct.is-continuation { margin-top: 5px; }
 .message-row.is-direct.is-compact:not(.is-editing, .is-single-emoji, .is-failed) .message-bubble {
@@ -6209,15 +6205,8 @@ html .messenger-app .list-panel .view-card:not(.feed-card):has(.view-card-count)
   --dialogue-face: 34px; column-gap: 9px; grid-template-columns: var(--dialogue-face) minmax(0, 1fr);
 }
 .message-row.is-dialogue > .message-author-avatar {
-  width: var(--dialogue-face); height: var(--dialogue-face); grid-row: 1; align-self: end;
+  width: var(--dialogue-face); height: var(--dialogue-face); grid-row: 1;
 }
-.message-row.is-dialogue .message-author { display: block; }
-.message-row.is-dialogue .message-bubble > .message-author {
-  flex: 0 0 100%; max-width: 100%; min-height: 0; padding: 0; margin: 0 0 3px;
-  color: var(--message-author); font-size: 12px; line-height: 1.25; text-shadow: none;
-}
-.message-row.is-dialogue.outgoing .message-bubble > .message-author { color: var(--message-author-mine); }
-html[data-message-color] .message-row.is-dialogue.outgoing .message-bubble > .message-author { color: inherit; }
 .message-area .message-row.is-dialogue:not(.is-single-emoji, .has-media, .is-editing) .message-bubble { border-bottom-left-radius: 7px; }
 
 /* Match the conversation breakpoint, including phones in landscape. Remove

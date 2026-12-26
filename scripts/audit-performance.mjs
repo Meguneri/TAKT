@@ -177,8 +177,9 @@ try {
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
     for (const [sender, ownerId] of [['incoming', 2], ['outgoing', 1]]) {
       const rows=page.locator(`.message-area .is-direct.${sender}`);
+      await rows.locator('.message-bubble').first().waitFor({timeout:3000});
+      assert.equal(await rows.locator('.message-author').count(),0);
       if (name==='mobile') {
-        await rows.locator('.message-author').first().waitFor({timeout:3000});
         assert.equal(await rows.locator('.message-author-avatar:visible').count(),0);
       } else {
         const avatar=rows.locator('.message-author-avatar').last();

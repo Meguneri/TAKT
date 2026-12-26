@@ -5,7 +5,7 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const read = name => readFileSync(new URL('../static/'+name, import.meta.url), 'utf8');
-test('dialogues identify both sides once per run and move the portrait without replacing earlier content', async t => {
+test('dialogues keep portraits on the first message of each run, with names only in quotes', async t => {
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(()=>browser.close());
   for (const width of [320,390,820,821,1280,1920]) {
@@ -28,6 +28,8 @@ test('dialogues identify both sides once per run and move the portrait without r
         make:(tag,className='',text='')=>Object.assign(document.createElement(tag),{className,textContent:text}),
         tr:text=>text,getLocale:()=>'ru',formatTime:()=>'12:00',iconMarkup:()=>'',extractMessageLinks:()=>[],
         messageReactions:noop,messageLinkPreview:noop,hasHotsEmoji:()=>false,firstMessageUrl:noop,
+        compactMediaPreview:noop,compactMessagePreviewText:m=>m.body,replyLinkPresentation:noop,
+        appendHotsText:(node,text)=>node.append(text),
         messageAttachment:noop,messageAttachmentAlbum:noop,providerMedia:noop,canReachServer:()=>true,
         calendarDateKey:s=>s.slice(0,10),isGeneratedAlbumBody:noop,conversationDirty:new Set(),
         setAvatar:TaktAvatars({app:area,isAvatarImage:()=>false,avatarUserId:()=>0}).setAvatar,
@@ -45,16 +47,27 @@ test('dialogues identify both sides once per run and move the portrait without r
       const {renderMessages}=TaktConversationRender(opts);
       const entries=[2,2,1,1].map((sender_id,i)=>({id:i+1,chat_id:7,sender_id,mine:sender_id===1,
         sender:'🌾 Алиса 🌱',avatar:sender_id===2?'🌾':'М',body:'Привет',kind:'text',created_at:'2026-12-01T12:00:00Z'}));
+      entries[2].reply={id:1,sender:entries[0].sender,body:entries[0].body};
       window.refresh=(m=entries)=>renderMessages({chat:{id:7,kind:'direct'},messages:m});
       window.send=()=>TaktOutboxMessages(opts).renderOutboxItem({chatId:7,body:'Ещё',clientId:'one',createdAt:'2026-12-01T12:01:00Z'});
+      window.confirmSend=()=>window.refresh([...entries,
+        {...entries[3],id:5,client_id:'one',body:'Ещё',created_at:'2026-12-01T12:01:00Z'},
+        {...entries[3],id:6,body:'После паузы',created_at:'2026-12-01T12:07:00Z'}]);
+      window.dropFirst=()=>window.refresh(entries.slice(1));
       window.group=()=>renderMessages({chat:{id:7,kind:'group'},messages:entries},false,true);
       window.refresh();
     });
     const ids = selector=>page.locator(selector).evaluateAll(nodes=>nodes.map(n=>n.closest('article').dataset.messageId));
-    assert.deepEqual(await ids('.message-author:visible'),['1','3']);
-    assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : ['2','4']);
+    assert.equal(await page.locator('.is-dialogue .message-author').count(),0);
+    assert.equal(await page.locator('.message-quote-author').innerText(),'🌾 Алиса 🌱');
+    assert.deepEqual(await page.locator('.is-dialogue.has-identity').evaluateAll(rows=>rows.map(r=>r.getAttribute('aria-label'))),['🌾 Алиса 🌱','Вы']);
+    const expectPortraits=async (...messages)=>{
+      assert.deepEqual(await ids('.message-author-avatar'),messages);
+      assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : messages);
+    };
+    await expectPortraits('1','3');
     assert.deepEqual(await page.locator('.message-author-avatar').allTextContents(),['А','М']);
-    assert.equal(await page.locator('.incoming .message-author-avatar').getAttribute('data-profile-message-id'),'2');
+    assert.equal(await page.locator('.incoming .message-author-avatar').getAttribute('data-profile-message-id'),'1');
     assert.equal(await page.locator('.outgoing .message-author-avatar').getAttribute('data-action'),'open-own-profile');
     const checkEdges=async (phone) => {
       const {left,right,overflow,rows}=await page.evaluate(()=>{
@@ -63,6 +76,7 @@ test('dialogues identify both sides once per run and move the portrait without r
           const bubble=row.querySelector('.message-bubble').getBoundingClientRect();
           const avatar=row.querySelector('.message-author-avatar')?.getBoundingClientRect();
           return {left:bubble.left,right:bubble.right,avatarLeft:avatar?.left,avatarRight:avatar?.right,
+            dialogue:row.classList.contains('is-dialogue'),top:bubble.top,avatarTop:avatar?.top,
             mine:row.classList.contains('outgoing')};
         });
         return {left:parseFloat(style.paddingLeft),right:area.clientWidth-parseFloat(style.paddingRight),
@@ -77,17 +91,25 @@ test('dialogues identify both sides once per run and move the portrait without r
           assert.ok(Math.abs(box.left-rows[0].left)<1,JSON.stringify(rows));
           if (box.avatarLeft!==undefined) {
             assert.ok(Math.abs(box.avatarLeft-left)<1 && box.avatarRight<box.left,JSON.stringify(box));
+            if (box.dialogue) assert.ok(Math.abs(box.avatarTop-box.top)<1,JSON.stringify(box));
           }
         }
       }
     };
     await checkEdges(mobile);
     const previous=await page.locator('.outgoing .message-bubble').last().elementHandle();
+    const ownPortrait=await page.locator('.outgoing .message-author-avatar').elementHandle();
     await page.evaluate(()=>window.send());
     await checkEdges(mobile);
-    assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : ['2','pending-one']);
+    assert.equal(await page.locator('.is-dialogue .message-author').count(),0);
+    await expectPortraits('1','3');
+    await page.evaluate(()=>window.confirmSend());
+    await expectPortraits('1','3','6');
+    assert.ok(await ownPortrait.evaluate(n=>n.isConnected));
+    await page.evaluate(()=>window.dropFirst());
+    await expectPortraits('2','3');
     await page.evaluate(()=>window.refresh());
-    assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : ['2','4']);
+    await expectPortraits('1','3');
     assert.ok(await previous.evaluate(n=>n.isConnected));
     await page.evaluate(()=>window.group());
     assert.equal(await page.locator('.is-dialogue').count(),0);

@@ -1,7 +1,3 @@
-/* A direct conversation already names the peer in its header. Each author
-   keeps the profile button and accessible name, including on group replies. */
-.message-row.is-direct .message-author { display: none; }
-.message-row.is-direct > :is(.message-author-avatar, .message-author-spacer) { align-self: end; }
 .message-area > .message-row.is-direct.has-identity { margin-top: 8px; }
 .message-area > .message-row.is-direct.is-continuation { margin-top: 5px; }
 .message-row.is-direct.is-compact:not(.is-editing, .is-single-emoji, .is-failed) .message-bubble {

@@ -59,9 +59,11 @@ try {
     await page.locator('.message-row[data-message-id]').first().waitFor();
     const authorSelector = '.message-area .is-direct .message-author-avatar[data-avatar-expected-user-id="2"]';
     const checkMessagePortrait = async () => {
+      await page.locator('.is-direct.incoming .message-bubble').first().waitFor({timeout:3000});
+      assert.equal(await page.locator('.is-direct .message-author').count(),0);
       if (name==='desktop') await page.locator(authorSelector).last().waitFor({state:'visible',timeout:3000});
       else {
-        await page.locator('.is-direct.incoming .message-author[data-action="open-peer-profile"]').first().waitFor({timeout:3000});
+        await page.locator('.chat-header .chat-profile-trigger[data-action="open-peer-profile"]').waitFor({timeout:3000});
         assert.equal(await page.locator('.message-area .message-author-avatar:visible').count(),0);
       }
     };
