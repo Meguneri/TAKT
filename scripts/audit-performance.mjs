@@ -34,6 +34,33 @@ const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd
 closeSync(log);
 const base=`http://127.0.0.1:${port}/`;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// The first photo can start above the lazy-load margin. Time what is
+// visible on open, then reveal every other photo and require full previews.
+const visiblePreviewsReady = display => {
+  const area = document.querySelector('.message-area');
+  if (!area || area.getAttribute('aria-busy') === 'true') return false;
+  const images = [...area.querySelectorAll('.attachment-image img')];
+  if (images.length !== 4) return false;
+  const bounds = area.getBoundingClientRect();
+  const visible = images.filter(image => {
+    const rect = image.closest('.attachment-image').getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
+  });
+  if (!visible.length || !visible.every(image => image.complete && image.naturalWidth > 0
+    && (!display || (image.dataset.previewQuality === 'display' && image.naturalWidth > 96)))) return false;
+  return visible.length;
+};
+const revealPreviews = async (page, timeout) => {
+  const photos = page.locator('.message-area .attachment-image');
+  for (let index = 3; index >= 0; --index) {
+    await photos.nth(index).scrollIntoViewIfNeeded({timeout});
+    await page.waitForFunction(i => {
+      const image = document.querySelectorAll('.message-area .attachment-image img')[i];
+      return image?.complete && image.naturalWidth > 96 && image.dataset.previewQuality === 'display';
+    }, index, {timeout});
+  }
+  assert.equal(await photos.count(), 4);
+};
 const replaceEditorText=async(page,editor,text)=>{
   await editor.focus();
   await page.keyboard.press('ControlOrMeta+A');
@@ -384,9 +411,12 @@ try {
       result.responsive.push([w,h]);
     }
     if(name==='mobile') {
-      // Reopening during the closing transition must not discard its DOM twice.
+      // The list is revealed by a moving clip. A forced click through the
+      // covered part targets the shell. Tap as soon as the card can receive it.
       await page.locator('[data-action="mobile-back"]').click();
-      await page.locator('.view-card[data-chat-id="1"]').click({force:true});await delay(400);
+      await page.locator('.view-card[data-chat-id="1"]').tap({timeout:1500});
+      await delay(400);
+      assert.equal(await page.locator('.messenger-app.chat-open').count(),1);
       assert.ok(await page.locator('.message-row:not(.is-window-retained)').count()>0);
     }
     // Send an album through the actual composer, preserving its original bytes.
@@ -614,12 +644,13 @@ try {
   await page.waitForSelector('.view-card[data-chat-id="2"]',{timeout:60000});
   const chatListReadyMs=Date.now()-bootStarted;
   const started=Date.now();await page.locator('.view-card[data-chat-id="2"]').click();
-  await page.waitForFunction(()=>{const images=[...document.querySelectorAll('.message-area .attachment-image img')];return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>0);},null,{timeout:15000});
-  const media={name:`${name}-media`,chatListReadyMs,allPreviewsMs:Date.now()-started};report.scenarios.push(media);
-  assert.ok(media.allPreviewsMs<3500,`Slow previews: ${media.allPreviewsMs}ms`);
-  await page.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image img')]
-    .every(image=>image.dataset.previewQuality==='display'&&image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>96),null,{timeout:15000});
+  const visible=await page.waitForFunction(visiblePreviewsReady,false,{timeout:15000});
+  const media={name:`${name}-media`,chatListReadyMs,visiblePreviewsMs:Date.now()-started,visibleCount:await visible.jsonValue()};report.scenarios.push(media);
+  assert.ok(media.visiblePreviewsMs<3500,`Slow previews: ${media.visiblePreviewsMs}ms`);
+  await page.waitForFunction(visiblePreviewsReady,true,{timeout:15000});
   media.displayReadyMs=Date.now()-started;
+  await revealPreviews(page,15000);
+  media.allPreviewsMs=Date.now()-started;
   media.requests=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/attachments/')).map(e=>({url:new URL(e.name).pathname+new URL(e.name).search,bytes:e.encodedBodySize,duration:e.duration})));
   assert.ok(media.requests.every(request=>request.url.includes('preview=')), 'The list or conversation fetched original images');
   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.includes('cosmos-real-sky'))),false);
@@ -635,11 +666,10 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const warmStarted=Date.now();
   await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
-  await page.waitForFunction(()=>{
-    const images=[...document.querySelectorAll('.message-area .attachment-image img')];
-    return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&image.dataset.previewQuality==='display');
-  },null,{timeout:5000});
+  await page.waitForFunction(visiblePreviewsReady,true,{timeout:5000});
   media.warmPreviewsMs=Date.now()-warmStarted;
+  await revealPreviews(page,5000);
+  media.warmAllPreviewsMs=Date.now()-warmStarted;
   media.warmPreviewRequests=await page.evaluate(()=>performance.getEntriesByType('resource')
     .filter(entry=>/\/api\/attachments\/\d+\?preview=/.test(entry.name))
     .map(entry=>({bytes:entry.transferSize,encoded:entry.encodedBodySize,decoded:entry.decodedBodySize})));
@@ -676,6 +706,7 @@ try {
       ? route.fulfill({status:503,body:'Unavailable',headers:{'cache-control':'no-store'}}) : route.continue());
     await recoveryPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
+    await revealPreviews(recoveryPage,15000);
     await recoveryPage.waitForFunction(()=>{
       const images=[...document.querySelectorAll('.message-area .attachment-image img')];
       return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&!image.closest('figure').classList.contains('is-loading'));
@@ -685,19 +716,27 @@ try {
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
     await chat.waitFor({state:'attached',timeout:15000});
     await chat.evaluate(card=>card.click());
-    const failingMedia=recoveryPage.locator('.message-area .attachment-image').first();
+    const failingMedia=recoveryPage.locator('.message-area .attachment-image').last();
     await failingMedia.waitFor({timeout:15000});
     await failingMedia.scrollIntoViewIfNeeded();
-    const retry=recoveryPage.locator('.message-area .media-load-retry:visible').first();
+    const retry=failingMedia.locator('.media-load-retry:visible');
     await retry.waitFor({timeout:15000});
     await recoveryPage.locator('.chat-header [data-avatar-retry-value]').waitFor({timeout:10000});
-    const before=await retry.locator('..').boundingBox();
+    const retryId=await retry.evaluate(node=>node.closest('[data-message-id]').dataset.messageId);
+    const loaded=recoveryPage.locator(`.message-area [data-message-id="${retryId}"] .attachment-image`);
+    const before=await loaded.boundingBox();
     await recoveryPage.screenshot({path:resolve(output,`${name}-media-retry.png`)});
-    mode='healthy';await retry.click();
-    await recoveryPage.waitForFunction(()=>[...document.querySelectorAll('.message-area .attachment-image')].some(figure=>!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading')),null,{timeout:15000});
-    const loaded=recoveryPage.locator('.message-area .attachment-image:not(.is-unavailable):not(.is-loading)').first();
+    // Do not resolve the first visible retry again after the screenshot.
+    // While the network is down, more retry buttons can appear above it.
+    mode='healthy';await loaded.locator('.media-load-retry').click();
+    // A nearby photo may recover first. Compare the exact retried message.
+    await recoveryPage.waitForFunction(id=>{
+      const figure=document.querySelector(`.message-area [data-message-id="${id}"] .attachment-image`);
+      const image=figure?.querySelector('img');
+      return image?.complete && image.naturalWidth>0 && !figure.matches('.is-unavailable,.is-loading');
+    },retryId,{timeout:15000});
     const after=await loaded.boundingBox();
-    assert.ok(Math.abs(before.height-after.height)<1,'Retry changed reserved media height');
+    assert.ok(Math.abs(before.height-after.height)<1,`Retry changed reserved media height for ${retryId} from ${before.height} to ${after.height}`);
     await loaded.locator('.message-media-open').click();
     await recoveryPage.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:30000});
     report.scenarios.push({name:`${name}-media-recovery`,displayFallback:true,retry:true,originalViewer:true});
@@ -776,9 +815,12 @@ try {
       }
     }
     await recoveryPage.evaluate(()=>localStorage.setItem('audit.keep-draft','keep'));
-    const cleared=recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear'));
-    await recoveryPage.locator('[data-action="clear-cache"]').click();
-    assert.equal((await cleared).status(),200);
+    if (name==='mobile') await recoveryPage.locator('[data-settings-page="data"]').click();
+    const [cleared]=await Promise.all([
+      recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear')),
+      recoveryPage.locator('[data-action="clear-cache"]').click(),
+    ]);
+    assert.equal(cleared.status(),200);
     assert.equal(await recoveryPage.evaluate(()=>localStorage.getItem('audit.keep-draft')),'keep');
     report.scenarios.push({name:`${name}-spoiler-settings-cache`,spoiler:true,stableReveal:true,settingsAligned:true,clearCache:true});
     await closeAuditSurface(recoveryContext);

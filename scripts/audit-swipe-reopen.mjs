@@ -251,15 +251,6 @@ try {
     const point = pointState.point;
     assert.ok(point, `A visible message is needed: ${JSON.stringify(pointState)}`);
     const touch = (type, dx = 0, dy = 0) => cdp.send('Input.dispatchTouchEvent', {type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x:point.x+dx,y:point.y+dy,id:71}]});
-    const touchCard = async (chatId) => {
-      const center = await page.locator(`.view-card[data-chat-id="${chatId}"]`).evaluate(card => {
-        card.scrollIntoView({block:'center'});
-        const bounds=card.getBoundingClientRect();
-        return {x:bounds.left+bounds.width/2,y:bounds.top+bounds.height/2};
-      });
-      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:center.x,y:center.y,id:72}]});
-      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    };
     await touch('touchStart'); await touch('touchMove', -35, 2);
     const indicator = page.locator('.is-reply-swiping .message-reply-indicator');
     await indicator.waitFor({state:'visible'});
@@ -301,7 +292,21 @@ try {
         event.preventDefault(); event.stopImmediatePropagation();
       },{capture:true,once:true});
     });
-    await touchCard('2');
+    // A card's bounding box can still be clipped by the closing slide.
+    // Tap the exposed part while the fast path is active, even in landscape.
+    const nextCard = page.locator('.view-card[data-chat-id="2"]');
+    await nextCard.evaluate(card => card.scrollIntoView({block:'center',behavior:'instant'}));
+    const target = await page.waitForFunction(() => {
+      const card=document.querySelector('.view-card[data-chat-id="2"]');
+      if (!card) return false;
+      const bounds=card.getBoundingClientRect();
+      const x=bounds.left+32, y=bounds.top+bounds.height/2;
+      const hit=document.elementFromPoint(x,y);
+      if (!card.contains(hit) || hit.closest('[data-action], button, a, input, details')) return false;
+      return {x,y,id:72};
+    },null,{timeout:900});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await target.jsonValue()]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true,'Swipe-close still gates the next chat on compatibility click');
     assert.equal(await page.locator('.view-card.is-active[data-chat-id="2"]').count(),1,'Pointerup opened a different conversation');
     await page.locator('[data-action="mobile-back"]').tap();
