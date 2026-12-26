@@ -123,33 +123,66 @@ test('photos continue quietly after closing and retry the failed photo, not a ne
       };
       Object.assign(window,{jobs,api,select,button});
       select(1);
-      void api.downloadViewerMedia();
-      jobs[0].progress({received:20,total:100});
     });
     const panels = page.locator('[data-download-status], [data-toast].is-visible');
+    const control = page.locator('[data-viewer-download]');
+    const layout = () => control.evaluate(b => [b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight]);
+    const box = await layout();
+    assert.deepEqual(box.slice(2),[44,44]);
+    const readProgress = () => control.evaluate(button => ({
+      progress:button.dataset.downloadProgress,
+      text:getComputedStyle(button,'::after').content,
+      icon:getComputedStyle(button.querySelector('svg')).visibility,
+    }));
+    await page.evaluate(()=>{
+      void api.downloadViewerMedia();
+      jobs[0].progress({received:20,total:0});
+    });
+    assert.equal((await readProgress()).progress,undefined,'no percentage without a total');
+    assert.equal((await readProgress()).icon,'visible');
+    for (const received of [0,20,100]) {
+      await page.evaluate(received=>jobs[0].progress({received,total:100}),received);
+      assert.deepEqual(await readProgress(),{progress:received+'%',text:'"'+received+'%"',icon:'hidden'});
+      assert.deepEqual(await layout(),box,'progress does not move or enlarge the viewer button');
+      assert.match(await control.getAttribute('aria-description'),new RegExp(received+'%'));
+    }
     assert.equal(await panels.count(),0,'no download panel or toast while a photo transfers');
-    assert.ok(await page.locator('[data-viewer-download]').isDisabled());
+    assert.ok(await control.isDisabled());
+    await page.evaluate(()=>select(2));
+    assert.equal((await readProgress()).progress,undefined);
+    assert.equal((await readProgress()).icon,'visible');
+    assert.equal(await control.getAttribute('aria-description'),null);
     const state=await page.evaluate(()=>{
-      select(2);
       const enabled=!button.disabled;
       void api.downloadViewerMedia();
+      jobs[1].progress({received:37,total:100});
       select(1);
+      jobs[1].progress({received:61,total:100});
       const busy=button.disabled;
+      const progress=button.dataset.downloadProgress;
       void api.downloadViewerMedia();
       select(null);
-      jobs[0].progress({received:90,total:100});
+      jobs[1].progress({received:80,total:100});
       jobs[0].resolve({status:'saved'});
-      return {enabled,busy,urls:jobs.map(job=>job.url)};
+      return {enabled,busy,progress,urls:jobs.map(job=>job.url)};
     });
-    assert.deepEqual(state,{enabled:true,busy:true,urls:['https://takt.test/api/attachments/1','https://takt.test/api/attachments/2']});
+    assert.deepEqual(state,{enabled:true,busy:true,progress:'100%',urls:['https://takt.test/api/attachments/1','https://takt.test/api/attachments/2']});
     assert.equal(await panels.count(),0);
+    await page.evaluate(()=>select(2));
+    assert.equal((await readProgress()).progress,'80%','reopening restores only this original');
     await page.evaluate(()=>{select(3);jobs[1].reject(new Error('disk full'));});
     assert.equal(await panels.count(),1);
     const retry=page.getByRole('button',{name:'Повторить'});
     await retry.click();
     assert.equal(await page.evaluate(()=>jobs[2].url),'https://takt.test/api/attachments/2');
     assert.ok(await page.locator('[data-viewer-download]').isEnabled());
-    await page.evaluate(()=>{api.resetDownloadStatus();jobs[2].reject(new Error('old account'));});
+    await page.evaluate(()=>{select(2);jobs[1].progress({received:99,total:100});});
+    assert.equal((await readProgress()).progress,undefined,'late progress cannot overwrite a retry');
+    await page.evaluate(()=>{jobs[2].progress({received:15,total:100});});
+    assert.equal((await readProgress()).progress,'15%');
+    await page.evaluate(()=>{api.resetDownloadStatus();jobs[2].progress({received:16,total:100});jobs[2].reject(new Error('old account'));});
+    assert.ok(await control.isEnabled());
+    assert.equal((await readProgress()).progress,undefined);
     assert.equal(await panels.count(),0,'old-account errors must be silent');
     await page.evaluate(()=>{
       select(4); void api.downloadViewerMedia();

@@ -170,7 +170,7 @@ window.TaktInlineMessageEdit = ({
     const optimistic = { ...current, body, edited_at: new Date().toISOString() };
     messagesById.set(String(messageId), optimistic);
     editingMessageId = null;
-    if (row) row.replaceWith(messageRow(optimistic, getState()?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', showIdentity));
+    if (row) row.replaceWith(messageRow(optimistic, getState()?.chats.find((chat) => chat.id === chatId)?.kind || 'direct', showIdentity, undefined, row.dataset.messageGroupEnd !== 'false'));
     void enqueueOutboxOperation({
       key: `edit-${messageId}`, chatId, method: 'PATCH', url: `/api/messages/${messageId}`,
       payload: { body }, operation: 'edit',

@@ -127,6 +127,7 @@ test('existing accounts can activate password checks, see last result and retry 
         }});
       await ui.open();
     });
+    await page.clock.install();
     const row=page.locator('.password-monitor');
     assert.match(await row.innerText({timeout:1500}),/Подтвердите пароль/);
     await row.click();
@@ -136,13 +137,19 @@ test('existing accounts can activate password checks, see last result and retry 
     assert.deepEqual(await page.evaluate(()=>window.data),{action:'check-password',current_password:'current-test'});
     assert.match(await row.innerText(),/6 ч/);
     assert.match(await row.innerText(),/2023/);
+    assert.match(await row.innerText(),/Pwned Passwords/);
     assert.match(await row.innerText(),/Проверить сейчас/);
     await row.click();
     assert.deepEqual(await page.evaluate(()=>window.data),{action:'check-password-now'});
     assert.equal(await page.locator('[name=current_password]').count(),0);
     assert.match(await row.innerText(),/2025/);
+    assert.ok(await row.isDisabled());
+    assert.match(await page.locator('.account-security-status').innerText(), /Pwned Passwords/);
+    await page.clock.fastForward(61000);
+    assert.ok(await row.isEnabled());
     await row.click();
-    assert.match(await page.locator('.account-security-status').innerText(),/42/);
+    assert.match(await row.innerText(),/42 с/);
+    assert.ok(await row.isDisabled());
     assert.match(await row.innerText(),/2025/);
     assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if (process.env.TAKT_SHOTS) await page.screenshot({path:process.env.TAKT_SHOTS+'/monitor-'+width+'.png'});

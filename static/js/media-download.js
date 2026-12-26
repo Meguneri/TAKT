@@ -126,7 +126,8 @@ window.TaktMediaDownload = ({
   const status = app && createDownloadStatus(app, topAppDialog, iconMarkup, tr);
   // A viewer button is reused on every swipe. Keep photo jobs keyed by
   // original, never by the button or by a row that may already be gone.
-  const photos = new Set();
+  const photos = new Map();
+  let viewerFileProgress;
   // Rust has two transfer slots shared by all attachment kinds. Reserve a
   // slot before calling it and keep excess requests in submission order.
   const waiting = [], controllers = new Map(), failedPhotos = new Map();
@@ -141,10 +142,20 @@ window.TaktMediaDownload = ({
     try { return new URL(source, location.href).href; } catch { return source; }
   };
   const syncPhotoDownload = () => {
-    const busy = photos.has(photoKey(getItem?.()));
-    mediaViewerDownload.disabled = busy || Boolean(mediaViewerDownload.dataset.downloadBusy);
-    if (busy) mediaViewerDownload.setAttribute?.('aria-busy', 'true');
-    else mediaViewerDownload.removeAttribute?.('aria-busy');
+    const job = photos.get(photoKey(getItem?.()));
+    const button = mediaViewerDownload;
+    button.disabled = Boolean(job || button.dataset.downloadBusy);
+    const progress = job ? job.progress : viewerFileProgress;
+    if (progress) button.dataset.downloadProgress = progress;
+    else delete button.dataset.downloadProgress;
+    if (job) {
+      button.setAttribute?.('aria-busy', 'true');
+      const label = progress === '100%' ? tr('Сохраняем…', 'Saving…') : tr('Скачивание', 'Downloading');
+      button.setAttribute?.('aria-description', progress ? label + ' · ' + progress : label);
+    } else {
+      button.removeAttribute?.('aria-busy');
+      button.removeAttribute?.('aria-description');
+    }
   };
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || getItem();
@@ -152,6 +163,7 @@ window.TaktMediaDownload = ({
     const epoch = session;
     const current = () => epoch === session;
     if (photo && photos.has(photo)) return;
+    const photoJob = photo ? {} : null;
     const downloadButtons = photo
       ? (downloadButton && downloadButton !== mediaViewerDownload ? [downloadButton] : [])
       : providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
@@ -159,7 +171,7 @@ window.TaktMediaDownload = ({
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
     if (photo) {
       failedPhotos.delete(photo);
-      photos.add(photo);
+      photos.set(photo, photoJob);
       syncPhotoDownload();
     }
     let transfer;
@@ -195,6 +207,7 @@ window.TaktMediaDownload = ({
       downloadButtons.forEach((button, index) => {
         button.disabled = false;
         button.title = originalTitles[index] || '';
+        if (button === mediaViewerDownload) viewerFileProgress = undefined;
         delete button.dataset.downloadProgress;
         delete button.dataset.downloadBusy;
       });
@@ -216,18 +229,30 @@ window.TaktMediaDownload = ({
       const nativeFileName = item.kind === 'file' ? rawName : `${safeBaseName}.${existingExtension || guessedExtension}`;
       if (!photo) transfer = status?.start(nativeFileName);
       let lastProgress;
-      const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, ({ received, total }) => {
-        if (photo || !current()) return;
-        const percent = total ? Math.min(100, Math.floor(received / total * 100)) : null;
+      const reportProgress = ({received, total}) => {
+        // Late native events must not revive a finished transfer or overwrite a retry.
+        if (!current() || !controllers.has(controller)) return;
+        const percent = total > 0 ? Math.min(100, Math.floor(received / total * 100)) : null;
+        if (photo) {
+          const progress = percent == null ? undefined : `${percent}%`;
+          if (photoJob.progress === progress) return;
+          photoJob.progress = progress;
+          if (photoKey(getItem?.()) === photo) syncPhotoDownload();
+          return;
+        }
         const progress = percent == null ? formatSize(received) : `${percent}%`;
         if (progress === lastProgress) return;
         lastProgress = progress;
         transfer?.update(progress, percent);
         downloadButtons.forEach((button) => {
           button.title = `${tr('Скачивание', 'Downloading')} · ${progress}`;
-          button.dataset.downloadProgress = progress;
+          if (button === mediaViewerDownload) {
+            viewerFileProgress = progress;
+            syncPhotoDownload();
+          } else button.dataset.downloadProgress = progress;
         });
-      }, current);
+      };
+      const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, reportProgress, current);
       if (!current()) return;
       if (nativeResult) {
         if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success', nativeResult.fileName);
@@ -255,6 +280,22 @@ window.TaktMediaDownload = ({
       const blob = bundledSticker ? await waitForClientOperation(heroStickerBlob(item.url), 15000) : await waitForClientOperation((async () => {
         const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('download');
+        // Only count bytes the browser actually streams to us. An OS handoff
+        // above has no progress callback, and encoded lengths count different bytes.
+        if (photo && response.body?.pipeThrough && typeof TransformStream === 'function' && !response.headers.get('content-encoding')) {
+          const total = Number(response.headers.get('content-length'));
+          if (total > 0) {
+            let received = 0;
+            const stream = response.body.pipeThrough(new TransformStream({
+              transform(chunk, output) {
+                received += chunk.byteLength;
+                reportProgress({received, total});
+                output.enqueue(chunk);
+              },
+            }));
+            return new Response(stream, {headers: response.headers}).blob();
+          }
+        }
         return response.blob();
       })(), 60000, () => controller.abort());
       if (!current()) return;

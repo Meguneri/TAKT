@@ -22,8 +22,33 @@ function harness(){
  const context=vm.createContext({toast,app,document:{},cancelMotion(){},motionPreference:{matches:false},motionValue:()=>200,playMotion(){},iconMarkup:x=>x,tr:ru=>ru,topAppDialog:()=>activeDialog,
  window:{setTimeout:fn=>{timers.set(++timer,fn);return timer;},clearTimeout:id=>timers.delete(id)}});
  vm.runInContext(source + 'globalThis.api=window.TaktStatusToast(globalThis);',context);
- return {...context.api,toast,copy,timers,listeners,closed:()=>closed,attributes,document:context.document,setDialog:value=>{activeDialog=value;}};
+ return {...context.api,toast,copy,timers,listeners,closed:()=>closed,attributes,document:context.document,window:context.window,setDialog:value=>{activeDialog=value;}};
 }
+test('only mobile Inbox confirmations reserve space below the tabs, security and global notices stay at the top',()=>{
+ const h=harness(), app=h.toast.parentElement, spacing=new Map();
+ let mobile=true;
+ h.window.matchMedia=()=>({matches:mobile});
+ h.window.innerWidth=390;
+ app.classList={contains:()=>false};
+ app.style={setProperty:(name,value)=>spacing.set(name,value),removeProperty:name=>spacing.delete(name)};
+ const tabs={hidden:false,getBoundingClientRect:()=>({bottom:112,height:44})};
+ const panel={querySelector:()=>tabs,getBoundingClientRect:()=>({width:390,left:0,right:390})};
+ app.querySelector=s=>s==='.list-panel'?panel:s.includes('data-filter-row')?tabs:null;
+ h.toast.offsetHeight=58;
+ h.showToast('Restored',{inbox:true});
+ assert.equal(h.toast.dataset.dock,'inbox');
+ assert.equal(spacing.get('--toast-inbox-space'),'62px');
+ for(const options of [{tone:'security'},{}]){
+   h.showToast('Global',options);
+   assert.equal(h.toast.dataset.placement,'top');
+   assert.equal(h.toast.dataset.dock,undefined);
+   assert.equal(spacing.size,0);
+ }
+ mobile=false;
+ h.showToast('Desktop',{inbox:true});
+ assert.equal(h.toast.dataset.placement,'top');
+ assert.equal(h.toast.dataset.dock,undefined);
+});
 test('replacing a dismissing status cannot let its old completion hide the new message',()=>{
  const h=harness();h.showToast('Old');h.listeners['dismiss:click']();const old=[...h.timers.values()][0];h.showToast('<b>New</b>');old();
  assert.equal(h.copy.textContent,'<b>New</b>');assert.equal(h.closed(),0);assert.ok(h.toast.classList.contains('is-visible'));

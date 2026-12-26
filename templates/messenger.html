@@ -986,20 +986,34 @@
 
     <div class="message-menu" role="menu" aria-label="Действия с сообщением" hidden data-message-menu>
       <div class="reaction-picker" role="group" aria-label="Реакции">
-        <button type="button" data-message-reaction="👍">👍</button><button type="button" data-message-reaction="❤️">❤️</button><button type="button" data-message-reaction="😂">😂</button><button type="button" data-message-reaction="😮">😮</button><button type="button" data-message-reaction="🙏">🙏</button>
-        <button type="button" data-message-reaction="🔥">🔥</button><button type="button" data-message-reaction="🎯">🎯</button><button type="button" data-message-reaction="🙌">🙌</button><button type="button" data-message-reaction="🤝">🤝</button><button type="button" data-message-reaction="🗑️">🗑️</button>
+        <button type="button" data-message-reaction="❤️">❤️</button>
+        <button type="button" data-message-reaction="👍">👍</button>
+        <button type="button" data-message-reaction="😂">😂</button>
+        <button type="button" data-message-reaction="🔥">🔥</button>
+        <button type="button" data-message-reaction="😮">😮</button>
+        <button type="button" data-message-reaction="😢">😢</button>
+        <button type="button" data-message-reaction="🙏">🙏</button>
+        <button type="button" data-message-reaction="🎯">🎯</button>
+        <button type="button" data-message-reaction="🙌">🙌</button>
+        <button type="button" data-message-reaction="🤝">🤝</button>
+        <button type="button" data-message-reaction="🗑️">🗑️</button>
+        <button type="button" data-menu-reactions aria-expanded="false" aria-label="Все реакции"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
       </div>
-      <button type="button" data-action="menu-reply">Ответить</button>
-      <button type="button" data-action="menu-copy">Копировать</button>
-      <button type="button" data-action="menu-forward">Переслать</button>
-      <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
-      <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
-      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
-      <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
-      <button type="button" data-action="menu-later">Напомнить позже</button>
-      <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
-      <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
-      <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
+      <div class="message-menu-actions">
+        <button type="button" data-action="menu-reply">Ответить</button>
+        <button type="button" data-action="menu-copy">Копировать</button>
+        <button type="button" data-action="menu-forward">Переслать</button>
+        <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
+        <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
+        <button type="button" role="menuitem" data-menu-more aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"/></svg><span>Ещё</span><svg class="ui-icon menu-arrow" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
+        <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
+        <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
+        <button type="button" role="menuitem" data-menu-extra data-menu-back><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-left"/></svg><span>Назад</span></button>
+        <button type="button" data-menu-extra data-action="menu-edit" data-edit-own-message>Изменить</button>
+        <button type="button" data-menu-extra data-action="menu-pin" data-menu-pin-label>Закрепить</button>
+        <button type="button" data-menu-extra data-action="menu-later">Напомнить позже</button>
+        <button type="button" data-menu-extra data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
+      </div>
     </div>
 
     <input type="file" multiple hidden data-file-input>

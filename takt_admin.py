@@ -8,6 +8,9 @@ import re
 from flask import Response, current_app, jsonify, make_response, render_template, request
 from PIL import Image, ImageOps
 
+from takt_message_content import provider_media_from_body
+from takt_message_rows import TEST_COMPANION_PLATFORM_ID
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS registration_events (
@@ -45,6 +48,15 @@ CREATE INDEX IF NOT EXISTS support_log_support ON support_log(support_id,id);
 PLATFORMS = {'android', 'windows', 'macos', 'ios', 'linux', 'native', 'web'}
 STATUSES = {'open', 'in_progress', 'done'}
 KINDS = {'account', 'complaint', 'bug'}
+
+# Use account creation dates even for users who predate the registration log.
+# Bot identities are assigned by the server and cannot be inferred from a username.
+PEOPLE = """
+ SELECT u.id, u.created_at, u.last_seen
+ FROM users u LEFT JOIN account_security a ON a.user_id=u.id
+ WHERE a.deleted_at IS NULL AND (u.platform_user_id IS NULL OR
+    (u.platform_user_id NOT LIKE 'takt:feed:%' AND u.platform_user_id!=:companion))
+"""
 
 # Leave message decisions with the existing moderation routes, including the
 # reporter-visible resolution and its audit trail. Only workflow notes are private.
@@ -120,6 +132,72 @@ def screenshot_bytes(file):
         return out.getvalue()
 
 
+def _reported_content(item, row):
+    excerpt = item['excerpt']
+    if row['message_id'] is None or row['deleted_at'] is not None:
+        status = 'deleted'
+    elif row['id'] is None:
+        status = 'unavailable'
+    # utc_now has second precision. An edit in the report's second cannot
+    # be ordered safely, even if the first 500 characters still match.
+    elif row['edited'] or re.sub(r'\s+', ' ', row['body']).strip()[:500] != excerpt:
+        status = 'edited'
+    else:
+        status = 'original'
+    body = row['body'] if status == 'original' else excerpt
+    try:
+        decoded = provider_media_from_body(body)
+    except (ValueError, OverflowError, RecursionError):
+        # A user can also send an ordinary text message with the media prefix.
+        decoded = None
+    media = None
+    if decoded:
+        media = {k: decoded[k] for k in ('provider', 'kind', 'title')}
+        if media['provider'] == 'takt':
+            media['url'] = decoded['url']  # Resolved exclusively from the bundled catalog.
+        elif not media['title'] or '//' in media['title']:
+            media['title'] = 'GIF' if media['kind'] == 'gif' else 'Стикер'
+        item['excerpt'] = media['title']
+        body = ''
+    elif body.startswith('__TAKT_GIPHY__:'):
+        # Old reports may truncate a provider payload in the middle of a URL.
+        body = item['excerpt'] = 'GIPHY'
+    return dict(status=status, body=body, media=media, attachments=[])
+
+
+def _load_reported_messages(db, items):
+    reports = {item['id']: item for item in items if item['source'] == 'message'}
+    if not reports:
+        return
+    # Do not use the chat serializer here. It includes reply text, forwarding
+    # information, identities and attachment URLs unrelated to the complaint.
+    originals = {}
+    for row in db.execute(f"""
+        SELECT r.id report_id,r.message_id,m.id,m.body,m.deleted_at,
+            CASE WHEN m.edited_at IS NULL OR julianday(m.edited_at)<julianday(r.created_at)
+                 THEN 0 ELSE 1 END edited
+        FROM abuse_reports r LEFT JOIN messages m
+          ON m.id=r.message_id AND m.chat_id=r.chat_id AND m.sender_id=r.subject_user_id
+          AND m.kind!='system' AND julianday(m.created_at)<=julianday(r.created_at)
+        WHERE r.id IN ({','.join('?' for _ in reports)})""", tuple(reports)):
+        item = reports[row['report_id']]
+        item['message'] = _reported_content(item, row)
+        if item['message']['status'] == 'original':
+            originals[row['report_id']] = item['message']
+    if not originals:
+        return
+    for row in db.execute(f"""
+        SELECT r.id, a.original_name, a.content_type, a.size
+        FROM abuse_reports r JOIN messages m ON m.id=r.message_id
+        LEFT JOIN message_attachments link ON link.message_id=m.id
+        JOIN attachments a ON a.id=COALESCE(link.attachment_id,m.attachment_id)
+        WHERE r.id IN ({','.join('?' for _ in originals)})
+          AND julianday(a.created_at)<=julianday(r.created_at)
+        ORDER BY r.id,link.position,a.id""", tuple(originals)):
+        originals[row['id']]['attachments'].append(
+            dict(name=row['original_name'], mime_type=row['content_type'], size=row['size']))
+
+
 def register(app, *, get_db, login_required, csrf_required, current_user_id,
              session_credentials_revoked, utc_now, normalize_username):
     def admin(view):
@@ -140,13 +218,38 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
             return result
         return protected
 
-    @app.get('/admin')
-    @admin
-    def admin_console():
-        response = make_response(render_template('admin.html'))
+    def console_page(template, status=200):
+        response = make_response(render_template(template, status=status), status)
+        response.cache_control.no_store = True
+        response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'")
         return response
+
+    def explain_console_denial(view):
+        @wraps(view)
+        def navigation():
+            response = make_response(view())
+            if response.status_code not in (401, 403):
+                return response
+            # Older browsers may omit Fetch Metadata. A wildcard Accept alone
+            # must never convert JSON failures to HTML.
+            accepts = request.accept_mimetypes
+            if (request.method == 'GET'
+                    and request.headers.get('Sec-Fetch-Mode', 'navigate') == 'navigate'
+                    and 'X-Requested-With' not in request.headers
+                    and 'X-CSRF-Token' not in request.headers
+                    and any(mime.lower() == 'text/html' and quality > 0 for mime, quality in accepts)
+                    and accepts.best_match(('application/json', 'text/html')) == 'text/html'):
+                return console_page('admin-access.html', response.status_code)
+            return response
+        return navigation
+
+    @app.get('/admin')
+    @explain_console_denial
+    @admin
+    def admin_console():
+        return console_page('admin.html')
 
     @app.post('/api/support')
     @login_required
@@ -208,14 +311,70 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
         return page('''SELECT e.id,u.username,e.method,e.source,e.country,e.created_at
             FROM registration_events e JOIN users u ON u.id=e.user_id ORDER BY e.id DESC''')
 
+    @app.get('/api/admin/overview')
+    @admin
+    def overview():
+        db = get_db()
+        now = datetime.fromisoformat(utc_now()).astimezone(UTC)
+        daily = {}
+        for days in range(6, -1, -1):
+            day = (now.date() - timedelta(days=days)).isoformat()
+            daily[day] = dict(date=day, registrations=0, messages=0)
+        params = dict(companion=TEST_COMPANION_PLATFORM_ID, epoch=int(now.timestamp()),
+                      start=next(iter(daily)), now=now.isoformat(),
+                      day=(now - timedelta(days=1)).isoformat(),
+                      week=(now - timedelta(days=7)).isoformat(),
+                      month=(now - timedelta(days=30)).isoformat())
+        # One read snapshot. Only count a person once even with multiple devices.
+        with db:
+            db.execute('BEGIN')
+            users = db.execute(f"""
+                SELECT COUNT(*) total,
+                    COUNT(*) FILTER (WHERE id IN (SELECT user_id FROM user_presence_sessions
+                                                   WHERE active_until > :epoch)) online,
+                    COUNT(*) FILTER (WHERE last_seen BETWEEN :day AND :now) active_24h,
+                    COUNT(*) FILTER (WHERE last_seen BETWEEN :week AND :now) active_7d,
+                    COUNT(*) FILTER (WHERE last_seen BETWEEN :month AND :now) active_30d
+                FROM ({PEOPLE})""", params).fetchone()
+            # Drive the date range from each chat so SQLite can use
+            # idx_messages_chat_created instead of scanning the entire history.
+            totals = dict(registrations_24h=0, messages_24h=0)
+            for row in db.execute(f"""
+                WITH people AS ({PEOPLE})
+                SELECT 'registrations' metric, substr(created_at,1,10) day,
+                       COUNT(*) amount, COUNT(*) FILTER (WHERE created_at>=:day) recent
+                FROM people WHERE created_at BETWEEN :start AND :now GROUP BY day
+                UNION ALL
+                SELECT 'messages', substr(m.created_at,1,10) day,
+                       COUNT(*), COUNT(*) FILTER (WHERE m.created_at>=:day)
+                FROM chats c CROSS JOIN messages m ON m.chat_id=c.id
+                WHERE c.feed_key IS NULL AND m.created_at BETWEEN :start AND :now
+                  AND m.kind!='system' AND m.deleted_at IS NULL AND m.sender_id IN (SELECT id FROM people)
+                GROUP BY day""", params):
+                metric = row['metric']
+                daily[row['day']][metric] = row['amount']
+                totals[metric + '_24h'] += row['recent']
+            queue = dict(open=0, in_progress=0)
+            queue.update(db.execute(f"""SELECT status, COUNT(*) FROM ({QUEUE})
+                                       WHERE status!='done' GROUP BY status"""))
+        return jsonify(as_of=params['now'], users=dict(users), queue=queue, daily=list(daily.values()), **totals)
+
     @app.get('/api/admin/queue')
     @admin
     def admin_queue():
         kind, status = request.args.get('kind', ''), request.args.get('status', '')
         if (kind and kind not in KINDS | {'message'}) or (status and status not in STATUSES):
             return jsonify(error='Проверьте фильтр'), 400
-        return page(f"""SELECT * FROM ({QUEUE}) WHERE (?='' OR kind=?) AND (?='' OR status=?)
-                     ORDER BY created_at DESC,source,id DESC""", (kind, kind, status, status))
+        offset = min(2**31, max(0, request.args.get('offset', 0, type=int)))
+        db = get_db()
+        with db:
+            db.execute('BEGIN')  # Bind page, message bodies and metadata to one read snapshot.
+            rows = db.execute(f"""SELECT * FROM ({QUEUE}) WHERE (?='' OR kind=?) AND (?='' OR status=?)
+                     ORDER BY created_at DESC,source,id DESC LIMIT 41 OFFSET ?""",
+                     (kind, kind, status, status, offset)).fetchall()
+            items = [dict(row) for row in rows[:40]]
+            _load_reported_messages(db, items)
+        return jsonify(items=items, more=len(rows) > 40)
 
     @app.get('/api/admin/log')
     @admin

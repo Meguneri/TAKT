@@ -475,6 +475,11 @@ html[data-native-platform="windows"] .toast[popover][data-placement="top"] { top
 
 /* A background photo transfer only marks the current download control. */
 [data-viewer-download][aria-busy="true"] .ui-icon { opacity: .5; }
+[data-viewer-download][aria-busy="true"][data-download-progress] .ui-icon { visibility: hidden; }
+[data-viewer-download][aria-busy="true"][data-download-progress]::after {
+  inset: 0; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
 .toast .toast-action {
   margin-inline-start: 6px;
   padding: 7px 6px;

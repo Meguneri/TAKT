@@ -415,11 +415,21 @@
       const next = status === 'retry' ? tr('Нет ответа. Повтор через 15 мин', 'Unavailable. Retrying in 15 min')
         : status === 'pending' ? tr('Ожидаем результат', 'Waiting for results')
         : tr('Каждые 6 ч', 'Every 6 hours');
-      const result = status === 'active' && !security.password_leaked ? tr('Утечек не найдено', 'No match') : '';
+      const result = status === 'active' && !security.password_leaked ? tr('Нет совпадений в Pwned Passwords', 'No match in Pwned Passwords') : '';
       return [result, next, last].filter(Boolean).join(' · ');
     };
     const watchPassword = (token, update) => {
-      let fetching = false, checking = false, revision = 0, checkNotice = '';
+      let fetching = false, checking = false, revision = 0, checkNotice = '', countdown, until = 0;
+      const wait = seconds => {
+        until = Date.now() + seconds * 1000;
+        const tick = () => {
+          if (!current(token)) return;
+          const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+          update(false, remaining, true);
+          countdown = remaining ? setTimeout(tick, 1000) : null;
+        };
+        tick();
+      };
       const refresh = async () => {
         if (!current(token) || busy || document.hidden || fetching || checking) return;
         const before = revision;
@@ -433,7 +443,7 @@
             if (changed) {
               security = next;
               if (checkNotice && status.textContent === checkNotice) notice('');
-              update();
+              update(false, Math.max(0, Math.ceil((until - Date.now()) / 1000)));
             }
           }
         } catch {
@@ -444,25 +454,28 @@
       document.addEventListener('visibilitychange', refresh);
       stopWatch = () => {
         clearInterval(timer);
+        clearTimeout(countdown);
         document.removeEventListener('visibilitychange', refresh);
         stopWatch = () => {};
       };
       return async () => {
-        if (!current(token) || busy || checking) return;
+        if (!current(token) || busy || checking || countdown) return;
         if (security.password_monitor.status === 'needs_password') return methodPage(monitorTitle, 'check-password');
         if (!['active', 'retry'].includes(security.password_monitor.status)) return;
         // Preserve any previous warning and ignore an older GET finishing
         // during the manual check. The settings screen stays navigable.
+        let retry = 0;
         ++revision; checking = true; notice(''); update(true);
         try {
           const next = await postIdentity({action:'check-password-now'});
           if (!current(token)) return;
           if (!next.password_monitor) throw Error(tr('Результат проверки недоступен.', 'Check result unavailable.'));
+          retry = 60;
           security = {...security, ...next};
           if (next.password_monitor.status === 'active') {
             notice(next.password_leaked
               ? tr('Пароль найден в утечках. Смените его.', 'Password found in breaches. Change it.')
-              : tr('Проверка завершена. Совпадений не найдено.', 'Check complete. No match found.'), !!next.password_leaked);
+              : tr('В базе Pwned Passwords совпадений нет. Если менеджер паролей предупредил об утечке, смените пароль.', 'No match in Pwned Passwords. If your password manager reported a breach, change this password.'), !!next.password_leaked);
           }
         } catch (error) {
           if (!current(token)) return;
@@ -471,11 +484,11 @@
             security.protected = false;
           }
           const seconds = Number(error.retryAfter);
-          notice(error.status === 429 && seconds > 0
-            ? tr(`Повторите через ${seconds} с.`, `Try again in ${seconds} s.`) : error.message, true);
+          if (error.status === 429 && Number.isFinite(seconds) && seconds > 0) retry = seconds;
+          else notice(error.message, true);
         } finally {
           checking = false;
-          if (current(token)) { checkNotice = status.textContent; update(false); }
+          if (current(token)) { checkNotice = status.textContent; update(false, retry); if (retry) wait(retry); }
         }
       };
     };
@@ -506,7 +519,7 @@
           const alert = button('', passwordPage, 'identity-summary leaked');
           alert.append(icon('shield'), tr('Аккаунт под угрозой  ›','Account at risk  ›'));
           const ok = make('div','identity-summary protected');
-          ok.append(icon('shield'),tr('Аккаунт хорошо защищён','Account well protected'));
+          ok.append(icon('shield'),tr('Двухфакторная защита включена','Two-factor authentication is on'));
           group(tr('Способы входа','Sign-in methods'));
           const password = row('key', tr('Пароль Такта','Takt password'), tr('Сменить','Change'), passwordPage);
           const hint = make('small');
@@ -532,19 +545,23 @@
           if (security.password_monitor) {
             const monitor = row('search', monitorTitle, '', () => void checkNow(),
               'password-monitor', monitorHint(security.password_monitor));
-            const update = (checking = false) => {
+            const update = (checking = false, remaining = 0) => {
               const watch = security.password_monitor;
               monitor.querySelector('small').textContent = monitorHint(watch);
-              const unavailable = checking || watch.status === 'disabled' || watch.status === 'pending';
+              const unavailable = checking || remaining > 0 || watch.status === 'disabled' || watch.status === 'pending';
               monitor.disabled = unavailable || busy;
               monitor.toggleAttribute('data-unavailable', unavailable);
               monitor.setAttribute('aria-busy', String(checking));
               monitor.querySelector('.account-security-chevron').hidden = unavailable;
               monitor.querySelector('.method-status').textContent = checking ? tr('Проверяем…','Checking…')
+                : remaining ? tr(`Через ${remaining} с`, `In ${remaining} s`)
                 : ['active', 'retry'].includes(watch.status) ? tr('Проверить сейчас','Check now') : '';
             };
             update();
-            const checkNow = watchPassword(token, checking => { renderRisk(); update(checking); });
+            const checkNow = watchPassword(token, (checking, remaining, tick) => {
+              if (!tick) renderRisk();
+              update(checking,remaining);
+            });
           }
           const factor = tr('Двухфакторная защита','Two-factor authentication');
           row('shield',factor,security.two_factor ? on : off, () => methodPage(factor,security.two_factor ? 'otp-off' : 'otp-start'));

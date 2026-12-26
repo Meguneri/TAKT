@@ -143,7 +143,11 @@ window.TaktOutboxMessages = ({
     let previousRow = current ? null : messageArea.lastElementChild;
     while (previousRow && !previousRow.matches('.message-row[data-message-id]')) previousRow = previousRow.previousElementSibling;
     const showIdentity = current ? current.dataset.messageGroupStart !== 'false' : isMessageGroupStartAfterRow(message, previousRow);
-    const nextRow = messageRow(message, chatKind, showIdentity, contentSignature);
+    const nextRow = messageRow(message, chatKind, showIdentity, contentSignature, current?.dataset.messageGroupEnd !== 'false');
+    if (!showIdentity && previousRow?.dataset.messageGroupEnd === 'true') {
+      previousRow.dataset.messageGroupEnd = 'false';
+      previousRow.querySelector(':scope > .message-author-avatar')?.remove();
+    }
     if (current) { retainMessageMedia(current, nextRow, message); releaseObservedMedia(current); current.replaceWith(nextRow); } else {
       messageArea.querySelector('.empty-conversation')?.remove(); messageArea.append(nextRow);
       // The composer has already collapsed. Keep the end anchored while the

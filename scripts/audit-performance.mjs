@@ -148,18 +148,21 @@ try {
     assert.ok(result.chatHistoryReadyMs<10000,`${name}: opening history took ${result.chatHistoryReadyMs} ms`);
     await page.waitForSelector('.message-row');await delay(400);
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
-    const peerMessageAvatar=page.locator('.message-area [data-avatar-expected-user-id="2"]').first();
-    // The preceding desktop resume leaves a long same-sender group. Its single
-    // avatar can be above the virtual window on mobile; scroll to the identity
-    // instead of assuming every visible message repeats an avatar.
-    for(let attempt=0;attempt<6 && await peerMessageAvatar.count()===0;attempt++) {
-      await page.locator('.message-area').evaluate(area=>{area.scrollTop=Math.max(0,area.scrollTop-area.clientHeight);});
-      await delay(180);
+    for (const [sender, ownerId] of [['incoming', 2], ['outgoing', 1]]) {
+      const avatar=page.locator(`.message-area .is-direct.${sender} > .message-author-avatar`).last();
+      result.peerAvatars.push(await inspectPeerAvatar(page, avatar, ownerId, `${name}:direct-${sender}`));
     }
-    result.peerAvatars.push(await inspectPeerAvatar(page,peerMessageAvatar,2,`${name}:peer-message`));
-    for(let attempt=0;attempt<5;attempt++) {
-      await page.locator('.message-area').evaluate(area=>{area.scrollTop=area.scrollHeight;});
-      await delay(180);
+    // Keep the direct chat scroll and measurements intact while checking groups.
+    const groupPage=await context.newPage();
+    try {
+      await groupPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
+      await groupPage.locator('.view-card[data-chat-id="2"]').click();
+      const peerMessageAvatar=groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"]').last();
+      await peerMessageAvatar.scrollIntoViewIfNeeded({timeout:15000});
+      result.peerAvatars.push(await inspectPeerAvatar(groupPage,peerMessageAvatar,3,`${name}:peer-message`));
+      result.loadedMessageAvatars=await groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"] img').count();
+    } finally {
+      await groupPage.close();
     }
     await page.locator('.chat-profile-trigger').click();
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('[data-peer-profile-avatar]'),2,`${name}:peer-profile`));
@@ -253,7 +256,6 @@ try {
     assert.equal(result.realtimeAbortRecovered,true,`${name}: realtime abort probe did not run`);
     result.loadedProfileAvatars=result.peerAvatars.length;
     if(process.env.TAKT_AUDIT_AVATARS_ONLY==='1') {
-      result.loadedMessageAvatars=await page.locator('.message-area [data-avatar-expected-user-id="2"] img').count();
       result.errors=await page.evaluate(()=>window.auditErrors);
       assert.deepEqual(result.errors,[]);
       await page.screenshot({path:resolve(output,`${name}-avatars.png`)});
@@ -319,9 +321,20 @@ try {
       `Selection retained unrelated invisible history: ${result.selectionWindowRows} rows for a ${result.selectedRowSpan}-row selection`);
     await page.evaluate(()=>getSelection().removeAllRanges());
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
-    await page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last()
-      .locator('[data-action="message-menu"]').evaluate(button=>button.click());
-    await page.locator('[data-action="menu-edit"]').click();
+    // The preceding viewport leaves a burst of incoming messages in this chat.
+    // Mount the nearest editable row instead of assuming it is still at the tail.
+    const latestOutgoing=async()=>{
+      const row=page.locator('.message-row.outgoing:not(.is-window-retained)').filter({has:page.locator('.message-body')}).last();
+      for(let attempt=0;attempt<20 && !(await row.count());attempt++){
+        await page.locator('.message-area').evaluate(area=>{area.scrollTop=Math.max(0,area.scrollTop-area.clientHeight);});
+        await delay(180);
+      }
+      await row.scrollIntoViewIfNeeded();
+      return row;
+    };
+    const editRow=await latestOutgoing();
+    await editRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
+    await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
     const editor=page.locator('.inline-message-edit-input');
     await replaceEditorText(page,editor,'Несохранённое изменение для проверки прокрутки');
     await editor.evaluate(input=>{window.auditEditor=input;input.setSelectionRange(4,8);});
@@ -331,7 +344,7 @@ try {
     assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
     await page.keyboard.press('Escape');
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
-    const deleteRow=page.locator('.message-row.outgoing').filter({has:page.locator('.message-body')}).last();
+    const deleteRow=await latestOutgoing();
     const deleteMessageId=await deleteRow.getAttribute('data-message-id');
     assert.match(deleteMessageId,/^\d+$/,'Delete audit requires a persisted outgoing message');
     await deleteRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
@@ -424,7 +437,11 @@ try {
     const viewerNavigationButton=await viewerNextButton.isEnabled()?viewerNextButton:viewerPreviousButton;
     assert.equal(await viewerNavigationButton.isEnabled(),true,`${name}: opened media has no navigable gallery neighbour`);
     await viewerNavigationButton.click();
+    assert.equal(await downloadButton.isEnabled(),true,'A different photo must be available for a parallel download');
+    assert.equal(await downloadButton.getAttribute('data-download-progress'),null);
+    await (viewerNavigationButton===viewerNextButton?viewerPreviousButton:viewerNextButton).click();
     assert.equal(await downloadButton.isDisabled(),true,'Changing gallery items reset an active download');
+    assert.equal(await downloadButton.getAttribute('data-download-progress'),'50%');
     await page.screenshot({path:resolve(output,`${name}-download-progress.png`)});
     await page.evaluate(()=>window.auditFinishDownload());
     await page.waitForFunction(()=>!document.querySelector('[data-action="viewer-download"]').disabled);

@@ -93,21 +93,21 @@ window.TaktInboxActions = ({
       await loadState(true);
       showToast(card?.dataset.status === 'later'
         ? tr('Напоминание отменено', 'Reminder cancelled')
-        : tr('Убрано из входящих. Сообщение осталось в чате.', 'Dismissed from Inbox. The message is still in the chat.'));
+        : tr('Убрано из входящих. Сообщение осталось в чате.', 'Dismissed from Inbox. The message is still in the chat.'), {inbox:true});
     }
     catch (error) { card?.classList.remove('is-resolving'); showToast(error.message); }
   };
 
   const restoreInboxItem = (target) => {
     const id = Number(target.closest('.inbox-card')?.dataset.inboxId);
-    if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast(tr('Сообщение возвращено во входящие', 'Message returned to Inbox'))).catch((error) => showToast(error.message));
+    if (id) void updateInbox(id, 'active').then(() => loadState(true)).then(() => showToast(tr('Сообщение возвращено во входящие', 'Message returned to Inbox'), {inbox:true})).catch((error) => showToast(error.message));
   };
 
   const clearInbox = () => {
     const activeIds = (getState()?.inbox || []).filter((item) => item.status === 'active').map((item) => item.id);
     list.querySelectorAll('.inbox-card').forEach((card) => card.classList.add('is-resolving'));
     void Promise.all(activeIds.map((id) => updateInbox(id, 'done')))
-      .then(() => loadState(true)).then(() => showToast(tr('Все входящие разобраны', 'All inbox messages are handled'))).catch((error) => {
+      .then(() => loadState(true)).then(() => showToast(tr('Все входящие разобраны', 'All inbox messages are handled'), {inbox:true})).catch((error) => {
         list.querySelectorAll('.inbox-card').forEach((card) => card.classList.remove('is-resolving'));
         showToast(error.message);
       });

@@ -261,39 +261,79 @@ test('artwork palettes keep the editor hint and time readable on light and dark 
   }
 });
 
-test('ten quick reactions stay reachable without covering menu actions in portrait and landscape', async t => {
-  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+test('glass menu leaves the chat untouched and keeps every action and reaction reachable', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser(), ignoreDefaultArgs:['--hide-scrollbars']});
   t.after(() => browser.close());
   const source = readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
   const menu = source.slice(source.indexOf('<div class="message-menu"'),source.indexOf('<div class="toast"'));
+  const controls = readFileSync(new URL('../static/js/conversation-menus.js',import.meta.url),'utf8');
   for (const [width,height,touch] of [[320,568,true],[390,844,true],[785,360,true],[1024,768,true],[1360,760,false]]) {
     const page = await browser.newPage({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce'});
-    await page.setContent(`<!doctype html><html data-theme="dark"><head><style>${css}</style></head>
-      <body><main class="messenger-app">${menu}</main></body></html>`);
-    const result = await page.evaluate(() => {
-      const menu = document.querySelector('[data-message-menu]');
-      menu.hidden=false;
-      if (innerWidth>820) { menu.style.left = '12px'; menu.style.top = '8px'; }
-      for (const effect of document.getAnimations()) if (effect.effect.getTiming().iterations !== Infinity) effect.finish();
-      const buttons = [...menu.querySelectorAll('[data-message-reaction]')];
-      const reachable = node => {
-        const r = node.getBoundingClientRect();
-        return node.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
-      };
-      const accessible = buttons.every(reachable);
-      const target = Math.min(...buttons.map(button => {
-        const rect = button.getBoundingClientRect();
-        return Math.min(rect.width,rect.height);
-      }));
-      const overflow = menu.scrollWidth>menu.clientWidth || document.body.scrollWidth>innerWidth;
-      const reply = reachable(menu.querySelector('[data-action="menu-reply"]'));
-      const last = menu.querySelector('[data-action="menu-delete"]');
-      last.hidden=false;
-      menu.scrollTop=menu.scrollHeight;
-      return {width:innerWidth, height:innerHeight, count:buttons.length, target, accessible, overflow, reply, end:reachable(last)};
+    page.setDefaultTimeout(1800);
+    await page.setContent(`<!doctype html><html data-theme="dark" data-theme-variant="aurora"><head><style>${css}</style></head>
+      <body><main class="messenger-app"><div id="area"><div class="message-row outgoing is-direct" data-message-id="1">
+      <div class="message-bubble" style="position:fixed;right:12px;top:90px;width:149px;height:47px;">Test</div>
+      </div></div>${menu}</main></body></html>`);
+    await page.addScriptTag({content:controls});
+    await page.evaluate(()=>{
+      const none=()=>{}, area=document.querySelector('#area');
+      window.controls=TaktConversationMenus({
+        app:document.body,messageArea:area,messageMenu:document.querySelector('.message-menu'),
+        messagesById:new Map([['1',{id:1,mine:true,reactions:[{emoji:'😢',mine:true}]}]]),
+        pinnedMessageIds:new Set(),getState:()=>({chats:[]}),getActiveChatId:()=>1,onMessageMenu:none,
+        showPopover:n=>n.hidden=false,hidePopover:n=>n.hidden=true,
+        isEditableOwnMessage:()=>true,canSaveMessage:()=>true,syncSavedAction:none,
+        mobileLayoutPreference:matchMedia('(max-width:820px)'),clearMobileMessageSelection:none,
+        dismissMobileKeyboard:none,tr:ru=>ru,
+      });
     });
-    assert.equal(result.count,10);
-    assert.ok(result.target >= (touch?44:32) && result.accessible && !result.overflow && result.reply && result.end,JSON.stringify(result));
+    for (const edge of ['center','bottom','top','long']) {
+      const state=await page.evaluate(edge=>{
+        const b=document.querySelector('.message-bubble'), mm=document.querySelector('.message-menu');
+        controls.closeMessageMenu();
+        b.style.top=({center:'90px',bottom:(innerHeight-56)+'px',top:'9px',long:'-90px'})[edge];
+        b.style.height=edge==='long'?'180vh':'47px';
+        const before=b.getBoundingClientRect();
+        controls.openMessageMenu(b,{x:innerWidth-3,y:innerHeight-3});
+        const a=mm.querySelector('.message-menu-actions'), picker=mm.querySelector('.reaction-picker');
+        const style=getComputedStyle(mm);
+        return {unchanged:before.y===b.getBoundingClientRect().y&&before.x===b.getBoundingClientRect().x&&
+          document.querySelectorAll('.message-bubble').length===1 && style.backdropFilter==='none'
+          && style.backgroundColor==='rgba(0, 0, 0, 0)' && getComputedStyle(b).filter==='none',
+          panels:[a,picker].map(node=>{
+            const r=node.getBoundingClientRect();
+            return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth && node.scrollWidth<=node.clientWidth;
+          }),scrolls:a.scrollHeight>a.clientHeight,above:a.getBoundingClientRect().bottom<=picker.getBoundingClientRect().top,
+          below:a.getBoundingClientRect().top>=picker.getBoundingClientRect().bottom};
+      },edge);
+      assert.ok(state.unchanged && state.panels.every(Boolean) && (state.above || state.below),JSON.stringify({width,edge,state}));
+      if(height>500 && edge!=='long') assert.equal(state.scrolls,false);
+    }
+    const buttons=page.locator('[data-message-reaction]:visible');
+    assert.ok([5,6].includes(await buttons.count()));
+    assert.equal(await page.locator('[data-action="menu-save"] use').getAttribute('href'),'#icon-star');
+    assert.ok(await page.locator('[data-action="menu-edit"]').isHidden());
+    const more=page.locator('[data-menu-more]');
+    await more.click();
+    for(const action of ['edit','pin','later','dispute-analysis']) assert.ok(await page.locator('[data-action="menu-'+action+'"]').isVisible());
+    await page.locator('[data-menu-back]').click();
+    await page.locator('[data-menu-reactions]').click();
+    assert.equal(await buttons.count(),11);
+    assert.equal(await page.locator('[data-message-reaction="😢"]').getAttribute('aria-pressed'),'true');
+    const targets=await buttons.evaluateAll(list=>list.map(button=>{
+      const r=button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))?Math.min(r.width,r.height):0;
+    }));
+    assert.ok(Math.min(...targets)>=(touch?44:32),JSON.stringify({width,targets}));
+    await page.keyboard.press('Escape');
+    assert.ok(await more.isVisible());
+    await more.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.ok(await page.locator('[data-menu-back]').isVisible());
+    await page.keyboard.press('Escape');
+    assert.ok(await more.evaluate(b=>b===document.activeElement));
+    await page.keyboard.press('End');
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'menu-delete');
     await page.close();
   }
 });

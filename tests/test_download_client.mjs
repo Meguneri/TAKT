@@ -69,6 +69,67 @@ test('photo handoff uses the original, skips success UI, and never sends failed 
 const photo = id => ({url:'/api/attachments/'+id,kind:'image',download:id+'.jpg'});
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 
+test('the shared viewer button restores each transfer when switching between a photo and a video',async()=>{
+ const jobs=[];
+ const h=harness(true,{download:(_url,_name,progress)=>new Promise(resolve=>jobs.push({progress,resolve}))});
+ const select=index=>{h.context.viewerIndex=index;h.context.api.syncPhotoDownload();};
+ h.context.viewerItems.push(photo(8));
+ select(1);
+ const image=h.download();
+ jobs[0].progress({received:23,total:100});
+ select(0);
+ const video=h.download();
+ jobs[1].progress({received:34,total:100});
+ select(1);
+ jobs[1].progress({received:42,total:100});
+ assert.equal(h.button.dataset.downloadProgress,'23%');
+ assert.equal(h.secondaryButton.dataset.downloadProgress,'42%');
+ select(0);
+ assert.equal(h.button.dataset.downloadProgress,'42%');
+ select(1);
+ jobs[1].resolve({status:'cancelled'});
+ await video;
+ assert.equal(h.button.dataset.downloadProgress,'23%');
+ assert.equal(h.button.disabled,true);
+ jobs[0].resolve({status:'saved'});
+ await image;
+ assert.equal(h.button.dataset.downloadProgress,undefined);
+ assert.equal(h.button.disabled,false);
+ assert.deepEqual(h.calls,[]);
+});
+
+test('browser photo streams show actual byte progress only for known unencoded sizes',async()=>{
+ for (const encoding of [null,'gzip']) {
+  const h=harness();
+  const item={kind:'image',url:'/api/avatar/5.png'};
+  h.context.viewerItems[0]=item;
+  h.context.window.TaktDownloads=null;
+  h.context.window.setTimeout=()=>{};
+  let stream,blob;
+  const headers={'Content-Length':'4','Content-Type':'image/png'};
+  if(encoding) headers['Content-Encoding']=encoding;
+  Object.assign(h.context,{
+   Response,TransformStream,
+   URL:class extends URL {static createObjectURL(data){blob=data;return 'blob:test';}},
+   fetch:async()=>new Response(new ReadableStream({start(c){stream=c;}}),{headers}),
+   document:{body:{append(){}},createElement:()=>({click(){},remove(){}})},
+  });
+  const pending=h.download();
+  await tick();
+  stream.enqueue(Uint8Array.of(1,2));
+  await tick();
+  assert.equal(h.button.dataset.downloadProgress,encoding?undefined:'50%');
+  stream.enqueue(Uint8Array.of(3,4));
+  stream.close();
+  await pending;
+  assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())],[1,2,3,4]);
+  assert.equal(blob.type,'image/png');
+  assert.equal(h.button.dataset.downloadProgress,undefined);
+  assert.equal(h.button.disabled,false);
+  assert.deepEqual(h.calls,[]);
+ }
+});
+
 test('two active transfers, deduplicated FIFO overflow and no stale jobs after logout', async()=>{
  const started=[];
  const h=harness(true,{download:(url,name)=>new Promise(resolve=>started.push({name,resolve}))});

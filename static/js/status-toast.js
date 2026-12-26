@@ -115,7 +115,7 @@ window.TaktStatusToast = ({
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(hideToast, Number(toast.dataset.duration) || 3200);
   };
-  const showToast = (text, { tone = 'info', placement = 'top', avoidMessageId, actionLabel, onAction } = {}) => {
+  const showToast = (text, { tone = 'info', placement = 'top', avoidMessageId, actionLabel, onAction, inbox = false } = {}) => {
     window.clearTimeout(toastTimer);
     stopTrackingClearance();
     const label = String(text);
@@ -164,7 +164,15 @@ window.TaktStatusToast = ({
     if (!dialogToast && typeof toast.showPopover === 'function') {
       if (!toast.matches(':popover-open')) toast.showPopover();
     }
-    if (!dialogToast && (contextual || placement === 'bottom')) trackClearance(contextual && placement !== 'bottom', avoidMessageId);
+    // Only confirmations from the visible mobile Inbox belong below its
+    // tabs. Never move global alerts or a late response after navigation.
+    if (!dialogToast && inbox && tone === 'info' && !app.classList.contains('chat-open')
+        && window.matchMedia('(max-width: 820px), (pointer: coarse) and (max-height: 520px)').matches
+        && app.querySelector('[data-filter-row]:not([hidden])')) {
+      trackClearance(true);
+    } else if (!dialogToast && (contextual || placement === 'bottom')) {
+      trackClearance(contextual && placement !== 'bottom', avoidMessageId);
+    }
     toast.classList.add('is-visible');
     const enterOffset = toast.dataset.placement === 'bottom' && toast.dataset.dock !== 'chat-top' ? 8 : -8;
     playMotion(toast, [{ opacity: 0, transform: `translateY(${enterOffset}px) scale(.97)` }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });

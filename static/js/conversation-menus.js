@@ -145,7 +145,86 @@ window.TaktConversationMenus = ({
     tipTimer = setTimeout(hideEditTip, 2400);
   }
   const menuChoices = () => [...messageMenu.querySelectorAll('button:not(:disabled)')].filter(b => b.getClientRects().length);
+  const picker = messageMenu?.querySelector('.reaction-picker');
+  const actions = messageMenu?.querySelector('.message-menu-actions');
+  const toggleReactions = picker?.querySelector('[data-menu-reactions]');
+  const more = actions?.querySelector('[data-menu-more]');
+  const back = actions?.querySelector('[data-menu-back]');
+  let anchorBubble, anchorPoint, placementFrame;
+
+  // The original bubble stays in the timeline. Place just the two glass
+  // surfaces around it, inside the visible WebView and its safe insets.
+  const placeMessageMenu = () => {
+    if (!anchorBubble || messageMenu.hidden) return;
+    if (!messageArea.contains(anchorBubble)) return closeMessageMenu();
+    const b = anchorBubble.getBoundingClientRect();
+    const frame = messageMenu.getBoundingClientRect();
+    const view = window.visualViewport;
+    const top = Math.max(0, (view?.offsetTop || 0) - frame.top);
+    const bottom = Math.min(frame.height, (view ? view.offsetTop + view.height : innerHeight) - frame.top);
+    const gap = 8;
+    const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
+    const end = b.left + b.right > frame.left + frame.right;
+    const place = (panel, y) => {
+      const x = (end ? b.right - panel.offsetWidth : b.left) - frame.left;
+      panel.style.left = clamp(x, 0, frame.width - panel.offsetWidth) + 'px';
+      panel.style.top = clamp(y, top, bottom - panel.offsetHeight) + 'px';
+      panel.style.transformOrigin = (end ? 'right ' : 'left ') + (y < upper ? 'bottom' : 'top');
+    };
+    const upper = b.top - frame.top - gap;
+    const lower = b.bottom - frame.top + gap;
+    const above = upper - top, below = bottom - lower;
+    picker.style.maxHeight = Math.max(0, bottom - top) + 'px';
+    const strip = picker.offsetHeight;
+    if (actions.hidden) {
+      place(picker, above >= strip || above > below ? upper - strip : lower);
+      return;
+    }
+    const full = actions.scrollHeight + actions.offsetHeight - actions.clientHeight;
+    const down = below >= full || (above < full && below >= above);
+    const together = (down ? above : below) < strip || (!down && above >= full + gap + strip);
+    const room = (down ? below : above) - (together ? strip + gap : 0);
+    const available = Math.max(0, bottom - top - strip - gap);
+    // A quote, video or tall message can fill the entire viewport. Keep
+    // the controls together near the pointer, not on opposite screen edges.
+    const long = room < 150;
+    actions.style.maxHeight = Math.min(available, long ? available : room) + 'px';
+    const height = actions.offsetHeight;
+    if (long || together) {
+      const point = anchorPoint?.y ?? (b.top + b.bottom) / 2;
+      const start = long ? point - frame.top - strip / 2 : down ? lower : upper - strip - gap - height;
+      const y = clamp(start, top, bottom - strip - gap - height);
+      place(picker, down ? y : y + height + gap);
+      place(actions, down ? y + strip + gap : y);
+    } else {
+      place(picker, down ? upper - strip : lower);
+      place(actions, down ? lower : upper - height);
+    }
+  };
+  const queuePlacement = () => {
+    if (!anchorBubble || placementFrame) return;
+    placementFrame = requestAnimationFrame(() => { placementFrame = null; placeMessageMenu(); });
+  };
+  const setMenuPage = (extra, expanded, focus) => {
+    actions.classList.toggle('is-expanded', extra);
+    actions.hidden = expanded;
+    actions.scrollTop = picker.scrollTop = 0;
+    picker.classList.toggle('is-expanded', expanded);
+    toggleReactions.setAttribute('aria-expanded', String(expanded));
+    toggleReactions.setAttribute('aria-label', expanded ? tr('Свернуть реакции', 'Collapse reactions') : tr('Все реакции', 'All reactions'));
+    placeMessageMenu();
+    focus?.focus({preventScroll:true});
+  };
   if (messageArea && messageMenu) {
+    window.addEventListener('resize', queuePlacement);
+    window.visualViewport?.addEventListener('resize', queuePlacement);
+    messageArea.addEventListener('scroll', queuePlacement, {passive:true});
+    more.addEventListener('click', () => setMenuPage(true, false, back));
+    back.addEventListener('click', () => setMenuPage(false, false, more));
+    toggleReactions.addEventListener('click', () => {
+      const expanded = !actions.hidden;
+      setMenuPage(actions.classList.contains('is-expanded'), expanded, expanded ? picker.querySelector('button') : toggleReactions);
+    });
     // Some WebViews capture the pointer for swipe-to-reply and never send
     // contextmenu. Do not steal native text selection, links or a drag.
     let hold, suppressHoldClick = false;
@@ -201,7 +280,7 @@ window.TaktConversationMenus = ({
     window.addEventListener('resize', hideEditTip);
     const actionIcons = {reply:'reply', copy:'copy', forward:'forward', edit:'pencil', save:'star', favorite:'star',
       pin:'pin', later:'clock', 'dispute-analysis':'stars', report:'flag', delete:'trash'};
-    for (const button of messageMenu.querySelectorAll(':scope > button[data-action]')) {
+    for (const button of actions.querySelectorAll('button[data-action]')) {
       const icon = actionIcons[button.dataset.action.slice(5)];
       if (!icon) continue;
       const label = document.createElement('span');
@@ -228,9 +307,21 @@ window.TaktConversationMenus = ({
       }
     });
     messageMenu.addEventListener('keydown', event => {
+      if (event.key === 'ArrowRight' && event.target === more) {
+        event.preventDefault();
+        setMenuPage(true, false, back);
+        return;
+      }
+      if (event.key === 'ArrowLeft' && actions.classList.contains('is-expanded') && actions.contains(event.target)) {
+        event.preventDefault();
+        setMenuPage(false, false, more);
+        return;
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        if (actions.hidden) return setMenuPage(actions.classList.contains('is-expanded'), false, toggleReactions);
+        if (actions.classList.contains('is-expanded')) return setMenuPage(false, false, more);
         const anchor = keyboardAnchor;
         closeMessageMenu();
         if (anchor?.isConnected) anchor.focus({preventScroll:true});
@@ -283,31 +374,16 @@ window.TaktConversationMenus = ({
     const mediaAction = messageMenu.querySelector('[data-media-message]');
     mediaAction.hidden = !message.media?.provider_id;
     if (!mediaAction.hidden) syncFavoriteMessageMenu();
-    let section = 0;
-    for (const button of messageMenu.querySelectorAll(':scope > button:not([hidden])')) {
-      const key = button.dataset.action.slice(5);
-      const next = ['reply','copy','forward','edit'].includes(key) ? 0 : ['report','delete'].includes(key) ? 2 : 1;
-      button.toggleAttribute('data-menu-section', next > section);
-      section = next;
-    }
+    more.querySelector('span').textContent = tr('Ещё', 'More');
+    back.querySelector('span').textContent = tr('Назад', 'Back');
     if (mobileLayoutPreference.matches) {
       clearMobileMessageSelection();
       dismissMobileKeyboard();
-      messageMenu.style.removeProperty('left');
-      messageMenu.style.removeProperty('top');
-      showPopover(messageMenu);
-    } else if (coordinates) {
-      showPopover(messageMenu);
-      // A scale-in animation changes getBoundingClientRect. Clamp using
-      // the final layout dimensions, including for large system fonts.
-      const width = messageMenu.offsetWidth;
-      const height = messageMenu.offsetHeight;
-      const left = Math.max(8, Math.min(window.innerWidth - width - 8, coordinates.x));
-      const bottom = window.innerHeight - height - 8;
-      const top = Math.max(8, Math.min(bottom, coordinates.y <= bottom ? coordinates.y : coordinates.y - height));
-      messageMenu.style.left = `${left}px`; messageMenu.style.top = `${top}px`;
-    } else positionPopover(messageMenu, target);
-    messageMenu.scrollTop = 0;
+    }
+    anchorBubble = row.querySelector('.message-bubble') || row;
+    anchorPoint = coordinates;
+    showPopover(messageMenu);
+    setMenuPage(false, false);
     if (!coordinates && target.matches?.('.message-menu-trigger:focus-visible')) {
       keyboardAnchor = target;
       menuChoices().find(button => button.dataset.action)?.focus({preventScroll:true});
@@ -316,6 +392,7 @@ window.TaktConversationMenus = ({
 
   const closeMessageMenu = () => {
     keyboardAnchor = null;
+    anchorBubble = anchorPoint = null;
     hidePopover(messageMenu);
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
   };

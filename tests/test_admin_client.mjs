@@ -159,3 +159,73 @@ test('console notifies about every new registration and hides private data on ac
     assert.match(await page.locator('#notice').innerText(),/Доступ закрыт/);
   } finally { await browser.close(); }
 });
+
+test('overview shows unique activity and daily counts, links to queues and clears on logout', async t => {
+  const browser = await launch();
+  t.after(()=>browser.close());
+  const sticker='/api/packs/hots/stickers-heroes-v2-04.svg#malfurion';
+  const longText='Начало\n'+'я'.repeat(1000)+'\nКонец <img onerror=alert(1)>';
+  const messages=[
+    {status:'original',media:{provider:'takt',kind:'sticker',title:'Малфурион',url:sticker}},
+    {status:'original',body:longText,attachments:[{name:'Фото 1.jpg',size:32768,mime_type:'image/jpeg'}]},
+    {status:'edited',body:'Сохранённый текст'},
+    {status:'deleted',media:{provider:'giphy',kind:'gif',title:'Танец',url:'https://example.org/a.gif'}},
+    {status:'unavailable',media:{provider:'takt',kind:'sticker',title:'Неизвестный',url:'//example.org/b.svg'}},
+  ];
+  const items=messages.map((message,i)=>({id:i+1,kind:'message',source:'message',message,reporter:'tester',
+    excerpt:'__TAKT_STICKER__:1:hots-malfurion',details:'Рассмотрите жалобу',status:'open',created_at:'2026-12-25T12:00:00Z'}));
+  for (const width of [320,1280]) {
+    const page=await browser.newPage({viewport:{width,height:980}});
+    page.setDefaultTimeout(3500);
+    const requests=[],errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.route('**/*',async route=>{
+      const req=route.request(), url=new URL(req.url()), path=url.pathname;
+      if (url.origin!=='https://test.invalid') { errors.push(url.origin);return route.abort(); }
+      if (path==='/admin') return route.fulfill({contentType:'text/html',body:read('templates/admin.html')});
+      if (path.startsWith('/static/')) return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.svg')?'image/svg+xml':'text/css',body:read(path.slice(1))});
+      if (path===sticker.split('#')[0]) return route.fulfill({contentType:'image/svg+xml',body:read('static'+path.slice(4))});
+      if (path==='/api/session') return route.fulfill({json:{authenticated:true,csrf_token:'demo',user:{id:1}}});
+      if (req.headers()['x-csrf-token']!=='demo') return route.fulfill({status:403,json:{code:'CSRF'}});
+      requests.push(path+url.search);
+      if (path==='/api/admin/overview') return route.fulfill({json:{
+        as_of:'2026-12-26T12:15:00Z',users:{online:3,active_24h:19,active_7d:82,active_30d:110,total:142},
+        registrations_24h:7,messages_24h:978,queue:{open:5,in_progress:2},
+        daily:[1,4,11,6,3,0,7].map((n,i)=>({date:'2026-12-'+(20+i),registrations:n,messages:132*i}))}});
+      return route.fulfill({json:{items:path==='/api/admin/queue'?items:[]}});
+    });
+    await page.goto('https://test.invalid/admin');
+    const list=page.locator('#list');
+    await list.getByText('Малфурион',{exact:false}).first().waitFor();
+    assert.equal(await page.locator('header img').evaluate(img=>img.decode().then(()=>img.naturalWidth>0)),true);
+    assert.equal(await list.locator('img').count(),1);
+    assert.equal(await list.locator('img').getAttribute('src'),sticker);
+    assert.ok(await list.locator('img').evaluate(img=>img.decode().then(()=>img.naturalWidth>0)));
+    assert.equal(await list.locator('[onerror]').count(),0);
+    if(process.env.TAKT_SHOTS)await page.screenshot({path:process.env.TAKT_SHOTS+'/evidence-'+width+'.png'});
+    const text=await list.textContent();
+    assert.ok(text.includes(longText) && text.includes('Фото 1.jpg') && text.includes('Танец'));
+    assert.doesNotMatch(text,/TAKT_STICKER|example.org/);
+    assert.match(text,/изменено/i);assert.match(text,/удалено/i);
+    const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+    assert.ok(await fits());
+    await page.locator('[data-tab=overview]').click();
+    await list.getByText('Сейчас онлайн').waitFor();
+    assert.equal(await list.locator('tbody tr').count(),7);
+    assert.ok(await page.locator('nav button').evaluateAll(bs=>bs.every(b=>b.scrollWidth<=b.clientWidth+1)));
+    for (const number of ['3','19','82','110','142','978']) assert.ok((await list.innerText()).includes(number));
+    assert.ok(await fits());
+    assert.ok(await page.locator('footer').isHidden());
+    if(process.env.TAKT_SHOTS)await page.screenshot({path:process.env.TAKT_SHOTS+'/admin-'+width+'.png',fullPage:true});
+    await list.getByRole('button',{name:/В работе/}).click();
+    await page.locator('#list article').first().waitFor();
+    assert.equal(await page.inputValue('#status'),'in_progress');
+    assert.ok(requests.some(url=>url.includes('status=in_progress')));
+    await page.locator('[data-tab=overview]').click();
+    await list.getByText('Сейчас онлайн').waitFor();
+    await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'takt.startup.account.v1',newValue:'4'})));
+    assert.equal(await list.innerText(),'');
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+});
