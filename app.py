@@ -3560,7 +3560,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not 8 <= len(password) <= 1024:
             return jsonify({"error": "Пароль должен содержать от 8 до 1024 символов"}), 400
         leaked = takt_identity.check_password(password)
-        if warning := takt_identity.leak_warning(leaked, payload):
+        if warning := takt_identity.leak_warning(leaked, payload, password):
             return jsonify(warning), 409
         connection = get_db()
         try:

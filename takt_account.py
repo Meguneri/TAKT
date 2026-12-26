@@ -136,7 +136,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         if error:
             return error
         leaked = takt_identity.check_password(password)
-        if warning := takt_identity.leak_warning(leaked, payload):
+        if warning := takt_identity.leak_warning(leaked, payload, password):
             return private_response(warning, 409)
         password_hash = generate_password_hash(password)
         if error := lock_authenticated_mutation(user):
@@ -180,7 +180,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         if not valid_recovery(row):
             return private_response({'error': 'Логин или код восстановления не подходит', 'code': 'RECOVERY_INVALID'}, 401)
         leaked = takt_identity.check_password(password)
-        if warning := takt_identity.leak_warning(leaked, payload):
+        if warning := takt_identity.leak_warning(leaked, payload, password):
             return private_response(warning, 409)
         password_hash = generate_password_hash(password)
         db.execute('BEGIN IMMEDIATE')

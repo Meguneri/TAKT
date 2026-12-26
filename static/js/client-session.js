@@ -286,7 +286,7 @@ window.TaktClientSession = ({
   const bindAuthForm = () => {
     const submit = app.querySelector('[data-auth-submit]');
     const showError = error => {
-      const field = error.code === 'OTP_REQUIRED' ? 'otp' : error.code === 'PASSWORD_LEAKED' ? 'accept_risk' : '';
+      const field = error.code === 'OTP_REQUIRED' ? 'otp' : ['PASSWORD_LEAKED', 'PASSWORD_COMMON'].includes(error.code) ? 'accept_risk' : '';
       if (field) {
         const input = authForm.elements[field];
         input.closest('label').hidden = false;

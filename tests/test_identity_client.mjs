@@ -164,3 +164,60 @@ test('existing accounts can activate password checks, see last result and retry 
     await page.close();
   }
 });
+
+test('a partial match is distinct from a breach and the extra source needs explicit consent', async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  for (const width of [320,390,1280]) {
+    const page=await browser.newPage({viewport:{width,height:780},reducedMotion:'reduce'});
+    page.setDefaultTimeout(4000);
+    await page.setContent(`<!doctype html><html lang="ru" data-theme="dark"><style>${css}</style><body>${icons}<main class="messenger-app"></main></body></html>`);
+    await page.addScriptTag({content:read('static/js/account-security.js')});
+    await page.evaluate(async()=>{
+      window.sent=[];
+      const extra={enabled:false,possible:false,unavailable:false,checked_at:null};
+      const state={password_auth:true,password_leaked:false,password_monitor:{status:'active',checked_at:1765006000,common:[],xon:extra}};
+      const ui=TaktAccountUI({root:document.querySelector('main'),user:()=>({id:3}),tr:ru=>ru,openDialog:d=>d.showModal(),
+        request:async (url,options)=>{
+          if(url==='/api/account/security')return structuredClone(state);
+          const data=JSON.parse(options.body);
+          sent.push(data);
+          extra.enabled=data.action==='enable-xon';
+          extra.possible=true;
+          extra.checked_at=1765006000;
+          return {ok:true};
+        }});
+      await ui.open();
+    });
+    const source=page.locator('.password-source-link'), warning=page.locator('.account-security-row.leaked');
+    const fits=async()=>assert.ok(await page.locator('.account-security-shell').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await fits();
+    await source.click();
+    await fits();
+    assert.match(await page.locator('.password-sources').innerText(),/Django \+ zxcvbn/);
+    if(process.env.TAKT_SHOTS)await page.screenshot({path:process.env.TAKT_SHOTS+'/sources-'+width+'.jpg'});
+    await page.getByRole('button',{name:'Подключить XposedOrNot'}).click();
+    const input=page.locator('[name=current_password]'), consent=page.locator('[name=consent]');
+    await input.fill('demo-only');
+    const submit=page.locator('.account-security-content [type=submit]');
+    await submit.click();
+    assert.deepEqual(await page.evaluate(()=>sent),[]);
+    await fits();
+    await consent.check();
+    await submit.click();
+    await source.waitFor();
+    assert.deepEqual(await page.evaluate(()=>sent),[{action:'enable-xon',current_password:'demo-only',consent:true}]);
+    assert.match(await warning.innerText(),/Возможное совпадение/);
+    assert.doesNotMatch(await warning.innerText(),/Пароль найден в утечках/);
+    await fits();
+    await source.click();
+    await page.getByRole('button',{name:'Отключить XposedOrNot'}).click();
+    assert.equal(await consent.count(),0);
+    await input.fill('demo-only');
+    await submit.click();
+    await source.waitFor();
+    assert.match(await warning.innerText(),/Возможное совпадение/);
+    assert.deepEqual(await page.evaluate(()=>sent[1]),{action:'disable-xon',current_password:'demo-only'});
+    await page.close();
+  }
+});

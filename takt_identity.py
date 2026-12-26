@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 import takt_breach
+import takt_password_sources
 from takt_breach import check_password, remember
 
 import pyotp
@@ -40,9 +41,12 @@ CREATE TABLE IF NOT EXISTS identity_challenges (
 """
 
 
-def leak_warning(leaked, payload):
+def leak_warning(leaked, payload, password):
     if leaked and payload.get('accept_risk') is not True:
         return {'code': 'PASSWORD_LEAKED', 'error': 'Этот пароль уже был в утечках. Выберите другой пароль.'}
+    if (current_app.config['BREACH_CHECK'] and payload.get('accept_risk') is not True
+            and takt_password_sources.common_password(password)):
+        return {'code': 'PASSWORD_COMMON', 'error': 'Это распространённый пароль. Выберите другой пароль.'}
 
 
 def origin():
@@ -90,8 +94,10 @@ def protection(db, uid):
 def info(db, uid):
     row = protection(db, uid)
     monitor = takt_breach.status(db, uid)
+    extra = monitor.get('xon', {})
+    safe = monitor.get('common') == [] and not extra.get('possible') and not extra.get('unavailable')
     return dict(**features(), password_monitor=monitor, password_leaked=bool(row.get('leaked')),
-                protected=monitor['status'] == 'active' and row.get('leaked') == 0 and bool(row.get('otp')),
+                protected=monitor['status'] == 'active' and safe and row.get('leaked') == 0 and bool(row.get('otp')),
                 two_factor=bool(row.get('otp')), google_linked=bool(row.get('google_sub')),
                 has_passkey=bool(row.get('credential')), login_alerts=bool(row.get('alerts', 1)),
                 sessions=db.execute('SELECT count(*) FROM app_sessions WHERE user_id=? AND revoked_at IS NULL', (uid,)).fetchone()[0])
@@ -326,6 +332,9 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
         user, failure = authenticated_password(payload)
         if failure:
             return failure
+        if action == 'enable-xon' and payload.get('consent') is True:
+            if limited := limit('password-monitor-enrol', f'user:{uid}', 1, 60):
+                return limited
         if action == 'check-password':
             if not takt_breach.enabled():
                 return bad()
@@ -333,6 +342,18 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
             leaked = check_password(password)
         if error := lock_authenticated_mutation(user):
             return error
+        if action in ('enable-xon', 'disable-xon'):
+            on = action == 'enable-xon'
+            if on and payload.get('consent') is not True:
+                db.rollback()
+                return bad()
+            if not takt_breach.configure_extra(db, user, str(payload['current_password']), on):
+                db.rollback()
+                return reply({'error': 'Сначала включите проверку утечек.', 'code': 'PASSWORD_MONITOR_REQUIRED'}, 409)
+            db.commit()
+            if on:
+                takt_breach.run_one(db, int(time.time()), manual_user=uid)
+            return reply({'ok': True})
         if action == 'check-password':
             remember(db, uid, leaked, password=password)
             db.commit()

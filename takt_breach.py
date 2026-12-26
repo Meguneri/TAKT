@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -14,6 +15,8 @@ from pathlib import Path
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
+
+import takt_password_sources as sources
 
 INTERVAL = 6 * 3600
 RETRY = 15 * 60
@@ -101,6 +104,51 @@ def enabled():
     return current_app.config['BREACH_CHECK'] and 'breach_key' in current_app.extensions
 
 
+# The 37-byte v1 ticket remains readable. The optional XON state lives inside
+# the same authenticated envelope, bound to this account and password revision.
+def _ticket(cipher, token):
+    raw = cipher.decrypt(token.encode('ascii'))
+    if len(raw) < 37:
+        raise InvalidToken
+    return raw[:37], json.loads(raw[37:]) if len(raw) > 37 else {}
+
+
+def _seal(cipher, base, extra):
+    state = json.dumps(extra, separators=(',', ':')).encode('ascii') if extra else b''
+    return cipher.encrypt(base + state).decode('ascii')
+
+
+def configure_extra(db, user, password, on):
+    """Only called after password, second factor and session revalidation."""
+    uid = user['id']
+    row = db.execute('SELECT token FROM password_monitor WHERE user_id=?', (uid,)).fetchone()
+    if not row or not enabled():
+        return False
+    cipher, _ = _keys(uid, user['password_hash'])
+    try:
+        base, extra = _ticket(cipher, row['token'])
+    except InvalidToken:
+        return False
+    if on:
+        extra['prefix'] = sources.xon_prefix(password)
+    else:
+        # Withdraw the prefix immediately. A previous warning survives opt-out.
+        extra = {'hit': True} if extra.get('hit') else {}
+    db.execute("""UPDATE password_monitor SET token=?,
+        due_at=CASE WHEN ? OR state='pending' THEN 0 ELSE due_at END WHERE user_id=?""",
+               (_seal(cipher, base, extra), on, uid))
+    return True
+
+
+def _next_check(now, primary_ok, extra):
+    # A primary retry after 15 minutes must not send the optional prefix again.
+    # Logging in also must not defer a subscribed second check indefinitely.
+    due = now + (INTERVAL if primary_ok else RETRY)
+    if extra.get('prefix'):
+        due = min(due, extra.get('attempted_at', 0) + INTERVAL)
+    return due
+
+
 def remember(db, uid, leaked, *, password, changed=False):
     # Same transaction as the authenticated login or password replacement.
     # A known exposure stays visible through outages and subsequent checks.
@@ -115,24 +163,45 @@ def remember(db, uid, leaked, *, password, changed=False):
     login_hash = db.execute('SELECT password_hash FROM users WHERE id=?', (uid,)).fetchone()[0]
     cipher, key = _keys(uid, login_hash)
     digest = _digest(password).encode('ascii')
-    token = cipher.encrypt(digest[:5] + hmac.digest(key, digest, 'sha256')).decode('ascii')
+    base = digest[:5] + hmac.digest(key, digest, 'sha256')
+    extra = {}
+    if not changed:
+        previous = db.execute('SELECT token FROM password_monitor WHERE user_id=?', (uid,)).fetchone()
+        if previous:
+            try:
+                old, saved = _ticket(cipher, previous['token'])
+                if hmac.compare_digest(old, base):
+                    extra = saved
+            except InvalidToken:
+                pass
+    token = _seal(cipher, base, extra)
     now = int(time.time())
     db.execute('''INSERT INTO password_monitor(user_id,token,checked_at,due_at,state)
         VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET token=excluded.token,
         checked_at=COALESCE(excluded.checked_at,checked_at), due_at=excluded.due_at,
         state=excluded.state''', (uid, token, now if leaked is not None else None,
-                                  now + (RETRY if leaked is None else INTERVAL),
+                                  _next_check(now, leaked is not None, extra),
                                   'retry' if leaked is None else 'active'))
 
 
 def status(db, uid):
     if not enabled():
         return {'status': 'disabled'}
-    row = db.execute('SELECT checked_at,state,due_at FROM password_monitor WHERE user_id=?', (uid,)).fetchone()
+    row = db.execute('''SELECT m.checked_at,m.state,m.due_at,m.token,u.password_hash
+        FROM password_monitor m JOIN users u ON u.id=m.user_id WHERE m.user_id=?''', (uid,)).fetchone()
     if not row:
         return {'status': 'needs_password'}
     state = 'pending' if row['due_at'] <= time.time() else row['state']
-    return {'status': state, 'checked_at': row['checked_at']}
+    cipher, key = _keys(uid, row['password_hash'])
+    try:
+        base, extra = _ticket(cipher, row['token'])
+    except InvalidToken:
+        return {'status': 'needs_password'}
+    common = sources.common_sources(base[:5].decode('ascii'), lambda value:
+        hmac.compare_digest(base[5:], hmac.digest(key, value.encode('ascii'), 'sha256')))
+    return {'status': state, 'checked_at': row['checked_at'], 'common': common,
+            'xon': {'enabled': bool(extra.get('prefix')), 'possible': bool(extra.get('hit')),
+                    'checked_at': extra.get('checked_at'), 'unavailable': bool(extra.get('unavailable'))}}
 
 
 def run_one(db, now, *, manual_user=None):
@@ -158,7 +227,7 @@ def run_one(db, now, *, manual_user=None):
             return False
     cipher, key = _keys(uid, login_hash)
     try:
-        payload = cipher.decrypt(token.encode('ascii'))
+        payload, extra = _ticket(cipher, token)
     except InvalidToken:
         # A rotated secret requires confirmation again. Keep any known alert.
         with db:
@@ -166,20 +235,31 @@ def run_one(db, now, *, manual_user=None):
         return True
     prefix, tag = payload[:5].decode('ascii'), payload[5:]
     suffixes = _range(prefix)
-    if suffixes is None:
-        with db:
-            db.execute('''UPDATE password_monitor SET state='retry'
-                WHERE user_id=? AND token=? AND due_at=?''', (uid, token, now + RETRY))
-        return True
-    leaked = any(hmac.compare_digest(tag, hmac.digest(key, (prefix + suffix).encode('ascii'), 'sha256'))
-                 for suffix in suffixes)
+    updated = token
+    if extra.get('prefix') and (manual_user is not None or now >= extra.get('attempted_at', 0) + INTERVAL):
+        # A password change, opt-out or account removal during the first HTTP
+        # request also cancels the second one.
+        if not db.execute('SELECT 1 FROM password_monitor WHERE user_id=? AND token=? AND due_at=?',
+                          (uid, token, now + RETRY)).fetchone():
+            return True
+        extra['attempted_at'] = now
+        possible = sources.check_xon(db, extra['prefix'])
+        extra['unavailable'] = possible is None
+        if possible is not None:
+            extra['checked_at'] = now
+            extra['hit'] = bool(extra.get('hit') or possible)
+        updated = _seal(cipher, payload, extra)
+    success = suffixes is not None
+    leaked = success and any(hmac.compare_digest(tag, hmac.digest(key, (prefix + suffix).encode('ascii'), 'sha256'))
+                             for suffix in suffixes)
     with db:
-        # Do not apply a stale result after re-enrolment, recovery or deletion.
-        saved = db.execute('''UPDATE password_monitor SET checked_at=?, due_at=?, state='active'
+        # A partial outage cannot clear an alert or overwrite a newer enrolment.
+        saved = db.execute('''UPDATE password_monitor SET token=?, checked_at=COALESCE(?,checked_at), due_at=?, state=?
             WHERE user_id=? AND token=? AND due_at=?
             AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?)''',
-                           (now, now + INTERVAL, uid, token, now + RETRY, uid, login_hash))
-        if saved.rowcount:
+                           (updated, now if success else None, _next_check(now, success, extra),
+                            'active' if success else 'retry', uid, token, now + RETRY, uid, login_hash))
+        if saved.rowcount and success:
             db.execute('UPDATE login_protection SET leaked=? WHERE user_id=? AND leaked IS NOT 1', (leaked, uid))
     return True
 
