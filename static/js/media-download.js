@@ -1,8 +1,7 @@
 (() => {
 'use strict';
 
-// A transfer outlives the viewer that started it. Keep the live region in the
-// current top layer, including while Android is publishing a completed file.
+// Transfers outlive the viewer. Never reparent their panel into another dialog.
 function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
   const active = new Set(), results = [];
   const panel = document.createElement('div');
@@ -23,10 +22,17 @@ function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
     if (!current) return;
     const dialog = topAppDialog();
     const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+    if (dialog && !dialog.matches('[data-media-viewer]')) {
+      panel.removeAttribute('popover');
+      panel.remove();
+      if (current.tone === 'error') clearTimeout(timer);
+      return;
+    }
     const host = fullscreen || dialog || app;
     if (panel.parentElement !== host) {
       panel.removeAttribute('popover');
       host.append(panel);
+      if (current.tone === 'error') schedule();
       panel.classList.toggle('in-dialog', host !== app);
       if (host === app && panel.showPopover) {
         panel.setAttribute('popover', 'manual');
@@ -47,7 +53,7 @@ function createDownloadStatus(app, topAppDialog, iconMarkup, tr) {
   const dialogs = new MutationObserver(place);
   const schedule = () => {
     clearTimeout(timer);
-    if (!document.hidden && results.length) timer = setTimeout(next, results[0].tone === 'error' ? 6500 : 4000);
+    if (!document.hidden && results.length && (panel.isConnected || results[0].tone !== 'error')) timer = setTimeout(next, results[0].tone === 'error' ? 6500 : 4000);
   };
   const reset = () => {
     clearTimeout(timer);
@@ -141,6 +147,29 @@ window.TaktMediaDownload = ({
     const source = item.originalUrl || item.url;
     try { return new URL(source, location.href).href; } catch { return source; }
   };
+  // All three wallpaper buttons are reused when the user pages through art.
+  // Only the current original owns them, even if another one is still saving.
+  const wallpaperButtons = [...(app?.querySelectorAll?.('[data-action="save-aestryon-original"]') || [])];
+  let wallpaperKey = '';
+  const renderWallpaper = () => {
+    const job = photos.get(wallpaperKey);
+    for (const button of wallpaperButtons) {
+      button.disabled = Boolean(job);
+      if (job?.progress) button.dataset.downloadProgress = job.progress;
+      else delete button.dataset.downloadProgress;
+      if (job) {
+        button.setAttribute('aria-busy', 'true');
+        button.setAttribute('aria-description', [tr('Скачивание', 'Downloading'),job.progress].filter(Boolean).join(' · '));
+      } else {
+        button.removeAttribute('aria-busy');
+        button.removeAttribute('aria-description');
+      }
+    }
+  };
+  const syncWallpaperDownload = item => {
+    wallpaperKey = photoKey(item);
+    renderWallpaper();
+  };
   const syncPhotoDownload = () => {
     const job = photos.get(photoKey(getItem?.()));
     const button = mediaViewerDownload;
@@ -165,13 +194,14 @@ window.TaktMediaDownload = ({
     if (photo && photos.has(photo)) return;
     const photoJob = photo ? {} : null;
     const downloadButtons = photo
-      ? (downloadButton && downloadButton !== mediaViewerDownload ? [downloadButton] : [])
+      ? (downloadButton && downloadButton !== mediaViewerDownload && !wallpaperButtons.includes(downloadButton) ? [downloadButton] : [])
       : providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
     const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-(?:v1|heroes-v2-0[1-7])\.svg#/.test(item.url || '');
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
     if (photo) {
       failedPhotos.delete(photo);
       photos.set(photo, photoJob);
+      if (photo === wallpaperKey) renderWallpaper();
       syncPhotoDownload();
     }
     let transfer;
@@ -237,6 +267,7 @@ window.TaktMediaDownload = ({
           const progress = percent == null ? undefined : `${percent}%`;
           if (photoJob.progress === progress) return;
           photoJob.progress = progress;
+          if (photo === wallpaperKey) renderWallpaper();
           if (photoKey(getItem?.()) === photo) syncPhotoDownload();
           return;
         }
@@ -335,6 +366,7 @@ window.TaktMediaDownload = ({
       transfer?.finish();
       if (current()) {
         if (photo) photos.delete(photo);
+        if (photo && photo === wallpaperKey) renderWallpaper();
         restoreButtons();
       }
     }
@@ -343,6 +375,7 @@ window.TaktMediaDownload = ({
   const resetDownloadStatus = () => {
     session++;
     photos.clear();
+    syncWallpaperDownload(null);
     failedPhotos.clear();
     if (typeof dismissFailure === 'function') dismissFailure();
     dismissFailure = null;
@@ -355,6 +388,6 @@ window.TaktMediaDownload = ({
     syncPhotoDownload();
     status?.reset();
   };
-  return { downloadViewerMedia, syncPhotoDownload, resetDownloadStatus };
+  return { downloadViewerMedia, syncPhotoDownload, syncWallpaperDownload, resetDownloadStatus };
 };
 })();

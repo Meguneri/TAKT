@@ -98,7 +98,7 @@ window.TaktMessengerMedia = ({
   const {
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerItem, getViewerSource,
     toggleViewerVideoPlayback, toggleViewerMute, retryViewerVideo, openViewerVideoFullscreen,
-    resetDownloadStatus, downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
+    resetDownloadStatus, syncWallpaperDownload, downloadViewerMedia, streamNativeVideoSource, fetchMacVideoBlobSource, createViewerVideoPlayback, syncVideoQualitySelect,
   } = window.TaktMediaViewer({
     app, topAppDialog, iconMarkup,
     mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
@@ -131,7 +131,7 @@ window.TaktMessengerMedia = ({
     attachmentPreviewUrl, attachmentViewUrl, attachmentPlaybackUrl, mediaDimensionCache, mediaDimensionCacheLimit, revealedSpoilers,
     releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail, cachedMediaPreview, rememberMediaPreview,
     clearReadyMediaPreviews, clearVideoThumbnails, getMediaPreviewBytes, getMediaPreviewEpoch, outboxPreviewUrl, releaseOutboxPreview,
-    prepareOutboxPreviewFrames, resetMediaCaches, resetDownloadStatus, observeFullMedia,
+    prepareOutboxPreviewFrames, resetMediaCaches, resetDownloadStatus, syncWallpaperDownload, observeFullMedia,
     setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages,
     attachmentPreviewLabel, compactMessagePreviewText, quoteNeedsExpansion, messageSummaryText, isGeneratedAlbumBody, chatCardMediaPreview,
     appendHotsText, hasHotsEmoji, mediaFavoriteKey, favoriteItem, favoriteItemFromControl, getFavoriteMedia, viewerFavoriteItem,

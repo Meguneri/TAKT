@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 
-const mountSettingsNav = (dialog, settings, user, tr) => {
+const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => open()) => {
   if (!settings) return;
   dialog.querySelector('.settings-nav')?.remove();
   const rail = document.createElement('nav');
@@ -38,7 +38,10 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
       link.type = 'button'; link.dataset.settingsPage = name;
       link.innerHTML = '<span><svg class="ui-icon" aria-hidden="true"><use href="#icon-'+icon+'"/></svg></span>';
       link.append(label);
-      link.onclick = () => { showPage(name,label); back.focus({preventScroll:true}); };
+      link.onclick = () => enterPage(link, () => {
+        showPage(name,label);
+        back.focus({preventScroll:true});
+      });
       section.before(link);
       for (let item = section; item && item !== labels[index+1]; item = item.nextElementSibling) {
         if (!item.matches('[data-action="language"],[data-action="report-bug"]')) item.dataset.subpage = name;
@@ -182,8 +185,70 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
 };
 window.TaktSettingsNav = mountSettingsNav;
 
+// Only warm the page the user is actually pressing. Never share a snapshot
+// across accounts, chats, or separate visits to Settings.
+window.TaktSettingsPages = ({
+  dialog, getSessionGeneration, getActiveChatId, topAppDialog, showToast, tr, pages,
+}) => {
+  let pending;
+  const cancel = () => {
+    if (!pending) return;
+    const {button, controller, timer} = pending;
+    pending = null;
+    clearTimeout(timer);
+    controller.abort();
+    button.removeAttribute('aria-busy');
+  };
+  const current = item => item === pending && dialog.open && topAppDialog() === dialog &&
+    getSessionGeneration() === item.generation && getActiveChatId() === item.chatId;
+  const readFor = button => pages.get(button?.dataset?.action || button?.dataset?.settingsPage);
+  const start = (button, read) => {
+    if (pending?.button === button && current(pending)) return pending;
+    cancel();
+    const controller = new AbortController();
+    const item = pending = {button, controller, generation:getSessionGeneration(), chatId:getActiveChatId()};
+    // A drag, long press or cancelled click must not leave data in memory.
+    item.timer = setTimeout(cancel, 1500);
+    item.result = read(controller.signal).then(value => ({value}), error => ({error}));
+    return item;
+  };
+  dialog.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    const button = event.target.closest('button');
+    const page = readFor(button);
+    if (page && !button.disabled && !navigator.connection?.saveData) start(button, page);
+    else cancel();
+  }, {passive:true});
+  dialog.addEventListener('pointercancel', cancel);
+  dialog.addEventListener('close', cancel);
+  dialog.addEventListener('input', cancel);
+  dialog.addEventListener('click', event => {
+    if (pending && !pending.button.contains(event.target)) cancel();
+  }, true);
+  return async (target, open) => {
+    const read = readFor(target);
+    if (!read || !dialog.contains(target) || topAppDialog() !== dialog) return open();
+    const item = start(target, read);
+    if (item.committed) return;
+    item.committed = true;
+    clearTimeout(item.timer);
+    target.setAttribute('aria-busy', 'true');
+    item.timer = setTimeout(() => {
+      if (current(item)) showToast(tr('Сервер не ответил. Нажмите ещё раз.', 'Server timeout. Tap again.'));
+      cancel();
+    }, 15000);
+    const {value, error} = await item.result;
+    if (item !== pending) return;
+    const valid = current(item);
+    cancel();
+    if (!valid) return;
+    if (error) showToast(error.message);
+    else open(value);
+  };
+};
+
 window.TaktSettingsCommands = ({
-  session,
+  session, enterPage = (_, open) => open(),
   app, tr, profilePopover, settingsDialog, privacyDialog, themeChoices, realtime, iconMarkup, showToast,
   setTheme, setMessageColor, setLauncherIcon, setThemePickerOpen, closeFloatingMenus, togglePopover, refreshCacheSettingsHint, clearCache,
   openAppDialog, installApp, openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar,
@@ -211,10 +276,9 @@ window.TaktSettingsCommands = ({
     'close-profile-popover': () => { profilePopover.hidden = true; },
     'clear-cache': (target) => { void clearCache(target); },
     'settings': () => {
-      openSessions?.prefetch?.();
+      openAccountSecurity?.warmScript?.();
       if (!window.matchMedia?.('(max-width:820px)').matches) void refreshCacheSettingsHint();
-      mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr);
-      settingsDialog.querySelector('[data-settings-page="data"]')?.addEventListener('click', () => void refreshCacheSettingsHint());
+      mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr, enterPage);
       settingsDialog.querySelector('.settings-shell').scrollTop = 0;
       closeFloatingMenus(); openAppDialog(settingsDialog);
     },
@@ -229,14 +293,14 @@ window.TaktSettingsCommands = ({
     'apply-avatar-crop': () => { void applyAvatarCrop(); },
     'remove-profile-avatar': () => { void removeProfileAvatar(); },
     'language': () => { toggleLocale(); },
-    'sessions': () => { void openSessions(); },
+    'sessions': target => enterPage(target, openSessions),
     'report-bug': () => { void openAccountSecurity('feedback'); },
-    'account-security': () => { void openAccountSecurity(); },
+    'account-security': target => enterPage(target, snapshot => openAccountSecurity(null, snapshot)),
     'privacy': () => { openAppDialog(privacyDialog); },
     'close-privacy': () => { privacyDialog.close(); },
     'privacy-sessions': () => { privacyDialog.close(); void openSessions(); },
     'export': () => { void exportData(); },
-    'notifications': () => { closeFloatingMenus(); void openNotificationSettings(); },
+    'notifications': target => { closeFloatingMenus(); void enterPage(target, openNotificationSettings); },
     'retry-notification-device': () => { void refreshOpenNotificationStatus(); },
     'retry-notification-settings': () => { void loadNotificationPreferences(); },
     'notification-sounds': () => { globalThis.TaktNotificationSounds?.open({app, openDialog: openAppDialog, tr, icon: iconMarkup, notify: showToast}); },

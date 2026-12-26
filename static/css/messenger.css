@@ -431,6 +431,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
 .chat-person > span.is-typing { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+.chat-person > .is-typing > span { color: inherit; }
 .chat-person .chat-header-typing-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
 .chat-person .chat-header-typing-dots { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 10px; }
 .chat-header-typing-dots i { display: block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: takt-header-typing-dot 1.2s ease-in-out infinite; }
@@ -5634,6 +5635,16 @@ html[data-native-platform="android"] .header-menu .art-pager { display: var(--ar
 .art-corner .aestryon-action .ui-icon { width: 17px; height: 17px; }
 html[data-theme][data-theme-variant="aestryon"] :is(.art-corner, .chat-actions, .header-menu) .aestryon-action:is(:hover,:focus-visible) {
   border-color: var(--primary); background-color: var(--glass-bar);
+}
+[data-action="save-aestryon-original"][data-download-progress] {
+  position: relative; opacity: 1; font-variant-numeric: tabular-nums;
+}
+[data-action="save-aestryon-original"][data-download-progress]::after {
+  content: attr(data-download-progress); font-size: 11px; font-weight: 700; margin-inline-start: auto;
+}
+.icon-button[data-action="save-aestryon-original"][data-download-progress] .ui-icon { visibility: hidden; }
+.icon-button[data-action="save-aestryon-original"][data-download-progress]::after {
+  position: absolute; inset: 0; display: grid; place-items: center;
 }
 .header-menu .aestryon-action { display: none; }
 @media (max-width: 1080px), (pointer: coarse) and (max-height: 520px) {

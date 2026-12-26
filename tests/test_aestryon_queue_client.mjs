@@ -48,6 +48,7 @@ test('Aestryon warms five successive slots serially and decodes only the selecte
   assert.match(f.theme.source(),/id=1$/);
   assert.match(f.theme.original().url,/a\.b\.1$/);
   assert.match(f.theme.original().download,/\.png$/);
+  assert.equal(f.theme.original().kind,'image');
   await f.drain();assert.deepEqual(f.calls.map(x=>x[0]),[0,1,2,3,4,5,6]);
   await f.theme.step(-1); await f.drain();
   assert.equal(f.calls.length,7);

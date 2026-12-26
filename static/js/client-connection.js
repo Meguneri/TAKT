@@ -66,8 +66,8 @@ window.TaktClientConnection = ({
       connected: tr('Снова на связи', 'Back online'),
     };
     const details = {
-      offline: tr('Сообщения в очереди', 'Messages are queued'),
-      unavailable: tr('Сообщения в очереди', 'Messages are queued'),
+      offline: tr('Подключимся автоматически', 'Will reconnect automatically'),
+      unavailable: tr('Подключимся автоматически', 'Will reconnect automatically'),
       connecting: tr('Восстанавливаем связь', 'Restoring connection'),
       connected: '',
     };

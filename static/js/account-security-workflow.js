@@ -89,7 +89,7 @@ window.TaktAccountSecurityWorkflow = ({
   };
 
   let openingAccountSecurity = null;
-  const openAccountSecurity = async (section) => {
+  const openAccountSecurity = async (section, snapshot) => {
     const userId = Number(session.serverState?.current_user?.id);
     const generation = session.startupViewGeneration;
     if (!userId || openingAccountSecurity?.generation === generation) return;
@@ -101,12 +101,20 @@ window.TaktAccountSecurityWorkflow = ({
       if (!current()) return;
       initializeAccountSecurity();
       settingsDialog.close();
-      await accountSecurityUI?.open(section);
+      await accountSecurityUI?.open(section, snapshot);
     } catch (error) {
       if (current()) showToast(error.message);
     } finally {
       if (openingAccountSecurity === opening) openingAccountSecurity = null;
     }
+  };
+
+  openAccountSecurity.warmScript = () => {
+    if (!navigator.connection?.saveData) void loadAccountSecurity().catch(() => {});
+  };
+  openAccountSecurity.prepare = async signal => {
+    const [, snapshot] = await Promise.all([loadAccountSecurity(), requestJson('/api/account/security', {signal})]);
+    return snapshot;
   };
 
   return { openAccountSecurity, resetAccountSecurity: () => accountSecurityUI?.reset() };

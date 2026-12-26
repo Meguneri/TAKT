@@ -60,3 +60,56 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   await page.evaluate(()=>{commands['close-settings']();const d=document.querySelector('[data-native-update-dialog]');d.querySelector('p').textContent='У вас актуальная версия 0.8.201.';d.showModal();});
   await shot('update');
 });
+
+test('settings starts one read per tap and ignores dismissed, superseded and other-account responses',async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+  await page.setContent(`<dialog><button data-action="sessions"><span>Устройства</span></button>
+    <button data-action="trash">Корзина</button><button data-settings-page="data">Данные</button>
+    <input type="search"></dialog>`);
+  await page.addScriptTag({content:read('static/js/settings-commands.js')});
+  await page.evaluate(()=>{
+    const dialog=document.querySelector('dialog');
+    dialog.showModal();
+    const tasks=[], seen=[], errors=[];
+    const state={generation:1,chatId:1};
+    const read=signal=>new Promise((resolve,reject)=>tasks.push({signal,resolve,reject}));
+    const enterPage=window.TaktSettingsPages({
+      dialog, topAppDialog:()=>dialog.open?dialog:null, showToast:message=>errors.push(message), tr:r=>r,
+      getSessionGeneration:()=>state.generation,getActiveChatId:()=>state.chatId,
+      pages:new Map([['sessions',read],['trash',read],['data',read]]),
+    });
+    for (const button of dialog.querySelectorAll('button')) {
+      button.onclick=()=>enterPage(button,value=>seen.push(value));
+    }
+    Object.assign(window,{dialog,tasks,seen,state,errors});
+  });
+  const devices=page.locator('[data-action=sessions]'),trash=page.locator('[data-action=trash]');
+  const data=page.locator('[data-settings-page=data]');
+  await devices.locator('span').tap();
+  await devices.tap();
+  assert.equal(await page.evaluate(()=>tasks.length),1);
+  assert.equal(await devices.getAttribute('aria-busy'),'true');
+  await trash.tap();
+  assert.equal(await page.evaluate(()=>tasks[0].signal.aborted),true);
+  await page.evaluate(()=>{tasks[0].resolve('late');tasks[1].resolve('trash');});
+  assert.deepEqual(await page.evaluate(()=>seen),['trash']);
+  await devices.press('Enter');
+  await page.evaluate(()=>{state.generation++;tasks[2].resolve('old account');});
+  await devices.tap();
+  await page.evaluate(()=>{state.chatId++;tasks[3].resolve('other chat');});
+  await data.tap();
+  await page.evaluate(()=>{dialog.close();tasks[4].resolve(51);});
+  await page.waitForFunction(()=>!document.querySelector('[aria-busy]'));
+  await page.evaluate(()=>dialog.showModal());
+  await data.tap();
+  await page.evaluate(()=>tasks[5].resolve(62));
+  await trash.tap();
+  await page.evaluate(()=>tasks[6].reject(new Error('offline')));
+  await devices.tap();
+  await page.locator('input').fill('Тема');
+  await page.evaluate(()=>tasks[7].resolve('replaced by search'));
+  assert.deepEqual(await page.evaluate(()=>({seen,errors})),{seen:['trash',62],errors:['offline']});
+  assert.equal(await page.locator('[aria-busy]').count(),0);
+});

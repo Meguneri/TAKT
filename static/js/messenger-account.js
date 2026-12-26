@@ -61,7 +61,7 @@ window.TaktMessengerAccount = (runtime) => {
     prepareDeviceKey, conversationCanMarkRead, messageSummaryText, checkNativeAppUpdate, requestPasswordChange,
     deleteStartupSnapshot, clearConversationViewport, loadCosmosPanorama, loadCosmosCatalog, syncCosmosAnimation,
     resetCosmosParallax, getMediaPreviewBytes, clearReadyMediaPreviews, clearVideoThumbnails, revealedSpoilers,
-    stopInlinePlayback, mediaDimensionCache, resetDownloadStatus,
+    stopInlinePlayback, mediaDimensionCache, resetDownloadStatus, syncWallpaperDownload,
   } = runtime.shell;
   const {
     realtime, composerSizing, resetConversationCacheOwner, writeComposerJournal, syncTabNotification, restoreOutbox,
@@ -141,6 +141,7 @@ window.TaktMessengerAccount = (runtime) => {
     root: document.documentElement,
     layer: app.querySelector('[data-aestryon-wallpaper]'),
     controls: app.querySelectorAll('.aestryon-action'),
+    onOriginalChange: syncWallpaperDownload,
     mobile: mobileLayoutPreference,
     onUnavailable: () => showToast(tr('Другой арт пока недоступен', 'No other artwork available yet')),
   });

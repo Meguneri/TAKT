@@ -58,28 +58,42 @@ window.TaktConversationViewport = ({
     conversationViewportFrame = window.requestAnimationFrame(captureConversationViewport);
   };
 
+  let smoothEnd = null;
+  const hasActiveEndMotion = chatId => smoothEnd?.chatId === chatId && !motionPreference.matches
+    && Date.now() < smoothEnd.deadline;
+
   const syncConversationJumpBottom = () => {
     if (!conversationJumpBottom) return;
     const chatId = Number(getActiveChatId());
     const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
     const focusedHistory = Boolean(chatId && conversationCache.get(chatId)?.focus_message_id);
     const visible = Boolean(chatId && Number(getRenderedChatId()) === chatId && messageArea.querySelector('.message-row')
-      && (focusedHistory || distance > 72));
+      && (focusedHistory || (distance > 72 && !hasActiveEndMotion(chatId))));
     if (conversationJumpBottom.hidden !== !visible) conversationJumpBottom.toggleAttribute('hidden', !visible);
   };
 
   let conversationHasLeftEnd = false;
-  const scrollConversationToEnd = (smooth = false) => {
+  const scrollConversationToEnd = (smooth = false, { preserveMotion = false } = {}) => {
     const chatId = Number(getActiveChatId());
+    const end = Math.max(0, messageArea.scrollHeight - messageArea.clientHeight);
+    const distance = Math.max(0, end - messageArea.scrollTop);
+    if (preserveMotion && hasActiveEndMotion(chatId) && distance > 1) {
+      // ResizeObserver and receipt/history refreshes can run before the
+      // browser paints even one frame of the current arrival scroll.
+      if (smoothEnd.end === end) return;
+      smooth = true;
+    }
+    smoothEnd = null;
     setFollowsEnd(true);
     conversationHasLeftEnd = false;
     if (conversationJumpBottom && !conversationJumpBottom.hidden) conversationJumpBottom.setAttribute('hidden', '');
-    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
     // Native smooth scrolling over hundreds of messages can take tens of
     // seconds. Keep nearby motion pleasant and make a distant jump immediate.
-    const useSmoothScroll = smooth && !motionPreference.matches && distance <= messageArea.clientHeight * 2.5;
+    const useSmoothScroll = smooth && !motionPreference.matches && distance > 1 && distance <= messageArea.clientHeight * 2.5;
     window.cancelAnimationFrame(conversationEndFrame);
     if (useSmoothScroll) {
+      // A later refresh can still restore the end if native scrolling stalls.
+      smoothEnd = { chatId, end, deadline: Date.now() + 650 };
       messageArea.scrollTo({ top: messageArea.scrollHeight, behavior: 'smooth' });
       scheduleConversationViewportCapture();
       return;
@@ -112,6 +126,7 @@ window.TaktConversationViewport = ({
     // Subsequent wheel/touch events are already detached from the live end.
     if (!followsEnd() && conversationHasLeftEnd && !getPendingViewport()) return;
     setFollowsEnd(false);
+    smoothEnd = null;
     // Input arrives before the browser applies its default scroll. A queued
     // event from the old bottom position must not cancel that reading intent.
     conversationHasLeftEnd = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight > 2;
@@ -121,7 +136,7 @@ window.TaktConversationViewport = ({
 
   const stabilizeConversationEnd = () => {
     if (followsEnd() && !isLoadingEarlier() && Number(getActiveChatId()) === Number(getRenderedChatId())) {
-      scrollConversationToEnd(false);
+      scrollConversationToEnd(false, { preserveMotion: true });
     }
     syncConversationJumpBottom();
   };
@@ -160,6 +175,7 @@ window.TaktConversationViewport = ({
   };
 
   const clearConversationViewport = () => {
+    smoothEnd = null;
     conversationResizeObserver?.disconnect();
     observed.clear();
     lastStoredViewport = '';

@@ -33,11 +33,11 @@ window.TaktCacheSettings = ({
   const refreshCacheSettingsHint = ({ fresh = false } = {}) => {
     if (!hint || !cacheCurrent) return Promise.resolve();
     if (!fresh && (pendingMeasurement || clearing)) return pendingMeasurement || Promise.resolve();
-    cacheCurrent.textContent = tr('Считаем…', 'Calculating…');
+    if (fresh) cacheCurrent.textContent = tr('Считаем…', 'Calculating…');
     const base = native
       ? tr('Лимит медиакэша: 128 МБ на диске и 32 МБ в памяти; быстрые превью — ещё до 16 МБ в памяти. Просроченные файлы удаляются при запуске.', 'Media-cache limit: 128 MB on disk and 32 MB in memory; ready previews use up to another 16 MB in memory. Expired files are removed at startup.')
       : tr('Служебный кэш ограничен 32 МБ; быстрые превью — до 16 МБ в памяти. Дисковым HTTP-кэшем управляет браузер.', 'The static cache is limited to 32 MB; ready previews use up to 16 MB in memory. The browser manages its HTTP disk cache.');
-    hint.textContent = base;
+    if (!hint.textContent || fresh) hint.textContent = base;
     const measurement = Promise.all([
       navigator.storage?.estimate?.().catch(() => null) || null,
       measureStaticCacheBytes(),

@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktChatTrash = ({
-  app, getLocale, getState, profilePopover, make, makeAvatar, iconMarkup, tr,
+  app, getLocale, getState, getSessionGeneration, profilePopover, make, makeAvatar, iconMarkup, tr,
   requestJson, openAppDialog, showToast, closeChatCardMenu, clearManualUnread, refreshAfterChatRemoval, loadState,
 }) => {
   const trashDialog = app.querySelector('[data-trash-dialog]');
@@ -40,21 +40,36 @@ window.TaktChatTrash = ({
     });
   };
 
-  const loadTrash = async () => {
+  let revision = 0;
+  const loadTrash = async snapshot => {
+    const id = ++revision, generation = getSessionGeneration();
     trashList.setAttribute('aria-busy', 'true');
     try {
-      const payload = await requestJson('/api/chats/trash');
+      const payload = snapshot || await openTrash.prepare();
+      if (id !== revision || generation !== getSessionGeneration() || !trashDialog.open) return;
       trashedChatItems = payload.chats || [];
       renderTrash();
-    } finally { trashList.removeAttribute('aria-busy'); }
+    } catch (error) {
+      if (id === revision && generation === getSessionGeneration() && trashDialog.open) {
+        trashList.replaceChildren(make('p', 'form-error', error.message));
+      }
+    } finally { if (id === revision) trashList.removeAttribute('aria-busy'); }
   };
 
-  const openTrash = () => {
+  const openTrash = snapshot => {
     profilePopover.hidden = true;
-    trashList.innerHTML = `<div class="empty-state"><span>${iconMarkup('trash')}</span><strong>${tr('Загружаем корзину…', 'Loading trash…')}</strong></div>`;
+    if (!snapshot) trashList.innerHTML = `<div class="empty-state"><span>${iconMarkup('trash')}</span><strong>${tr('Загружаем корзину…', 'Loading trash…')}</strong></div>`;
     openAppDialog(trashDialog);
-    void loadTrash().catch((error) => { trashList.replaceChildren(make('p', 'form-error', error.message)); });
+    void loadTrash(snapshot);
   };
+  openTrash.prepare = signal => requestJson('/api/chats/trash', {signal});
+  trashDialog.addEventListener('close', () => {
+    if (trashDialog.open) return;
+    ++revision;
+    trashedChatItems = [];
+    trashList.replaceChildren();
+    trashList.removeAttribute('aria-busy');
+  });
 
   const moveChatToTrash = async (chatId) => {
     const chat = getState()?.chats.find((item) => Number(item.id) === Number(chatId));

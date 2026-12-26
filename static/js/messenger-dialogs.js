@@ -131,7 +131,7 @@ window.TaktMessengerDialogs = (runtime) => {
   });
 
   const { openTrash, closeTrash, moveChatToTrash, restoreTrashedChat, deleteTrashedChat } = window.TaktChatTrash({
-    app, getLocale, getState, profilePopover,
+    app, getLocale, getState, getSessionGeneration, profilePopover,
     make, makeAvatar, iconMarkup, tr, requestJson, openAppDialog, showToast,
     closeChatCardMenu: () => closeChatCardMenu(), clearManualUnread: (chatId) => manuallyUnreadChats.delete(chatId),
     refreshAfterChatRemoval, loadState: (renderCurrent) => runtime.account.loadState(renderCurrent),

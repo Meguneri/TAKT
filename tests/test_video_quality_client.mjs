@@ -580,7 +580,7 @@ test('seek completion resumes a playing selection but never starts a paused sele
 
 test('switching again during restoration retains the last confirmed playback position', async () => {
   const h = harness(); await h.player.select('original');
-  h.video.currentTime = 32; h.video.readyState = 3; h.video.ontimeupdate();
+  h.video.readyState = 3; h.video.onloadedmetadata(); h.video.currentTime = 32; h.video.ontimeupdate();
   await h.player.select('hd'); h.video.onloadedmetadata();
   h.video.seeking = true; h.video.currentTime = 0; h.video.onloadeddata();
   await h.player.select('low'); h.video.seeking = false; h.video.onloadedmetadata();
@@ -605,6 +605,22 @@ test('manual paused scrub immediately before a quality change preserves the requ
   assert.equal(h.video.currentTime, 20); assert.equal(h.video.playbackRate, 1.5);
   assert.equal(h.video.paused, true);
 });
+
+test('a load time reset before metadata cannot overwrite the saved quality-switch position', async () => {
+  const h = harness(); await h.player.select('original');
+  h.video.onloadedmetadata(); h.video.onloadeddata();
+  h.video.pause(); h.video.currentTime = 20; h.player.setRate(1.5);
+  await h.player.select('hd');
+  h.video.playbackRate = 1;
+  h.video.ontimeupdate();
+  assert.equal(h.ready.length, 1, 'the reset must not reveal the new source');
+  h.video.onloadedmetadata(); h.video.onseeked();
+  assert.equal(h.video.currentTime, 20);
+  assert.equal(h.video.playbackRate, 1.5);
+  assert.equal(h.video.paused, true);
+  assert.equal(h.ready.length, 2);
+});
+
 test('decode failures downgrade once per source through HD and low on any device', async () => {
   const {player,video,changes,errors}=harness();
   await player.select('original');

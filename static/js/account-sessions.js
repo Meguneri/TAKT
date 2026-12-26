@@ -10,15 +10,12 @@ window.TaktAccountSessions = ({ app, profilePopover, settingsDialog, requestJson
   let revision = 0;
   const isCurrent = (id, generation) => sessionsDialog.open && revision === id && generation === getSessionGeneration();
 
-  let preload = null;
-  const refresh = async (initial = false) => {
+  const refresh = async (snapshot) => {
     const id = ++revision, generation = getSessionGeneration();
     endOthers.hidden = true;
-    sessionList.replaceChildren(make('p', 'summary-muted', tr('Загружаем…', 'Loading…')));
+    if (!snapshot) sessionList.replaceChildren(make('p', 'summary-muted', tr('Загружаем…', 'Loading…')));
     try {
-      const cached = initial && preload?.generation === generation && Date.now() - preload.started < 10000 ? preload.task : null;
-      preload = null;
-      const { sessions, can_end_others } = (cached && await cached) || await requestJson('/api/sessions');
+      const { sessions, can_end_others } = snapshot || await openSessions.prepare();
       if (!isCurrent(id, generation)) return;
       const active = sessions.filter(item => !item.revoked_at);
       const ended = sessions.filter(item => item.revoked_at);
@@ -53,17 +50,12 @@ window.TaktAccountSessions = ({ app, profilePopover, settingsDialog, requestJson
       if (isCurrent(id, generation)) sessionList.replaceChildren(make('p', 'summary-muted', error.message));
     }
   };
-  const openSessions = () => {
+  const openSessions = snapshot => {
     profilePopover.hidden = true;
     openAppDialog(sessionsDialog);
-    return refresh(true);
+    return refresh(snapshot);
   };
-  openSessions.prefetch = () => {
-    const generation = getSessionGeneration();
-    if (preload?.generation === generation && Date.now() - preload.started < 10000) return;
-    preload = {generation, started:Date.now(), task:requestJson('/api/sessions').catch(() => null)};
-  };
-  settingsDialog.addEventListener('close', () => { preload = null; });
+  openSessions.prepare = signal => requestJson('/api/sessions', {signal});
   const revoke = async (target, bulk) => {
     const id = revision, generation = getSessionGeneration();
     if (!sessionsDialog.open || endOthers.disabled) return;

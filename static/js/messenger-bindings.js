@@ -68,8 +68,18 @@ window.TaktMessengerBindings = (runtime) => {
     bindThemePicker, resumeStartupSession, loadState, currentTheme, startSession, wallpaperSource, wallpaperOriginal,
   } = runtime.account;
 
+  const enterPage = window.TaktSettingsPages({
+    dialog:settingsDialog, topAppDialog, getSessionGeneration, getActiveChatId, showToast, tr,
+    pages:new Map([
+      ['account-security', openAccountSecurity.prepare],
+      ['sessions', openSessions.prepare],
+      ['notifications', openNotificationSettings.prepare],
+      ['trash', openTrash.prepare],
+      ['data', () => refreshCacheSettingsHint()],
+    ]),
+  });
   const settingsCommands = window.TaktSettingsCommands({
-    session,
+    session, enterPage,
     app, tr, profilePopover, settingsDialog, privacyDialog, themeChoices, realtime, iconMarkup, showToast,
     setTheme, setMessageColor, setLauncherIcon, setThemePickerOpen, closeFloatingMenus, togglePopover, refreshCacheSettingsHint, clearCache,
     openAppDialog, installApp, openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar,
@@ -104,7 +114,7 @@ window.TaktMessengerBindings = (runtime) => {
     getMenuMessage: () => ui.menuMessage, getActivePinnedMessages: () => ui.activePinnedMessages, getDisputeAnalysis: () => disputeAnalysis,
     subscribeFeed, navigateToChat, composerKey, persistDraft, sendMessage, conversationCache, setSourceResultsContext,
     revealEarlierMessages, loadLaterHistory, openChat, scrollConversationToEnd, closeActiveConversation, openSearch, openShared,
-    getSourceResultsContext, openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, messagesById, messageInput,
+    getSourceResultsContext, openNewChat, closeNewChat, openTrash: target => enterPage(target, openTrash), closeTrash, openPeerProfile, messagesById, messageInput,
     openStandaloneMedia, getPeerAvatarDetails, peerProfileDialog, loadPeerProfilePreview, getPeerWriteChatId, togglePeerBlock,
     closeForwardDialog, replyFromInbox, replyFromRow, jumpToQuotedMessage, toggleReplyPreview, clearReply, syncComposerState,
     scheduleDraftSave, openLater, restoreInboxItem, markDone, clearInbox, dismissMobileKeyboard, mediaPicker, attachmentPopover,

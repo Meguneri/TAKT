@@ -57,7 +57,7 @@ window.TaktConversationCommands = ({
     'return-to-results': () => { if (!(getSourceResultsContext()?.kind === 'shared')) return; openShared(); },
     'new-chat': () => { openNewChat(); },
     'close-new-chat': () => { closeNewChat(); },
-    'trash': () => { openTrash(); },
+    'trash': target => { openTrash(target); },
     'close-trash': () => { closeTrash(); },
     'open-peer-profile': (target) => {
       const messageId = target.dataset.profileMessageId;

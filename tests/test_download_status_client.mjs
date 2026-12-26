@@ -21,7 +21,7 @@ test('progress follows video out of the viewer and only a confirmed save shows s
         <div class="list-header" style="position:fixed;inset:0 0 auto;height:86px"></div>
         <main class="chat-panel" style="position:fixed;inset:0 0 0 ${width>820?340:0}px">
           <header class="chat-header"></header>
-        </main>${viewer}
+        </main>${viewer}<dialog id="settings"><button>Обновить</button></dialog>
       </div>`);
     await page.addScriptTag({content:read('static/js/media-download.js')});
     await page.evaluate(() => {
@@ -31,7 +31,7 @@ test('progress follows video out of the viewer and only a confirmed save shows s
       window.TaktNativeDownloads = {download:(_url,_name,progress) =>
         new Promise((resolve,reject) => jobs.push({progress,resolve,reject}))};
       const api = window.TaktMediaDownload({
-        app:document.querySelector('#app'), topAppDialog:()=>dialog.open ? dialog : null,
+        app:document.querySelector('#app'), topAppDialog:()=>settings.open ? settings : dialog.open ? dialog : null,
         mediaViewerDownload:dialog.querySelector('[data-viewer-download]'),
         mediaViewerVideoDownload:dialog.querySelector('[data-viewer-video-download]'),
         getItem:()=>({kind:'video',url:'https://takt.test/api/attachments/1',download:'movie.mp4'}),
@@ -48,6 +48,11 @@ test('progress follows video out of the viewer and only a confirmed save shows s
     await page.evaluate(() => {dialog.close(); jobs[0].progress({received:88,total:100});});
     await page.locator('#app > [data-download-status]').waitFor();
     assert.match(await status.innerText(),/88%/);
+    await page.evaluate(() => { settings.showModal(); jobs[0].progress({received:91,total:100}); });
+    assert.equal(await status.count(),0,'an unrelated dialog must never host the transfer panel');
+    await page.evaluate(() => settings.close());
+    await status.waitFor();
+    assert.match(await status.innerText(),/91%/);
     const box = await status.boundingBox();
     const header = await page.locator('.chat-header').boundingBox();
     assert.ok(box.y >= header.y+header.height && box.x>=0 && box.x+box.width<=width);
@@ -58,7 +63,7 @@ test('progress follows video out of the viewer and only a confirmed save shows s
         const list = document.querySelector('.list-header').getBoundingClientRect();
         return document.querySelector('[data-download-status]').getBoundingClientRect().top === list.bottom + 10;
       });
-      assert.match(await status.innerText(),/88%/);
+      assert.match(await status.innerText(),/91%/);
       await page.evaluate(() => { document.querySelector('.chat-panel').inert = false; });
     }
     await page.evaluate(() => jobs[0].progress({received:100,total:100}));
@@ -197,4 +202,53 @@ test('photos continue quietly after closing and retry the failed photo, not a ne
     assert.equal(await panels.count(),0,'retry must disappear when the account changes');
     await page.close();
   }
+});
+
+test('wallpaper percentages follow the original across controls and never cover settings', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>${read('static/css/messenger.css')}</style>
+    <div id="app" class="messenger-app">${viewer}
+      <button data-action="save-aestryon-original"><svg class="ui-icon"></svg></button>
+      <div class="header-menu"><button data-action="save-aestryon-original"><span>Сохранить оригинал</span></button></div>
+      <dialog id="settings"><button>Приватность</button></dialog>
+      <dialog id="update"><button>Обновить</button></dialog>
+    </div>`);
+  await page.addScriptTag({content:read('static/js/media-download.js')});
+  await page.evaluate(() => {
+    const jobs = [], buttons = [...document.querySelectorAll('[data-action="save-aestryon-original"]')];
+    window.TaktNativeDownloads = {download:(url,name,progress) =>
+      new Promise(resolve => jobs.push({url,name,progress,resolve}))};
+    const api = window.TaktMediaDownload({
+      app:document.querySelector('#app'), topAppDialog:()=>document.querySelector('dialog[open]'),
+      mediaViewerDownload:document.querySelector('[data-viewer-download]'),
+      getItem:()=>null, tr:ru=>ru, iconMarkup:()=>'', showToast:()=>{throw Error('unexpected toast');},
+    });
+    const art = n => ({url:'https://takt.test/api/appearance/aestryon/original/'+n,kind:'image',download:'Aestryon.jpg'});
+    Object.assign(window,{api,art,jobs,buttons});
+    api.syncWallpaperDownload(art(1));
+    void api.downloadViewerMedia(art(1),buttons[0]);
+    jobs[0].progress({received:54,total:100});
+    settings.showModal();
+    update.showModal();
+  });
+  const controls = page.locator('[data-action="save-aestryon-original"]');
+  const progress = () => controls.evaluateAll(rows=>rows.map(b=>[b.disabled,b.dataset.downloadProgress||'']));
+  assert.deepEqual(await progress(),[[true,'54%'],[true,'54%']]);
+  assert.equal(await page.locator('[data-download-status], [data-viewer-download][data-download-progress]').count(),0);
+  await page.evaluate(() => {
+    api.syncWallpaperDownload(art(2));
+    jobs[0].progress({received:55,total:100});
+  });
+  assert.deepEqual(await progress(),[[false,''],[false,'']]);
+  await page.evaluate(() => {
+    api.syncWallpaperDownload(art(1));
+    void api.downloadViewerMedia(art(1),buttons[1]);
+  });
+  assert.deepEqual(await progress(),[[true,'55%'],[true,'55%']]);
+  assert.deepEqual(await page.evaluate(()=>jobs.map(job=>job.name)),['Aestryon.jpg']);
+  await page.evaluate(() => jobs[0].resolve({status:'saved'}));
+  assert.deepEqual(await progress(),[[false,''],[false,'']]);
+  assert.equal(await page.locator('[data-download-status]').count(),0);
 });

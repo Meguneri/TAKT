@@ -105,7 +105,7 @@
     };
   });
 
-  const create = ({root, layer, controls, mobile, onUnavailable}) => {
+  const create = ({root, layer, controls, mobile, onUnavailable, onOriginalChange}) => {
     let enabled = false, request = null, current = null, outgoing = null;
     // Keep compressed blobs, not decoded frames. Only the displayed art is
     // persisted, and no portrait can leak into the landscape history.
@@ -185,6 +185,7 @@
       outgoing = null;
     };
     const showSource = url => {
+      onOriginalChange?.(current?.original);
       for (const control of controls) {
         control.hidden = control.dataset.action === 'save-aestryon-original' ? !current?.original : !url;
       }
@@ -233,7 +234,7 @@
         frame.append(candidate);
         layer.append(frame);
         const url = originalPath(art.download);
-        const original = url ? {url, kind:'file', download:'Aestryon.' + source.split('.').at(-1).toLowerCase()} : null;
+        const original = url ? {url, kind:'image', download:'Aestryon.' + source.split('.').at(-1).toLowerCase()} : null;
         current = {image: candidate, source, page, mode, cached, original};
         const known = history.indexOf(art);
         if (known >= 0) position = known;

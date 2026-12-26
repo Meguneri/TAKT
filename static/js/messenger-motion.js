@@ -129,6 +129,8 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
       const shift = start.top - anchor.lastElementChild.getBoundingClientRect().top;
       if (shift < 1 || shift > Math.min(220, bounds.height * .65)) return;
       const frames = [{transform: `translateY(${shift}px)`}, {transform: 'translateY(0)'}];
+      const divider = next.previousElementSibling;
+      if (divider?.matches('.date-divider')) playMotion(divider, frames, sendTiming);
       for (const row of [...visible, next]) {
         if (row.classList.contains('date-divider')) {
           playMotion(row, frames, sendTiming);

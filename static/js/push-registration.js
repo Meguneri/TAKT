@@ -16,7 +16,11 @@ window.TaktPushRegistration = ({
   });
   const requestNotificationJson = (url, options = {}) => {
     const controller = new AbortController();
-    return waitForNotification(requestJson(url, { ...options, signal: controller.signal }), 10000, () => controller.abort());
+    const abort = () => controller.abort();
+    if (options.signal?.aborted) abort();
+    else options.signal?.addEventListener('abort', abort, {once:true});
+    return waitForNotification(requestJson(url, { ...options, signal: controller.signal }), 10000, abort)
+      .finally(() => options.signal?.removeEventListener('abort', abort));
   };
 
   const pushKeyBytes = (value) => {

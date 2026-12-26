@@ -216,6 +216,16 @@ html[data-native-platform="android"] .header-menu .art-pager { display: var(--ar
 html[data-theme][data-theme-variant="aestryon"] :is(.art-corner, .chat-actions, .header-menu) .aestryon-action:is(:hover,:focus-visible) {
   border-color: var(--primary); background-color: var(--glass-bar);
 }
+[data-action="save-aestryon-original"][data-download-progress] {
+  position: relative; opacity: 1; font-variant-numeric: tabular-nums;
+}
+[data-action="save-aestryon-original"][data-download-progress]::after {
+  content: attr(data-download-progress); font-size: 11px; font-weight: 700; margin-inline-start: auto;
+}
+.icon-button[data-action="save-aestryon-original"][data-download-progress] .ui-icon { visibility: hidden; }
+.icon-button[data-action="save-aestryon-original"][data-download-progress]::after {
+  position: absolute; inset: 0; display: grid; place-items: center;
+}
 .header-menu .aestryon-action { display: none; }
 @media (max-width: 1080px), (pointer: coarse) and (max-height: 520px) {
   .chat-actions .aestryon-action { display: none; }

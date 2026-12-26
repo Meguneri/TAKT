@@ -45,6 +45,7 @@ window.TaktMessengerData = (runtime) => {
     releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
     messageSignature: (...args) => runtime.conversations.messageSignature(...args), isMessageGroupStartAfterRow: (...args) => runtime.conversations.isMessageGroupStartAfterRow(...args),
     syncMessageRowState: (...args) => runtime.conversations.syncMessageRowState(...args), messageRow: (...args) => runtime.conversations.messageRow(...args),
+    appendConversationDateDivider: (...args) => runtime.conversations.appendConversationDateDivider(...args),
     retainMessageMedia: (...args) => retainMessageMedia(...args), compareMessagesChronologically: (...args) => runtime.conversations.compareMessagesChronologically(...args),
     rememberConversation: (...args) => runtime.conversations.rememberConversation(...args), renderMessages: (...args) => runtime.conversations.renderMessages(...args),
     removeConversationMessage: (...args) => removeConversationMessage(...args),

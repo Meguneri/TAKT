@@ -131,7 +131,9 @@ window.TaktNotificationPreferences = ({
   let notificationDeviceRequest = 0;
   let notificationPreferencesReady = false;
   let notificationSettingsChatId = null;
-  const loadNotificationPreferences = async () => {
+  const readPreferences = (chatId, signal) => requestNotificationJson(
+    `/api/notifications/settings${chatId ? `?chat_id=${chatId}` : ''}`, {signal});
+  const loadNotificationPreferences = async (initial) => {
     const generation = ++notificationSettingsRequest;
     notificationPreferencesReady = false;
     const status = notificationSettingsForm.querySelector('[data-notification-settings-status]');
@@ -139,11 +141,12 @@ window.TaktNotificationPreferences = ({
     const submit = notificationSettingsForm.querySelector('[data-save-notification-settings]');
     submit.disabled = true;
     notificationSettingsForm.querySelectorAll('fieldset').forEach((field) => { field.disabled = true; });
-    status.textContent = tr('Загружаем настройки…', 'Loading settings…');
+    status.textContent = initial ? '' : tr('Загружаем настройки…', 'Loading settings…');
     retry.textContent = tr('Повторить загрузку настроек', 'Retry loading settings');
     retry.hidden = true;
     try {
-      const preferences = await requestNotificationJson(`/api/notifications/settings${notificationSettingsChatId ? `?chat_id=${notificationSettingsChatId}` : ''}`);
+      if (initial?.status === 'rejected') throw initial.reason;
+      const preferences = initial?.value || await readPreferences(notificationSettingsChatId);
       if (generation !== notificationSettingsRequest) return;
       if (!preferences.settings.timezone || preferences.settings.timezone === 'UTC') {
         preferences.settings.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -160,16 +163,17 @@ window.TaktNotificationPreferences = ({
     }
   };
 
-  const openNotificationSettings = async () => {
+  const openNotificationSettings = async (initial) => {
     profilePopover.hidden = true;
     if (notificationToggleBusy) { if (!notificationsDialog.open) openAppDialog(notificationsDialog); return; }
     const generation = ++notificationDeviceRequest;
     notificationSettingsChatId = getChatId();
     renderNotificationDeviceState('loading');
     if (!notificationsDialog.open) openAppDialog(notificationsDialog);
-    void loadNotificationPreferences();
+    void loadNotificationPreferences(initial?.preferences);
     try {
-      await refreshNotificationDeviceState(null, () => generation === notificationDeviceRequest);
+      if (initial?.config.status === 'rejected') throw initial.config.reason;
+      await refreshNotificationDeviceState(initial?.config.value, () => generation === notificationDeviceRequest);
     } catch (error) {
       if (generation !== notificationDeviceRequest) return;
       renderNotificationDeviceState('error');
@@ -177,6 +181,15 @@ window.TaktNotificationPreferences = ({
     }
   };
 
+  openNotificationSettings.prepare = async signal => {
+    const supported = nativeNotificationsSupported() ||
+      (document.documentElement.dataset.appShell !== 'native' && pushSupported());
+    // Independent failures: a push configuration error must not block quiet hours.
+    const [preferences, config] = await Promise.allSettled([
+      readPreferences(getChatId(), signal), supported ? requestNotificationJson('/api/push/config', {signal}) : null,
+    ]);
+    return {preferences, config};
+  };
   let notificationRefreshPending = false;
   const refreshOpenNotificationStatus = async () => {
     if (!notificationsDialog.open || notificationToggleBusy || notificationRefreshPending) return;
