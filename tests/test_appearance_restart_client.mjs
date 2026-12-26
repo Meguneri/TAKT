@@ -10,14 +10,14 @@ const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',clock=Dat
   const appliedThemes=[];
   const timers = new Map();
   const state = { current_user: { id: userId } };
-  let storageListener, scopeListener, nextTimer = 0;
+  let storageListener, scopeListener, onlineListener, nextTimer = 0;
   const control = { addEventListener: (_type, listener) => { scopeListener = listener; } };
   const context=vm.createContext({document:{documentElement:root, querySelector: () => control}, Date:clock,
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     window:{setTimeout(callback){timers.set(++nextTimer, callback); return nextTimer;},
-      clearTimeout(id){timers.delete(id);},addEventListener(type,listener){if(type==='storage')storageListener=listener;}}});
+      clearTimeout(id){timers.delete(id);},addEventListener(type,listener){if(type==='storage')storageListener=listener;if(type==='online')onlineListener=listener;}}});
   vm.runInContext(source, context);
-  const { scheduleAppearanceSave: schedule, syncAppearanceFromState: sync } = context.window.TaktAppearanceSync({
+  const { scheduleAppearanceSave: schedule, syncAppearanceFromState: sync, resetAppearanceSync: reset } = context.window.TaktAppearanceSync({
     getState: () => state, themeSequence: themes, messageColorSequence: colors,
     normalizeMessageColor: value => colors.includes(value) ? value : 'auto', currentTheme: () => theme,
     setTheme: value => { appliedThemes.push(value); theme = value; }, setMessageColor: value => { root.dataset.messageColor = value; },
@@ -30,7 +30,7 @@ const harness=({storage=new Map(),userId=7,theme='cosmos',color='rose',clock=Dat
     timers.delete(id);
     await callback();
   };
-  return {schedule, sync, flush, dirty: () => timers.size > 0, scope: value => scopeListener({target: {value}}),
+  return {schedule, sync, flush, reset, online: () => onlineListener?.(), timer: () => nextTimer, dirty: () => timers.size > 0, scope: value => scopeListener({target: {value}}),
     storage,root,appliedThemes,theme:()=>theme,storageChanged:key=>storageListener?.({key}),choose:(next,color)=>{theme=next;root.dataset.messageColor=color;}};
 };
 
@@ -364,4 +364,146 @@ test('native upgrade preserves previous account device choice before a different
     other.sync({theme:'light',message_color:'auto',updated_at:'2026-12-20T18:00:00Z'});
     assert.equal(other.theme(),'light');
   }
+});
+
+const bootSource = readFileSync(new URL('../static/js/boot.js', import.meta.url), 'utf8');
+const controlsSource = readFileSync(new URL('../static/js/appearance-controls.js', import.meta.url), 'utf8');
+const nativeStartup = (storage, platform) => {
+  const documentElement = {dataset: {appShell:'native', shellVersion:'0.8.204'}};
+  const context = vm.createContext({
+    window: {setTimeout() {}}, navigator: {userAgent: platform},
+    document: {documentElement, querySelector: () => null, addEventListener() {}},
+    localStorage: {getItem: key => storage.get(key) ?? null},
+  });
+  vm.runInContext(bootSource, context);
+  const firstFrame = {...documentElement.dataset};
+  vm.runInContext(controlsSource, context);
+  const preferences = context.window.TaktAppearancePreferences();
+  return {firstFrame, theme: preferences.initialTheme, color: preferences.initialMessageColor};
+};
+
+for (const platform of ['Android', 'Windows']) {
+  for (const scope of ['account', 'device']) test(`${platform} ${scope} shows Aurora from first paint through offline restarts and old replies`, async () => {
+    const remote = {theme:'aestryon',message_color:'rose',updated_at:'2026-12-23T16:55:00Z'};
+    const storage = new Map([['takt.startup.account.v1','7'],['takt.theme','aestryon'],['takt.message-color','rose']]);
+    const first = harness({storage,theme:'aestryon'});
+    Object.assign(first.root.dataset,{appShell:'native',nativePlatform:platform,shellVersion:'0.8.204'});
+    first.sync(remote);
+    if (scope === 'device') first.scope('device');
+    first.choose('aurora','rose');
+    first.schedule({fields:['theme']});
+    let online = false, writes = 0;
+    for (let round = 0; round < 4; ++round) {
+      // A stale shell wrote its unscoped pair before exit.
+      storage.set('takt.theme','aestryon');
+      storage.set('takt.message-color','blue');
+      const {firstFrame,theme,color} = nativeStartup(storage,platform);
+      assert.equal(firstFrame.themeVariant,'aurora');
+      assert.equal(firstFrame.messageColor,'rose');
+      assert.equal(theme,'aurora');
+      assert.equal(color,'rose');
+      const client = harness({storage,theme,color,request: async (_url,options) => {
+        writes++;
+        if (!online) throw Error('Offline');
+        return {appearance:{...JSON.parse(options.body),updated_at:'2026-12-23T16:56:00Z'}};
+      }});
+      Object.assign(client.root.dataset,firstFrame);
+      client.sync(remote);
+      await client.flush();
+      client.sync(remote);
+      assert.equal(client.theme(),'aurora');
+      assert.deepEqual(client.appliedThemes,[]);
+      online = true;
+    }
+    assert.equal(writes,scope === 'device' ? 0 : 2);
+  });
+}
+
+test('a deferred first PATCH cannot make a later Aurora choice look stale after restart',async()=>{
+  const base = {theme:'dark',message_color:'blue',updated_at:'2026-12-23T16:55:00Z'};
+  const intermediate = {...base,theme:'aestryon',updated_at:'2026-12-23T16:56:00Z'};
+  let finish;
+  const first = harness({request:()=>new Promise(resolve=>{finish=resolve;})});
+  first.sync(base);
+  first.choose('aestryon','blue'); first.schedule({fields:['theme']});
+  const saving = first.flush();
+  first.choose('aurora','blue'); first.schedule({fields:['theme']});
+  finish({appearance:intermediate});
+  await saving;
+  const writes = [];
+  const restarted = harness({storage:first.storage,request:async (_url, options) => {
+    const desired = JSON.parse(options.body);
+    writes.push(desired);
+    if (desired.expected_updated_at !== intermediate.updated_at) {
+      throw Object.assign(Error('Conflict'),{status:409,code:'APPEARANCE_CONFLICT',appearance:intermediate});
+    }
+    return {appearance:{...desired,updated_at:'2026-12-23T16:57:00Z'}};
+  }});
+  restarted.sync(intermediate);
+  await restarted.flush();
+  assert.equal(restarted.theme(),'aurora');
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].fields,['theme']);
+  assert.equal(restarted.dirty(),false);
+});
+
+test('refreshes do not starve a failed save and an online event advances it without a new intent',async()=>{
+  const base = {theme:'aestryon',message_color:'blue',updated_at:'2026-12-23T16:55:00Z'};
+  const writes = [];
+  const client = harness({request:async (_url,options)=>{
+    const desired = JSON.parse(options.body);
+    writes.push(desired);
+    if (writes.length === 1) throw Error('Offline');
+    return {appearance:{...desired,updated_at:'2026-12-23T16:57:00Z'}};
+  }});
+  client.sync(base);
+  client.choose('aurora','blue');
+  client.schedule({fields:['theme']});
+  await client.flush();
+  const retry = client.timer();
+  for (let i=0; i<5; i++) client.sync(base);
+  assert.equal(client.timer(),retry);
+  client.online();
+  assert.ok(client.timer() > retry);
+  await client.flush();
+  assert.deepEqual(writes[0],writes[1]);
+  assert.equal(client.theme(),'aurora');
+  assert.equal(client.dirty(),false);
+});
+
+test('a post-logout reply cannot clear a new session save or release its in-flight lock',async()=>{
+  const base = {theme:'dark',message_color:'blue',updated_at:'2026-12-23T16:55:00Z'};
+  const replies = [];
+  const client = harness({request:()=>new Promise(resolve=>replies.push(resolve))});
+  client.sync(base);
+  client.choose('aestryon','blue'); client.schedule({fields:['theme']});
+  const old = client.flush();
+  client.reset();
+  client.sync(base);
+  client.choose('aurora','blue'); client.schedule({fields:['theme']});
+  const current = client.flush();
+  replies[0]({appearance:{...base,theme:'aestryon',updated_at:'2026-12-23T16:56:00Z'}});
+  await old;
+  client.choose('aurora','rose'); client.schedule({fields:['message_color']});
+  assert.equal(client.dirty(),false,'A fresh save waits for its own session PATCH');
+  replies[1]({appearance:{...base,theme:'aurora',updated_at:'2026-12-23T16:57:00Z'}});
+  await current;
+  assert.equal(client.dirty(),true);
+  assert.equal(client.theme(),'aurora');
+});
+
+test('an interrupted 200 response body is not an acknowledgement of the previous theme',async()=>{
+  const prior = {theme:'aestryon',message_color:'rose',updated_at:'2026-12-23T16:55:00Z'};
+  // A reload after headers arrive can leave requestJson with an empty body.
+  const client = harness({request:async () => ({})});
+  client.sync(prior);
+  client.choose('aurora','rose');
+  client.schedule({fields:['theme']});
+  await client.flush();
+  assert.equal(client.theme(),'aurora');
+  assert.equal(client.dirty(),true);
+  const restarted = harness({storage:client.storage});
+  restarted.sync(prior);
+  assert.equal(restarted.theme(),'aurora');
+  assert.equal(restarted.dirty(),true);
 });

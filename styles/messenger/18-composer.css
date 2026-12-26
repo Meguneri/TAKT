@@ -1,0 +1,96 @@
+/* Common action geometry. Keep the existing density breakpoints, including
+   compact desktop and landscape keyboard layouts, independent of palette. */
+html[data-theme] .messenger-app .app-shell :is(.chat-actions, .list-header-actions) .icon-button,
+html[data-theme] .messenger-app .app-shell .composer-row > button {
+  place-items: center; padding: 0;
+}
+html[data-theme] .messenger-app .app-shell :is(.chat-actions, .list-header-actions, .composer-row) button > .ui-icon {
+  display: block; margin: 0; flex: none;
+}
+@media (pointer: coarse) {
+  .messenger-app .composer-row > button { min-width: 44px; min-height: 44px; }
+}
+
+/* Aestryon's 70% desktop bar tint, using each palette's own solid colour.
+   Mobile keeps the continuous wallpaper and matching system-bar insets. */
+@media (min-width: 821px) and (min-height: 521px), (min-width: 821px) and (pointer: fine) {
+  @supports (color: color-mix(in srgb, black, white)) {
+    html[data-theme] .messenger-app .app-shell {
+      --bar-base: var(--surface-solid);
+      --sidebar-tint: 70%;
+      --glass-sidebar: color-mix(in srgb, var(--bar-base) var(--sidebar-tint), transparent);
+      --glass-bar: color-mix(in srgb, var(--bar-base) 70%, transparent);
+    }
+    /* The frosted desktop backdrop already supplies a separate tint. */
+    html[data-theme]:is(.has-glass-fog, [data-native-platform="macos"]) .messenger-app .app-shell {
+      --sidebar-tint: 22%;
+    }
+    html[data-theme][data-personal-wallpaper].has-glass-fog .messenger-app .app-shell {
+      --sidebar-tint: 54%;
+    }
+    html[data-theme-variant="cosmos"] .messenger-app .app-shell {
+      /* --surface-solid in Cosmos already contains alpha. */
+      --bar-base: #17122a;
+    }
+    html[data-theme] .messenger-app .app-shell :is(.chat-panel .chat-header, .chat-panel .composer) {
+      background-color: var(--glass-bar);
+    }
+    html[data-theme] .messenger-app .app-shell :is(.nav-rail, .list-panel) {
+      background-color: var(--glass-sidebar);
+    }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      html[data-theme] .messenger-app .app-shell {
+        --glass-sidebar: var(--bar-base); --glass-bar: var(--bar-base);
+      }
+    }
+  }
+}
+
+/* Keep the wallpaper itself untouched. The input needs its own continuous
+   backing, even on a personal photo with zero dimming. Focus adds a rim,
+   never a second tint. Older WebViews use the opaque declarations. */
+html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+  --input-base: var(--personal-composer-base, var(--surface-solid));
+  --input-ink: var(--text);
+  --input-label: var(--input-ink);
+  background: var(--input-base);
+  border-color: var(--line-strong);
+  box-shadow: var(--glass-rim, inset 0 1px 0 #ffffff14);
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    --input-solid: color-mix(in srgb, var(--input-base) 94%, var(--input-ink));
+    --input-label: color-mix(in srgb, var(--input-ink) 78%, var(--input-solid));
+    background: color-mix(in srgb, var(--input-solid) 92%, transparent);
+    border-color: color-mix(in srgb, var(--input-ink) 23%, transparent);
+  }
+  /* Push near-midpoint custom colours away from their text, in the
+     direction chosen by the custom palette's luminance calculation. */
+  html[data-theme][data-custom-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    --input-solid: color-mix(in srgb, var(--wallpaper-surface) 62%, var(--input-base));
+    --input-label: color-mix(in srgb, var(--input-ink) 92%, var(--input-solid));
+  }
+}
+html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row:focus-within {
+  border-color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 60%, var(--input-ink));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(textarea, [data-rich-editor]) {
+  color: var(--input-ink, var(--text)); caret-color: currentColor;
+}
+html[data-theme] .messenger-app .app-shell .composer-row textarea::placeholder,
+html[data-theme] .messenger-app .app-shell .composer-row .takt-rich-editor[data-empty="true"]::before {
+  opacity: 1; color: var(--input-label, var(--muted));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(.attach-button, .emoji-button) {
+  color: var(--input-label, var(--muted));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(.attach-button, .emoji-button):is(:hover,:focus-visible) {
+  color: var(--input-ink, var(--text));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    background: var(--input-solid, var(--input-base)); --input-label: var(--input-ink);
+  }
+}

@@ -119,13 +119,14 @@ test('compact feeds retain their controls and unread counts on desktop and phone
         const feeds = [{key:'memes',title:'Мемы',source_name:'Пикабу',subscribed:true,chat_id:12},
           {key:'news',title:'Новости',source_name:'Коммерсантъ',subscribed:false}];
         window.TaktConversationList({list,make,tr:ru=>ru,iconMarkup:()=>'<svg class="ui-icon"></svg>',
-          getState:()=>({feeds,chats:[{id:12,unread_count:1643}]}),getActiveChatId:()=>0}).renderFeeds();
+          getState:()=>({feeds,chats:[{id:12,unread_count:1643,last_message:'Первый заголовок\n\nИсточник: Пикабу\nhttps://pikabu.ru/story/example_123'}]}),getActiveChatId:()=>0}).renderFeeds();
         const card = list.querySelector('.feed-card');
-        return {height:card.offsetHeight,overflow:list.scrollWidth>list.clientWidth,
+        return {height:card.offsetHeight,overflow:list.scrollWidth>list.clientWidth,summary:card.querySelector('.feed-card-summary')?.textContent,
           targets:[...list.querySelectorAll('.feed-chat-visibility, .feed-subscribe-button')].map(e=>e.offsetHeight),
           count:card.querySelector('.view-card-count').textContent};
       },width);
       assert.equal(box.count,'1643');
+      assert.equal(box.summary,'Первый заголовок');
       assert.ok(box.height>0 && box.height<=110,JSON.stringify(box));
       assert.ok(!box.overflow && box.targets.length===3 && box.targets.every(h=>h>=44),JSON.stringify(box));
     }

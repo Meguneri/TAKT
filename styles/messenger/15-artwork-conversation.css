@@ -80,13 +80,13 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
   color: var(--text); background: var(--selected-tile); box-shadow: inset 0 0 0 1px var(--glass-tile-edge);
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer-row {
-  background: var(--tile); border-color: var(--line); border-radius: 20px; box-shadow: none;
+  background: var(--tile); border-color: var(--line); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer-row:focus-within {
   border-color: color-mix(in srgb, var(--primary) 62%, transparent);
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer .send-button {
-  color: var(--surface-solid); background: var(--primary); border-radius: 50%; box-shadow: none;
+  color: var(--surface-solid); background: var(--primary); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .message-row.incoming:not(.is-failed, .is-single-emoji, .is-hero-sticker) .message-bubble {
   background: var(--incoming); color: var(--text); border-color: var(--line);

@@ -88,6 +88,10 @@
     <symbol id="icon-volume" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM16 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
     <symbol id="icon-volume-off" viewBox="0 0 24 24"><path d="M5 10h4l4-4v12l-4-4H5v-4ZM17 9l4 4M21 9l-4 4"/></symbol>
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="icon-pencil" viewBox="0 0 24 24"><path d="M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h8a3 3 0 0 1 2 1"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-flag" viewBox="0 0 24 24"><path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/></symbol>
     <symbol id="icon-reply" viewBox="0 0 24 24"><path d="m10 7-5 5 5 5"/><path d="M5 12h8a6 6 0 0 1 6 6"/></symbol>
     <symbol id="icon-pin" viewBox="0 0 24 24"><path d="m8 3 8 8M14 3l7 7-4 1-5 5-1 4-7-7 4-1 5-5 1-4ZM8 16l-5 5"/></symbol>
     <symbol id="icon-forward" viewBox="0 0 24 24"><path d="m14 7 5 5-5 5"/><path d="M19 12h-8a6 6 0 0 0-6 6"/></symbol>
@@ -910,6 +914,7 @@
       <button type="button" data-action="clear-cache"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Очистить кэш</button>
       <div class="cache-settings-summary"><span aria-hidden="true"><svg class="ui-icon"><use href="#icon-file"/></svg></span><span><small>Кэш сейчас</small><output data-cache-current>Считаем…</output></span></div>
       <small class="cache-settings-hint" data-cache-settings-hint>Превью сжаты в WebP. Быстрый кэш: до 16 МБ в памяти. Дисковым кэшем управляет браузер. Очистка сохраняет сообщения и черновики.</small>
+      <button type="button" data-action="report-bug"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"/></svg></span>Сообщить об ошибке</button>
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>
       <button type="button" data-action="export"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Экспортировать данные</button>
@@ -985,15 +990,15 @@
         <button type="button" data-message-reaction="🔥">🔥</button><button type="button" data-message-reaction="🎯">🎯</button><button type="button" data-message-reaction="🙌">🙌</button><button type="button" data-message-reaction="🤝">🤝</button><button type="button" data-message-reaction="🗑️">🗑️</button>
       </div>
       <button type="button" data-action="menu-reply">Ответить</button>
-      <button type="button" data-action="menu-forward">Переслать</button>
-      <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
-      <button type="button" data-action="menu-later">Напомнить позже</button>
       <button type="button" data-action="menu-copy">Копировать</button>
-      <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
-      <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
-      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
-      <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
+      <button type="button" data-action="menu-forward">Переслать</button>
       <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
+      <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
+      <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
+      <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
+      <button type="button" data-action="menu-later">Напомнить позже</button>
+      <button type="button" data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
+      <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
       <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
     </div>
 

@@ -135,18 +135,25 @@ def status(db, uid):
     return {'status': state, 'checked_at': row['checked_at']}
 
 
-def run_one(db, now):
+def run_one(db, now, *, manual_user=None):
     if not enabled():
         return False
-    row = db.execute('''SELECT m.user_id, m.token, u.password_hash FROM password_monitor m
-        JOIN users u ON u.id=m.user_id WHERE m.due_at<=? ORDER BY m.due_at LIMIT 1''', (now,)).fetchone()
+    select = '''SELECT m.user_id, m.token, u.password_hash, m.state, m.due_at
+        FROM password_monitor m JOIN users u ON u.id=m.user_id '''
+    if manual_user is None:
+        # Keep the periodic path on the due_at index, independent of account count.
+        row = db.execute(select + 'WHERE m.due_at<=? ORDER BY m.due_at LIMIT 1', (now,)).fetchone()
+    else:
+        row = db.execute(select + '''WHERE m.user_id=? AND (m.state!='pending' OR m.due_at<=?)''',
+                         (manual_user, now)).fetchone()
     if not row:
         return False
-    uid, token, login_hash = row
-    # Claim briefly, then release the SQLite writer before any network call.
+    uid, token, login_hash, state, due_at = row
+    # Both routes share a lease. Never check the same ticket concurrently or
+    # hold a database writer while contacting the external service.
     with db:
         claimed = db.execute('''UPDATE password_monitor SET due_at=?, state='pending'
-            WHERE user_id=? AND token=? AND due_at<=?''', (now + RETRY, uid, token, now))
+            WHERE user_id=? AND token=? AND due_at=? AND state=?''', (now + RETRY, uid, token, due_at, state))
         if not claimed.rowcount:
             return False
     cipher, key = _keys(uid, login_hash)

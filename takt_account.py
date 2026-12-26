@@ -13,6 +13,7 @@ from pathlib import Path
 
 from flask import jsonify, request, session
 import takt_identity
+import takt_admin
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -102,6 +103,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
             'recovery_ready': bool(row and row['recovery_hash'] and not row['recovery_used_at']),
             'recovery_created_at': row['recovery_created_at'] if row else None,
             'service_moderator': is_service_moderator(user_id),
+            'admin': takt_admin.is_admin(user_id),
         })
 
     @app.post('/api/account/recovery-code')
@@ -252,6 +254,8 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         db.execute('UPDATE chat_members SET removed_at=? WHERE user_id=?', (now, user_id))
         db.execute('DELETE FROM push_deliveries WHERE user_id=?', (user_id,))
         db.execute("DELETE FROM login_protection WHERE user_id=?", (user_id,))
+        db.execute("DELETE FROM registration_events WHERE user_id=?", (user_id,))
+        db.execute("DELETE FROM support_requests WHERE reporter_id=?", (user_id,))
         db.execute("UPDATE users SET username=?,display_name='Удалённый аккаунт',avatar='×',bio='',password_hash=NULL,platform_user_id=NULL,last_seen=NULL WHERE id=?",
                    ('deleted_' + secrets.token_hex(16), user_id))
         db.execute('''INSERT INTO account_security(user_id,deleted_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET

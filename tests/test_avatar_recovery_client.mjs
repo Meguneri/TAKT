@@ -28,6 +28,8 @@ test('chat portraits recover from a temporary outage in place and on scrolling b
         const {setAvatar} = window.TaktAvatars({app, ...window.TaktImageSources, canReachServer:()=>true});
         window.assign = (selector, id, revision = 'v1', owner = id) =>
           setAvatar(app.querySelector(selector), '/api/users/' + id + '/avatar?v=' + revision, '🌴Следопыт за облаками🌴', owner);
+        window.initials = ['🌴Следопыт за облаками🌴','🎧 Музыка','🧑🏽‍💻','🌾 7 дней'].map(name =>
+          setAvatar(document.createElement('div'), Array.from(name)[0], name, 7).textContent);
         window.assign('.message-author-avatar', 7);
         window.assign('#peer', 7);
         window.assign('#below', 8);
@@ -43,7 +45,8 @@ test('chat portraits recover from a temporary outage in place and on scrolling b
     }));
     await Promise.all(pages.map(async ({page, fallback}) => {
       await page.waitForFunction(()=>document.querySelectorAll('[data-avatar-state="visible"] img').length===4,null,{timeout:5500});
-      assert.equal(fallback,'🌴З');
+      assert.equal(fallback,'СЗ');
+      assert.deepEqual(await page.evaluate(()=>window.initials), ['СЗ','М','?','7Д']);
       assert.equal(await page.locator('.online-dot').count(),1);
       assert.equal(await page.locator('#below').getAttribute('data-avatar-state'),'error');
       await page.locator('#below').scrollIntoViewIfNeeded();

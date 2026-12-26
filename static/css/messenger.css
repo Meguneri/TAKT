@@ -147,15 +147,16 @@ html[data-app-shell="native"][data-native-platform="windows"] .windows-titlebar 
 html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-window-chrome-height)); margin-top: var(--takt-window-chrome-height); }
 /* Keep the full 46×34 targets clickable to the window edges. Inset only the glass. */
 .windows-window-controls {
-  position: relative; display: flex; height: 100%; color: var(--text);
+  position: relative; display: flex; height: 100%; color: #f0f4ff;
 }
 .windows-window-controls::before, .windows-window-controls button::before {
   content: ""; position: absolute; border-radius: 999px; pointer-events: none;
   border: 1px solid transparent;
 }
 .windows-window-controls::before {
+  box-sizing: border-box;
   inset: 1px 3px 1px 1px;
-  background: linear-gradient(150deg, #ffffff24, transparent 60%), color-mix(in srgb, var(--surface-solid) 57%, transparent);
+  background: linear-gradient(150deg, #ffffff24, transparent 60%), #09142bc4;
   border-color: color-mix(in srgb, currentColor 20%, transparent);
   box-shadow: inset 0 1px #ffffff24, 0 2px 5px #15122429;
   backdrop-filter: blur(17px) saturate(135%);
@@ -208,7 +209,7 @@ html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { h
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .chrome-hint { --hint-fill: var(--surface-solid); backdrop-filter: none; }
-  .windows-window-controls::before { background: var(--surface-solid); backdrop-filter: none; }
+  .windows-window-controls::before { background: #101b31; backdrop-filter: none; }
 }
 .app-shell.is-pinterest-open > .list-panel { grid-column: 2; grid-row: 1; visibility: hidden; pointer-events: none; }
 .app-shell.is-pinterest-open > .chat-panel { grid-column: 3; grid-row: 1; visibility: hidden; pointer-events: none; }
@@ -4300,6 +4301,21 @@ html .toast[popover][data-placement="top"] {
 }
 html[data-native-platform="windows"] .toast[popover][data-placement="top"] { top: 48px; }
 .toast[data-tone="security"] .toast-icon { color: var(--primary); background: color-mix(in srgb,var(--primary) 14%,transparent); }
+
+/* A background photo transfer only marks the current download control. */
+[data-viewer-download][aria-busy="true"] .ui-icon { opacity: .5; }
+.toast .toast-action {
+  margin-inline-start: 6px;
+  padding: 7px 6px;
+  color: var(--primary);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+.toast .toast-action:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (pointer: coarse) { .toast .toast-action { min-height: 44px; } }
 /* The complete player enters fullscreen, keeping quality and transport together. */
 .media-viewer {
   --media-download-toast-bottom: calc(72px + var(--takt-native-safe-bottom, env(safe-area-inset-bottom, 0px)));
@@ -6026,13 +6042,13 @@ html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-fire
   color: var(--text); background: var(--selected-tile); box-shadow: inset 0 0 0 1px var(--glass-tile-edge);
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer-row {
-  background: var(--tile); border-color: var(--line); border-radius: 20px; box-shadow: none;
+  background: var(--tile); border-color: var(--line); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer-row:focus-within {
   border-color: color-mix(in srgb, var(--primary) 62%, transparent);
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .composer .send-button {
-  color: var(--surface-solid); background: var(--primary); border-radius: 50%; box-shadow: none;
+  color: var(--surface-solid); background: var(--primary); box-shadow: none;
 }
 html[data-theme]:is([data-theme-variant="aurora"], [data-theme-variant="kda-firestar"]):not([data-custom-theme]) .messenger-app .message-row.incoming:not(.is-failed, .is-single-emoji, .is-hero-sticker) .message-bubble {
   background: var(--incoming); color: var(--text); border-color: var(--line);
@@ -6178,3 +6194,226 @@ html .messenger-app .list-panel .view-card:not(.feed-card):has(.view-card-count)
 .caller-hero button {background:var(--soft);color:var(--text);border:1px solid var(--line)}
 .caller-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px;padding:12px;border-bottom:1px solid var(--line);font-size:.88rem}
 .caller-entry small {grid-column:1/-1}
+
+/* Direct chats already have the contact and profile action in the header. */
+.message-area > .message-row.is-direct:not(.is-system) {
+  grid-template-columns: minmax(0, 1fr); column-gap: 0;
+}
+.message-row.is-direct > .message-content { grid-column: 1; }
+.message-row.is-direct > :is(.message-author-avatar, .message-author-spacer) { display: none; }
+.message-area .message-row.is-compact:not(.is-editing, .is-single-emoji, .is-failed) .message-bubble {
+  display: flex; align-items: flex-end; flex-wrap: wrap; gap: 1px 9px;
+  padding: 6px 11px; border-radius: 17px; max-width: 100%;
+}
+.message-area .message-row.is-compact:not(.is-editing, .is-single-emoji, .is-failed) .message-meta {
+  flex: none; margin: 0 0 1px auto; white-space: nowrap; font-size: var(--font-micro);
+}
+.message-row.is-compact .message-body { min-width: 0; }
+.message-meta .message-edited {
+  display: inline-grid; place-items: center; position: relative; width: 20px; height: 20px;
+  margin: -2px 0; padding: 0; color: inherit; border-radius: 6px; touch-action: manipulation;
+}
+.message-edited .ui-icon { width: 14px; height: 14px; pointer-events: none; }
+.message-edited::before { content: ""; position: absolute; inset: -5px -2px; }
+.message-edit-hint {
+  position: fixed; z-index: 92; max-width: calc(100vw - 16px); padding: 6px 10px;
+  border-radius: 10px; border: 1px solid var(--line-strong); box-shadow: 0 3px 12px #0002;
+  color: var(--text); background: var(--surface-solid); pointer-events: none; font-size: 13px;
+}
+.message-edited:focus-visible, .message-menu button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+/* Keep reactions away from the author and the first line of a quote. Single
+   large emoji keep their existing attachment point above the time label. */
+.message-row:not(.is-single-emoji) .message-footer { order: 1; margin: -7px -9px 0; }
+.message-row:not(.is-single-emoji) .message-reactions:has(> :nth-child(2)) { flex-wrap: wrap; }
+@media (max-width: 520px), (pointer: coarse) {
+  .message-row:not(.is-single-emoji) .message-footer { margin: -10px -12px -4px; }
+  .message-row:not(.is-single-emoji) .message-reaction.is-single { --badge-inset: 3px 3px 13px 13px; }
+}
+html[data-theme] .message-menu[data-message-menu] {
+  background: var(--surface-solid); color: var(--text); border: 1px solid var(--line-strong);
+  padding: 6px; border-radius: 16px; scroll-padding-block: 8px; overflow-wrap: anywhere;
+}
+.message-menu[data-message-menu] > button:not([hidden]) {
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 9px;
+  font-size: max(13px, .85rem); line-height: 1.3; color: inherit;
+}
+.message-menu[data-message-menu] > button .ui-icon { flex: none; width: 17px; height: 17px; }
+.message-menu[data-message-menu] > .danger-action { color: var(--danger, #ce3149) !important; }
+.message-menu[data-message-menu] > button[data-menu-section] { position: relative; margin-top: 7px; }
+.message-menu[data-message-menu] > button[data-menu-section]::before {
+  content: ""; position: absolute; inset: -4px 8px auto; height: 1px; background: var(--line);
+}
+.message-menu[data-message-menu] .reaction-picker { padding: 1px 2px 5px; gap: 0; background: var(--surface-solid); }
+.message-menu[data-message-menu] .reaction-picker button { height: 33px; font-size: 19px; }
+@media (max-width: 820px), (pointer: coarse) {
+  .message-menu[data-message-menu] > button:not([hidden]) { min-height: 44px; font-size: max(14px, .9rem); }
+  .message-menu[data-message-menu] .reaction-picker button { min-height: 44px; }
+  .message-menu[data-message-menu] .reaction-picker { top: -6px; }
+  .message-menu[data-message-menu] { scroll-padding-top: 104px; }
+}
+@media (max-height: 400px) {
+  .message-menu[data-message-menu] .reaction-picker { position: static; }
+  .message-menu[data-message-menu] { scroll-padding-top: 6px; }
+}
+/* Common action geometry. Keep the existing density breakpoints, including
+   compact desktop and landscape keyboard layouts, independent of palette. */
+html[data-theme] .messenger-app .app-shell :is(.chat-actions, .list-header-actions) .icon-button,
+html[data-theme] .messenger-app .app-shell .composer-row > button {
+  place-items: center; padding: 0;
+}
+html[data-theme] .messenger-app .app-shell :is(.chat-actions, .list-header-actions, .composer-row) button > .ui-icon {
+  display: block; margin: 0; flex: none;
+}
+@media (pointer: coarse) {
+  .messenger-app .composer-row > button { min-width: 44px; min-height: 44px; }
+}
+
+/* Aestryon's 70% desktop bar tint, using each palette's own solid colour.
+   Mobile keeps the continuous wallpaper and matching system-bar insets. */
+@media (min-width: 821px) and (min-height: 521px), (min-width: 821px) and (pointer: fine) {
+  @supports (color: color-mix(in srgb, black, white)) {
+    html[data-theme] .messenger-app .app-shell {
+      --bar-base: var(--surface-solid);
+      --sidebar-tint: 70%;
+      --glass-sidebar: color-mix(in srgb, var(--bar-base) var(--sidebar-tint), transparent);
+      --glass-bar: color-mix(in srgb, var(--bar-base) 70%, transparent);
+    }
+    /* The frosted desktop backdrop already supplies a separate tint. */
+    html[data-theme]:is(.has-glass-fog, [data-native-platform="macos"]) .messenger-app .app-shell {
+      --sidebar-tint: 22%;
+    }
+    html[data-theme][data-personal-wallpaper].has-glass-fog .messenger-app .app-shell {
+      --sidebar-tint: 54%;
+    }
+    html[data-theme-variant="cosmos"] .messenger-app .app-shell {
+      /* --surface-solid in Cosmos already contains alpha. */
+      --bar-base: #17122a;
+    }
+    html[data-theme] .messenger-app .app-shell :is(.chat-panel .chat-header, .chat-panel .composer) {
+      background-color: var(--glass-bar);
+    }
+    html[data-theme] .messenger-app .app-shell :is(.nav-rail, .list-panel) {
+      background-color: var(--glass-sidebar);
+    }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      html[data-theme] .messenger-app .app-shell {
+        --glass-sidebar: var(--bar-base); --glass-bar: var(--bar-base);
+      }
+    }
+  }
+}
+
+/* Keep the wallpaper itself untouched. The input needs its own continuous
+   backing, even on a personal photo with zero dimming. Focus adds a rim,
+   never a second tint. Older WebViews use the opaque declarations. */
+html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+  --input-base: var(--personal-composer-base, var(--surface-solid));
+  --input-ink: var(--text);
+  --input-label: var(--input-ink);
+  background: var(--input-base);
+  border-color: var(--line-strong);
+  box-shadow: var(--glass-rim, inset 0 1px 0 #ffffff14);
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    --input-solid: color-mix(in srgb, var(--input-base) 94%, var(--input-ink));
+    --input-label: color-mix(in srgb, var(--input-ink) 78%, var(--input-solid));
+    background: color-mix(in srgb, var(--input-solid) 92%, transparent);
+    border-color: color-mix(in srgb, var(--input-ink) 23%, transparent);
+  }
+  /* Push near-midpoint custom colours away from their text, in the
+     direction chosen by the custom palette's luminance calculation. */
+  html[data-theme][data-custom-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    --input-solid: color-mix(in srgb, var(--wallpaper-surface) 62%, var(--input-base));
+    --input-label: color-mix(in srgb, var(--input-ink) 92%, var(--input-solid));
+  }
+}
+html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row:focus-within {
+  border-color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 60%, var(--input-ink));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(textarea, [data-rich-editor]) {
+  color: var(--input-ink, var(--text)); caret-color: currentColor;
+}
+html[data-theme] .messenger-app .app-shell .composer-row textarea::placeholder,
+html[data-theme] .messenger-app .app-shell .composer-row .takt-rich-editor[data-empty="true"]::before {
+  opacity: 1; color: var(--input-label, var(--muted));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(.attach-button, .emoji-button) {
+  color: var(--input-label, var(--muted));
+}
+html[data-theme] .messenger-app .app-shell .composer-row :is(.attach-button, .emoji-button):is(:hover,:focus-visible) {
+  color: var(--input-ink, var(--text));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-theme] .messenger-app .app-shell .chat-panel .composer .composer-row {
+    background: var(--input-solid, var(--input-base)); --input-label: var(--input-ink);
+  }
+}
+
+/* One headline per subscription, with source and action kept visible. */
+.feed-card .view-card-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.feed-card .feed-card-source,
+.feed-card .feed-card-summary {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--font-caption, 13px);
+  line-height: 1.35;
+}
+.feed-card .view-card-heading strong { flex-shrink: 0; }
+.feed-card.has-unread .feed-card-summary { color: var(--text); }
+.feed-card .feed-subscribe-button[data-action="subscribe-feed"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
+  color: var(--text);
+  padding-inline: 12px;
+  border-radius: 14px;
+}
+.feed-card .feed-subscribe-button[data-action="subscribe-feed"]:hover { background: var(--soft-blue); }
+.feed-card .feed-card-footer { margin-top: 3px; }
+
+.message-bubble .message-body.feed-publication {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-width: 56ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.feed-publication .feed-publication-title {
+  margin: 0;
+  font-size: 1.08em;
+  font-weight: 750;
+  line-height: 1.3;
+}
+.feed-publication .feed-publication-excerpt { margin: 0; line-height: 1.45; }
+.feed-publication .message-link.feed-publication-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  min-height: 36px;
+  padding-inline: 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: .89em;
+  font-weight: 650;
+  text-decoration: none;
+}
+.feed-publication .feed-publication-source:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (pointer: coarse) {
+  .feed-publication .message-link.feed-publication-source { min-height: 44px; }
+}
+.feed-publication .feed-publication-source .ui-icon { display: block; width: 16px; height: 16px; }

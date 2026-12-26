@@ -472,3 +472,18 @@ html .toast[popover][data-placement="top"] {
 }
 html[data-native-platform="windows"] .toast[popover][data-placement="top"] { top: 48px; }
 .toast[data-tone="security"] .toast-icon { color: var(--primary); background: color-mix(in srgb,var(--primary) 14%,transparent); }
+
+/* A background photo transfer only marks the current download control. */
+[data-viewer-download][aria-busy="true"] .ui-icon { opacity: .5; }
+.toast .toast-action {
+  margin-inline-start: 6px;
+  padding: 7px 6px;
+  color: var(--primary);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+.toast .toast-action:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (pointer: coarse) { .toast .toast-action { min-height: 44px; } }

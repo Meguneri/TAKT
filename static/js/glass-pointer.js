@@ -14,9 +14,11 @@
   sidebar.setAttribute('aria-hidden', 'true');
 
   const bubble = '.message-row:not(.is-hero-sticker, .is-single-emoji, .is-failed) .message-bubble';
-  let listeners, active, pending, frame = 0, scrollingUntil = 0;
+  let listeners, active, pending, frame = 0, scrollingUntil = 0, wake = 0;
 
   function reset() {
+    clearTimeout(wake);
+    wake = 0;
     cancelAnimationFrame(frame);
     frame = 0;
     pending = null;
@@ -43,9 +45,14 @@
 
   function track(event) {
     // A click is not an exit. Hold the material still while selecting or dragging.
-    if (event.pointerType === 'touch' || event.buttons || performance.now() < scrollingUntil) return;
+    if (event.pointerType === 'touch' || event.buttons) return;
     pending = event;
-    if (!frame) frame = requestAnimationFrame(paint);
+    if (frame || wake) return;
+    // Keep the final intentional hover during scroll cooldown. Another
+    // scroll or a pointer exit cancels it before any layout is read.
+    const wait = scrollingUntil - performance.now();
+    if (wait > 0) wake = setTimeout(() => { wake = 0; frame = requestAnimationFrame(paint); }, wait);
+    else frame = requestAnimationFrame(paint);
   }
 
   function sync() {

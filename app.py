@@ -65,6 +65,7 @@ import takt_search
 import takt_account
 import takt_identity
 import takt_breach
+import takt_admin
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
@@ -113,7 +114,7 @@ MEDIA_GROUP_MAX_ATTACHMENTS = 20
 VIDEO_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_REQUEST_MAX_BYTES = max(ATTACHMENT_MAX_BYTES, VIDEO_MAX_BYTES) + 1024 * 1024
 APP_RELEASE = os.environ.get("TAKT_RELEASE") or compute_release(Path(__file__).resolve().parent)
-DATABASE_SCHEMA_VERSION = 46
+DATABASE_SCHEMA_VERSION = 47
 PROFILE_AVATAR_TYPES = {
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
@@ -1312,7 +1313,7 @@ def init_database(app: Flask) -> None:
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'chat_read_state'"
         ).fetchone() is not None
         connection.execute("BEGIN IMMEDIATE")
-        for statement in sql_statements(SCHEMA + takt_account.SCHEMA + takt_identity.SCHEMA + takt_breach.SCHEMA):
+        for statement in sql_statements(SCHEMA + takt_account.SCHEMA + takt_identity.SCHEMA + takt_breach.SCHEMA + takt_admin.SCHEMA):
             connection.execute(statement)
         migrate_database(connection)
         takt_push_queue.ensure_schema(connection)
@@ -1339,7 +1340,7 @@ def init_database(app: Flask) -> None:
             pass
         connection.execute(
             "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-            (DATABASE_SCHEMA_VERSION, "0046_password_monitor", utc_now()),
+            (DATABASE_SCHEMA_VERSION, "0047_service_console", utc_now()),
         )
         connection.execute(f"PRAGMA user_version = {DATABASE_SCHEMA_VERSION}")
         connection.execute("PRAGMA optimize")
@@ -2485,6 +2486,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         FCM_SERVICE_ACCOUNT_B64=os.getenv("TAKT_FCM_SERVICE_ACCOUNT_B64", "").strip(),
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         SERVICE_MODERATOR_IDS=os.getenv("TAKT_SERVICE_MODERATOR_IDS", ""),
+        ADMIN_IDS=os.getenv("TAKT_ADMIN_IDS", ""),
+        ADMIN_COUNTRIES=os.getenv("TAKT_ADMIN_COUNTRIES", ""),
         BREACH_CHECK=env_flag("TAKT_BREACH_CHECK", production_mode),
         AUTH_ORIGIN=os.getenv("TAKT_AUTH_ORIGIN", "").rstrip("/"),
         GOOGLE_CLIENT_ID=os.getenv("TAKT_GOOGLE_CLIENT_ID", ""),
@@ -2532,6 +2535,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         )
         return None if allowed else rate_limit_response(limit, remaining, retry_after)
 
+    takt_admin.register(app, get_db=get_db, login_required=login_required, csrf_required=csrf_required,
+                        current_user_id=current_user_id, session_credentials_revoked=session_credentials_revoked,
+                        utc_now=utc_now, normalize_username=normalize_username)
     takt_account.register_routes(
         app, get_db=get_db, login_required=login_required, csrf_required=csrf_required,
         reactivate=reactivate_next_session_inbox, current_user_id=current_user_id, establish_session=establish_session,
@@ -2563,7 +2569,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             scope, limit, window = "metrics", 30, 60
         elif re.fullmatch(r"/api/chats/\d+/invites", request.path):
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
-        elif re.fullmatch(r"/api/messages/\d+/reports", request.path):
+        elif request.path == "/api/support" or re.fullmatch(r"/api/messages/\d+/reports", request.path):
             scope, limit, window = "report", 12, 3600
         return enforce_request_limit(scope, f"user:{user_id}", limit, window)
 
@@ -3566,6 +3572,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             if 'ticket' in payload and not takt_identity.link_google(connection, cursor.lastrowid, payload, 'register'):
                 connection.rollback()
                 return jsonify({'error': 'Не удалось привязать Google. Повторите вход или проверьте привязку.'}), 409
+            takt_admin.registration(connection, cursor.lastrowid, payload, client_address, utc_now())
             connection.commit()
         except sqlite3.IntegrityError:
             connection.rollback()

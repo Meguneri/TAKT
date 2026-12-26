@@ -11,8 +11,13 @@ object NotificationAvatarPolicy {
   const val ICON_SIZE = 192
 
   fun initial(name: String): String {
-    val label = name.trim().ifEmpty { "Т" }
-    return label.substring(0, Character.offsetByCodePoints(label, 0, 1)).uppercase()
+    var offset = 0
+    while (offset < name.length) {
+      val point = Character.codePointAt(name, offset)
+      if (Character.isLetterOrDigit(point)) return String(Character.toChars(point)).uppercase()
+      offset += Character.charCount(point)
+    }
+    return "Т"
   }
 
   fun sampleSize(width: Int, height: Int): Int {

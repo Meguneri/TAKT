@@ -179,7 +179,7 @@ def test_upgrade_preserves_existing_warning_and_next_password_login_activates(tm
         db.execute('PRAGMA user_version=45')
         db.execute('DELETE FROM schema_migrations WHERE version>=46')
     upgraded = make_test_app(tmp_path, DEMO_MODE=False, BREACH_CHECK=True, BACKUP_FOLDER=str(tmp_path/'backups'))
-    assert list((tmp_path/'backups').glob('pre-migration-v45-to-v46-*.sqlite3'))
+    assert list((tmp_path/'backups').glob('pre-migration-v45-to-v47-*.sqlite3'))
     with upgraded.app_context():
         db = app.get_db()
         uid = db.execute('SELECT id FROM users WHERE username=?', (USER['username'],)).fetchone()[0]
@@ -210,3 +210,61 @@ def test_database_and_app_secret_alone_do_not_unlock_the_monitor(tmp_path, monke
         assert app.takt_breach.run_one(db, 1)
         assert not db.execute('SELECT 1 FROM password_monitor').fetchone()
     assert len(calls) == 1
+
+
+def test_manual_password_check_uses_only_signed_in_monitor_and_limits_requests(tmp_path, monkeypatch):
+    result, calls = provider(monkeypatch)
+    service = make_test_app(tmp_path, DEMO_MODE=False, BREACH_CHECK=True)
+    client = service.test_client()
+    headers = auth_headers(client.post('/api/auth/register', json=USER).json['csrf_token'])
+    endpoint = '/api/account/identity'
+    payload = {'action': 'check-password-now'}
+    assert client.post(endpoint, json=payload).status_code == 403
+    assert len(calls) == 1
+    result.leaked = True
+    response = client.post(endpoint, headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json['password_monitor']['status'] == 'active'
+    assert response.json['password_leaked'] and not response.json['protected']
+    assert set(response.json) == {'password_monitor','password_leaked','protected'}
+    assert len(calls) == 2
+    assert client.get(SECURITY).json['password_leaked']
+    assert client.post(endpoint, headers=headers, json=payload).status_code == 429
+    assert len(calls) == 2
+    # A different account cannot use our ticket even when supplying our user ID.
+    result.leaked = False
+    other = service.test_client()
+    other_headers = auth_headers(other.post('/api/auth/register', json={**USER, 'username':'monitor_user2'}).json['csrf_token'])
+    with service.app_context():
+        db = app.get_db()
+        db.execute('DELETE FROM password_monitor WHERE user_id=(SELECT id FROM users WHERE username=?)', ('monitor_user2',))
+        db.commit()
+    request = other.post(endpoint, headers=other_headers, json={**payload, 'user_id':1})
+    assert request.status_code == 409
+    assert request.json['code'] == 'PASSWORD_MONITOR_REQUIRED'
+    assert len(calls) == 3
+
+
+def test_manual_password_check_does_not_duplicate_a_claim_or_hide_an_outage(tmp_path, monkeypatch):
+    result, calls = provider(monkeypatch)
+    service = make_test_app(tmp_path, DEMO_MODE=False, BREACH_CHECK=True)
+    client = service.test_client()
+    result.leaked = True
+    headers = auth_headers(client.post('/api/auth/register', json={**USER, 'accept_risk':True}).json['csrf_token'])
+    previous = client.get(SECURITY).json['password_monitor']['checked_at']
+    result.fail = True
+    with service.app_context():
+        db = app.get_db()
+        uid = db.execute('SELECT user_id FROM password_monitor').fetchone()[0]
+        now = previous + 1
+        db.execute("UPDATE password_monitor SET state='pending', due_at=?", (now + 300,))
+        db.commit()
+        assert not app.takt_breach.run_one(db, now, manual_user=uid)
+        assert len(calls) == 1
+        db.execute("UPDATE password_monitor SET state='active'")
+        db.commit()
+    response = client.post('/api/account/identity', headers=headers, json={'action':'check-password-now'})
+    assert response.status_code == 200
+    assert response.json['password_monitor'] == {'status':'retry','checked_at':previous}
+    assert response.json['password_leaked'] and not response.json['protected']
+    assert len(calls) == 2

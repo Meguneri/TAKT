@@ -3913,7 +3913,7 @@ test('message actions appear after an optimistic send settles and menus stay ins
   assert.match(rowSource, /const available = !message\.pending && !message\.failed && !message\.deleted/);
   assert.match(rowSource, /syncMessageQuickActions\(bubble, message\)/);
   assert.match(rowSource, /bubble\.append\(actions\)/);
-  assert.match(menusSource, /const height = Math\.min\(menuRect\.height \|\| 280, window\.innerHeight - 16\)/);
+  assert.match(menusSource, /const height = Math\.min\(popover\.offsetHeight \|\| menuRect\.height \|\| 280, window\.innerHeight - 16\)/);
   assert.match(css, /\.header-menu, \.message-menu \{[^}]*max-height: calc\(100dvh - 16px\);[^}]*overflow-y: auto/);
 });
 

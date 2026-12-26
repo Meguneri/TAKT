@@ -43,7 +43,7 @@ export async function assertVisiblePhoto(root, locator, path) {
     const contentHeight=contain?image.naturalHeight*scale:box.height;
     return {width:box.width,height:box.height,opacity,displayed,contentWidth,contentHeight,
       inViewport:box.left>=0 && box.top>=0 && box.right<=innerWidth+1 && box.bottom<=innerHeight+1,
-      loading:!!image.closest('.is-loading'),naturalWidth:image.naturalWidth};
+      loading:!!image.closest('.is-loading:not(.media-viewer-stage.is-photo-preview)'),naturalWidth:image.naturalWidth};
   });
   assert.ok(visibility.width>10 && visibility.height>10,JSON.stringify(visibility));
   assert.ok(visibility.opacity>0.99 && visibility.displayed && visibility.inViewport,JSON.stringify(visibility));

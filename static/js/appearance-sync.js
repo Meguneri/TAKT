@@ -8,7 +8,7 @@ window.TaktAppearanceSync = ({
 }) => {
   let appearanceSyncUserId = null;
   let appearanceDirty = false;
-  let appearanceSaveRunning = false;
+  let appearanceSaveRunning = null;
   let appearanceSaveTimer = 0;
   let appearanceRetryMs = 1000;
 
@@ -132,9 +132,12 @@ window.TaktAppearanceSync = ({
     const canRebase = appearanceLiveIntent === `${userId}:${desired.intent_id}`;
     if (canRebase) appearanceLiveIntent = '';
     appearanceDirty = false;
-    appearanceSaveRunning = true;
+    const save = {};
+    appearanceSaveRunning = save;
+    const active = () => appearanceSaveRunning === save && Number(getState()?.current_user?.id || 0) === userId;
     let failed = false;
     let settledElsewhere = false;
+    let applied = true;
     try {
       let result;
       try {
@@ -143,7 +146,7 @@ window.TaktAppearanceSync = ({
         const latest = conflict.appearance;
         if (conflict.status !== 409 || conflict.code !== 'APPEARANCE_CONFLICT'
             || !themeSequence.includes(latest?.theme) || !messageColorSequence.includes(latest?.message_color)) throw conflict;
-        if (Number(getState()?.current_user?.id || 0) !== userId) return;
+        if (!active()) return;
         rememberAppearanceRevision(userId, latest);
         const pending = readPendingAppearance(userId);
         const sameIntent = pending?.intent_id === desired.intent_id;
@@ -163,16 +166,34 @@ window.TaktAppearanceSync = ({
           result = await requestJson('/api/preferences/appearance', { method: 'PATCH', body: JSON.stringify(desired) });
         } else {
           if (sameIntent) { acknowledgePendingAppearance(userId, desired); appearanceDirty = false; }
+          applied = false;
           result = { appearance: latest };
         }
       }
-      if (Number(getState()?.current_user?.id || 0) !== userId) return;
+      if (!active()) return;
+      // A reload can interrupt the body after HTTP 200. requestJson then
+      // returns an empty object. Retain the intent until a valid reply arrives.
+      if (!themeSequence.includes(result?.appearance?.theme)
+          || !messageColorSequence.includes(result?.appearance?.message_color)
+          || (appearanceRevision(userId) && !appearanceRevisionValue(result.appearance))) {
+        throw Error('Incomplete appearance acknowledgement');
+      }
       rememberAppearanceRevision(userId, result.appearance);
       const acknowledged = readAcknowledgedAppearance(userId);
       const effective = acknowledged && appearanceRevisionValue(acknowledged) >= appearanceRevisionValue(result.appearance)
         ? acknowledged : result.appearance;
       getState().appearance = effective;
-      acknowledgePendingAppearance(userId, desired);
+      if (!acknowledgePendingAppearance(userId, desired) && applied && acknowledged
+          && acknowledged.updated_at === result.appearance.updated_at) {
+        // Another selection was queued while this PATCH was in flight. A
+        // restart loses in-memory rebase privileges. Record our confirmed
+        // intermediate write as its base, never a conflicting remote choice.
+        const next = readPendingAppearance(userId);
+        if (next && next.intent_id !== desired.intent_id && next.expected_updated_at === desired.expected_updated_at) {
+          persistPendingAppearance(userId, { ...next, expected_updated_at: acknowledged.updated_at,
+            base_appearance: {theme: acknowledged.theme, message_color: acknowledged.message_color} });
+        }
+      }
       if (!readPendingAppearance(userId) && !appearanceDirty && !readDeviceAppearance(userId)) {
         // A matching acknowledgement must not skip the user's active reveal.
         if (currentTheme() !== effective.theme) setTheme(effective.theme, { animate: false, persist: true, sync: false });
@@ -180,7 +201,7 @@ window.TaktAppearanceSync = ({
       }
       appearanceRetryMs = 1000;
     } catch {
-      if (Number(getState()?.current_user?.id || 0) === userId && !readDeviceAppearance(userId)) {
+      if (active() && !readDeviceAppearance(userId)) {
         // A newer save in another window may have already consumed this queue.
         // Its success survives our older request failing: retrying a fallback
         // whole pair here would publish this window's stale untouched fields.
@@ -189,12 +210,15 @@ window.TaktAppearanceSync = ({
         failed = !settledElsewhere;
       }
     } finally {
-      appearanceSaveRunning = false;
-      if (settledElsewhere && Number(getState()?.current_user?.id || 0) === userId) syncAppearanceFromState(getState().appearance);
-      if (appearanceDirty && !appearanceSaveTimer && Number(getState()?.current_user?.id || 0) === userId) {
-        const delay = failed ? appearanceRetryMs : 0;
-        appearanceRetryMs = failed ? Math.min(15000, appearanceRetryMs * 2) : 1000;
-        appearanceSaveTimer = window.setTimeout(flushAppearanceSave, delay);
+      // A reply from before logout cannot unlock another session's writer.
+      if (active()) {
+        appearanceSaveRunning = null;
+        if (settledElsewhere) syncAppearanceFromState(getState().appearance);
+        if (appearanceDirty && !appearanceSaveTimer) {
+          const delay = failed ? appearanceRetryMs : 0;
+          appearanceRetryMs = failed ? Math.min(15000, appearanceRetryMs * 2) : 1000;
+          appearanceSaveTimer = window.setTimeout(flushAppearanceSave, delay);
+        }
       }
     }
   };
@@ -215,6 +239,9 @@ window.TaktAppearanceSync = ({
       return;
     }
     if (markDirty) {
+      if (userInitiated && userId) {
+        try { localStorage.setItem(scopeKey(userId), 'account'); } catch {}
+      }
       appearanceDirty = true;
       // The signed Windows updater replaces the process. Keep an unsent theme
       // per account until PATCH succeeds, so its old server snapshot cannot
@@ -245,6 +272,7 @@ window.TaktAppearanceSync = ({
     if (!userId) return;
     const firstSync = appearanceSyncUserId !== userId;
     if (firstSync) {
+      if (appearanceSyncUserId) resetAppearanceSync();
       appearanceSyncUserId = userId;
       appearanceDirty = false;
       appearanceRetryMs = 1000;
@@ -285,6 +313,11 @@ window.TaktAppearanceSync = ({
       return;
     }
     const pending = readPendingAppearance(userId);
+    if (firstSync && (pending || effective)) {
+      // This account has completed migration even on its first install,
+      // when no startup marker or legacy pair was present yet.
+      try { localStorage.setItem(scopeKey(userId), 'account'); } catch {}
+    }
     if (pending) {
       // A different live window can own an unsent edit. Overlay only its changed
       // fields; untouched fields must follow the latest acknowledged revision.
@@ -295,11 +328,11 @@ window.TaktAppearanceSync = ({
       // Recover pending delivery after restart, but observing another live
       // window's edit must not create a fresh intent or take over its writer.
       if (firstSync) appearanceDirty = true;
-      if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
+      if (appearanceDirty && !appearanceSaveRunning && !appearanceSaveTimer) scheduleAppearanceSave({ markDirty: false });
       return;
     }
     if (appearanceDirty || appearanceSaveRunning) {
-      if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({ markDirty: false });
+      if (appearanceDirty && !appearanceSaveRunning && !appearanceSaveTimer) scheduleAppearanceSave({ markDirty: false });
       return;
     }
     if (!effective) {
@@ -330,10 +363,15 @@ window.TaktAppearanceSync = ({
     syncAppearanceFromState(getState().appearance);
   });
 
+  globalThis.window?.addEventListener?.('online', () => {
+    if (appearanceDirty && !appearanceSaveRunning) scheduleAppearanceSave({markDirty:false, delay:0});
+  });
+
   const resetAppearanceSync = () => {
     appearanceSyncUserId = null;
+    appearanceLiveIntent = '';
     appearanceDirty = false;
-    appearanceSaveRunning = false;
+    appearanceSaveRunning = null;
     window.clearTimeout(appearanceSaveTimer);
     appearanceSaveTimer = 0;
   };

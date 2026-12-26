@@ -24,6 +24,7 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  const composerSizing=window.TaktComposerSizing(draftInput,()=>!app.classList.contains('is-locked'));
  const writeComposerJournal=()=>{};writeComposerJournal.last={value:'Private draft'};
  const startupCache=null, invalidateStateRequests=()=>{}, resetAccountSecurity=()=>{}, closeDisputeAnalysis=()=>{};
+ globalThis.downloadResets=0; const resetDownloadStatus=()=>{globalThis.downloadResets++;};
  const resetJournalDeduplication=()=>{writeComposerJournal.last=null;};
  const tr=(ru)=>ru,openAppDialog=dialog=>dialog.showModal(),completeInitialBoot=()=>{},cancelVoiceRecording=()=>{},cancelStartupJson=()=>{};
  const requestStartupJson=async()=>({authenticated:false,hosted_auth:false,session_revoked:true,demo_available:false});
@@ -36,6 +37,7 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
   if (draftHost.children[1]?.value !== 'Private draft') throw new Error('Expected a draft in the measuring element');
   return start();
  }),false);
+ assert.equal(await page.evaluate(()=>globalThis.downloadResets),1);
  assert.equal(await page.evaluate(()=>draftHost.children.length),1);
  assert.equal(await page.evaluate(()=>writeComposerJournal.last),null);
  assert.equal(await page.locator('[data-auth-submit]').isVisible(),true);

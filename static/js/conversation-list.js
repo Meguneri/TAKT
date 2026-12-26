@@ -109,7 +109,8 @@ window.TaktConversationList = ({
       const copy = make('div', 'view-card-copy');
       const heading = make('div', 'view-card-heading');
       heading.append(make('strong', '', feed.title));
-      copy.append(heading, make('small', 'feed-card-source', feed.source_name));
+      heading.append(make('small', 'feed-card-source', feed.source_name));
+      copy.append(heading);
       header.append(emblem, copy);
       if (chat?.unread_count) {
         const count = make('b', 'view-card-count', String(chat.unread_count));
@@ -118,10 +119,14 @@ window.TaktConversationList = ({
         header.append(count);
       }
       const description = feed.key === 'news'
-        ? tr('Главное из России и мира', 'News from Russia and around the world')
-        : tr('Мемы и смешные картинки', 'Memes and funny pictures');
-      header.title = description;
-      card.setAttribute('aria-description', description);
+        ? tr('События дня', 'Top stories')
+        : tr('Мемы и картинки', 'Memes and pictures');
+      // The catalog has no access to posts before the user subscribes.
+      const headline = chat?.last_message?.split('\n', 1)[0].trim();
+      const summary = headline || description;
+      copy.append(make('span', 'feed-card-summary', summary));
+      header.title = summary;
+      card.setAttribute('aria-description', summary);
       const footer = make('div', 'feed-card-footer');
       const actionLabel = subscribed ? tr('Открыть', 'Open') : tr('Подписаться', 'Subscribe');
       const button = make('button', 'feed-subscribe-button');

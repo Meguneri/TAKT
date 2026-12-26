@@ -147,15 +147,16 @@ html[data-app-shell="native"][data-native-platform="windows"] .windows-titlebar 
 html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { height: calc(var(--takt-viewport-height, 100dvh) - var(--takt-window-chrome-height)); margin-top: var(--takt-window-chrome-height); }
 /* Keep the full 46×34 targets clickable to the window edges. Inset only the glass. */
 .windows-window-controls {
-  position: relative; display: flex; height: 100%; color: var(--text);
+  position: relative; display: flex; height: 100%; color: #f0f4ff;
 }
 .windows-window-controls::before, .windows-window-controls button::before {
   content: ""; position: absolute; border-radius: 999px; pointer-events: none;
   border: 1px solid transparent;
 }
 .windows-window-controls::before {
+  box-sizing: border-box;
   inset: 1px 3px 1px 1px;
-  background: linear-gradient(150deg, #ffffff24, transparent 60%), color-mix(in srgb, var(--surface-solid) 57%, transparent);
+  background: linear-gradient(150deg, #ffffff24, transparent 60%), #09142bc4;
   border-color: color-mix(in srgb, currentColor 20%, transparent);
   box-shadow: inset 0 1px #ffffff24, 0 2px 5px #15122429;
   backdrop-filter: blur(17px) saturate(135%);
@@ -208,7 +209,7 @@ html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { h
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .chrome-hint { --hint-fill: var(--surface-solid); backdrop-filter: none; }
-  .windows-window-controls::before { background: var(--surface-solid); backdrop-filter: none; }
+  .windows-window-controls::before { background: #101b31; backdrop-filter: none; }
 }
 .app-shell.is-pinterest-open > .list-panel { grid-column: 2; grid-row: 1; visibility: hidden; pointer-events: none; }
 .app-shell.is-pinterest-open > .chat-panel { grid-column: 3; grid-row: 1; visibility: hidden; pointer-events: none; }

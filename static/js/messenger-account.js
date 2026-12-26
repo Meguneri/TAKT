@@ -61,7 +61,7 @@ window.TaktMessengerAccount = (runtime) => {
     prepareDeviceKey, conversationCanMarkRead, messageSummaryText, checkNativeAppUpdate, requestPasswordChange,
     deleteStartupSnapshot, clearConversationViewport, loadCosmosPanorama, loadCosmosCatalog, syncCosmosAnimation,
     resetCosmosParallax, getMediaPreviewBytes, clearReadyMediaPreviews, clearVideoThumbnails, revealedSpoilers,
-    stopInlinePlayback, mediaDimensionCache,
+    stopInlinePlayback, mediaDimensionCache, resetDownloadStatus,
   } = runtime.shell;
   const {
     realtime, composerSizing, resetConversationCacheOwner, writeComposerJournal, syncTabNotification, restoreOutbox,
@@ -91,7 +91,7 @@ window.TaktMessengerAccount = (runtime) => {
     beginInitialBoot, completeInitialBoot, composerSizing, cancelStartupJson, startupCache,
     invalidateStateRequests: () => invalidateStateRequests(), clearConversationViewCache: () => clearConversationViewCache(),
     conversationCache, resetConversationCacheOwner, renderNoActiveChat: () => renderNoActiveChat(),
-    resetAccountSecurity: () => resetAccountSecurity(), resetJournalDeduplication: () => { writeComposerJournal.last = null; },
+    resetDownloadStatus, resetAccountSecurity: () => resetAccountSecurity(), resetJournalDeduplication: () => { writeComposerJournal.last = null; },
     cancelVoiceRecording: () => cancelVoiceRecording(), closeDisputeAnalysis: () => disputeAnalysis?.close(),
     renderConnectionState, syncCurrentUserUI: (user) => syncCurrentUserUI(user), getView,
     syncAttentionIndicator: () => syncAttentionIndicator(), syncTabNotification, readConversationViewport,
@@ -111,7 +111,7 @@ window.TaktMessengerAccount = (runtime) => {
     getCall: () => callState.currentCall, hasBackgroundPush: () => notificationDevice.enabled, invalidateRecordingOwner: () => { ui.recordingOwnerEpoch += 1; },
     resetSharedContext: () => resetSharedContext(), cancelVoiceRecording: () => cancelVoiceRecording(),
     resetReadActivity, chatPanel, remoteTypingByChat, typingIndicatorLabel, requestStartupJson, clearConversationViewCache,
-    conversationCache, resetConversationCacheOwner, optimisticMessagesByChat, outboxOperationsByChat, pendingSendsByChat, renderNoActiveChat,
+    conversationCache, resetConversationCacheOwner, resetDownloadStatus, optimisticMessagesByChat, outboxOperationsByChat, pendingSendsByChat, renderNoActiveChat,
     preserveAcknowledgedReads, conversationCanMarkRead, manuallyUnreadChats, messageArea, preserveAcknowledgedDrafts,
     preserveAcknowledgedNotificationModes, closeDisputeAnalysis: () => disputeAnalysis?.close(), startupCache, flushDeferredChatNotifications,
     confirmReadWhileComposing, composerSendLocks, composerKey, localComposerDrafts, messageInput, applyDraft,
@@ -126,7 +126,7 @@ window.TaktMessengerAccount = (runtime) => {
     waitForComposerWrites, startupCache, deleteStartupSnapshot, waitForClientOperation, openConversationDatabase,
     openOutboxDatabase, openComposerDatabase, resetInlineEditDrafts, clearConversationViewport, activeUploadRequests,
     cancelStartupJson, hasCall: () => Boolean(callState.currentCall), endCurrentCall, cancelVoiceRecording, restartRealtime, scheduleOutboxFlush,
-    resetConversationCacheOwner, invalidateComposerRestore, localComposerDrafts, clearConversationViewCache, conversationCache,
+    resetConversationCacheOwner, resetDownloadStatus, invalidateComposerRestore, localComposerDrafts, clearConversationViewCache, conversationCache,
     nativeFcmSupported, nativeFcmBridge, setStoredNativeFcmToken,
   });
 
@@ -187,7 +187,7 @@ window.TaktMessengerAccount = (runtime) => {
   const { switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, exportData } = window.TaktAccountActions({
     session, navigation, realtime, startupCache, app, profilePopover, settingsDialog, authForm, authDialog, authError,
     hasCall: () => Boolean(callState.currentCall), endCurrentCall, cancelVoiceRecording, waitForClientOperation, persistDraft, setAuthMode,
-    showAuth, hideAuth, showToast, scheduleOutboxFlush, clearReadyMediaPreviews, revealedSpoilers, activeUploadRequests, requestOutboxJson,
+    showAuth, hideAuth, showToast, scheduleOutboxFlush, resetDownloadStatus, clearReadyMediaPreviews, revealedSpoilers, activeUploadRequests, requestOutboxJson,
     requestJson, nativeFcmSupported, nativeFcmBridge, setStoredNativeFcmToken, resetSearch, resetSharedMaterials,
     stopInlinePlayback, resetStateSynchronization, bootAuthenticated, syncAppBadge, resetAppearanceSync, clearConversationViewCache,
     conversationCache, conversationRenderStart, conversationWindows, conversationDirty, mediaDimensionCache, resetConversationCacheOwner,

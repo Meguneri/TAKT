@@ -302,6 +302,19 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id, aut
         if not isinstance(payload, dict):
             return bad()
         action = payload.get('action')
+        if action == 'check-password-now':
+            # This read-only check needs no new password or factor. Enrolment
+            # still goes through authenticated_password and the OTP check below.
+            if not takt_breach.enabled():
+                return reply({'error': 'Проверка утечек отключена на сервере.'}, 503)
+            if limited := limit('password-monitor-manual', f'user:{uid}', 1, 60):
+                return limited
+            takt_breach.run_one(db, int(time.time()), manual_user=uid)
+            snapshot = info(db, uid)
+            if snapshot['password_monitor']['status'] == 'needs_password':
+                return reply({'error': 'Подтвердите текущий пароль для проверки.',
+                              'code': 'PASSWORD_MONITOR_REQUIRED'}, 409)
+            return reply({key: snapshot[key] for key in ('password_monitor', 'password_leaked', 'protected')})
         if action == 'alerts' and isinstance(payload.get('enabled'), bool):
             db.execute('''INSERT INTO login_protection(user_id,alerts) VALUES(?,?)
                 ON CONFLICT(user_id) DO UPDATE SET alerts=excluded.alerts''', (uid, payload['enabled']))

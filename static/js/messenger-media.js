@@ -31,7 +31,7 @@ window.TaktMessengerMedia = ({
   } = window.TaktImageSources;
   const {
     loadFullMediaImage, mediaFullObserver, releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail,
-    cachedMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails,
+    cachedMediaPreview, takeMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails,
     getMediaPreviewBytes, getMediaPreviewEpoch, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   } = window.TaktMediaPreviews({
     messageArea, motionPreference, make, iconMarkup, previewableAttachmentKind,
@@ -103,7 +103,7 @@ window.TaktMessengerMedia = ({
     app, topAppDialog, iconMarkup,
     mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
     tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
-    loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
+    loadImageSource, takeMediaPreview, attachmentPreviewUrl, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
     mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation,
     canSaveMessage, syncSavedAction, saveMessage,
     stopInlinePlayback: () => stopInlinePlayback(),
@@ -131,7 +131,7 @@ window.TaktMessengerMedia = ({
     attachmentPreviewUrl, attachmentViewUrl, attachmentPlaybackUrl, mediaDimensionCache, mediaDimensionCacheLimit, revealedSpoilers,
     releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail, cachedMediaPreview, rememberMediaPreview,
     clearReadyMediaPreviews, clearVideoThumbnails, getMediaPreviewBytes, getMediaPreviewEpoch, outboxPreviewUrl, releaseOutboxPreview,
-    prepareOutboxPreviewFrames, resetMediaCaches, observeFullMedia,
+    prepareOutboxPreviewFrames, resetMediaCaches, resetDownloadStatus, observeFullMedia,
     setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages,
     attachmentPreviewLabel, compactMessagePreviewText, quoteNeedsExpansion, messageSummaryText, isGeneratedAlbumBody, chatCardMediaPreview,
     appendHotsText, hasHotsEmoji, mediaFavoriteKey, favoriteItem, favoriteItemFromControl, getFavoriteMedia, viewerFavoriteItem,

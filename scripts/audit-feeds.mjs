@@ -70,11 +70,14 @@ with sqlite3.connect(database) as db:
             attachment = db.execute('INSERT INTO attachments(chat_id,uploader_id,storage_key,original_name,content_type,size,width,height,kind,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
                 (chat['id'], bot['id'], image_name, image_name, 'image/png', (uploads / image_name).stat().st_size, 480, 320, 'file', now)).lastrowid
         body = 'Проверка новостной ленты: свежая публикация из Коммерсанта.' if key == 'news' else 'Проверка мемной ленты: смешная картинка из Пикабу.'
+        article = 'https://www.kommersant.ru/doc/12345' if key == 'news' else 'https://pikabu.ru/story/proverka_12345'
+        body += '\\n\\nКоротко о событии.\\n\\nИсточник: Коммерсантъ' if key == 'news' else '\\n\\nИсточник: Пикабу'
+        body += '\\n' + article
         message = db.execute('INSERT INTO messages(chat_id,sender_id,body,kind,attachment_id,client_id,created_at) VALUES(?,?,?,?,?,?,?)',
             (chat['id'], bot['id'], body, 'text', attachment, 'feed-audit-' + key, now)).lastrowid
         if attachment:
             db.execute('INSERT INTO message_attachments(message_id,attachment_id,position) VALUES(?,?,0)', (message, attachment))
-        results[key] = {'chatId': chat['id'], 'messageId': message, 'body': body}
+        results[key] = {'chatId': chat['id'], 'messageId': message, 'body': body, 'article': article}
     db.commit()
 print(json.dumps(results, ensure_ascii=False))
 `], { cwd: root, env, encoding: 'utf8', windowsHide: true });
@@ -182,6 +185,13 @@ try {
       assert.equal(await page.locator('[data-action="call"]').isVisible(), false);
       assert.equal(await page.locator('[data-replying]').evaluate(element => element.hidden), true);
       const row = page.locator(`.message-row[data-message-id="${fixture.messageId}"]`);
+      assert.equal(await row.locator('.feed-publication-title').count(), 1);
+      const source = row.locator('a.feed-publication-source');
+      assert.equal(await source.getAttribute('href'), fixture.article);
+      assert.equal(await row.locator('a[href="'+fixture.article+'"]').count(), 1);
+      assert.equal(await source.getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(await row.getAttribute('data-message-body'), fixture.body);
+      assert.ok(await source.evaluate(a => a.getBoundingClientRect().right <= innerWidth));
       await row.click({ button: 'right' });
       await page.locator('[data-message-menu]').waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-action="menu-reply"]').isVisible(), false);
@@ -199,6 +209,7 @@ try {
     await openCatalog();
     assert.ok((await getState()).feeds.every(feed => !feed.subscribed), 'Viewing the catalog is opt-in.');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await page.locator('.feed-card-summary').count(), 2);
     await capture('catalog');
     const subscribe = async key => {
       const response = page.waitForResponse(result => result.request().method() === 'POST'
@@ -212,6 +223,7 @@ try {
     };
     await subscribe('news');
     const newsRow = await checkReadOnly('news');
+    await capture('article');
     const bell = page.locator('[data-feed-notifications]');
     assert.equal(await bell.isVisible(), true);
     assert.equal(await bell.locator('use').getAttribute('href'), '#icon-bell-off');
@@ -537,6 +549,7 @@ try {
     assert.equal(await page.locator('[data-action="call"]').isVisible(), true);
     if (mobile) {
       const normalRow = page.locator('.message-row').filter({ hasText: fixtures.news.body }).last();
+      assert.equal(await normalRow.locator('.feed-publication').count(), 0);
       await normalRow.scrollIntoViewIfNeeded();
       const point = await normalRow.locator('.message-body').evaluate(element => {
         const rect = element.getBoundingClientRect();

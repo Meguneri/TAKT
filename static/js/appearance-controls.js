@@ -22,7 +22,7 @@ window.TaktAppearancePreferences = () => {
     globalThis.TaktCustomAppearance?.apply?.();
   };
   const initialTheme = (() => {
-    try { return normalizeTheme(localStorage.getItem('takt.theme') || 'dark'); }
+    try { return normalizeTheme(window.TaktBootAppearance?.theme || localStorage.getItem('takt.theme') || 'dark'); }
     catch { return 'dark'; }
   })();
   applyThemeAttributes(initialTheme);
@@ -32,7 +32,7 @@ window.TaktAppearancePreferences = () => {
   const messageColorSequence = ['auto', 'blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'];
   const normalizeMessageColor = (value) => messageColorSequence.includes(value) ? value : 'auto';
   const initialMessageColor = (() => {
-    try { return normalizeMessageColor(localStorage.getItem('takt.message-color') || 'auto'); }
+    try { return normalizeMessageColor(window.TaktBootAppearance?.message_color || localStorage.getItem('takt.message-color') || 'auto'); }
     catch { return 'auto'; }
   })();
   const applyMessageColorAttribute = (color) => {

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Админ-консоль · Такт</title>
+  <link rel="icon" href="/static/icons/favicon.svg">
+  <link rel="stylesheet" href="/static/css/admin.css?v=1">
+  <script defer src="/static/js/admin.js?v=1"></script>
+</head>
+<body>
+  <header>
+    <a href="/"><img src="/static/icons/favicon.svg" width="38" height="38" alt="">Такт</a>
+    <span>Админ-консоль</span>
+    <button id="refresh" type="button">Обновить</button>
+  </header>
+  <nav aria-label="Раздел">
+    <button data-tab="queue" aria-pressed="true">Обращения</button>
+    <button data-tab="registrations" aria-pressed="false">Регистрации</button>
+    <button data-tab="log" aria-pressed="false">Журнал</button>
+  </nav>
+  <main>
+    <p id="updates" role="status"></p>
+    <section class="toolbar">
+      <h1>Обращения</h1>
+      <div id="filters">
+        <select id="kind" aria-label="Категория">
+          <option value="">Все категории</option>
+          <option value="message">Сообщения</option>
+          <option value="account">Аккаунты</option>
+          <option value="complaint">Прочие жалобы</option>
+          <option value="bug">Ошибки</option>
+        </select>
+        <select id="status" aria-label="Статус">
+          <option value="">Все статусы</option>
+          <option value="open">Новые</option>
+          <option value="in_progress">В работе</option>
+          <option value="done">Закрытые</option>
+        </select>
+      </div>
+    </section>
+    <p id="notice" role="status"></p>
+    <section id="list" aria-label="Результаты"></section>
+    <footer hidden>
+      <button id="previous">Назад</button><span id="page"></span><button id="next">Далее</button>
+    </footer>
+  </main>
+</body>
+</html>

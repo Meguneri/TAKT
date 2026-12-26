@@ -84,3 +84,22 @@ test('saving Aestryon uses only a local artwork ticket and waits for Android pub
   assert.equal(h.calls[0].args.attachmentId,undefined);
   assert.equal(h.calls[1][0],'handoff');
 });
+
+test('Android queues chooser handoffs independently of parallel transfers and skips stale publication', async()=>{
+ const h=bridge({handoff:true});
+ const bridgeApi=h.context.window.TaktDownloads;
+ const published=[];
+ let release, active=true;
+ bridgeApi.publish=(_id,name)=>{published.push(name);return true;};
+ bridgeApi.takeStatus=()=>active?'pending':'saved';
+ h.context.window.setTimeout=callback=>{release=callback;};
+ const run=id=>h.download('takt-api://localhost/api/attachments/'+id,id+'.jpg',null,()=>id===1||active);
+ const first=run(1), second=run(2);
+ await new Promise(done=>setImmediate(done));
+ assert.equal(h.calls.length,2);
+ assert.equal(published.length,1);
+ active=false; release();
+ assert.equal((await first).status,'saved');
+ assert.equal((await second).status,'cancelled');
+ assert.equal(published.length,1);
+});

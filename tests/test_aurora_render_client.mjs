@@ -148,3 +148,35 @@ test('chat interaction yields the wallpaper renderer until scrolling or typing s
   }
   await page.evaluate(()=>window.stopScene());
 });
+
+test('a stationary wallpaper sleeps between frames and stops scheduling during typing',async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.setContent('<html data-native-platform="android"><canvas width="150" height="90"></canvas><div class="composer"></div>');
+  await page.addScriptTag({content:script});
+  const result=await page.evaluate(async ()=>{
+    const original=window.requestAnimationFrame;
+    let calls=0;
+    window.requestAnimationFrame=callback=>{calls++;return original(callback)};
+    const stop=TaktAurora.mount(document.querySelector('canvas'),{input:window,wallpaper:true});
+    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    await wait(4500);
+    calls=0;
+    await wait(1000);
+    const idle=calls;
+    document.querySelector('.composer').dispatchEvent(new Event('input'));
+    calls=0;
+    await wait(220);
+    const typing=calls;
+    await wait(450);
+    const resumed=calls;
+    stop();
+    calls=0;
+    await wait(200);
+    return {idle,typing,resumed,stopped:calls};
+  });
+  assert.ok(result.idle>0 && result.idle<=12,JSON.stringify(result));
+  assert.ok(result.typing<=1 && result.resumed>result.typing,JSON.stringify(result));
+  assert.equal(result.stopped,0);
+});

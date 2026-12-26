@@ -267,3 +267,21 @@ test('Windows controls share one glass capsule with independent highlights and f
   await page.evaluate(() => document.documentElement.dataset.nativePlatform = 'android');
   assert.equal(await group.isVisible(),false);
 });
+
+test('the Windows caption has a single dark glass capsule even with a light wallpaper',async()=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  const bar=pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
+  try {
+    const page=await browser.newPage();
+    for (const [width,theme] of [[640,'light'],[1440,'dark']]) {
+      await page.setViewportSize({width,height:600});
+      await page.setContent(`<html data-app-shell="native" data-native-platform="windows" data-theme="${theme}"><style>${css}</style>${bar}</html>`);
+      const result=await page.locator('.windows-window-controls').evaluate(node=>{
+        const glass=getComputedStyle(node,'::before');
+        return [glass.width,glass.height,glass.borderRadius,getComputedStyle(node).color,
+          ...Array.from(node.querySelectorAll('button'),b=>[b.offsetWidth,b.offsetHeight])];
+      });
+      assert.deepEqual(result,['134px','32px','999px','rgb(240, 244, 255)',[46,34],[46,34],[46,34]]);
+    }
+  } finally {await browser.close();}
+});

@@ -115,16 +115,36 @@ window.TaktStatusToast = ({
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(hideToast, Number(toast.dataset.duration) || 3200);
   };
-  const showToast = (text, { tone = 'info', placement = 'top', avoidMessageId } = {}) => {
+  const showToast = (text, { tone = 'info', placement = 'top', avoidMessageId, actionLabel, onAction } = {}) => {
     window.clearTimeout(toastTimer);
     stopTrackingClearance();
     const label = String(text);
     copy.textContent = label;
+    let dismissAction;
+    if (actionLabel && typeof onAction === 'function') {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'toast-action';
+      action.textContent = actionLabel;
+      action.addEventListener('click', event => {
+        event.stopPropagation();
+        hideToast();
+        onAction();
+      }, { once: true });
+      copy.append(action);
+      // A transfer may be invalidated by a session change. Never dismiss
+      // a newer, unrelated notification that took the same toast's place.
+      dismissAction = () => {
+        if (action.parentNode !== copy) return;
+        hideToast();
+        action.remove();
+      };
+    }
     icon.innerHTML = iconMarkup(tone === 'security' ? 'shield' : tone === 'saved' ? 'star' : tone === 'success' ? 'check' : 'bell');
     dismiss.setAttribute('aria-label', tr('Закрыть уведомление', 'Dismiss notification'));
     toast.dataset.tone = tone;
     delete toast.dataset.dock;
-    toast.dataset.duration = String(tone === 'security' ? 7000 : Math.min(8000, Math.max(3200, label.length * 38)));
+    toast.dataset.duration = String(tone === 'security' || actionLabel ? 7000 : Math.min(8000, Math.max(3200, label.length * 38)));
     const dialog = topAppDialog();
     const fullscreen = globalThis.document?.fullscreenElement || globalThis.document?.webkitFullscreenElement;
     const host = placement === 'bottom' && fullscreen && dialog?.contains(fullscreen) ? fullscreen : dialog || app;
@@ -149,6 +169,7 @@ window.TaktStatusToast = ({
     const enterOffset = toast.dataset.placement === 'bottom' && toast.dataset.dock !== 'chat-top' ? 8 : -8;
     playMotion(toast, [{ opacity: 0, transform: `translateY(${enterOffset}px) scale(.97)` }, { opacity: 1, transform: 'translateY(0) scale(1)' }], { duration: motionValue('--motion-reveal', 240) });
     scheduleToastDismiss();
+    return dismissAction;
   };
   const pauseToastDismiss = () => {
     if (toast.classList.contains('is-visible')) window.clearTimeout(toastTimer);

@@ -6,7 +6,7 @@ window.TaktAccountSecurityWorkflow = ({
   waitForComposerWrites, startupCache, deleteStartupSnapshot, waitForClientOperation, openConversationDatabase,
   openOutboxDatabase, openComposerDatabase, resetInlineEditDrafts, clearConversationViewport, activeUploadRequests,
   cancelStartupJson, hasCall, endCurrentCall, cancelVoiceRecording, restartRealtime, scheduleOutboxFlush,
-  resetConversationCacheOwner, invalidateComposerRestore, localComposerDrafts, clearConversationViewCache, conversationCache,
+  resetConversationCacheOwner, resetDownloadStatus, invalidateComposerRestore, localComposerDrafts, clearConversationViewCache, conversationCache,
   nativeFcmSupported, nativeFcmBridge, setStoredNativeFcmToken,
 }) => {
   const eraseDeletedAccountRecords = async (userId) => {
@@ -51,6 +51,7 @@ window.TaktAccountSecurityWorkflow = ({
     setCsrf: (token) => { session.csrfToken = token; window.TaktNativeAppState?.persistSession?.(); },
     openDialog: openAppDialog, confirm: requestAppConfirmation,
     beforeDelete: async () => {
+      resetDownloadStatus?.();
       session.outboxSessionPaused = true;
       activeUploadRequests.forEach(request => request.abort());
       realtime.realtimeRunning = false; realtime.realtimeAbort?.abort(); cancelStartupJson();
@@ -88,7 +89,7 @@ window.TaktAccountSecurityWorkflow = ({
   };
 
   let openingAccountSecurity = null;
-  const openAccountSecurity = async () => {
+  const openAccountSecurity = async (section) => {
     const userId = Number(session.serverState?.current_user?.id);
     const generation = session.startupViewGeneration;
     if (!userId || openingAccountSecurity?.generation === generation) return;
@@ -100,7 +101,7 @@ window.TaktAccountSecurityWorkflow = ({
       if (!current()) return;
       initializeAccountSecurity();
       settingsDialog.close();
-      await accountSecurityUI?.open();
+      await accountSecurityUI?.open(section);
     } catch (error) {
       if (current()) showToast(error.message);
     } finally {

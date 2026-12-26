@@ -41,7 +41,7 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
       link.onclick = () => { showPage(name,label); back.focus({preventScroll:true}); };
       section.before(link);
       for (let item = section; item && item !== labels[index+1]; item = item.nextElementSibling) {
-        if (!item.matches('[data-action="language"]')) item.dataset.subpage = name;
+        if (!item.matches('[data-action="language"],[data-action="report-bug"]')) item.dataset.subpage = name;
       }
     }
     const profileRow = shell.querySelector('[data-action="profile-settings"]');
@@ -57,7 +57,7 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
     const groups = [
       ['profile-settings','account-security','sessions','privacy'],
       ['appearance','notifications','sounds','notification-sounds','trash'],
-      ['data','language','native-update','install-app'],
+      ['data','language','report-bug','native-update','install-app'],
       ['switch-account','logout']
     ];
     groups.forEach((group, i) => {
@@ -149,7 +149,7 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
   if (main) shortcut('[data-action="account-security"]',tr('Вход и защита','Sign-in and security'),'shield',true,'Google пароль ключ код password безопасность');
   else {
     const current = add('button',tr('Вход и защита','Sign-in and security'), () => dialog.dispatchEvent(new Event('securityhome')), 'shield');
-    current.className = 'is-current';
+    current.className = 'is-current'; current.dataset.securityTab = 'security';
     targets.push([current,'google 2fa пароль ключ безопасность код вход и защита sign-in security password']);
   }
   shortcut('[data-action="sessions"]',tr('Устройства','Devices'),'grid',true,'сеансы sessions');
@@ -161,6 +161,13 @@ const mountSettingsNav = (dialog, settings, user, tr) => {
   shortcut('[data-action="trash"]',tr('Корзина','Trash'),'trash');
   add('small',tr('Система','System'));
   shortcut('[data-action="clear-cache"]',tr('Данные и память','Data and storage'),'file',false,'очистить кэш cache export экспорт');
+  const feedbackLabel = tr('Сообщить об ошибке','Report a bug');
+  if (main) shortcut('[data-action="report-bug"]',feedbackLabel,'mail',true,'поддержка баг жалоба report');
+  else if (shell.querySelector('[data-action="report-bug"]:not([hidden])')) {
+    const feedback = add('button',feedbackLabel,() => dialog.dispatchEvent(new Event('feedbackpage')),'mail');
+    feedback.dataset.securityTab = 'feedback';
+    targets.push([feedback,feedbackLabel.toLocaleLowerCase() + ' поддержка баг жалоба report']);
+  }
   shortcut('[data-action="language"]',tr('Язык','Language'),'chat',false);
   shortcut('[data-action="switch-account"]',tr('Сменить аккаунт','Switch account'),'user');
   if (!main) shortcut('.settings-dialog-header',tr('Все настройки','All settings'),'grid',false);
@@ -223,6 +230,7 @@ window.TaktSettingsCommands = ({
     'remove-profile-avatar': () => { void removeProfileAvatar(); },
     'language': () => { toggleLocale(); },
     'sessions': () => { void openSessions(); },
+    'report-bug': () => { void openAccountSecurity('feedback'); },
     'account-security': () => { void openAccountSecurity(); },
     'privacy': () => { openAppDialog(privacyDialog); },
     'close-privacy': () => { privacyDialog.close(); },

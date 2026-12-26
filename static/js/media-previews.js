@@ -443,7 +443,7 @@ window.TaktMediaPreviews = ({
 
   return {
     loadFullMediaImage, mediaFullObserver, releaseObservedMedia, attachmentPreviewImage, compactMediaPreview, prepareVideoThumbnail,
-    cachedMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails: () => videoThumbnailCache.clear(),
+    cachedMediaPreview, takeMediaPreview, rememberMediaPreview, clearReadyMediaPreviews, clearVideoThumbnails: () => videoThumbnailCache.clear(),
     getMediaPreviewBytes, getMediaPreviewEpoch,
     outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   };

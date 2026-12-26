@@ -4,7 +4,7 @@
 window.TaktAccountActions = ({
   session, navigation, realtime, startupCache, app, profilePopover, settingsDialog, authForm, authDialog, authError,
   hasCall, endCurrentCall, cancelVoiceRecording, waitForClientOperation, persistDraft, setAuthMode, showAuth, hideAuth, showToast,
-  scheduleOutboxFlush, clearReadyMediaPreviews, revealedSpoilers, activeUploadRequests, requestOutboxJson, requestJson,
+  scheduleOutboxFlush, resetDownloadStatus, clearReadyMediaPreviews, revealedSpoilers, activeUploadRequests, requestOutboxJson, requestJson,
   nativeFcmSupported, nativeFcmBridge, setStoredNativeFcmToken, resetSearch, resetSharedMaterials, stopInlinePlayback,
   resetStateSynchronization, bootAuthenticated, syncAppBadge, resetAppearanceSync, clearConversationViewCache,
   conversationCache, conversationRenderStart, conversationWindows, conversationDirty, mediaDimensionCache, resetConversationCacheOwner,
@@ -41,7 +41,7 @@ window.TaktAccountActions = ({
   const logout = () => {
     if (session.outboxSessionPaused && !session.cachedStartupPending) return;
     cancelVoiceRecording();
-    clearReadyMediaPreviews(); revealedSpoilers.clear();
+    resetDownloadStatus?.(); clearReadyMediaPreviews(); revealedSpoilers.clear();
     session.outboxSessionPaused = true;
     activeUploadRequests.forEach(request => request.abort());
     if (hasCall()) void endCurrentCall();

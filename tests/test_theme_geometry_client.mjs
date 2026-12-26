@@ -48,8 +48,24 @@ test('theme changes preserve Aestryon panel, navigation and list geometry', asyn
             const r = document.querySelector(sel).getBoundingClientRect();
             boxes[sel] = [r.x,r.y,r.width,r.height].map(Math.round);
           }
+          for (const sel of ['.list-header-actions .icon-button', '.chat-actions .icon-button', '.composer-row .emoji-button']) {
+            const button = document.querySelector(sel), b = button.getBoundingClientRect();
+            const icon = button.querySelector('svg').getBoundingClientRect();
+            boxes[sel+' icon'] = [icon.width, icon.height, icon.x+icon.width/2-b.x-b.width/2,
+              icon.y+icon.height/2-b.y-b.height/2].map(n => Math.round(Math.abs(n)));
+          }
+          if (root.dataset.nativePlatform !== 'android') {
+            const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+            boxes.tint = ['.list-panel','.chat-header','.composer','.nav-rail'].map(sel=>{
+              ctx.clearRect(0,0,1,1);
+              ctx.fillStyle = getComputedStyle(document.querySelector(sel)).backgroundColor;
+              ctx.fillRect(0,0,1,1);
+              return ctx.getImageData(0,0,1,1).data[3];
+            });
+          }
           return boxes;
         },theme);
+        if (!phone) assert.deepEqual(layout.tint,[56,179,179,56],theme+' frosted sidebar / bar opacity');
         reference ??= layout;
         assert.deepEqual(layout,reference,theme);
         if (phone) {
@@ -247,6 +263,9 @@ test('desktop list hover stays aligned while scrolling over the Aurora backgroun
   await page.setContent(`<html class="has-glass-fog" data-theme="dark" data-theme-variant="aurora"><style>${css}</style>
     <div class="messenger-app"><div class="app-shell"><div class="glass-fog"></div><div class="list-panel">
     <div class="inbox-list"><div class="view-card">Чат</div></div></div></div></div></html>`);
+  // app-enter scales the shell from .997, independently of card hover.
+  await page.locator('.app-shell').evaluate(el => Promise.all(el.getAnimations()
+    .filter(animation => animation.animationName === 'app-enter').map(animation => animation.finished)));
   const card = page.locator('.view-card');
   const left = (await card.boundingBox()).x;
   await card.hover();

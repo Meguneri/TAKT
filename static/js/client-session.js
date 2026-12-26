@@ -4,7 +4,7 @@
 window.TaktClientSession = ({
   session, navigation, realtime, app, tr, authDialog, authForm, authError, demoAuth, bootScreen, openAppDialog,
   beginInitialBoot, completeInitialBoot, composerSizing, cancelStartupJson, invalidateStateRequests, startupCache,
-  clearConversationViewCache, conversationCache, resetConversationCacheOwner, renderNoActiveChat, resetAccountSecurity,
+  clearConversationViewCache, conversationCache, resetConversationCacheOwner, renderNoActiveChat, resetAccountSecurity, resetDownloadStatus,
   resetJournalDeduplication, cancelVoiceRecording, closeDisputeAnalysis, renderConnectionState, syncCurrentUserUI, getView, switchView,
   syncAttentionIndicator, syncTabNotification, readConversationViewport, restoreOutbox, restoreComposerDrafts,
   waitForClientOperation, hydrateConversationCache, openChat, applyDraft, syncComposerState, requestStartupJson,
@@ -27,6 +27,7 @@ window.TaktClientSession = ({
       clearConversationViewCache(); conversationCache.clear(); resetConversationCacheOwner();
       renderNoActiveChat();
     }
+    resetDownloadStatus?.();
     resetAccountSecurity();
     composerSizing.clear();
     resetJournalDeduplication();
@@ -209,6 +210,8 @@ window.TaktClientSession = ({
     session.hostedAuth = Boolean(sessionData.hosted_auth);
     capabilities = sessionData; updateMethods();
     app.querySelector('[data-action="account-security"]').hidden = session.hostedAuth;
+    const feedback = app.querySelector('[data-action="report-bug"]');
+    if (feedback) feedback.hidden = session.hostedAuth;
     app.querySelector('[data-auth-recover-link]').hidden = session.hostedAuth || session.authMode === 'recover';
     if (demoAuth) demoAuth.hidden = !sessionData.demo_available;
     if (!sessionData.authenticated) {
@@ -351,7 +354,19 @@ window.TaktClientSession = ({
       if (mode === 'register' && alternative?.method === 'google') Object.assign(payload, alternative);
       if (authForm.elements.otp?.required) payload.otp = authForm.elements.otp.value;
       if (authForm.elements.accept_risk?.checked) payload.accept_risk = true;
-      if (mode === 'register') payload.display_name = authForm.elements.display_name.value;
+      if (mode === 'register') {
+        payload.display_name = authForm.elements.display_name.value;
+        // Only send an allowlisted category, never the referrer URL or query.
+        const platform = document.documentElement?.dataset?.nativePlatform;
+        payload.source = platform === 'other' ? 'native' : platform || 'web';
+        if (!platform && document.referrer) {
+          try {
+            const ref = new URL(document.referrer);
+            if (ref.origin !== location.origin) payload.source = /(^|\.)google\.com$/.test(ref.hostname) ? 'google'
+              : /(^|\.)(t\.me|telegram\.org)$/.test(ref.hostname) ? 'telegram' : 'external';
+          } catch {}
+        }
+      }
       if (mode === 'recover') {
         payload.new_password = payload.password; delete payload.password;
         payload.recovery_code = authForm.elements.recovery_code.value;

@@ -124,19 +124,88 @@ window.TaktMediaDownload = ({
     'video/mp4': 'mp4', 'video/webm': 'webm',
   };
   const status = app && createDownloadStatus(app, topAppDialog, iconMarkup, tr);
+  // A viewer button is reused on every swipe. Keep photo jobs keyed by
+  // original, never by the button or by a row that may already be gone.
+  const photos = new Set();
+  // Rust has two transfer slots shared by all attachment kinds. Reserve a
+  // slot before calling it and keep excess requests in submission order.
+  const waiting = [], controllers = new Map(), failedPhotos = new Map();
+  let session = 0, active = 0, lastFailure = 0, dismissFailure;
+  const releaseSlot = () => {
+    if (waiting.length) waiting.shift()(true);
+    else --active;
+  };
+  const photoKey = item => {
+    if (item?.kind !== 'image' || !item.url) return '';
+    const source = item.originalUrl || item.url;
+    try { return new URL(source, location.href).href; } catch { return source; }
+  };
+  const syncPhotoDownload = () => {
+    const busy = photos.has(photoKey(getItem?.()));
+    mediaViewerDownload.disabled = busy || Boolean(mediaViewerDownload.dataset.downloadBusy);
+    if (busy) mediaViewerDownload.setAttribute?.('aria-busy', 'true');
+    else mediaViewerDownload.removeAttribute?.('aria-busy');
+  };
   const downloadViewerMedia = async (providedItem = null, downloadButton = mediaViewerDownload) => {
     const item = providedItem || getItem();
-    const downloadButtons = providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
+    const photo = photoKey(item);
+    const epoch = session;
+    const current = () => epoch === session;
+    if (photo && photos.has(photo)) return;
+    const downloadButtons = photo
+      ? (downloadButton && downloadButton !== mediaViewerDownload ? [downloadButton] : [])
+      : providedItem ? [downloadButton] : [mediaViewerDownload, mediaViewerVideoDownload];
     const bundledSticker = item?.kind === 'sticker' && /\/(?:api|static)\/packs\/hots\/stickers-(?:v1|heroes-v2-0[1-7])\.svg#/.test(item.url || '');
     if (!item?.url || downloadButtons.some((button) => button.disabled)) return;
+    if (photo) {
+      failedPhotos.delete(photo);
+      photos.add(photo);
+      syncPhotoDownload();
+    }
     let transfer;
     const notifyDownload = (label, tone, name) => {
+      if (!current()) return;
+      if (photo) {
+        if (tone !== 'error') return;
+        // There is only one toast. Group failures within its seven seconds
+        // rather than replacing the previous photo's retry with the next one.
+        const now = Date.now();
+        if (now - lastFailure > 7000) failedPhotos.clear();
+        lastFailure = now;
+        failedPhotos.set(photo, { kind:'image', url:photo, download:item.download, title:item.title, mime:item.mime });
+        const count = failedPhotos.size;
+        const label = count > 1 ? tr('Не загружено фото', 'Failed photos') + ' · ' + count
+          : tr('Не удалось скачать фото', 'Photo download failed');
+        dismissFailure = showToast(label, {
+          tone, actionLabel: count > 1 ? tr('Повторить все','Retry all') : tr('Повторить', 'Retry'),
+          onAction: () => {
+            if (!current()) return;
+            for (const retry of [...failedPhotos.values()]) void downloadViewerMedia(retry, null);
+          },
+        });
+        return;
+      }
       if (transfer) transfer.finish(label, tone, name);
       else showToast(label, { tone, placement: 'bottom' });
     };
     const originalTitles = downloadButtons.map((button) => button.title);
     downloadButtons.forEach((button) => { button.disabled = true; button.dataset.downloadBusy = 'true'; });
+    const controller = new AbortController();
+    const restoreButtons = () => {
+      downloadButtons.forEach((button, index) => {
+        button.disabled = false;
+        button.title = originalTitles[index] || '';
+        delete button.dataset.downloadProgress;
+        delete button.dataset.downloadBusy;
+      });
+      syncPhotoDownload();
+    };
+    controllers.set(controller,restoreButtons);
+    let acquired = false;
     try {
+      if (active < 2) { ++active; acquired = true; }
+      else acquired = await new Promise(resolve => waiting.push(resolve));
+      if (!acquired || !current()) return;
       const sourceUrl = new URL(item.originalUrl || item.url, location.href);
       const guessedExtension = item.kind === 'video' ? 'mp4' : item.kind === 'gif' ? 'gif' : 'jpg';
       const guessedMime = item.mime || (item.kind === 'video' ? 'video/mp4' : item.kind === 'gif' ? 'image/gif' : 'image/jpeg');
@@ -145,9 +214,10 @@ window.TaktMediaDownload = ({
         .replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80) || 'takt-media';
       const existingExtension = rawName.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
       const nativeFileName = item.kind === 'file' ? rawName : `${safeBaseName}.${existingExtension || guessedExtension}`;
-      transfer = status?.start(nativeFileName);
+      if (!photo) transfer = status?.start(nativeFileName);
       let lastProgress;
       const nativeResult = await window.TaktNativeDownloads?.download?.(sourceUrl.href, nativeFileName, ({ received, total }) => {
+        if (photo || !current()) return;
         const percent = total ? Math.min(100, Math.floor(received / total * 100)) : null;
         const progress = percent == null ? formatSize(received) : `${percent}%`;
         if (progress === lastProgress) return;
@@ -157,7 +227,8 @@ window.TaktMediaDownload = ({
           button.title = `${tr('Скачивание', 'Downloading')} · ${progress}`;
           button.dataset.downloadProgress = progress;
         });
-      });
+      }, current);
+      if (!current()) return;
       if (nativeResult) {
         if (nativeResult.status === 'saved') notifyDownload(tr('Файл сохранён', 'File saved'), 'success', nativeResult.fileName);
         return;
@@ -166,8 +237,8 @@ window.TaktMediaDownload = ({
       const nativeUrl = new URL(sourceUrl);
       if (nativeUrl.origin === location.origin) nativeUrl.searchParams.set('download', '1');
       if (nativeUrl.origin === location.origin && /^\/api\/attachments\/\d+$/.test(nativeUrl.pathname)) {
-        const controller = new AbortController();
         const metadata = await waitForClientOperation(fetch(nativeUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: controller.signal }), 15000, () => controller.abort());
+        if (!current()) return;
         if (!metadata.ok || /(?:json|text\/html)/i.test(metadata.headers.get('content-type') || '')) throw new Error('Attachment unavailable');
         const mime = metadata.headers.get('content-type')?.split(';')[0] || guessedMime;
         if (!window.TaktDownloads?.download?.(nativeUrl.href, nativeFileName, mime)) {
@@ -181,22 +252,23 @@ window.TaktMediaDownload = ({
         notifyDownload(tr('Скачивание началось', 'Download started'));
         return;
       }
-      const controller = new AbortController();
       const blob = bundledSticker ? await waitForClientOperation(heroStickerBlob(item.url), 15000) : await waitForClientOperation((async () => {
         const response = await fetch(sourceUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('download');
         return response.blob();
       })(), 60000, () => controller.abort());
+      if (!current()) return;
       const extension = extensionByMime[blob.type] || existingExtension || guessedExtension;
       const fileName = `${safeBaseName}.${extension}`;
       if (bundledSticker) {
         const result = await window.TaktNativeDownloads?.saveStickerPng?.(blob, fileName);
+        if (!current()) return;
         if (result) {
           if (result.status === 'saved') notifyDownload(tr('Стикер сохранён в «Загрузки/Такт»', 'Sticker saved to Downloads/Takt'), 'success', result.fileName);
           return;
         }
       }
-      if (!wallpaper && typeof File === 'function' && navigator.share && navigator.canShare) {
+      if (!photo && !wallpaper && typeof File === 'function' && navigator.share && navigator.canShare) {
         const file = new File([blob], fileName, { type: blob.type || guessedMime });
         if (navigator.canShare({ files: [file] })) {
           try {
@@ -207,6 +279,7 @@ window.TaktMediaDownload = ({
           }
         }
       }
+      if (!current()) return;
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl; link.download = fileName;
@@ -216,16 +289,31 @@ window.TaktMediaDownload = ({
     } catch {
       notifyDownload(tr('Не удалось скачать файл. Проверьте соединение и повторите попытку.', 'Could not download the file. Check your connection and retry.'), 'error');
     } finally {
+      if (acquired) releaseSlot();
+      controllers.delete(controller);
       transfer?.finish();
-      downloadButtons.forEach((button, index) => {
-        button.disabled = false;
-        button.title = originalTitles[index] || '';
-        delete button.dataset.downloadProgress;
-        delete button.dataset.downloadBusy;
-      });
+      if (current()) {
+        if (photo) photos.delete(photo);
+        restoreButtons();
+      }
     }
   };
 
-  return { downloadViewerMedia, resetDownloadStatus: () => status?.reset() };
+  const resetDownloadStatus = () => {
+    session++;
+    photos.clear();
+    failedPhotos.clear();
+    if (typeof dismissFailure === 'function') dismissFailure();
+    dismissFailure = null;
+    for (const pending of waiting.splice(0)) pending(false);
+    for (const [controller, restore] of controllers) {
+      controller.abort();
+      restore();
+    }
+    controllers.clear();
+    syncPhotoDownload();
+    status?.reset();
+  };
+  return { downloadViewerMedia, syncPhotoDownload, resetDownloadStatus };
 };
 })();

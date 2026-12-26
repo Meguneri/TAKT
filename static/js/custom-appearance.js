@@ -22,7 +22,7 @@
     return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
   };
   const readable = color => luminance(color) > .179 ? '#101018' : '#fffaff';
-  const properties = ['--wallpaper-surface','--wallpaper-accent','--wallpaper-ink','--text','--muted','--faint','--message-author','--message-author-mine','--native-chrome-bg','--personal-on-accent'];
+  const properties = ['--wallpaper-surface','--wallpaper-accent','--wallpaper-ink','--text','--muted','--faint','--message-author','--message-author-mine','--native-chrome-bg','--personal-on-accent','--personal-composer-base'];
   const apply = () => {
     const theme = selected();
     if (!theme) {
@@ -48,7 +48,7 @@
       });
       return `rgb(${channels.join(',')})`;
     };
-    const values = [theme.background,theme.accent,ink,foreground,labelColor(light ? 78 : 72),labelColor(light ? 68 : 58),ink,ink,theme.background,readable(theme.accent)];
+    const values = [theme.background,theme.accent,ink,foreground,labelColor(light ? 78 : 72),labelColor(light ? 68 : 58),ink,ink,theme.background,readable(theme.accent),foreground === '#101018' ? '#fff' : '#090b10'];
     properties.forEach((name,i)=>{ if(root.style.getPropertyValue(name)!==values[i]) root.style.setProperty(name,values[i]); });
   };
   const refresh = () => { apply(); document.dispatchEvent(new Event('takt:custom-appearance')); };

@@ -24,7 +24,7 @@ window.TaktMessageForwarding = ({
       button.title = label;
       button.classList.toggle('is-saved', saved);
       button.setAttribute('aria-pressed', String(saved));
-    } else button.textContent = label;
+    } else (button.querySelector?.('[data-action-label]') || button).textContent = label;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-busy', String(pending));
     button.disabled = pending;

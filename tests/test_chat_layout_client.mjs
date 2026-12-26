@@ -20,7 +20,7 @@ const row = side => `
   </div></div>
 </article>`;
 
-test('messages share a left edge and reaction circles stay on the top right and keep their touch area at every size', async t => {
+test('messages share a left edge and reaction circles stay on the bottom right and keep their touch area at every size', async t => {
   const browser = await chromium.launch({executablePath: resolveAuditBrowser()});
   t.after(() => browser.close());
   for (const [width, touch] of [[1440, false], [900, false], [768, true], [390, true], [320, true]]) {
@@ -43,17 +43,17 @@ test('messages share a left edge and reaction circles stay on the top right and 
         const height = target.height - inset('top') - inset('bottom');
         const x = target.x + inset('left') + diameter / 2, y = target.y + inset('top') + height / 2;
         const icon = button.querySelector('.reaction-emoji').getBoundingClientRect();
-        return {target:target.width, diameter, height, depth:target.bottom-bubble.top,
+        return {target:target.width, diameter, height, depth:bubble.bottom-target.top,
           centered:Math.abs(x-icon.x-icon.width/2)<1 && Math.abs(y-icon.y-icon.height/2)<1,
           fill:inset('left') ? pseudo.backgroundColor : getComputedStyle(button).backgroundColor,
-          left:bubble.left, right:bubble.right, top:bubble.top, x, y,
+          left:bubble.left, right:bubble.right, bottom:bubble.bottom, x, y,
           hit:button.contains(document.elementFromPoint(x, y))};
       }));
       const [left, right] = boxes;
       assert.ok(Math.abs(left.left - right.left) < 1, JSON.stringify(boxes));
       assert.ok(Math.abs(left.x - left.right) <= 7 && Math.abs(right.x - right.right) <= 7, JSON.stringify(boxes));
       for (const box of boxes) {
-        assert.ok(box.top - box.y >= 1 && box.top - box.y <= 8);
+        assert.ok(box.y - box.bottom >= 1 && box.y - box.bottom <= 9, JSON.stringify(boxes));
         assert.equal(box.diameter, 28);
         assert.equal(box.height, 28);
         assert.ok(box.hit);

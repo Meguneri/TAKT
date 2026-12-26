@@ -83,7 +83,7 @@ try {
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     const figure=page.locator(`.message-row[data-message-id="${message.id}"] .attachment-image`).first();
-    const image=figure.locator('.message-media-open > img:not(.attachment-preview-upgrade)');
+    const image=figure.locator('.message-media-open > img:not(.attachment-preview-upgrade, .attachment-preview-retained)');
     await figure.waitFor({state:'visible'});
     let thumbnail=null;
     if(!failedThumbnail) {
@@ -127,7 +127,9 @@ try {
       const viewerImage=page.locator('[data-media-viewer-image]');
       await page.waitForFunction(()=>{
         const image=document.querySelector('[data-media-viewer-image]');
-        return !image.closest('.is-loading') && Number(getComputedStyle(image).opacity)>0.99;
+        // A slow full-quality upgrade has its own status below the preview.
+        // It must never hide, replace or dim the available frame.
+        return !!image.closest('.is-photo-preview') && image.naturalWidth>0 && Number(getComputedStyle(image).opacity)>0.99;
       });
       assert.equal(new URL(await viewerImage.getAttribute('src'),base).searchParams.get('preview'),'display');
       const pendingPhoto=await assertVisiblePhoto(root,viewerImage,resolve(output,scenario+'-viewer-pending.png'));

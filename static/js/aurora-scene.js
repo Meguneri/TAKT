@@ -560,16 +560,45 @@
     }
     // Retain the last wallpaper frame during direct manipulation. Keep
     // input and tilt targets live and resume without advancing by the gap.
-    let quietUntil = 0;
-    function yieldWallpaper() { quietUntil = performance.now() + 320; }
+    let quietUntil = 0, wakeTimer = 0, lastMotion = performance.now();
+    function cancelTick() {
+      cancelAnimationFrame(frame);
+      clearTimeout(wakeTimer);
+      frame = wakeTimer = 0;
+    }
+    function schedule(wait = 0) {
+      if (!active() || reduced.matches || frame || wakeTimer) return;
+      if (wait > 0) {
+        wakeTimer = setTimeout(() => { wakeTimer = 0; schedule(); }, wait);
+      } else frame = requestAnimationFrame(tick);
+    }
+    function yieldWallpaper() {
+      quietUntil = performance.now() + 320;
+      // One wake-up for the whole scroll burst, no per-event timer churn.
+      if (frame) { cancelTick(); schedule(320); }
+    }
+    function wakeMotion() {
+      if (wakeTimer && performance.now() >= quietUntil) {
+        cancelTick();
+        schedule();
+      }
+    }
     function tick(now) {
+      frame = 0;
       if (!active() || reduced.matches) return;
-      frame = requestAnimationFrame(tick);
-      if (now < quietUntil) { previous = now; return; }
-      if (busy || resizeTimer) return;
-      const elapsed = now - previous;
+      if (now < quietUntil) { previous = now; schedule(quietUntil - now); return; }
       const moving = point || abs(dx-tx) + abs(dy-ty) > .001;
-      if (elapsed < (moving ? 15 : wallpaper ? 40 : 30)) return;
+      if (moving) lastMotion = now;
+      // Keep the sky live at full resolution. Save GPU work when there is
+      // no parallax to follow, and wake immediately for a new motion sample.
+      const idle = wallpaper && !moving && now-lastMotion >= 4000;
+      const period = moving ? 15 : idle ? (handheld ? 120 : 90) : wallpaper ? 40 : 30;
+      const elapsed = now - previous;
+      if (busy || resizeTimer) { schedule(idle ? period : 12); return; }
+      // Idle frames are already rate-limited by the timer below. A frame
+      // timestamp can precede its callback by one refresh, so gating it
+      // again here would often request a second frame for the same paint.
+      if (!idle && elapsed < period-1) { schedule(period-elapsed-5); return; }
       if (point) {
         const box = canvas.getBoundingClientRect();
         if (box.width && box.height) {
@@ -579,15 +608,16 @@
         point = null;
       }
       previous = now;
-      const dt = min(.1, elapsed / 1000);
+      const dt = min(idle ? .15 : .1, elapsed / 1000);
       time += dt;
       const follow = 1 - exp(-dt*6.7);
       dx += (tx-dx)*follow;
       dy += (ty-dy)*follow;
       draw();
+      schedule(idle ? period : moving ? 0 : period-8);
     }
     function sync() {
-      cancelAnimationFrame(frame);
+      cancelTick();
       if (!w || !h || !active()) return;
       if (reduced.matches) {
         point = null;
@@ -596,7 +626,7 @@
       draw();
       if (!reduced.matches) {
         previous = performance.now();
-        frame = requestAnimationFrame(tick);
+        schedule();
       }
     }
     function measure() {
@@ -619,6 +649,7 @@
     function move(e) {
       if (reduced.matches || !active() || e.isPrimary === false) return;
       point = {x:e.clientX, y:e.clientY};
+      wakeMotion();
     }
     function rest(e) {
       if (e.type === 'pointerup' && e.pointerType === 'mouse') return;
@@ -650,6 +681,7 @@
         const angle = (screen.orientation?.angle || 0)*PI/180;
         const axis = v => abs(v)<.035 ? 0 : max(-1,min(1,v));
         tx = axis(x*cos(angle)-y*sin(angle)); ty = axis(-y*cos(angle)-x*sin(angle));
+        if (abs(dx-tx) + abs(dy-ty) > .001) wakeMotion();
       };
       const track = () => {
         reset();
@@ -692,7 +724,7 @@
       viewer?.disconnect();
       clearTimeout(resizeTimer);
       clearTimeout(startTimer);
-      cancelAnimationFrame(frame);
+      cancelTick();
       worker?.terminate();
       direct?.dispose();
     }

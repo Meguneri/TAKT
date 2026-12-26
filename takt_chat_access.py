@@ -5,6 +5,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 from flask import Response, current_app, jsonify, request
+import takt_admin
 
 
 def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
@@ -27,7 +28,7 @@ def require_group_admin(connection: sqlite3.Connection, chat_id: int, user_id: i
 def is_service_moderator(user_id: int) -> bool:
     # Stable numeric IDs avoid privilege transfer when a username changes or is reused.
     allowed = str(current_app.config.get("SERVICE_MODERATOR_IDS", ""))
-    return str(int(user_id)) in {item.strip() for item in allowed.split(",") if item.strip().isdigit()}
+    return takt_admin.is_admin(user_id) or str(int(user_id)) in {item.strip() for item in allowed.split(",") if item.strip().isdigit()}
 
 
 def block_state(connection: sqlite3.Connection, user_id: int, peer_id: int) -> dict[str, bool]:

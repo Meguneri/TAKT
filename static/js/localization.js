@@ -8,6 +8,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
   const getLocale = () => currentLocale;
   const tr = (ru, en) => getLocale() === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['Сообщить об ошибке','Report a bug'],
     ['или', 'or'], ['Завершить все другие сеансы', 'End all other sessions'],
     ['Поделиться пином', 'Share a pin'], ['Открыть Pinterest ↗', 'Open Pinterest ↗'],
     ['Откройте Pinterest в браузере, где вы уже вошли в аккаунт. Скопируйте адрес пина и вставьте его сюда.', 'Open Pinterest in the browser where you are signed in. Copy the pin address and paste it here.'],

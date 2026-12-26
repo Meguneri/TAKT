@@ -114,6 +114,12 @@ test('existing accounts can activate password checks, see last result and retry 
           if(url==='/api/account/security')return structuredClone(state);
           if(url==='/api/account/identity'){
             window.data=JSON.parse(options.body);
+            if (window.data.action === 'check-password-now') {
+              if (window.rechecked) throw Object.assign(Error('Rate limited'), {status:429,retryAfter:42});
+              window.rechecked = true;
+              state.password_monitor.checked_at = 1750000000;
+              return structuredClone(state);
+            }
             state.password_monitor={status:'active',checked_at:1700000000};
             return {ok:true};
           }
@@ -130,6 +136,14 @@ test('existing accounts can activate password checks, see last result and retry 
     assert.deepEqual(await page.evaluate(()=>window.data),{action:'check-password',current_password:'current-test'});
     assert.match(await row.innerText(),/6 ч/);
     assert.match(await row.innerText(),/2023/);
+    assert.match(await row.innerText(),/Проверить сейчас/);
+    await row.click();
+    assert.deepEqual(await page.evaluate(()=>window.data),{action:'check-password-now'});
+    assert.equal(await page.locator('[name=current_password]').count(),0);
+    assert.match(await row.innerText(),/2025/);
+    await row.click();
+    assert.match(await page.locator('.account-security-status').innerText(),/42/);
+    assert.match(await row.innerText(),/2025/);
     assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if (process.env.TAKT_SHOTS) await page.screenshot({path:process.env.TAKT_SHOTS+'/monitor-'+width+'.png'});
     await page.evaluate(()=>{
@@ -138,6 +152,7 @@ test('existing accounts can activate password checks, see last result and retry 
       document.dispatchEvent(new Event('visibilitychange'));
     });
     assert.match(await row.innerText(),/15 мин/);
+    assert.equal(await page.locator('.account-security-status').isVisible(),false,'Updated status clears an obsolete manual result');
     assert.ok(await page.locator('.identity-summary.leaked').isVisible());
     await page.close();
   }

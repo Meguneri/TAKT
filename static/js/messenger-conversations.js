@@ -81,6 +81,7 @@ window.TaktMessengerConversations = (runtime) => {
   const { messageBodyElement, messageSignature, messageAuthorKey, retainMessageAvatar,
     isMessageGroupStart, isMessageGroupStartAfterRow, syncMessageRowState, messageRow } = window.TaktMessageRows({
     make, tr, iconMarkup, getLocale, getCurrentUser,
+    getMessageChat: id => getState()?.chats?.find(chat => Number(chat.id) === Number(id || getActiveChatId())),
     isSavedChat: id => Number(id || getActiveChatId()) === Number(getState()?.chats?.find(chat => chat.saved)?.id),
     setAvatar, formatTime, calendarDateKey, extractMessageLinks, firstMessageUrl, replyLinkPresentation,
     appendHotsText, hasHotsEmoji, compactMediaPreview, compactMessagePreviewText, messageAttachmentAlbum,

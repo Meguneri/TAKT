@@ -5,7 +5,7 @@ window.TaktMediaViewer = ({
   app, topAppDialog, iconMarkup,
   mediaViewer, mediaViewerFavorite, motionPreference, mobileLayoutPreference, packagedAndroid, packagedMac,
   tr, make, showToast, playMotion, motionValue, easingValue, requestJson, waitForClientOperation,
-  loadImageSource, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
+  loadImageSource, takeMediaPreview, attachmentPreviewUrl, isAvatarImage, isNativeApiResource, formatSize, heroStickerBlob, syncFavoriteButtons,
   mediaItemsIn, mediaItemsInConversation, openAppDialog, syncCosmosAnimation, stopInlinePlayback, canSaveMessage, syncSavedAction, saveMessage,
 }) => {
   const mediaViewerStage = mediaViewer.querySelector('[data-media-viewer-stage]');
@@ -41,6 +41,7 @@ window.TaktMediaViewer = ({
   let viewerItems = [];
   let viewerIndex = -1;
   let viewerRenderToken = 0;
+  let photoStatusTimer = 0;
   let cursorTimer = 0;
   const resetCursor = () => {
     window.clearTimeout(cursorTimer);
@@ -104,6 +105,7 @@ window.TaktMediaViewer = ({
     const item = viewerItems[viewerIndex];
     if (!item) return;
     const token = ++viewerRenderToken;
+    window.clearTimeout(photoStatusTimer);
     resetCursor();
     cancelSeek();
     scrub?.reset();
@@ -128,7 +130,12 @@ window.TaktMediaViewer = ({
     releaseViewerVideoSource();
     const loadingLabel = mediaViewer.querySelector('[data-viewer-loading-label]');
     if (loadingLabel) loadingLabel.textContent = tr('Загрузка…', 'Loading…');
-    mediaViewerStage.classList.add('is-loading');
+    const hasPhotoPreview = item.kind === 'image' && item.previewUrl && item.previewUrl !== item.url;
+    // Keep aria-busy accurate, but don't flash a spinner over a warm frame.
+    mediaViewerStage.classList.toggle('is-loading', !hasPhotoPreview);
+    if (hasPhotoPreview) photoStatusTimer = window.setTimeout(() => {
+      if (token === viewerRenderToken) mediaViewerStage.classList.add('is-loading');
+    }, 350);
     mediaViewerStage.classList.remove('has-error', 'is-photo-preview');
     photoRetry.hidden = true;
     photoRetry.onclick = null;
@@ -176,7 +183,7 @@ window.TaktMediaViewer = ({
           ? `Powered by GIPHY · ${tr('нажмите медиа, чтобы увеличить', 'click media to zoom')}`
           : tr('Нажмите медиа, чтобы увеличить', 'Click media to zoom');
     mediaViewerOpen.href = item.originalUrl || item.url;
-    mediaViewerDownload.disabled = Boolean(mediaViewerDownload.dataset.downloadBusy);
+    syncPhotoDownload();
     mediaViewerFavorite.hidden = !item.providerId;
     if (item.providerId) {
       mediaViewerFavorite.dataset.favoriteId = item.providerId;
@@ -188,13 +195,15 @@ window.TaktMediaViewer = ({
     if (mediaViewerNext.disabled !== lastItem) mediaViewerNext.disabled = lastItem;
     let revealed = false;
     let attemptedOriginal = false;
-    const hasPhotoPreview = item.kind === 'image' && item.previewUrl && item.previewUrl !== item.url;
     let upgradeFailed = false;
-    const syncPhotoQuality = () => {
+    const syncPhotoQuality = (retry = false) => {
       const preview = hasPhotoPreview && !attemptedOriginal;
       const pending = Boolean(preview && !upgradeFailed);
       mediaViewerStage.classList.toggle('is-photo-preview', pending);
-      mediaViewerStage.classList.toggle('is-loading', pending);
+      if (!pending || retry) {
+        window.clearTimeout(photoStatusTimer);
+        mediaViewerStage.classList.toggle('is-loading', pending);
+      }
       mediaViewerStage.setAttribute('aria-busy', String(pending));
       if (pending) loadingLabel.textContent = tr('Загрузка в полном качестве…', 'Loading full resolution…');
       photoRetry.hidden = !(preview && upgradeFailed);
@@ -228,6 +237,7 @@ window.TaktMediaViewer = ({
         loadImageSource(mediaViewerImage, item.url, { onError: showError });
         return;
       }
+      window.clearTimeout(photoStatusTimer);
       mediaViewerStage.classList.remove('is-loading', 'is-photo-preview');
       photoRetry.hidden = true;
       mediaViewerStage.classList.add('has-error');
@@ -309,10 +319,32 @@ window.TaktMediaViewer = ({
       delete item.playbackState;
       syncViewerVideoControls();
     } else {
-      mediaViewerImage.onload = reveal;
-      mediaViewerImage.onerror = null;
-      loadImageSource(mediaViewerImage, item.previewUrl || item.url, { onError: showError });
-      if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
+      // Share only detached, account-scoped previews with the conversation.
+      // A decoded original may be huge or animated. Never retain it here.
+      const warm = hasPhotoPreview && takeMediaPreview?.(item.previewUrl);
+      const thumb = hasPhotoPreview && !warm && attachmentPreviewUrl
+        && takeMediaPreview?.(attachmentPreviewUrl({ url: item.originalUrl || item.url }, 'thumb'));
+      if (warm || thumb) {
+        mediaViewerImage = adoptViewerImage(warm || thumb);
+        reveal();
+        if (thumb) {
+          // The display and original may arrive in either order. A slow or
+          // failed display must never erase the thumbnail or demote the full frame.
+          const display = new Image();
+          display.onload = async () => {
+            if (token !== viewerRenderToken || attemptedOriginal) return;
+            try { await display.decode?.(); } catch { return; }
+            if (token !== viewerRenderToken || attemptedOriginal) return;
+            display.onload = null;
+            mediaViewerImage = adoptViewerImage(display);
+          };
+          loadImageSource(display, item.previewUrl, { retries: 0 });
+        }
+      } else {
+        mediaViewerImage.onload = reveal;
+        loadImageSource(mediaViewerImage, item.previewUrl || item.url, { onError: showError });
+        if (mediaViewerImage.complete && mediaViewerImage.naturalWidth) reveal();
+      }
     }
     if (!isVideo && item.previewUrl && item.previewUrl !== item.url) {
       const failed = () => {
@@ -339,14 +371,14 @@ window.TaktMediaViewer = ({
       if (hasPhotoPreview) photoRetry.onclick = () => {
         if (token !== viewerRenderToken || !upgradeFailed) return;
         upgradeFailed = false;
-        syncPhotoQuality();
+        syncPhotoQuality(true);
         upgrade();
       };
       upgrade();
     }
   };
 
-  const { downloadViewerMedia, resetDownloadStatus } = window.TaktMediaDownload({
+  const { downloadViewerMedia, resetDownloadStatus, syncPhotoDownload } = window.TaktMediaDownload({
     app, topAppDialog, iconMarkup,
     getItem: () => viewerItems[viewerIndex], mediaViewerDownload, mediaViewerVideoDownload,
     waitForClientOperation, heroStickerBlob, formatSize, showToast, tr,
@@ -419,6 +451,7 @@ window.TaktMediaViewer = ({
     }
     const finish = () => {
       if (!mediaViewer.open) return;
+      window.clearTimeout(photoStatusTimer);
       mediaViewer.close(); document.body.classList.remove('media-viewer-open');
       delete mediaViewer.dataset.closing;
       mediaViewerImage.onload = null; mediaViewerImage.onerror = null;
@@ -442,6 +475,7 @@ window.TaktMediaViewer = ({
       stopViewerVideoAutohide();
       viewerItems.forEach(item => { if (item.ownedPreviewUrl) URL.revokeObjectURL(item.ownedPreviewUrl); });
       viewerItems = []; viewerIndex = -1; ++viewerRenderToken;
+      syncPhotoDownload();
       syncCosmosAnimation();
       if (playbackState) resumeInline(playbackState);
     };

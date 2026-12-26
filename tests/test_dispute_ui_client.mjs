@@ -106,7 +106,7 @@ async function fixture(browser, width, options = {}) {
     // dispute controller are the production functions. No full sign-in is claimed.
     const createHook = new Function('disputeAnalysis', 'app', 'authDialog', 'openAppDialog', 'completeInitialBoot',
       `const session = { outboxSessionPaused: false, startupViewGeneration: 0, cachedStartupPending: false, serverState: null };
-       const invalidateStateRequests = () => {}, resetAccountSecurity = () => {}, resetJournalDeduplication = () => {};
+       const invalidateStateRequests = () => {}, resetAccountSecurity = () => {}, resetDownloadStatus = () => {}, resetJournalDeduplication = () => {};
        const resetMethods = () => {};
        const closeDisputeAnalysis = () => disputeAnalysis.close();
        // Keep unrelated startup, account and voice dependencies local to this

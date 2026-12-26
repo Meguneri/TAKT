@@ -92,3 +92,76 @@ test('progress follows video out of the viewer and only a confirmed save shows s
     await page.close();
   }
 });
+
+test('photos continue quietly after closing and retry the failed photo, not a newer one', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  for (const width of [390,1280]) {
+    const page = await browser.newPage({viewport:{width,height:760}});
+    const toast = html.match(/<div class="toast" popover="manual"[\s\S]*?<\/div>/)[0];
+    await page.setContent(`<style>${read('static/css/messenger.css')}</style><div id="app" class="messenger-app">${viewer}${toast}</div>`);
+    for (const script of ['status-toast','media-download']) await page.addScriptTag({content:read('static/js/'+script+'.js')});
+    await page.evaluate(() => {
+      const dialog = document.querySelector('dialog');
+      const button = dialog.querySelector('[data-viewer-download]');
+      const jobs = [];
+      window.TaktNativeDownloads = {download:(url,name,progress) =>
+        new Promise((resolve,reject) => jobs.push({url,name,progress,resolve,reject}))};
+      const shared = {app:document.querySelector('#app'), topAppDialog:()=>dialog.open ? dialog : null,
+        tr:ru=>ru, iconMarkup:()=>'<svg></svg>'};
+      const {showToast} = window.TaktStatusToast({...shared,toast:document.querySelector('[data-toast]'),
+        motionPreference:{matches:true}, motionValue:()=>0, playMotion(){}, cancelMotion(){}});
+      let item;
+      const api = window.TaktMediaDownload({...shared,showToast,mediaViewerDownload:button,
+        mediaViewerVideoDownload:dialog.querySelector('[data-viewer-video-download]'),getItem:()=>item});
+      const select = id => {
+        item = id ? {kind:'image',url:'https://takt.test/api/attachments/'+id+'?preview=full',
+          originalUrl:'https://takt.test/api/attachments/'+id,download:id+'.png'} : null;
+        if (id && !dialog.open) dialog.showModal();
+        if (!id) dialog.close();
+        api.syncPhotoDownload?.();
+      };
+      Object.assign(window,{jobs,api,select,button});
+      select(1);
+      void api.downloadViewerMedia();
+      jobs[0].progress({received:20,total:100});
+    });
+    const panels = page.locator('[data-download-status], [data-toast].is-visible');
+    assert.equal(await panels.count(),0,'no download panel or toast while a photo transfers');
+    assert.ok(await page.locator('[data-viewer-download]').isDisabled());
+    const state=await page.evaluate(()=>{
+      select(2);
+      const enabled=!button.disabled;
+      void api.downloadViewerMedia();
+      select(1);
+      const busy=button.disabled;
+      void api.downloadViewerMedia();
+      select(null);
+      jobs[0].progress({received:90,total:100});
+      jobs[0].resolve({status:'saved'});
+      return {enabled,busy,urls:jobs.map(job=>job.url)};
+    });
+    assert.deepEqual(state,{enabled:true,busy:true,urls:['https://takt.test/api/attachments/1','https://takt.test/api/attachments/2']});
+    assert.equal(await panels.count(),0);
+    await page.evaluate(()=>{select(3);jobs[1].reject(new Error('disk full'));});
+    assert.equal(await panels.count(),1);
+    const retry=page.getByRole('button',{name:'Повторить'});
+    await retry.click();
+    assert.equal(await page.evaluate(()=>jobs[2].url),'https://takt.test/api/attachments/2');
+    assert.ok(await page.locator('[data-viewer-download]').isEnabled());
+    await page.evaluate(()=>{api.resetDownloadStatus();jobs[2].reject(new Error('old account'));});
+    assert.equal(await panels.count(),0,'old-account errors must be silent');
+    await page.evaluate(()=>{
+      select(4); void api.downloadViewerMedia();
+      select(5); void api.downloadViewerMedia();
+      jobs[3].reject(new Error('disk full')); jobs[4].reject(new Error('disk full'));
+    });
+    await page.getByRole('button',{name:'Повторить все'}).click();
+    assert.deepEqual(await page.evaluate(()=>jobs.slice(5).map(job=>job.name)),['4.png','5.png']);
+    await page.evaluate(()=>{jobs[5].reject(new Error('disk full'));jobs[6].resolve({status:'saved'});});
+    await retry.waitFor();
+    await page.evaluate(()=>api.resetDownloadStatus());
+    assert.equal(await panels.count(),0,'retry must disappear when the account changes');
+    await page.close();
+  }
+});

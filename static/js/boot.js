@@ -39,11 +39,44 @@
         : /Windows/i.test(navigator.userAgent) ? 'windows' : 'other';
   }
   try {
-    const theme = localStorage.getItem('takt.theme');
+    // Use the same account-scoped choice as the sync layer before CSS or
+    // offline state loads. A stale window may have rewritten the global pair.
+    const variants = ['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'];
+    const colors = ['blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'];
+    const validTheme = theme => theme === 'dark' || theme === 'light' || variants.includes(theme);
+    const userId = Number(localStorage.getItem('takt.startup.account.v1'));
+    let theme = localStorage.getItem('takt.theme');
+    let messageColor = localStorage.getItem('takt.message-color');
+    if (Number.isSafeInteger(userId) && userId > 0) {
+      const read = kind => {
+        try {
+          const value = JSON.parse(localStorage.getItem(`takt.appearance-${kind}.v1:${userId}`));
+          return validTheme(value?.theme) && (value.message_color === 'auto' || colors.includes(value.message_color)) ? value : null;
+        } catch { return null; }
+      };
+      const device = read('device');
+      const pending = read('pending');
+      const account = read('revision');
+      // Preserve an older native client's first unscoped selection until
+      // sync migrates it. Never infer a device override for an explicit scope.
+      const legacy = root.dataset.appShell === 'native' && validTheme(theme)
+        && !localStorage.getItem(`takt.appearance-scope.v1:${userId}`) && !pending;
+      const saved = device || (!legacy && Date.parse(account?.updated_at) > 0 ? account : pending);
+      if (saved) {
+        theme = saved.theme;
+        messageColor = saved.message_color;
+        if (!device && pending) {
+          const fields = Array.isArray(pending.fields) && pending.fields.length
+            && pending.fields.every(field => ['theme', 'message_color'].includes(field)) ? pending.fields : ['theme', 'message_color'];
+          if (fields.includes('theme')) theme = pending.theme;
+          if (fields.includes('message_color')) messageColor = pending.message_color;
+        }
+        window.TaktBootAppearance = {theme, message_color: messageColor};
+      }
+    }
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';
-    if (['cosmos', 'graphite', 'kda-firestar', 'aurora', 'aestryon'].includes(theme)) root.dataset.themeVariant = theme;
-    const messageColor = localStorage.getItem('takt.message-color');
-    if (['blue', 'violet', 'teal', 'green', 'coral', 'graphite', 'rose', 'amber', 'cyan', 'indigo', 'mint', 'raspberry', 'plum'].includes(messageColor)) root.dataset.messageColor = messageColor;
+    if (variants.includes(theme)) root.dataset.themeVariant = theme;
+    if (colors.includes(messageColor)) root.dataset.messageColor = messageColor;
   } catch { /* The default theme remains usable when storage is blocked. */ }
   // The selected Cosmos theme keeps its eager, full-quality panorama. Other
   // themes leave bandwidth to the UI; choosing Cosmos later loads this URL.

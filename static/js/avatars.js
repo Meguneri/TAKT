@@ -6,10 +6,12 @@ window.TaktAvatars = ({
 }) => {
   const avatarInitials = (value) => {
     const name = String(value || '?').replace(/[\uD800-\uDFFF\uFFFD]/gu, '').trim();
-    if (!name) return '?';
-    if (name.length <= 4 && !/\s/.test(name) && Array.from(name).length <= 2) return name.toUpperCase();
-    // Match the server's first two Unicode initials, including emoji.
-    return name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+    if (/^[\p{L}\p{N}]{1,2}$/u.test(name)) return name.toUpperCase();
+    // Server initials may predate emoji-safe labels. Do not turn a decorative
+    // prefix into the user's portrait while the real image is in flight.
+    const initials = name.split(/\s+/).map(word => word.match(/[\p{L}\p{N}]/u)?.[0])
+      .filter(Boolean).slice(0, 2).join('');
+    return initials.toUpperCase() || '?';
   };
   const decodedAvatarCopies = new WeakMap();
   // Only failed portraits need observation. A chat may be parked in a
@@ -50,7 +52,9 @@ window.TaktAvatars = ({
     if (!node) return node;
     const safeFallback = avatarInitials(fallback);
     const imageValue = isAvatarImage(value);
-    const avatarValue = !imageValue && (!value || value === fallback || /[\uD800-\uDFFF\uFFFD]|^(?:\/api\/|https?:|takt-api:)/iu.test(value))
+    const avatarValue = !imageValue && (!value || value === fallback
+        || (Number(expectedUserId) > 0 && /[^\p{L}\p{N}]/u.test(value))
+        || /[\uD800-\uDFFF\uFFFD]|^(?:\/api\/|https?:|takt-api:)/iu.test(value))
       ? safeFallback : String(value);
     const sourceUserId = avatarUserId(avatarValue);
     const ownerUserId = Number(expectedUserId) || 0;

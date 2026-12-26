@@ -16,7 +16,9 @@ class NotificationAvatarPolicyTest {
   @Test fun fallbackUsesFirstCodePointOfSenderName() {
     assertEquals("Я", NotificationAvatarPolicy.initial(" яна"))
     assertEquals("Т", NotificationAvatarPolicy.initial(" "))
-    assertEquals("🎧", NotificationAvatarPolicy.initial("🎧 Музыка"))
+    assertEquals("М", NotificationAvatarPolicy.initial("🎧 Музыка"))
+    assertEquals("С", NotificationAvatarPolicy.initial("🌴Следопыт"))
+    assertEquals("Т", NotificationAvatarPolicy.initial("🧑🏽‍💻"))
   }
 
   @Test fun largePortraitsAreSampledBeforeAllocatingPixels() {

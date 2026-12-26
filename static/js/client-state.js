@@ -4,7 +4,7 @@
 window.TaktClientState = ({
   session, navigation, realtime, getView, getLocale, getInboxFilter, getCall, hasBackgroundPush, invalidateRecordingOwner,
   resetSharedContext, cancelVoiceRecording, resetReadActivity, chatPanel, remoteTypingByChat, typingIndicatorLabel,
-  requestStartupJson, clearConversationViewCache, conversationCache, resetConversationCacheOwner, optimisticMessagesByChat,
+  requestStartupJson, clearConversationViewCache, conversationCache, resetConversationCacheOwner, resetDownloadStatus, optimisticMessagesByChat,
   outboxOperationsByChat, pendingSendsByChat, renderNoActiveChat, preserveAcknowledgedReads, conversationCanMarkRead,
   manuallyUnreadChats, messageArea, preserveAcknowledgedDrafts, preserveAcknowledgedNotificationModes, closeDisputeAnalysis,
   startupCache, flushDeferredChatNotifications, confirmReadWhileComposing, composerSendLocks, composerKey, localComposerDrafts,
@@ -107,7 +107,10 @@ window.TaktClientState = ({
     preserveAcknowledgedDrafts(nextState);
     preserveAcknowledgedNotificationModes(nextState);
     const listChanged = renderCurrent && !sameListData(previousList, captureCurrentList(nextState));
-    if (session.serverState?.current_user?.id !== nextState.current_user?.id) closeDisputeAnalysis();
+    if (session.serverState?.current_user?.id !== nextState.current_user?.id) {
+      if (session.serverState?.current_user?.id) resetDownloadStatus?.();
+      closeDisputeAnalysis();
+    }
     session.serverState = nextState;
     void startupCache?.save(nextState).catch(() => {});
     void flushDeferredChatNotifications();

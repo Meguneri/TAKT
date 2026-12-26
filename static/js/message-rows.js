@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktMessageRows = ({
-  make, tr, iconMarkup, getLocale, getCurrentUser, isSavedChat = () => false, setAvatar, formatTime, calendarDateKey,
+  make, tr, iconMarkup, getLocale, getCurrentUser, getMessageChat = () => null, isSavedChat = () => false, setAvatar, formatTime, calendarDateKey,
   extractMessageLinks, firstMessageUrl, replyLinkPresentation, appendHotsText, hasHotsEmoji,
   compactMediaPreview, compactMessagePreviewText, messageAttachmentAlbum, messageAttachment, providerMedia,
   previewableAttachmentKind, isGeneratedAlbumBody, messageLinkPreview, attachmentUploadState, canReachServer,
@@ -60,6 +60,44 @@ window.TaktMessageRows = ({
     return paragraph;
   };
 
+  // Only official feed chats get publication cards. Shared posts remain
+  // ordinary messages, preserving their selectable text and original URL.
+  const feedPublication = (message) => {
+    const body = message.body;
+    if (!body?.includes('\n\nИсточник: ') || message.deleted || message.forward) return null;
+    const key = getMessageChat(message.chat_id)?.feed_key;
+    if (key !== 'news' && key !== 'memes') return null;
+    const source = key === 'news' ? 'Коммерсантъ' : 'Пикабу';
+    const marker = '\n\nИсточник: ' + source + '\n';
+    const boundary = body.lastIndexOf(marker);
+    if (boundary < 1) return null;
+    const url = body.slice(boundary + marker.length);
+    const allowed = key === 'news' ? /^https:\/\/(?:www\.)?kommersant\.ru\/[^\s]*$/ :
+      /^https:\/\/(?:www\.)?pikabu\.ru\/story\/[^/\s]+_\d+\/?$/;
+    if (!allowed.test(url)) return null;
+    const [title, ...excerpt] = body.slice(0, boundary).split('\n\n');
+    const article = make('div', 'message-body feed-publication');
+    const heading = messageBodyElement(title);
+    heading.className = 'feed-publication-title';
+    article.append(heading);
+    if (excerpt.length) {
+      const text = messageBodyElement(excerpt.join('\n\n'));
+      text.className = 'feed-publication-excerpt';
+      article.append(text);
+    }
+    const link = make('a', 'message-link feed-publication-source', source);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.setAttribute('aria-label', tr('Открыть оригинал', 'Open original') + ' · ' + source);
+    const arrow = make('span');
+    arrow.innerHTML = iconMarkup('external-link');
+    arrow.setAttribute('aria-hidden', 'true');
+    link.append(arrow);
+    article.append(link);
+    return { article, previewBody: body.slice(0, boundary) };
+  };
+
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
@@ -80,7 +118,7 @@ window.TaktMessageRows = ({
 
   const isSingleEmoji = (value) => /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(String(value || '').trim())
     || (hasHotsEmoji(String(value || '').trim()));
-  const isCompactMessage = (message, chatKind, visibleBody) => chatKind === 'direct'
+  const isCompactMessage = (message, chatKind, visibleBody) => (chatKind === 'direct' || chatKind === 'group')
     && !message.deleted && !message.failed && !message.attachment && !message.attachments?.length && !message.media && !message.reply
     && !message.transcript && !message.forward && !firstMessageUrl(visibleBody) && !String(visibleBody || '').includes('\n')
     && String(visibleBody || '').length <= 72;
@@ -137,6 +175,8 @@ window.TaktMessageRows = ({
     menuButton.type = 'button';
     menuButton.dataset.action = 'message-menu';
     menuButton.dataset.tooltip = menuLabel;
+    menuButton.setAttribute('aria-haspopup','menu');
+    menuButton.setAttribute('aria-keyshortcuts','Shift+F10');
     menuButton.setAttribute('aria-label', menuLabel);
     actions.append(menuButton);
     bubble.append(actions);
@@ -293,7 +333,7 @@ window.TaktMessageRows = ({
       }
     }
     const content = make('div', 'message-content');
-    if (showIdentity) {
+    if (showIdentity && chatKind !== 'direct') {
       const author = make(message.mine ? 'div' : 'button', `message-author${message.mine ? ' is-mine' : ''}`);
       if (!message.mine) {
         author.type = 'button'; author.dataset.action = 'open-peer-profile'; author.dataset.profileMessageId = message.id;
@@ -376,8 +416,9 @@ window.TaktMessageRows = ({
     );
     if (!message.media && !repeatsAttachmentName && (visibleBody || !message.reply) && (!message.attachment || (visibleBody && message.attachment.kind !== 'voice'))) {
       const fallback = message.reply_to_id && message.provisional ? tr('Ответ на сообщение', 'Reply to a message') : tr('Сообщение недоступно', 'Message unavailable');
-      bubble.append(messageBodyElement(visibleBody || fallback));
-      const linkPreview = messageLinkPreview(visibleBody);
+      const publication = feedPublication(message);
+      bubble.append(publication?.article || messageBodyElement(visibleBody || fallback));
+      const linkPreview = messageLinkPreview(publication?.previewBody ?? visibleBody);
       if (linkPreview) bubble.append(linkPreview);
     }
     if (message.pending && message.attachment) {
@@ -401,7 +442,13 @@ window.TaktMessageRows = ({
     const reactions = messageReactions(message);
     const meta = make('div', 'message-meta');
     meta.append(make('time', '', formatTime(message.created_at)));
-    if (message.edited_at) meta.append(make('span', 'message-edited', tr('изменено', 'edited')));
+    if (message.edited_at) {
+      const edited = make('button', 'message-edited');
+      edited.type = 'button';
+      edited.setAttribute('aria-label', tr('Сообщение изменено', 'Message edited'));
+      edited.innerHTML = iconMarkup('pencil');
+      meta.append(edited);
+    }
     if (message.mine) {
       if (message.failed) {
         const retry = make('button', 'message-retry', tr('Повторить', 'Retry'));
@@ -430,7 +477,8 @@ window.TaktMessageRows = ({
     }
     bubbleLine.append(bubbleStack);
     content.append(bubbleLine);
-    if (showIdentity) {
+    if (chatKind === 'direct') row.append(content);
+    else if (showIdentity) {
       const avatarValue = message.avatar || (message.mine ? getCurrentUser()?.avatar : '') || senderName;
       const avatarFallback = message.mine ? (getCurrentUser()?.display_name || senderName) : senderName;
       const avatar = setAvatar(make('button', `message-author-avatar${message.mine ? ' is-mine' : ''}`), avatarValue, avatarFallback, message.sender_id);

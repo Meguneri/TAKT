@@ -45,7 +45,7 @@
     dialog.addEventListener('close', reset);
     const setBusy = value => {
       busy = value; shell.setAttribute('aria-busy', String(value));
-      shell.querySelectorAll('button, input').forEach(node => { node.disabled = value || node.hasAttribute('data-unavailable'); });
+      shell.querySelectorAll('button, input, select, textarea').forEach(node => { node.disabled = value || node.hasAttribute('data-unavailable'); });
     };
     const field = (form, label, name, {type = 'password', autocomplete = 'current-password', minLength = 0} = {}) => {
       const wrap = make('label', 'form-field'), input = make('input');
@@ -74,6 +74,117 @@
       const node = make('button', danger ? 'primary-action account-security-danger' : 'primary-action', label);
       node.type = 'submit'; form.append(node);
       form.addEventListener('submit', event => { event.preventDefault(); if (form.reportValidity()) callback(); });
+    };
+    const activeTab = name => dialog.querySelectorAll('[data-security-tab]').forEach(
+      tab => tab.classList.toggle('is-current',tab.dataset.securityTab === name));
+    const feedbackPage = () => {
+      activeTab('feedback');
+      stopWatch();
+      const token = ++generation;
+      content.replaceChildren(); notice('');
+      title.textContent = tr('Сообщить об ошибке', 'Report a bug');
+      const form = make('form', 'support-form');
+      const {nativePlatform, shellVersion} = document.documentElement.dataset;
+      const platform = nativePlatform === 'other' ? 'native' : nativePlatform || 'web';
+      const version = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(shellVersion) ? shellVersion : '';
+      const control = (name, caption, tag) => {
+        const wrap = make('label', 'form-field'), node = make(tag);
+        node.name = name; wrap.append(make('span', '', caption), node); form.append(wrap);
+        return node;
+      };
+      const kind = control('kind', tr('Тема','Topic'), 'select');
+      for (const [value, label] of [
+        ['bug',tr('Ошибка в приложении','App issue')], ['account',tr('Жалоба на аккаунт','Report an account')],
+        ['complaint',tr('Другая жалоба','Other complaint')],
+      ]) kind.append(new Option(label, value));
+      const subject = control('subject', tr('Логин пользователя','Username'), 'input');
+      subject.maxLength = 33; subject.placeholder = '@username'; subject.autocomplete = 'off';
+      const change = () => {
+        subject.required = kind.value === 'account';
+        subject.parentElement.hidden = !subject.required;
+      };
+      kind.addEventListener('change', change); change();
+      const details = control('details', tr('Что произошло?','What happened?'), 'textarea');
+      details.required = true; details.maxLength = 2000; details.rows = 4;
+      details.placeholder = tr('Опишите проблему и шаги, которые к ней привели','Describe the issue and how to reproduce it');
+      const file = make('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.hidden = true;
+      const image = make('img'); image.alt = tr('Приложенный снимок', 'Attached screenshot'); image.hidden = true;
+      const attach = button(tr('Прикрепить снимок', 'Attach screenshot'), () => file.click());
+      const remove = button(tr('Убрать снимок', 'Remove screenshot'), () => clearImage());
+      remove.hidden = true;
+      let shot = null, revision = 0;
+      const clearImage = () => {
+        ++revision; shot = null; file.value = ''; image.removeAttribute('src');
+        image.hidden = remove.hidden = true; attach.hidden = false;
+      };
+      file.addEventListener('change', async () => {
+        const selected = file.files[0];
+        clearImage(); notice('');
+        if (!selected) return;
+        const rev = revision;
+        const src = URL.createObjectURL(selected);
+        send.disabled = attach.disabled = true;
+        try {
+          if (!['image/png','image/jpeg','image/webp'].includes(selected.type) || selected.size > 12 * 1024 * 1024) throw new Error();
+          const original = new Image();
+          original.src = src; await original.decode();
+          const scale = Math.min(1,1600/Math.max(original.width,original.height));
+          const canvas = make('canvas');
+          canvas.width = Math.max(1,Math.round(original.width*scale));
+          canvas.height = Math.max(1,Math.round(original.height*scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = 'white'; ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(original,0,0,canvas.width,canvas.height);
+          // Preview the same pixels we send. No original filename or EXIF crosses the network.
+          const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.84));
+          if (!blob) throw new Error();
+          if (rev !== revision || !current(token)) return;
+          shot = blob; image.src = canvas.toDataURL('image/jpeg',.84);
+          image.hidden = remove.hidden = false; attach.hidden = true;
+        } catch {
+          if (current(token)) notice(tr('Выберите снимок PNG, JPEG или WebP до 12 МБ','Choose a PNG, JPEG or WebP up to 12 MB'),true);
+        } finally {
+          URL.revokeObjectURL(src);
+          if (current(token)) send.disabled = attach.disabled = false;
+        }
+      });
+      const send = make('button','primary-action',tr('Отправить','Send')); send.type = 'submit';
+      const device = platform + (version ? ' · ' + version : '');
+      const disclosure = make('p','account-security-copy',tr(
+        'Администратор увидит ваш логин, текст, выбранный снимок и данные приложения',
+        'The administrator will see your username, text, selected screenshot and app details') + ' (' + device + '). ' +
+        tr('Скройте пароли и личные данные.','Hide passwords and personal information.'));
+      form.append(file, image, attach, remove, disclosure, send);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (send.disabled || !current(token) || !form.reportValidity()) return;
+        if (!details.value.trim()) { details.focus(); return; }
+        const body = new FormData();
+        body.set('kind',kind.value); body.set('details',details.value.trim());
+        body.set('platform',platform); body.set('version',version);
+        if (subject.required) body.set('subject',subject.value.trim());
+        if (shot) body.set('screenshot',shot,'screen.jpg');
+        void perform(async () => {
+          try {
+            const result = await request('/api/support',{method:'POST', body});
+            if (Number.isSafeInteger(result?.id) && result.id > 0) return result;
+          } catch (error) {
+            if (error.code === 'SESSION_PENDING') throw new Error(tr(
+              'Обращение не отправлено. Дождитесь подключения и повторите попытку.',
+              'Report not sent. Wait for the connection and try again.'));
+            if (error.status && error.status < 500) throw error;
+          }
+          // The server may have committed the ticket before the response was lost. Never retry automatically.
+          throw new Error(tr(
+            'Подтверждение не получено. Обращение могло дойти. При повторной отправке возможен дубликат.',
+            'No confirmation received. Your report may have arrived. Sending it again could create a duplicate.'));
+        }, result => {
+          clearImage();
+          content.replaceChildren(button(tr('Готово','Done'), () => dialog.close(), 'primary-action'));
+          notice(tr('Обращение принято','Report received') + ' №' + result.id);
+        }, token);
+      });
+      content.append(form);
     };
     const passwordPage = () => {
       page(tr('Сменить пароль', 'Change password'), tr('Другие устройства выйдут из аккаунта. На этом устройстве вход сохранится.', 'Other devices will be signed out. This device will stay signed in.'));
@@ -304,20 +415,26 @@
       const next = status === 'retry' ? tr('Нет ответа. Повтор через 15 мин', 'Unavailable. Retrying in 15 min')
         : status === 'pending' ? tr('Ожидаем результат', 'Waiting for results')
         : tr('Каждые 6 ч', 'Every 6 hours');
-      return [next, last].filter(Boolean).join(' · ');
+      const result = status === 'active' && !security.password_leaked ? tr('Утечек не найдено', 'No match') : '';
+      return [result, next, last].filter(Boolean).join(' · ');
     };
     const watchPassword = (token, update) => {
-      let fetching = false;
+      let fetching = false, checking = false, revision = 0, checkNotice = '';
       const refresh = async () => {
-        if (!current(token) || busy || document.hidden || fetching) return;
+        if (!current(token) || busy || document.hidden || fetching || checking) return;
+        const before = revision;
         fetching = true;
         try {
           const next = await request('/api/account/security');
-          if (current(token) && !busy && next.password_monitor && next.password_auth) {
+          if (current(token) && before === revision && !busy && next.password_monitor && next.password_auth) {
             const changed = security.password_leaked !== next.password_leaked || security.protected !== next.protected
               || security.password_monitor.status !== next.password_monitor.status
               || security.password_monitor.checked_at !== next.password_monitor.checked_at;
-            if (changed) { security = next; update(); }
+            if (changed) {
+              security = next;
+              if (checkNotice && status.textContent === checkNotice) notice('');
+              update();
+            }
           }
         } catch {
           // Keep the last dated result and any alert during a connection loss.
@@ -330,8 +447,40 @@
         document.removeEventListener('visibilitychange', refresh);
         stopWatch = () => {};
       };
+      return async () => {
+        if (!current(token) || busy || checking) return;
+        if (security.password_monitor.status === 'needs_password') return methodPage(monitorTitle, 'check-password');
+        if (!['active', 'retry'].includes(security.password_monitor.status)) return;
+        // Preserve any previous warning and ignore an older GET finishing
+        // during the manual check. The settings screen stays navigable.
+        ++revision; checking = true; notice(''); update(true);
+        try {
+          const next = await postIdentity({action:'check-password-now'});
+          if (!current(token)) return;
+          if (!next.password_monitor) throw Error(tr('Результат проверки недоступен.', 'Check result unavailable.'));
+          security = {...security, ...next};
+          if (next.password_monitor.status === 'active') {
+            notice(next.password_leaked
+              ? tr('Пароль найден в утечках. Смените его.', 'Password found in breaches. Change it.')
+              : tr('Проверка завершена. Совпадений не найдено.', 'Check complete. No match found.'), !!next.password_leaked);
+          }
+        } catch (error) {
+          if (!current(token)) return;
+          if (error.code === 'PASSWORD_MONITOR_REQUIRED') {
+            security.password_monitor = {status:'needs_password'};
+            security.protected = false;
+          }
+          const seconds = Number(error.retryAfter);
+          notice(error.status === 429 && seconds > 0
+            ? tr(`Повторите через ${seconds} с.`, `Try again in ${seconds} s.`) : error.message, true);
+        } finally {
+          checking = false;
+          if (current(token)) { checkNotice = status.textContent; update(false); }
+        }
+      };
     };
     const home = async () => {
+      activeTab('security');
       stopWatch(); ++generation; const token = generation; content.replaceChildren(); shell.scrollTop = 0; title.textContent = tr('Вход и защита', 'Sign-in and security');
       notice(tr('Загружаем…', 'Loading…'));
       try {
@@ -381,19 +530,21 @@
             row('user',tr('Ключ доступа','Passkey'),security.has_passkey ? linked : tr('Добавить','Add'), () => methodPage(tr('Ключ доступа','Passkey'),security.has_passkey ? 'key-off' : 'key-start'));
           group(tr('Дополнительная защита','Extra protection'));
           if (security.password_monitor) {
-            const monitor = row('search', monitorTitle, '', () => methodPage(monitorTitle, 'check-password'),
+            const monitor = row('search', monitorTitle, '', () => void checkNow(),
               'password-monitor', monitorHint(security.password_monitor));
-            const update = () => {
+            const update = (checking = false) => {
               const watch = security.password_monitor;
               monitor.querySelector('small').textContent = monitorHint(watch);
-              monitor.disabled = watch.status === 'disabled';
-              monitor.toggleAttribute('data-unavailable', monitor.disabled);
-              monitor.querySelector('.account-security-chevron').hidden = monitor.disabled;
-              monitor.querySelector('.method-status').textContent = watch.status === 'active' && !security.password_leaked
-                ? tr('Утечек не найдено','No match') : '';
+              const unavailable = checking || watch.status === 'disabled' || watch.status === 'pending';
+              monitor.disabled = unavailable || busy;
+              monitor.toggleAttribute('data-unavailable', unavailable);
+              monitor.setAttribute('aria-busy', String(checking));
+              monitor.querySelector('.account-security-chevron').hidden = unavailable;
+              monitor.querySelector('.method-status').textContent = checking ? tr('Проверяем…','Checking…')
+                : ['active', 'retry'].includes(watch.status) ? tr('Проверить сейчас','Check now') : '';
             };
             update();
-            watchPassword(token, () => { renderRisk(); update(); });
+            const checkNow = watchPassword(token, checking => { renderRisk(); update(checking); });
           }
           const factor = tr('Двухфакторная защита','Two-factor authentication');
           row('shield',factor,security.two_factor ? on : off, () => methodPage(factor,security.two_factor ? 'otp-off' : 'otp-start'));
@@ -409,15 +560,20 @@
         }
         group(tr('Управление аккаунтом','Account controls'));
         row('mail', tr('Мои жалобы', 'My reports'), '', () => void reportsPage());
+        if (security.admin && document.documentElement.dataset.appShell !== 'native')
+          row('shield', tr('Админ-консоль','Admin console'), '', () => window.open('/admin','_blank','noopener'));
         if (security.service_moderator) row('shield',tr('Модерация сервиса', 'Service moderation'), '', () => void reportsPage(true));
         if (security.password_auth) row('trash',tr('Удалить аккаунт', 'Delete account'), '', deletePage, 'danger-action', tr('Действие нельзя отменить', 'This cannot be undone'));
       } catch (error) {
         if (current(token)) { notice(error.message, true); content.append(button(tr('Повторить', 'Retry'), () => void home())); }
       }
     };
+    dialog.addEventListener('feedbackpage', () => {
+      if (!busy && !content.querySelector('.support-form')) feedbackPage();
+    });
     dialog.addEventListener('securityhome', () => { if (!busy) void home(); });
-    return {open: () => { owner = Number(user()?.id);
+    return {open: (section) => { owner = Number(user()?.id);
       window.TaktSettingsNav?.(dialog,root.querySelector('[data-settings-dialog]'),user(),tr);
-      openDialog(dialog); return home(); }, reset: () => { reset(); if (dialog.open) dialog.close(); }};
+      openDialog(dialog); return section === 'feedback' ? feedbackPage() : home(); }, reset: () => { reset(); if (dialog.open) dialog.close(); }};
   };
 })();

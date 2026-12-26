@@ -1,0 +1,65 @@
+
+/* One headline per subscription, with source and action kept visible. */
+.feed-card .view-card-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.feed-card .feed-card-source,
+.feed-card .feed-card-summary {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--font-caption, 13px);
+  line-height: 1.35;
+}
+.feed-card .view-card-heading strong { flex-shrink: 0; }
+.feed-card.has-unread .feed-card-summary { color: var(--text); }
+.feed-card .feed-subscribe-button[data-action="subscribe-feed"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
+  color: var(--text);
+  padding-inline: 12px;
+  border-radius: 14px;
+}
+.feed-card .feed-subscribe-button[data-action="subscribe-feed"]:hover { background: var(--soft-blue); }
+.feed-card .feed-card-footer { margin-top: 3px; }
+
+.message-bubble .message-body.feed-publication {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-width: 56ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.feed-publication .feed-publication-title {
+  margin: 0;
+  font-size: 1.08em;
+  font-weight: 750;
+  line-height: 1.3;
+}
+.feed-publication .feed-publication-excerpt { margin: 0; line-height: 1.45; }
+.feed-publication .message-link.feed-publication-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  min-height: 36px;
+  padding-inline: 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: .89em;
+  font-weight: 650;
+  text-decoration: none;
+}
+.feed-publication .feed-publication-source:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (pointer: coarse) {
+  .feed-publication .message-link.feed-publication-source { min-height: 44px; }
+}
+.feed-publication .feed-publication-source .ui-icon { display: block; width: 16px; height: 16px; }
