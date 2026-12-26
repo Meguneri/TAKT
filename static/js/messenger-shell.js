@@ -137,6 +137,12 @@ window.TaktMessengerShell = (runtime) => {
     checkConnection, cancelConnectionProbe } = window.TaktClientConnection({
     app, motionPreference, tr, cancelMotion, playMotion, waitForClientOperation,
     getUser: () => session.serverState?.current_user, isStartupPending: () => session.cachedStartupPending,
+    hasQueuedMessages: () => {
+      for (const entries of runtime.data?.optimisticMessagesByChat?.values() || []) {
+        for (const item of entries.values()) if (item.queued) return true;
+      }
+      return false;
+    },
     resumeStartupSession: () => runtime.account.resumeStartupSession(), scheduleOutboxFlush: () => runtime.data.scheduleOutboxFlush(),
     poll: () => runtime.data.poll(), restartRealtime: () => runtime.data.restartRealtime(),
   });

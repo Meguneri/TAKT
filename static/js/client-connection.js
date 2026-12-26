@@ -3,7 +3,7 @@
 
 window.TaktClientConnection = ({
   app, motionPreference, tr, cancelMotion, playMotion, waitForClientOperation, getUser,
-  isStartupPending, resumeStartupSession, scheduleOutboxFlush, poll, restartRealtime,
+  isStartupPending, resumeStartupSession, scheduleOutboxFlush, poll, restartRealtime, hasQueuedMessages = () => false,
 }) => {
   let connectionState = 'connecting';
   let connectionProbe = null;
@@ -65,9 +65,12 @@ window.TaktClientConnection = ({
       connecting: tr('Подключаемся…', 'Connecting…'),
       connected: tr('Снова на связи', 'Back online'),
     };
+    const offlineDetail = (state === 'offline' || state === 'unavailable') && hasQueuedMessages()
+      ? tr('Сообщения в очереди', 'Messages are queued')
+      : tr('Подключимся автоматически', 'Will reconnect automatically');
     const details = {
-      offline: tr('Подключимся автоматически', 'Will reconnect automatically'),
-      unavailable: tr('Подключимся автоматически', 'Will reconnect automatically'),
+      offline: offlineDetail,
+      unavailable: offlineDetail,
       connecting: tr('Восстанавливаем связь', 'Restoring connection'),
       connected: '',
     };

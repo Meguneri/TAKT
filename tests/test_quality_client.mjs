@@ -35,7 +35,7 @@ function harness(){
  context.document = {hidden: false};
  vm.runInContext(connectionSource + `
    globalThis.api = window.TaktClientConnection({ ...globalThis, cancelMotion() {}, playMotion: (...args) => playMotion(...args), tr: (...args) => tr(...args), getUser: () => serverState?.current_user,
-    isStartupPending: () => cachedStartupPending, poll: () => poll(), restartRealtime: () => restartRealtime(),
+    isStartupPending: () => cachedStartupPending, hasQueuedMessages: () => !!globalThis.queued, poll: () => poll(), restartRealtime: () => restartRealtime(),
     scheduleOutboxFlush: () => scheduleOutboxFlush() });
  `, context);
  const advance=ms=>{now+=ms;for(const [id,timer] of timers){if(timer.at<=now){timers.delete(id);timer.callback();}}};
@@ -181,7 +181,12 @@ test('connection line stays readable and retryable through a long outage',()=>{
  const h=harness();h.render('offline');h.advance(4000);h.render('offline');h.advance(1200);
  assert.equal(h.classes.has('is-compact'),false);assert.equal(h.copy.textContent,'Нет интернета');
  assert.equal(h.retry.hidden,false);assert.equal(h.retry.disabled,false);assert.notEqual(h.detail['aria-hidden'],'true');
- assert.match(h.retry.title,/очереди/);
+ assert.equal(h.retry.title,'Подключимся автоматически');
+ assert.equal(h.detail.textContent,h.retry.title);
+ const pending=harness(); pending.context.queued=true;pending.render('offline');
+ assert.match(pending.retry.title,/очереди/);
+ pending.context.queued=false;pending.render('unavailable');
+ assert.doesNotMatch(pending.retry.title,/очереди/);
  assert.ok(h.appClasses.has('is-connection-lost'));
  h.render('connecting');h.render('unavailable');assert.equal(h.classes.has('is-compact'),false);
  assert.ok(h.appClasses.has('is-connection-lost'));

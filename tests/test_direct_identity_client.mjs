@@ -15,7 +15,7 @@ test('dialogues keep portraits on the first message of each run, with names only
       '<!doctype html><html data-theme="dark" data-theme-variant="aurora"><style>'+read('css/messenger.css')+
       '.message-area{position:fixed;inset:0}</style><main class="message-area"></main></html>'}));
     await page.goto('https://chat.invalid/');
-    for (const name of ['avatars','message-rows','conversation-render','outbox-messages']) {
+    for (const name of ['avatars','message-rows','conversation-dates','conversation-render','outbox-messages']) {
       await page.addScriptTag({content:read('js/'+name+'.js')});
     }
     await page.evaluate(()=>{
@@ -31,11 +31,11 @@ test('dialogues keep portraits on the first message of each run, with names only
         compactMediaPreview:noop,compactMessagePreviewText:m=>m.body,replyLinkPresentation:noop,
         appendHotsText:(node,text)=>node.append(text),
         messageAttachment:noop,messageAttachmentAlbum:noop,providerMedia:noop,canReachServer:()=>true,
-        calendarDateKey:s=>s.slice(0,10),isGeneratedAlbumBody:noop,conversationDirty:new Set(),
+        calendarDateKey:s=>new Date(s).toISOString().slice(0,10),formatConversationDate:d=>d.toISOString(),isGeneratedAlbumBody:noop,conversationDirty:new Set(),
         setAvatar:TaktAvatars({app:area,isAvatarImage:()=>false,avatarUserId:()=>0}).setAvatar,
         hasOutboxOperations:noop,combineConversationMessages:m=>m,optimisticMessagesByChat:new Map(),
         failedSendsByChat:new Map(),followsEnd:()=>true,scrollConversationToEnd:noop,animateMessages:noop,
-        isLoadingEarlier:noop,syncHistoryActions:noop,syncPinnedMessages:noop,syncConversationDateDividers:noop,
+        isLoadingEarlier:noop,syncHistoryActions:noop,syncPinnedMessages:noop,dateScrollIndicator:document.createElement("time"),
         captureInlineMessageDraft:noop,readInlineMessageDraft:noop,restoreInlineMessageDraft:noop,
         releaseObservedMedia:noop,retainMessageMedia:noop,setRenderedChatId:noop,settleRemoteTyping:noop,
         setLastMessageId:noop,latestConfirmedMessageId:noop,restoreStoredConversationViewport:noop,
@@ -43,7 +43,7 @@ test('dialogues keep portraits on the first message of each run, with names only
         recordUiMetric:noop,measureConversationWindow:noop,syncEarlierMessagesControl:noop,
         syncLaterMessagesControl:noop,syncConversationWindowSpacers:noop,
       };
-      Object.assign(opts,TaktMessageRows(opts));
+      Object.assign(opts,TaktMessageRows(opts),TaktConversationDates(opts));
       const {renderMessages}=TaktConversationRender(opts);
       const entries=[2,2,1,1].map((sender_id,i)=>({id:i+1,chat_id:7,sender_id,mine:sender_id===1,
         sender:'🌾 Алиса 🌱',avatar:sender_id===2?'🌾':'М',body:'Привет',kind:'text',created_at:'2026-12-01T12:00:00Z'}));
@@ -99,7 +99,10 @@ test('dialogues keep portraits on the first message of each run, with names only
     await checkEdges(mobile);
     const previous=await page.locator('.outgoing .message-bubble').last().elementHandle();
     const ownPortrait=await page.locator('.outgoing .message-author-avatar').elementHandle();
+    const divider = await page.locator('.date-divider').elementHandle();
     await page.evaluate(()=>window.send());
+    assert.equal(await page.locator('.date-divider').count(),1);
+    assert.ok(await divider.evaluate(d=>d.isConnected));
     await checkEdges(mobile);
     assert.equal(await page.locator('.is-dialogue .message-author').count(),0);
     await expectPortraits('1','3');
