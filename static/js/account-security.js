@@ -348,8 +348,8 @@
     const methodPage = (heading, action) => {
       const setup = action === 'otp-start', key = action === 'key-start', check = action === 'check-password';
       const connect = action === 'enable-xon';
-      const copy = connect ? tr('Раз в 6 часов и при ручной проверке Такт отправит XposedOrNot первые 10 символов хеша Keccak‑512. По ним проще узнать частый пароль, чем по 5 символам в Pwned Passwords. Совпадение может быть неточным. Такт хранит эту часть хеша в зашифрованном виде до отключения или смены пароля.',
-        'Every 6 hours and on manual checks, Takt will send XposedOrNot the first 10 characters of the Keccak-512 hash. Common passwords are easier to identify than with the 5 characters sent to Pwned Passwords. Matches can be inexact. Takt keeps this prefix encrypted until you disconnect or change your password.')
+      const copy = connect ? tr('Сейчас, каждые 6 часов и при ручной проверке Такт отправит XposedOrNot первые 10 символов хеша Keccak‑512. По ним проще узнать частый пароль, чем по 5 символам в Pwned Passwords. Совпадение может быть неточным. Такт хранит эту часть хеша в зашифрованном виде до отключения или смены пароля.',
+        'Now, every 6 hours and on manual checks, Takt will send XposedOrNot the first 10 characters of the Keccak-512 hash. Common passwords are easier to identify than with the 5 characters sent to Pwned Passwords. Matches can be inexact. Takt keeps this prefix encrypted until you disconnect or change your password.')
         : action === 'disable-xon' ? tr('Такт прекратит отправку запросов и удалит сохранённую часть хеша XposedOrNot. Предупреждение о риске останется до смены пароля.',
           'Takt will stop sending requests and remove the saved XposedOrNot prefix. Any risk warning remains until you change your password.')
         : check ? tr('Подтвердите пароль Такта. Сервер проверит его сейчас и будет проверять каждые 6 часов, даже когда приложение закрыто. Сервис Pwned Passwords получает только первые 5 символов хеша.', 'Confirm your Takt password. The server will check it now and every 6 hours, even when the app is closed. Pwned Passwords receives only the first 5 characters of the hash.')
@@ -457,7 +457,10 @@
         button(tr('Сменить пароль', 'Change password'), passwordPage, 'account-security-back'));
     };
     const monitorTitle = tr('Проверка утечек', 'Breach checks');
-    const monitorHint = ({status, checked_at}) => {
+    const partialCheck = watch => watch.common === null || watch.xon?.unavailable ||
+      (watch.xon?.enabled && !watch.xon.checked_at);
+    const monitorHint = watch => {
+      const {status, checked_at} = watch;
       if (status === 'needs_password') return tr('Подтвердите пароль один раз', 'Confirm your password once');
       if (status === 'disabled') return tr('Отключено на сервере', 'Disabled on the server');
       const date = checked_at && new Date(checked_at * 1000).toLocaleString(tr('ru-RU','en-US'), {dateStyle:'short',timeStyle:'short'});
@@ -465,7 +468,9 @@
       const next = status === 'retry' ? tr('Нет ответа. Повтор через 15 мин', 'Unavailable. Retrying in 15 min')
         : status === 'pending' ? tr('Ожидаем результат', 'Waiting for results')
         : tr('Каждые 6 ч', 'Every 6 hours');
-      const result = status === 'active' && !riskReason() && !security.password_monitor?.xon ? tr('Нет совпадений в Pwned Passwords', 'No match in Pwned Passwords') : '';
+      const result = (status !== 'active' || riskReason() || partialCheck(watch)) ? ''
+        : watch.xon ? tr('В выбранных источниках совпадений нет', 'No match in selected sources')
+        : tr('Нет совпадений в Pwned Passwords', 'No match in Pwned Passwords');
       return [result, next, last].filter(Boolean).join(' · ');
     };
     const watchPassword = (token, update) => {
@@ -524,7 +529,7 @@
           if (riskReason()) notice(riskReason() + '. ' + tr('Смените пароль.', 'Change your password.'), true);
           else if (next.password_monitor.status === 'active') {
             const watch = next.password_monitor;
-            const partial = watch.xon?.unavailable || watch.common === null;
+            const partial = partialCheck(watch);
             notice(partial ? tr('Часть источников недоступна. Проверьте сведения об источниках.', 'Some checks were unavailable. Review check sources.')
               : watch.xon ? tr('Совпадений нет. Если менеджер паролей предупредил об утечке, смените пароль.', 'No match. Change your password if your password manager reports a breach.')
               : tr('В базе Pwned Passwords совпадений нет. Если менеджер паролей предупредил об утечке, смените пароль.', 'No Pwned Passwords match. Change your password if your password manager reports a leak.'));
@@ -612,8 +617,9 @@
               const watch = security.password_monitor;
               if (!checking) {
                 sources.hidden = !watch.xon;
-                sources.querySelector('.method-status').textContent = watch.xon?.unavailable || watch.common === null
-                  ? tr('Частично', 'Partial') : watch.xon?.enabled ? '4' : '3';
+                sources.querySelector('.method-status').textContent = partialCheck(watch) || watch.status === 'retry'
+                  ? tr('Частично', 'Partial') : watch.xon?.enabled
+                    ? tr('2 базы и словари', '2 databases + lists') : tr('1 база и словари', '1 database + lists');
               }
               monitor.querySelector('small').textContent = monitorHint(watch);
               const unavailable = checking || remaining > 0 || watch.status === 'disabled' || watch.status === 'pending';

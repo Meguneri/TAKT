@@ -369,7 +369,9 @@ def test_xon_validates_responses_does_not_follow_redirects_and_shares_rate_limit
     import takt_password_sources as sources
     import json
     service = make_test_app(tmp_path, DEMO_MODE=False, BREACH_CHECK=True)
-    prefix = '0123456789'
+    # Published interoperability fixture from XposedOrNot-Python/tests/test_password.py.
+    prefix = sources.xon_prefix('password123')
+    assert prefix == 'aa77c1b9b7'
     calls = []
     class Reply:
         status_code = 200

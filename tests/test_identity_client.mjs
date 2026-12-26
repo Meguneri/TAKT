@@ -192,6 +192,8 @@ test('a partial match is distinct from a breach and the extra source needs expli
     const source=page.locator('.password-source-link'), warning=page.locator('.account-security-row.leaked');
     const fits=async()=>assert.ok(await page.locator('.account-security-shell').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await fits();
+    assert.match(await source.innerText(),/1 база и словари/);
+    if(process.env.TAKT_SHOTS)await page.screenshot({path:process.env.TAKT_SHOTS+'/main-'+width+'.jpg'});
     await source.click();
     await fits();
     assert.match(await page.locator('.password-sources').innerText(),/Django \+ zxcvbn/);
@@ -209,6 +211,8 @@ test('a partial match is distinct from a breach and the extra source needs expli
     assert.deepEqual(await page.evaluate(()=>sent),[{action:'enable-xon',current_password:'demo-only',consent:true}]);
     assert.match(await warning.innerText(),/Возможное совпадение/);
     assert.doesNotMatch(await warning.innerText(),/Пароль найден в утечках/);
+    assert.match(await source.innerText(),/2 базы и словари/);
+    if(process.env.TAKT_SHOTS)await page.screenshot({path:process.env.TAKT_SHOTS+'/possible-'+width+'.jpg'});
     await fits();
     await source.click();
     await page.getByRole('button',{name:'Отключить XposedOrNot'}).click();
