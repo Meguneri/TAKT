@@ -89,6 +89,12 @@ window.TaktMessengerConversations = (runtime) => {
     attachmentUploadState, canReachServer, messagesById, messageReactions, animateReactionRemoval,
   });
 
+  const syncMessageMap = window.TaktMessageMap({
+    messageArea, getActiveChatId, getRenderedChatId, getSessionGeneration,
+    make, tr, formatTime, formatConversationDate,
+    jump: (id, trigger) => jumpToReplySource(id, trigger),
+  });
+
   const { renderPinnedList, syncPinnedMessages } = window.TaktPinnedMessages({
     app, pinnedMessageBar, pinnedListDialog, pinnedMessageIds, getPinnedMessages: () => ui.activePinnedMessages,
     setPinnedMessages: messages => { ui.activePinnedMessages = messages; },
@@ -121,14 +127,14 @@ window.TaktMessengerConversations = (runtime) => {
       readInlineMessageDraft: (...args) => runtime.dialogs.readInlineMessageDraft(...args),
       restoreInlineMessageDraft: (...args) => runtime.dialogs.restoreInlineMessageDraft(...args),
     },
-    rows: {messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia},
+    rows: {syncMessageMap, messageRow, isMessageGroupStart, syncMessageRowState, messageSignature, retainMessageAvatar, retainMessageMedia},
     releaseObservedMedia, observeFullMedia, settleRemoteTyping, animateMessages, recordUiMetric,
     requestStartupJson: requestHistory, showToast, persistConversationSnapshot, requestJson: history.historyRequest(requestJson),
   });
 
   const { syncActiveConversationCard, renderNoActiveChat, closeActiveConversation, openChat, refreshAfterChatRemoval } = window.TaktConversationLifecycle({
     navigation, discardConversationView, conversationWindows, conversationRenderStart, loadState: (render) => runtime.account.loadState(render),
-    getState, getView, closeDisputeAnalysis: () => runtime.dialogs.disputeAnalysis?.close(),
+    getState, getView, syncMessageMap, closeDisputeAnalysis: () => runtime.dialogs.disputeAnalysis?.close(),
     app, list, messageArea, chatPanel, typingIndicatorLabel, messageInput, conversationJumpBottom, pinnedListDialog,
     conversationCache, conversationDirty, messagesById, manuallyUnreadChats, mobileLayoutPreference, motionPreference,
     make, tr, iconMarkup, conversationCanMarkRead, renderInbox, releaseObservedMedia, clearConversationViewCache, clearReply,

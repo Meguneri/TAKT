@@ -385,6 +385,7 @@ window.TaktMessageRows = ({
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
       const replySender = message.reply.sender || tr('Сообщение', 'Message');
+      if (dialogue) quote.title = replySender;
       const replyBody = message.reply.body;
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');

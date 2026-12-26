@@ -5,7 +5,7 @@ import {chromium} from 'playwright-core';
 import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 
 const read = name => readFileSync(new URL('../static/'+name, import.meta.url), 'utf8');
-test('dialogues keep portraits on the first message of each run, with names only in quotes', async t => {
+test('dialogues keep portraits on the first message of each run, with one accessible jump per quote', async t => {
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(()=>browser.close());
   for (const width of [320,390,820,821,1280,1920]) {
@@ -60,6 +60,11 @@ test('dialogues keep portraits on the first message of each run, with names only
     const ids = selector=>page.locator(selector).evaluateAll(nodes=>nodes.map(n=>n.closest('article').dataset.messageId));
     assert.equal(await page.locator('.is-dialogue .message-author').count(),0);
     assert.equal(await page.locator('.message-quote-author').innerText(),'🌾 Алиса 🌱');
+    assert.equal(await page.locator('.message-quote').getAttribute('title'),'🌾 Алиса 🌱');
+    assert.equal(await page.locator('.message-quote-wrap button').count(),1);
+    assert.equal(await page.locator('.message-quote').getAttribute('data-action'),'jump-reply');
+    assert.equal(await page.locator('.message-quote').getAttribute('data-reply-id'),'1');
+    assert.equal(await page.locator('.message-quote-author').evaluate(e=>e.offsetWidth),1);
     assert.deepEqual(await page.locator('.is-dialogue.has-identity').evaluateAll(rows=>rows.map(r=>r.getAttribute('aria-label'))),['🌾 Алиса 🌱','Вы']);
     const expectPortraits=async (...messages)=>{
       assert.deepEqual(await ids('.message-author-avatar'),messages);
@@ -116,6 +121,7 @@ test('dialogues keep portraits on the first message of each run, with names only
     assert.ok(await previous.evaluate(n=>n.isConnected));
     await page.evaluate(()=>window.group());
     assert.equal(await page.locator('.is-dialogue').count(),0);
+    assert.ok(await page.locator('.message-quote-author').evaluate(e=>e.offsetWidth>1));
     assert.deepEqual(await ids('.message-author:visible'),['1','3']);
     assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : ['1','3']);
     await checkEdges(mobile);

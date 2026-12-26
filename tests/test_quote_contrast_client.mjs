@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {chromium} from 'playwright-core';
+import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
+
+const root = new URL('../',import.meta.url);
+const css = readFileSync(new URL('static/css/messenger.css', root), 'utf8');
+const template = readFileSync(new URL('templates/messenger.html', root), 'utf8');
+const colors = [...template.matchAll(/data-message-color-choice="([^"]+)"/g)].map(match => match[1]);
+const themes = ['dark','light','graphite','cosmos','aurora','kda-firestar','aestryon'];
+const luminance = rgb => rgb.map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4)
+  .reduce((sum,n,i) => sum + n * [.2126,.7152,.0722][i], 0);
+function contrast(a,b) {
+  const [light,dark] = [luminance(a), luminance(b)].sort((a,b) => b-a);
+  return (light+.05)/(dark+.05);
+}
+
+test('quote contrast follows the owner of the reply in every theme and outgoing colour', async t => {
+  assert.ok(colors.length >= 14 && colors.includes('auto'));
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:1280, height:760}, reducedMotion:'reduce'});
+  await page.setContent(`<!doctype html><style>${css}
+    * {transition:none!important; animation:none!important}
+    #sample {position:fixed;inset:0 auto auto 0;display:grid;grid-template-columns:repeat(6,24px);z-index:99999}
+    #sample i {display:block;width:24px;height:3px}
+    </style><main class="messenger-app"><section class="message-area">
+    <div class="message-row is-dialogue"><div class="message-bubble">
+    <div class="message-quote-wrap"><button class="message-quote"><span class="message-quote-copy">
+    <strong class="message-quote-heading"><span class="message-quote-author">Мира</span></strong><span class="message-quote-text">К озеру?</span></span></button></div>Идём!
+    <div class="message-meta"><time>14:55</time><span class="message-receipt" data-status="read"></span></div>
+    </div></div></section></main><div id="sample"></div>`);
+  // Composite each CSS gradient and translucent paint on the theme's surface
+  // in the actual browser. The source of the quoted text never changes.
+  const keys = await page.evaluate(({colors,themes}) => {
+    const el = document.documentElement, sample = document.querySelector('#sample');
+    const row = document.querySelector('.message-row');
+    const pick = selector => getComputedStyle(document.querySelector(selector));
+    const keys=[];
+    for (const theme of themes) {
+      el.dataset.theme = theme==='light'?'light':'dark';
+      if (['light','dark'].includes(theme)) delete el.dataset.themeVariant;
+      else el.dataset.themeVariant=theme;
+      for (const color of colors) {
+        if(color==='auto') delete el.dataset.messageColor;
+        else el.dataset.messageColor=color;
+        for(const side of ['incoming','outgoing']) {
+          row.className='message-row is-dialogue '+side;
+          const bubble=pick('.message-bubble'), quote=pick('.message-quote-wrap');
+          const shade=quote.backgroundColor, source=pick('.message-quote-text').color;
+          const heading=pick('.message-quote strong').color;
+          const base=pick('html').getPropertyValue('--surface-solid').trim();
+          const parent=document.createElement('div');
+          parent.style.cssText='display:contents';
+          for(const [index,paint] of [bubble.background,shade,source,heading,pick('.message-meta time').color,pick('.message-receipt').color].entries()) {
+            const tile=document.createElement('i');
+            tile.style.background=paint;
+            const layer=document.createElement('div');
+            layer.style.backgroundColor=index===0?base:shade;
+            layer.append(tile);parent.append(layer);
+          }
+          sample.append(parent);
+          keys.push([theme,color,side]);
+        }
+      }
+    }
+    return keys;
+  },{colors,themes});
+  const pixels = await page.locator('#sample').screenshot({animations:'disabled'});
+  const rows = await page.evaluate(async data => {
+    const image = new Image();
+    image.src='data:image/png;base64,'+data;
+    await image.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=image.width;canvas.height=image.height;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(image,0,0);
+    return Array.from({length:image.height/3},(_,y) =>
+      [12,36,60,84,108,132].map(x=>Array.from(ctx.getImageData(x,3*y+1,1,1).data).slice(0,3)));
+  },pixels.toString('base64'));
+  assert.equal(rows.length,keys.length);
+  const measurements=keys.map(([theme,color,side],index)=>{
+    const [card,shade,source,heading,stamp,status]=rows[index];
+    return {theme,color,side,card,shade,source,heading,
+      time:contrast(stamp,card),read:side==='outgoing'?contrast(status,card):21,
+      text:Math.min(contrast(source,shade),contrast(heading,shade)),panel:contrast(card,shade)};
+  });
+  const min = key => measurements.reduce((a,b)=>a[key]<b[key]?a:b);
+  t.diagnostic('Min text '+min('text').text.toFixed(2)+' · min panel '+min('panel').panel.toFixed(2)+' · time '+min('time').time.toFixed(2)+' · read '+min('read').read.toFixed(2)+' · '+measurements.length+' cases');
+  if(process.env.TAKT_QUOTE_REPORT) (await import('node:fs')).writeFileSync(process.env.TAKT_QUOTE_REPORT,JSON.stringify(measurements));
+  assert.ok(min('text').text>=4.5,JSON.stringify(min('text')));
+  assert.ok(min('panel').panel>=1.25,JSON.stringify(min('panel')));
+  assert.ok(min('time').time>=4.5,JSON.stringify(min('time')));
+  assert.ok(min('read').read>=3,JSON.stringify(min('read')));
+  for (const theme of themes) {
+    const bySide = side=>measurements.filter(x=>x.theme===theme&&x.side===side).map(x=>String(x.shade));
+    assert.equal(new Set(bySide('incoming')).size,1);
+    assert.equal(new Set(bySide('outgoing')).size,colors.length);
+    assert.ok(!bySide('outgoing').includes(bySide('incoming')[0]));
+  }
+});

@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktConversationLifecycle = ({
-  navigation, getState, getView, closeDisputeAnalysis, app, list, messageArea, chatPanel, typingIndicatorLabel, messageInput,
+  navigation, getState, getView, closeDisputeAnalysis, syncMessageMap, app, list, messageArea, chatPanel, typingIndicatorLabel, messageInput,
   conversationJumpBottom, pinnedListDialog, conversationCache, conversationDirty, messagesById, manuallyUnreadChats,
   mobileLayoutPreference, motionPreference, make, tr, iconMarkup, conversationCanMarkRead, renderInbox, releaseObservedMedia,
   clearConversationViewCache, clearReply, renderComposerAttachments, syncComposerState, setChatPanelOpen, noteConversationClose,
@@ -57,11 +57,13 @@ window.TaktConversationLifecycle = ({
       placeholder.setAttribute('aria-label', tr('Обновляем сообщения', 'Refreshing messages'));
       placeholder.append(make('i'), make('i'), make('i'));
     }
+    syncMessageMap?.();
     messageArea.replaceChildren(placeholder);
   };
 
   const renderNoActiveChat = ({ preserveViews = true } = {}) => {
     closeDisputeAnalysis();
+    syncMessageMap?.();
     syncPinnedMessages([]);
     chatPanel.classList.remove('is-peer-composing');
     if (chatPanel.finishClose) return;
@@ -102,6 +104,7 @@ window.TaktConversationLifecycle = ({
     globalThis.TaktMessageSelection?.reset();
     if (!navigation.activeChatId) return;
     closeDisputeAnalysis();
+    syncMessageMap?.();
     const closingChatId = navigation.activeChatId;
     noteConversationClose(swipeOffset);
     stopTyping(navigation.activeChatId);
@@ -142,7 +145,10 @@ window.TaktConversationLifecycle = ({
     if (!userInitiated && navigation.chatNavigationToken) return;
     chatPanel.finishClose?.();
     chatId = Number(chatId);
-    if (Number(navigation.activeChatId) !== chatId) closeDisputeAnalysis();
+    if (Number(navigation.activeChatId) !== chatId) {
+      closeDisputeAnalysis();
+      syncMessageMap?.();
+    }
     if (focusMessageId == null) focusMessageId = userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
     const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
       && (userInitiated || !manuallyUnreadChats.has(chatId));
@@ -207,6 +213,7 @@ window.TaktConversationLifecycle = ({
         } else {
           positionCachedView = position;
           syncPinnedMessages(visiblePayload.pinned_messages || []);
+          syncMessageMap?.(visiblePayload.chat, visiblePayload.messages);
           messagesById.clear();
           visiblePayload.messages.forEach((message) => messagesById.set(String(message.id), message));
           restoreInlineMessageDraft(chatId);

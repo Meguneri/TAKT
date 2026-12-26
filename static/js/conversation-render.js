@@ -4,7 +4,7 @@
 window.TaktConversationRender = ({
   messageArea, messagesById, conversationRenderStart, conversationWindows, conversationRenderLimit, conversationRenderChunkSize,
   getRenderedChatId, setRenderedChatId, getLastMessageId, setLastMessageId, followsEnd, isLoadingEarlier, syncHistoryActions,
-  syncPinnedMessages, applyOutboxOperations, captureReadingAnchor, restoreReadingAnchor, measureConversationWindow,
+  syncPinnedMessages, syncMessageMap, applyOutboxOperations, captureReadingAnchor, restoreReadingAnchor, measureConversationWindow,
   hasOutboxOperations, combineConversationMessages, optimisticMessagesByChat, failedSendsByChat, normalizeConversationWindowStart,
   captureInlineMessageDraft, readInlineMessageDraft, restoreInlineMessageDraft, releaseObservedMedia,
   syncEarlierMessagesControl, syncLaterMessagesControl, syncConversationDateDividers, syncConversationWindowSpacers,
@@ -209,6 +209,7 @@ window.TaktConversationRender = ({
       messageArea.append(empty);
     }
     setRenderedChatId(chatId);
+    syncMessageMap?.(payload.chat, confirmed);
     restoreInlineMessageDraft(chatId, { focus: Boolean(activeEditor) });
     if (sameConversation) settleRemoteTyping(payload.chat.id, confirmed, previousLastId);
     setLastMessageId(latestConfirmedMessageId(confirmed));
