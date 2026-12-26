@@ -94,7 +94,10 @@ fi
 
 icon_source="$tauri_root/icons/icon.png"
 icon_output="$tauri_root/icons/icon.icns"
-if [ ! -f "$icon_output" ] || [ "$icon_source" -nt "$icon_output" ]; then
+# A fresh checkout can write the PNG a moment after the tracked ICNS.
+# Keep release inputs byte-for-byte clean for the build receipt.
+if [ ! -s "$icon_output" ] || { [ "$icon_source" -nt "$icon_output" ] &&
+    ! git -C "$repo_root" diff --quiet HEAD -- src-tauri/icons/icon.png; }; then
   sips -s format icns "$icon_source" --out "$icon_output" >/dev/null
 fi
 

@@ -429,3 +429,15 @@ def test_secondary_timer_independent_of_primary_retries_and_login(tmp_path, monk
         assert not monitor.run_one(db, start + monitor.INTERVAL - 1)
         assert monitor.run_one(db, start + monitor.INTERVAL)
         assert len(calls) == 2
+
+
+def test_provider_smoke_check_uses_only_the_public_fixture(monkeypatch):
+    import takt_password_sources as sources
+    prefixes = []
+    for response in [True, False, None]:
+        monkeypatch.setattr(sources, '_fetch_xon', lambda prefix: prefixes.append(prefix) or response)
+        assert sources.provider_self_test() is (response is True)
+    assert prefixes == ['aa77c1b9b7'] * 3
+    monkeypatch.setattr(sources, 'xon_prefix', lambda _: '1234567890')
+    assert not sources.provider_self_test()
+    assert len(prefixes) == 3

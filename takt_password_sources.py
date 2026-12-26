@@ -67,6 +67,10 @@ def check_xon(db, prefix):
     """A prefix hit is a warning, never proof the entire password matched."""
     if not re.fullmatch('[0-9a-f]{10}', prefix) or not _claim(db):
         return None
+    return _fetch_xon(prefix)
+
+
+def _fetch_xon(prefix):
     try:
         with requests.get(XON_URL + prefix, allow_redirects=False, timeout=(2, 3), stream=True,
                           headers={'Accept': 'application/json', 'Cache-Control': 'no-store'}) as response:
@@ -91,3 +95,20 @@ def check_xon(db, prefix):
             return int(count) > 0 if re.fullmatch(r'[0-9]{1,16}', count) else None
     except (requests.RequestException, ValueError, RecursionError):
         return None
+
+
+def provider_self_test():
+    """Operator-only smoke test using the fixed XposedOrNot SDK test case."""
+    prefix = xon_prefix('password123')
+    return prefix == 'aa77c1b9b7' and _fetch_xon(prefix) is True
+
+
+if __name__ == '__main__':
+    import sys
+
+    if sys.argv[1:] != ['--check-provider']:
+        raise SystemExit('Usage: python -I takt_password_sources.py --check-provider')
+    _screen()
+    if not provider_self_test():
+        raise SystemExit('XposedOrNot unavailable or unexpected reply to public test case')
+    print('OK local password index and XposedOrNot public test case')
