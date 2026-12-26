@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,8 +24,10 @@ def archive(extra=False):
     return data.getvalue()
 
 
-@pytest.mark.parametrize('case',['good','failed','commit','digest','extra','host'])
+@pytest.mark.parametrize('case',['good','failed','commit','digest','extra','host','low_disk'])
 def test_stage(tmp_path,monkeypatch,case):
+    free = (2 if case == 'low_disk' else 3) * 1024**3
+    monkeypatch.setattr(delivery.shutil, 'disk_usage', lambda path: SimpleNamespace(free=free))
     body = archive(case=='extra')
     run = dict(repository={'full_name':delivery.REPO}, id=123, head_branch='development',
                head_sha=sha, path='.github/workflows/build-macos.yml', event='workflow_dispatch',
@@ -56,7 +59,7 @@ def test_stage(tmp_path,monkeypatch,case):
         delivery.remote(delivery.ticket('123','a'*40 if case=='commit' else sha,'0.8.194','local'))
     target = delivery.STAGING/'macos-123'
     if case!='good':
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match='Low disk space' if case == 'low_disk' else None):
             stage()
         assert not target.exists() and not list(delivery.STAGING.glob('*'))
     else:
@@ -109,8 +112,10 @@ def test_probe(monkeypatch, tmp_path, case):
     assert not delivery.STAGING.exists()
 
 
-@pytest.mark.parametrize('case', ['ok', 'wrong_branch', 'mac_run', 'missing_abi', 'extra_file'])
+@pytest.mark.parametrize('case', ['ok', 'wrong_branch', 'mac_run', 'missing_abi', 'extra_file', 'low_disk'])
 def test_android_staging(tmp_path, monkeypatch, case):
+    free = (2 if case == 'low_disk' else 3) * 1024**3
+    monkeypatch.setattr(delivery.shutil, 'disk_usage', lambda path: SimpleNamespace(free=free))
     apk = io.BytesIO()
     with zipfile.ZipFile(apk, 'w') as package:
         package.writestr('AndroidManifest.xml', b'manifest')
@@ -142,7 +147,7 @@ def test_android_staging(tmp_path, monkeypatch, case):
                                         'macos' if case == 'mac_run' else 'android'))
     dest = delivery.STAGING / 'android-123'
     if case != 'ok':
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match='Low disk space' if case == 'low_disk' else None):
             stage()
         assert not dest.exists()
     else:

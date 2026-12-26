@@ -99,6 +99,7 @@ if [ ! -f "$icon_output" ] || [ "$icon_source" -nt "$icon_output" ]; then
 fi
 
 cd "$repo_root"
+node scripts/macos-permissions.mjs --repair "$CARGO_TARGET_DIR"
 # The shared release gate runs the serialized Cargo tests and prepares the
 # native assets. Its receipt lets Tauri reuse those client checks for this commit.
 if [ -z "${TAKT_RELEASE_RECEIPT:-}" ] && [ -z "$(git status --porcelain --untracked-files=normal)" ]; then
