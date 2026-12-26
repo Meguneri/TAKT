@@ -1477,7 +1477,7 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.doesNotMatch(css, /\.message-reactions \{[^}]+position: absolute/);
   assert.doesNotMatch(css, /\.message-row\.is-compact \.message-quick-actions/);
   assert.match(css, /\.message-quick-actions \{[^}]*left: calc\(100% \+ 6px\)/);
-  assert.doesNotMatch(css, /\.message-row\.outgoing \.message-quick-actions \{[^}]*left: auto/);
+  assert.match(css, /\.message-row\.outgoing \.message-quick-actions \{ left: auto; right: calc\(100% \+ 6px\)/);
   const scene = await worker.fetch(new Request('https://takt.test/assets/js/aurora-scene.js'), {});
   assert.equal(scene.status, 200);
   assert.match(scene.headers.get('content-type'), /javascript/);

@@ -141,10 +141,10 @@ window.TaktMessengerInteractions = ({
         void navigateToSource('summary', chatId, messageId, closeSummary);
         return;
       }
-      const reaction = event.target.closest('[data-message-reaction]');
+      const reaction = event.target.closest('[data-message-reaction], [data-quick-reaction]');
       if (reaction) {
         const messageId = Number(reaction.dataset.messageId || getMenuMessage()?.id);
-        if (messageId) void toggleReaction(messageId, reaction.dataset.messageReaction);
+        if (messageId) void toggleReaction(messageId, reaction.dataset.messageReaction || reaction.dataset.quickReaction);
         closeFloatingMenus(); return;
       }
       if (handleMessageTap(event)) return;

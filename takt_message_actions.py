@@ -244,7 +244,7 @@ def register_message_actions(
             return blocked
         payload = request.get_json(silent=True) or {}
         emoji = str(payload.get("emoji", ""))
-        if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "🎯", "🙌", "🤝", "🗑️"}:
+        if emoji not in {"❤️", "👎", "👍", "🌚", "🔥", "🥰", "👏", "😂", "😮", "😢", "🙏", "🎯", "🙌", "🤝", "🗑️"}:
             return jsonify({"error": "Эта реакция недоступна"}), 400
         existing = connection.execute(
             "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",

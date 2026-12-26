@@ -176,8 +176,14 @@ try {
     await page.waitForSelector('.message-row');await delay(400);
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
     for (const [sender, ownerId] of [['incoming', 2], ['outgoing', 1]]) {
-      const avatar=page.locator(`.message-area .is-direct.${sender} > .message-author-avatar`).last();
-      result.peerAvatars.push(await inspectPeerAvatar(page, avatar, ownerId, `${name}:direct-${sender}`));
+      const rows=page.locator(`.message-area .is-direct.${sender}`);
+      if (name==='mobile') {
+        await rows.locator('.message-author').first().waitFor({timeout:3000});
+        assert.equal(await rows.locator('.message-author-avatar:visible').count(),0);
+      } else {
+        const avatar=rows.locator('.message-author-avatar').last();
+        result.peerAvatars.push(await inspectPeerAvatar(page, avatar, ownerId, `${name}:direct-${sender}`));
+      }
     }
     // Keep the direct chat scroll and measurements intact while checking groups.
     const groupPage=await context.newPage();
@@ -185,9 +191,14 @@ try {
       await groupPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
       await groupPage.locator('.view-card[data-chat-id="2"]').click();
       const peerMessageAvatar=groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"]').last();
-      await peerMessageAvatar.scrollIntoViewIfNeeded({timeout:15000});
-      result.peerAvatars.push(await inspectPeerAvatar(groupPage,peerMessageAvatar,3,`${name}:peer-message`));
-      result.loadedMessageAvatars=await groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"] img').count();
+      if (name==='mobile') {
+        await groupPage.locator('.message-area .message-author[data-action="open-peer-profile"]').first().waitFor({timeout:15000});
+        assert.equal(await groupPage.locator('.message-area .message-author-avatar:visible').count(),0);
+      } else {
+        await peerMessageAvatar.scrollIntoViewIfNeeded({timeout:15000});
+        result.peerAvatars.push(await inspectPeerAvatar(groupPage,peerMessageAvatar,3,`${name}:peer-message`));
+      }
+      result.loadedMessageAvatars=await groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"] img:visible').count();
     } finally {
       await groupPage.close();
     }
@@ -361,7 +372,7 @@ try {
     };
     const editRow=await latestOutgoing();
     await editRow.locator('[data-action="message-menu"]').evaluate(button=>button.click());
-    await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
+    await page.locator('[data-action="menu-edit"]').click();
     const editor=page.locator('.inline-message-edit-input');
     await replaceEditorText(page,editor,'Несохранённое изменение для проверки прокрутки');
     await editor.evaluate(input=>{window.auditEditor=input;input.setSelectionRange(4,8);});

@@ -3254,9 +3254,9 @@ def test_search_validation_and_frontend_capabilities(tmp_path):
     assert "actions.append(menuButton)" in client_script("message-rows")
     assert "bubble.append(actions)" in client_script("message-rows")
     assert "syncMessageQuickActions(bubble, message)" in client_script("message-rows")
-    # Keep the action beside both authors in the common left-hand column.
+    # Desktop shares a left edge. Phone actions stay inside the screen on either side.
     assert ".message-quick-actions { position: absolute; z-index: 4; left: calc(100% + 6px);" in css
-    assert ".message-row.outgoing .message-quick-actions { left: auto;" not in css
+    assert ".message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px);" in css
     assert "dataset.action = 'quick-reply'" not in script
     assert "dataset.action = 'quick-forward'" not in script
     assert "openMessageMenu(message, { x: event.clientX, y: event.clientY })" in client_script("messenger-interactions")
@@ -3792,7 +3792,7 @@ def test_quick_reactions_are_reversible_including_the_bin_emoji(tmp_path):
     client = make_test_app(tmp_path).test_client()
     headers = auth_headers(demo_login(client))
     path = "/api/messages/1/reactions"
-    for emoji in ["👍", "❤️", "😂", "😮", "🙏", "🔥", "🎯", "🙌", "🤝", "🗑️", "😢"]:
+    for emoji in ["❤️", "👎", "👍", "🌚", "🔥", "🥰", "👏", "😂", "😮", "😢", "🙏", "🎯", "🙌", "🤝", "🗑️"]:
         added = client.put(path, headers=headers, json={"emoji": emoji, "active": True})
         assert added.status_code == 200, emoji
         assert added.json["message"]["reactions"][0]["emoji"] == emoji
@@ -3801,3 +3801,4 @@ def test_quick_reactions_are_reversible_including_the_bin_emoji(tmp_path):
         assert removed.json["message"]["reactions"] == []
         assert not removed.json["message"]["deleted"]
     assert client.put(path, headers=headers, json={"emoji": "not-a-reaction"}).status_code == 400
+    assert client.put(path, headers=headers, json={"emoji": "👎👎"}).status_code == 400

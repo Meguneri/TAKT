@@ -60,7 +60,7 @@ async function postpone(viewport) {
   const message = page.locator(`.message-row[data-message-id="${id}"] .message-body`);
   if (mobile) await message.tap();
   else await message.click({ button: 'right' });
-  await activate(page.locator('[data-message-menu] [data-menu-more]'));
+  if (mobile) await activate(page.locator('[data-message-menu] [data-menu-more]'));
   await activate(page.locator('[data-message-menu] [data-action="menu-later"]'));
   const note = 'Проверить <бюджет> ' + viewport.width;
   await page.locator('[data-later-note]').fill(note);

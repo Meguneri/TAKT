@@ -985,34 +985,42 @@
     </div>
 
     <div class="message-menu" role="menu" aria-label="Действия с сообщением" hidden data-message-menu>
-      <div class="reaction-picker" role="group" aria-label="Реакции">
-        <button type="button" data-message-reaction="❤️">❤️</button>
-        <button type="button" data-message-reaction="👍">👍</button>
-        <button type="button" data-message-reaction="😂">😂</button>
-        <button type="button" data-message-reaction="🔥">🔥</button>
-        <button type="button" data-message-reaction="😮">😮</button>
-        <button type="button" data-message-reaction="😢">😢</button>
-        <button type="button" data-message-reaction="🙏">🙏</button>
-        <button type="button" data-message-reaction="🎯">🎯</button>
-        <button type="button" data-message-reaction="🙌">🙌</button>
-        <button type="button" data-message-reaction="🤝">🤝</button>
-        <button type="button" data-message-reaction="🗑️">🗑️</button>
-        <button type="button" data-menu-reactions aria-expanded="false" aria-label="Все реакции"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
-      </div>
-      <div class="message-menu-actions">
-        <button type="button" data-action="menu-reply">Ответить</button>
-        <button type="button" data-action="menu-copy">Копировать</button>
-        <button type="button" data-action="menu-forward">Переслать</button>
-        <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
-        <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
-        <button type="button" role="menuitem" data-menu-more aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"/></svg><span>Ещё</span><svg class="ui-icon menu-arrow" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
-        <button type="button" data-action="menu-report" data-report-message>Пожаловаться</button>
-        <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
-        <button type="button" role="menuitem" data-menu-extra data-menu-back><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-left"/></svg><span>Назад</span></button>
-        <button type="button" data-menu-extra data-action="menu-edit" data-edit-own-message>Изменить</button>
-        <button type="button" data-menu-extra data-action="menu-pin" data-menu-pin-label>Закрепить</button>
-        <button type="button" data-menu-extra data-action="menu-later">Напомнить позже</button>
-        <button type="button" data-menu-extra data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
+      <div class="message-menu-stack">
+        <div class="reaction-picker" id="message-reactions" role="group" aria-label="Реакции">
+          <button type="button" data-message-reaction="❤️" data-reaction-name=":heart:">❤️</button>
+          <button type="button" data-message-reaction="👎" data-reaction-name=":thumbsdown:">👎</button>
+          <button type="button" data-message-reaction="👍" data-reaction-name=":thumbsup:">👍</button>
+          <button type="button" data-message-reaction="🌚" data-reaction-name=":new_moon_with_face:">🌚</button>
+          <button type="button" data-message-reaction="🔥" data-reaction-name=":fire:">🔥</button>
+          <button type="button" data-message-reaction="🥰" data-reaction-name=":smiling_hearts:">🥰</button>
+          <button type="button" data-message-reaction="👏" data-reaction-name=":clap:">👏</button>
+          <button type="button" data-message-reaction="😂" data-reaction-name=":joy:">😂</button>
+          <button type="button" data-message-reaction="😮" data-reaction-name=":open_mouth:">😮</button>
+          <button type="button" data-message-reaction="😢" data-reaction-name=":cry:">😢</button>
+          <button type="button" data-message-reaction="🙏" data-reaction-name=":pray:">🙏</button>
+          <button type="button" data-message-reaction="🎯" data-reaction-name=":dart:">🎯</button>
+          <button type="button" data-message-reaction="🙌" data-reaction-name=":raised_hands:">🙌</button>
+          <button type="button" data-message-reaction="🤝" data-reaction-name=":handshake:">🤝</button>
+          <button type="button" data-message-reaction="🗑️" data-reaction-name=":wastebasket:">🗑️</button>
+          <button type="button" data-menu-reactions aria-expanded="false" aria-label="Все реакции"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
+        </div>
+        <div class="message-menu-actions">
+          <div class="desktop-reactions" role="group" aria-label="Реакции"></div>
+          <button type="button" role="menuitem" data-message-action="more-reactions" aria-expanded="false" aria-controls="message-reactions" aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-smile"/></svg><span>Добавить реакцию</span><svg class="ui-icon menu-arrow" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
+          <button type="button" data-action="menu-reply">Ответить</button>
+          <button type="button" data-action="menu-copy">Копировать</button>
+          <button type="button" data-action="menu-forward">Переслать</button>
+          <button type="button" data-action="menu-pin" data-menu-pin-label>Закрепить</button>
+          <button type="button" data-action="menu-save" hidden>Добавить в избранное</button>
+          <button type="button" data-action="menu-favorite" data-media-message hidden><span data-menu-favorite-label></span></button>
+          <button type="button" data-action="menu-edit" data-edit-own-message>Изменить</button>
+          <button type="button" role="menuitem" data-menu-more aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"/></svg><span>Ещё</span><svg class="ui-icon menu-arrow" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
+          <button type="button" role="menuitem" data-menu-extra data-menu-back><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-left"/></svg><span>Назад</span></button>
+          <button type="button" data-menu-extra data-action="menu-later">Напомнить позже</button>
+          <button type="button" data-menu-extra data-action="menu-dispute-analysis">Разобрать ситуацию с ИИ</button>
+          <button type="button" class="danger-action" data-action="menu-report" data-report-message>Пожаловаться</button>
+          <button type="button" class="danger-action" data-action="menu-delete" data-delete-own-message>Удалить</button>
+        </div>
       </div>
     </div>
 

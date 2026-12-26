@@ -1,20 +1,15 @@
-/* Personal chats use opposite edges. Reserve the same portrait gutter on
-   every row so extending a run never changes the width of earlier bubbles. */
+/* On desktop both authors share the left edge. Reserve a portrait column
+   even between portraits so extending a run never moves earlier bubbles. */
 .message-area > .message-row.is-direct:not(.is-dialogue, .is-system) {
   grid-template-columns: minmax(0, 1fr); column-gap: 0;
 }
 .message-row.is-direct:not(.is-dialogue) > .message-content { grid-column: 1; }
 .message-area > .message-row.is-dialogue {
-  --dialogue-face: 34px; margin-inline: auto; column-gap: 9px; grid-template-columns: var(--dialogue-face) minmax(0, 1fr);
+  --dialogue-face: 34px; column-gap: 9px; grid-template-columns: var(--dialogue-face) minmax(0, 1fr);
 }
-.message-area > .message-row.is-dialogue.outgoing { grid-template-columns: minmax(0, 1fr) var(--dialogue-face); }
 .message-row.is-dialogue > .message-author-avatar {
   width: var(--dialogue-face); height: var(--dialogue-face); grid-row: 1; align-self: end;
 }
-.message-row.is-dialogue.outgoing > .message-author-avatar { grid-column: 2; }
-.message-row.is-dialogue.outgoing > .message-content { grid-column: 1; grid-row: 1; justify-items: end; }
-.message-row.is-dialogue.outgoing .message-bubble-line { justify-content: flex-end; }
-.message-row.is-dialogue.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }
 .message-row.is-dialogue .message-author { display: block; }
 .message-row.is-dialogue .message-bubble > .message-author {
   flex: 0 0 100%; max-width: 100%; min-height: 0; padding: 0; margin: 0 0 3px;
@@ -22,11 +17,23 @@
 }
 .message-row.is-dialogue.outgoing .message-bubble > .message-author { color: var(--message-author-mine); }
 html[data-message-color] .message-row.is-dialogue.outgoing .message-bubble > .message-author { color: inherit; }
-.message-area .message-row.is-dialogue.incoming:not(.is-single-emoji, .has-media, .is-editing) .message-bubble { border-bottom-left-radius: 7px; }
-.message-area .message-row.is-dialogue.outgoing:not(.is-single-emoji, .has-media, .is-editing) .message-bubble { border-bottom-right-radius: 7px; }
-@media (max-width: 820px), (pointer: coarse) {
-  .message-area > .message-row.is-dialogue { --dialogue-face: 30px; column-gap: 7px; }
-  .message-row.is-dialogue > .message-author-avatar { font-size: 11px; }
+.message-area .message-row.is-dialogue:not(.is-single-emoji, .has-media, .is-editing) .message-bubble { border-bottom-left-radius: 7px; }
+
+/* Match the conversation breakpoint, including phones in landscape. Remove
+   the whole gutter for both direct and group messages, keeping names usable. */
+@media (max-width: 820px), (pointer: coarse) and (max-height: 520px) {
+  .message-row:not(.is-system):not(.is-window-retained) {
+    grid-template-columns: minmax(0, 1fr); column-gap: 0; width: 100%;
+  }
+  .message-row > :is(.message-author-avatar, .message-author-spacer) { display: none; }
+  .message-row > .message-content { grid-column: 1; }
+  .message-row.outgoing > .message-content { justify-items: end; }
+  .message-row.outgoing .message-bubble-line { justify-content: flex-end; }
+  .message-row.outgoing .message-quick-actions { left: auto; right: calc(100% + 6px); }
+  .message-area .message-row.outgoing:not(.is-single-emoji, .has-media, .is-editing) .message-bubble {
+    border-bottom-left-radius: 17px; border-bottom-right-radius: 7px;
+  }
+  .message-row.outgoing .message-footer { justify-content: flex-end; }
 }
 .message-area .message-row.is-compact:not(.is-editing, .is-single-emoji, .is-failed) .message-bubble {
   display: flex; align-items: flex-end; flex-wrap: wrap; gap: 1px 9px;
@@ -55,6 +62,7 @@ html[data-message-color] .message-row.is-dialogue.outgoing .message-bubble > .me
 .message-row:not(.is-single-emoji) .message-reactions:has(> :nth-child(2)) { flex-wrap: wrap; }
 @media (max-width: 520px), (pointer: coarse) {
   .message-row:not(.is-single-emoji) .message-footer { margin: -10px -12px -4px; }
+  .message-row.outgoing:not(.is-single-emoji) .message-footer { margin-right: -10px; }
   .message-row:not(.is-single-emoji) .message-reaction.is-single { --badge-inset: 3px 3px 13px 13px; }
 }
 
@@ -80,7 +88,7 @@ html[data-theme="light"] .message-menu[data-message-menu] {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-theme] .message-menu[data-message-menu] {
     --menu-blur: blur(23px) saturate(133%) brightness(.83);
-    --menu-panel: linear-gradient(135deg,#aacffa17,transparent 41%,#ccccff09),linear-gradient(163deg,#15213f78,#0c11279e);
+    --menu-panel: linear-gradient(135deg,#aacffa17,transparent 41%,#ccccff09),linear-gradient(163deg,#15213fb0,#0c1127c0);
     --menu-reactions: linear-gradient(122deg,#e3f5ff31,transparent 38%,#cac3ff20),linear-gradient(175deg,#34416e80,#1d234b98);
   }
   html[data-theme="light"] .message-menu[data-message-menu] {
@@ -89,66 +97,91 @@ html[data-theme="light"] .message-menu[data-message-menu] {
     --menu-reactions: linear-gradient(145deg,#ffffffc4,#d7e4ffb8);
   }
 }
-.message-menu[data-message-menu] > :is(.reaction-picker, .message-menu-actions) {
-  position: absolute; max-width: 100%; margin: 0; pointer-events: auto;
-  border-radius: 25px; border: 1px solid #c7dcff38; overflow-x: hidden; overflow-y: auto;
+/* The phone's two surfaces share a single anchor and cannot swap order.
+   Desktop keeps the extra reactions in a separate scrollable flyout. */
+.message-menu-stack {
+  position: absolute; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: 282px; max-width: 100%; pointer-events: none;
+}
+.message-menu[data-message-menu] .message-menu-stack > :is(.reaction-picker, .message-menu-actions) {
+  position: relative; inset: auto; flex: none; max-width: 100%; margin: 0; pointer-events: auto;
+  border-radius: 14px; border: 1px solid #bfd3fb45; overflow-x: hidden; overflow-y: auto;
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--menu-rule) transparent;
   color: var(--menu-ink); text-shadow: var(--menu-shadow); background: var(--menu-panel);
-  box-shadow: inset 0 1px 1px #ffffff58, inset 0 -2px 6px #c0d8ff16, 0 11px 37px #0208173d, 0 1px 3px #0208173d;
+  box-shadow: inset 0 1px 1px #ffffff35, 0 11px 32px #02081738, 0 1px 3px #0208173d;
   -webkit-backdrop-filter: var(--menu-blur, none); backdrop-filter: var(--menu-blur, none);
 }
-.message-menu[data-closing] > :is(.reaction-picker, .message-menu-actions) { pointer-events: none; }
+.message-menu[data-message-menu][data-closing] .message-menu-stack > :is(.reaction-picker, .message-menu-actions) { pointer-events: none; }
 .message-row.has-open-menu .message-bubble-stack { filter: none; }
 .message-row.has-open-menu .message-bubble { outline: 1px solid var(--line-strong); outline-offset: 1px; }
 .message-row.has-open-menu .message-quick-actions { opacity: 0; pointer-events: none; }
-.message-menu[data-message-menu] .reaction-picker {
-  width: 250px; grid-template-columns: repeat(7,minmax(0,1fr)); padding: 3px 5px;
-  align-items: center; gap: 0; background: var(--menu-reactions);
-}
-.message-menu .reaction-picker:not(.is-expanded) [data-message-reaction]:nth-child(n+7) { display: none; }
-.message-menu .reaction-picker.is-expanded { grid-template-columns: repeat(6,minmax(0,1fr)); padding-block: 5px; }
-.message-menu .reaction-picker button {
-  display: grid; place-items: center; height: 34px; font-size: 23px; border-radius: 50%;
-  color: inherit; touch-action: manipulation; transition: background-color .12s, transform .15s;
-}
-.message-menu .reaction-picker button[aria-pressed="true"] { background: #8ccaff42; box-shadow: inset 0 0 0 1px var(--primary); }
-.message-menu .reaction-picker [data-menu-reactions] .ui-icon {
-  width: 24px; height: 24px; padding: 4px; border-radius: 50%; background: var(--menu-hover); stroke-width: 2;
-}
-.message-menu [data-menu-reactions][aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
-.message-menu-actions { width: 255px; padding: 6px; scroll-padding-block: 6px; }
+.message-menu-actions { width: 100%; padding: 7px; scroll-padding-block: 7px; }
 .message-menu-actions > button {
-  position: relative; display: flex; width: 100%; align-items: center; gap: 13px; cursor: pointer;
-  min-height: 42px; padding: 6px 13px; border: 0; border-radius: 15px; color: inherit; background: transparent;
-  text-align: left; font-size: max(14.5px, .9rem); line-height: 1.3; font-weight: 540; text-shadow: inherit;
+  position: relative; display: flex; width: 100%; align-items: center; gap: 11px; cursor: pointer;
+  min-height: 36px; padding: 6px 10px; border: 0; border-radius: 7px; color: inherit; background: transparent;
+  text-align: left; font-size: max(13.5px, .85rem); line-height: 1.3; font-weight: 520; text-shadow: inherit;
   overflow-wrap: anywhere; touch-action: manipulation; transition: background-color .12s, transform .12s;
 }
-.message-menu-actions:not(.is-expanded) > [data-menu-extra],
-.message-menu-actions.is-expanded > :not([data-menu-extra]) { display: none; }
-.message-menu-actions .ui-icon { width: 20px; height: 20px; flex: none; stroke-width: 1.75; }
-.message-menu-actions .menu-arrow { width: 16px; margin-left: auto; opacity: .88; }
+.message-menu-actions .ui-icon { width: 18px; height: 18px; flex: none; stroke-width: 1.8; }
+.message-menu-actions .menu-arrow { width: 16px; margin-left: auto; opacity: .9; }
 .message-menu-actions .danger-action { color: var(--menu-danger) !important; }
-.message-menu-actions :is([data-action="menu-save"],[data-report-message],[data-delete-own-message]),
-.message-menu-actions [data-action="menu-save"][hidden] + [data-media-message],
-.message-menu-actions [data-media-message][hidden] + [data-menu-more] { margin-top: 8px; }
-.message-menu-actions [data-action="menu-save"]:not([hidden]) ~ [data-menu-more] { margin-top: 0; }
-.message-menu-actions [data-menu-back] { margin-bottom: 8px; }
-.message-menu-actions :is([data-action="menu-forward"],[data-menu-back])::after,
+.message-menu-actions :is([data-message-action="more-reactions"],[data-action="menu-forward"],[data-menu-back]) { margin-bottom: 9px; }
+.message-menu-actions :is([data-report-message],[data-delete-own-message]) { margin-top: 9px; }
+.message-menu-actions :is([data-message-action="more-reactions"],[data-action="menu-forward"],[data-menu-back])::after,
 .message-menu-actions :is([data-report-message],[data-delete-own-message])::before {
-  content: ""; position: absolute; inset: auto 10px -5px; height: 1px; background: var(--menu-rule); pointer-events: none;
+  content: ""; position: absolute; inset: auto 6px -5px; height: 1px; background: var(--menu-rule); pointer-events: none;
 }
-.message-menu-actions :is([data-report-message],[data-delete-own-message])::before { inset: -5px 10px auto; }
+.message-menu-actions :is([data-report-message],[data-delete-own-message])::before { inset: -5px 6px auto; }
+.message-menu .reaction-picker { padding: 5px; gap: 0; }
+.message-menu .reaction-picker button, .desktop-reactions button {
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0; color: inherit;
+  line-height: 1; cursor: pointer; touch-action: manipulation; transition: background-color .12s, transform .15s;
+}
+.desktop-reactions { display: flex; justify-content: space-evenly; padding: 6px 0 8px; }
+.desktop-reactions button {
+  width: 44px; height: 44px; border-radius: 10px; font-size: 22px; background: var(--menu-hover);
+}
+.message-menu-stack:not(.is-mobile) :is([data-menu-more], [data-menu-back], [data-menu-reactions]) { display: none; }
+.message-menu[data-message-menu] .message-menu-stack:not(.is-mobile) > .reaction-picker {
+  position: absolute; width: 228px; grid-template-columns: minmax(0, 1fr); z-index: 2; padding: 6px;
+}
+.message-menu .message-menu-stack:not(.is-mobile) .reaction-picker:not(.is-expanded) { display: none; }
+.message-menu-stack:not(.is-mobile) .reaction-picker button[data-message-reaction] {
+  min-width: 0; justify-content: flex-start; padding: 0 9px; gap: 11px; height: 36px; font-size: 19px; border-radius: 7px;
+}
+.message-menu-stack:not(.is-mobile) [data-message-reaction]::after {
+  content: attr(data-reaction-name); font-size: max(13px, .8125rem); line-height: 1.3; font-weight: 510;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.message-menu-actions [data-message-action][aria-expanded="true"] { background: var(--menu-hover); }
+.message-menu-stack.is-mobile { width: 364px; }
+.message-menu-stack.is-mobile :is(.desktop-reactions,[data-message-action="more-reactions"]),
+.message-menu-stack.is-mobile .message-menu-actions:not(.is-expanded) > [data-menu-extra],
+.message-menu-stack.is-mobile .message-menu-actions.is-expanded > :not([data-menu-extra]) { display: none; }
+.message-menu[data-message-menu] .message-menu-stack.is-mobile > .reaction-picker {
+  display: grid; width: 100%; grid-template-columns: repeat(var(--reaction-columns),minmax(0,1fr));
+  padding: 3px 5px; border-radius: 27px; background: var(--menu-reactions);
+}
+.message-menu[data-message-menu] .message-menu-stack.is-mobile > .message-menu-actions {
+  width: 258px; padding: 6px; border-radius: 21px;
+}
+.is-mobile .message-menu-actions > button { min-height: 44px; border-radius: 13px; padding-inline: 12px; font-size: max(15px, .9375rem); gap: 13px; }
+.is-mobile .message-menu-actions .ui-icon:not(.menu-arrow) { width: 20px; height: 20px; }
+.is-mobile .reaction-picker button { height: 44px; font-size: 24px; border-radius: 50%; }
+.is-mobile .reaction-picker [data-menu-reactions] { grid-column: -2; grid-row: 1; }
+.is-mobile .reaction-picker [data-menu-reactions] .ui-icon {
+  width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: var(--menu-hover); stroke-width: 2;
+}
+.is-mobile [data-menu-reactions][aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
+.message-menu :is(.reaction-picker,.desktop-reactions) button[aria-pressed="true"] { background: #8ccaff42; box-shadow: inset 0 0 0 1px var(--primary); }
+@media (pointer:coarse) {
+  .message-menu-stack:not(.is-mobile) .reaction-picker button[data-message-reaction], .message-menu-actions > button { min-height: 44px; }
+}
 @media (hover:hover) {
   .message-menu-actions button:hover, .message-menu .reaction-picker button:hover { background: var(--menu-hover); }
-  .message-menu .reaction-picker [data-message-reaction]:hover { transform: translateY(-1px) scale(1.09); }
+  .desktop-reactions button:hover, .is-mobile .reaction-picker [data-message-reaction]:hover { transform: translateY(-1px) scale(1.08); }
 }
 .message-menu-actions button:active, .message-menu .reaction-picker button:active { background: var(--menu-hover); transform: scale(.97); }
-@media (max-width: 820px), (pointer: coarse) {
-  .message-menu-actions > button { min-height: 45px; font-size: max(15px,.9375rem); }
-  .message-menu[data-message-menu] .reaction-picker { width: 278px; grid-template-columns: repeat(6,minmax(0,1fr)); padding-block: 2px; }
-  .message-menu .reaction-picker:not(.is-expanded) [data-message-reaction]:nth-child(6) { display: none; }
-  .message-menu .reaction-picker button { height: 44px; font-size: 25px; }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .message-menu:not([hidden]) > :is(.reaction-picker, .message-menu-actions) { animation: popover-enter 150ms var(--ease-soft) backwards; }
+  .message-menu:not([hidden]) .message-menu-stack > :is(.reaction-picker, .message-menu-actions) { animation: popover-enter 140ms var(--ease-soft) backwards; }
 }

@@ -321,7 +321,7 @@ try {
     await newsRow.click({ button: 'right' });
     const reacted = page.waitForResponse(result => result.request().method() === 'PUT'
       && result.url().endsWith(`/api/messages/${fixtures.news.messageId}/reactions`));
-    await page.locator('[data-message-menu] [data-message-reaction="👍"]').click();
+    await page.locator(mobile ? '[data-message-menu] [data-message-reaction="👍"]' : '[data-quick-reaction="👍"]').click();
     assert.equal((await reacted).status(), 200, 'Read-only feeds retain reactions.');
     assert.ok((await getHistory(fixtures.news.chatId)).messages
       .find(message => message.id === fixtures.news.messageId).reactions.some(reaction => reaction.emoji === '👍'));

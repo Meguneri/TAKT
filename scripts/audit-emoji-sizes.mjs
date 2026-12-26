@@ -60,7 +60,7 @@ try {
    await last.waitFor();
    await delay(500);
    if(mobile)await last.tap();else await last.click({button:'right'});
-   const choice=page.locator('[data-message-menu] [data-message-reaction="❤️"]');
+   const choice=page.locator(mobile ? '[data-message-menu] [data-message-reaction="❤️"]' : '[data-quick-reaction="❤️"]');
    await choice.waitFor();
    const picker=await choice.evaluate(n=>parseFloat(getComputedStyle(n).fontSize));
    await choice.click();
@@ -82,7 +82,16 @@ try {
    await page.screenshot({path:resolve(fixture,width+'.png')});
    console.log({width,single,inline,hots,nativeSize,symbol,picker});
    if(!process.argv.includes('--baseline')){
-     assert.ok(inline>=34 && hots>=32 && nativeSize>=22 && symbol>=22 && picker>=22);
+     assert.ok(inline>=34 && hots>=32 && nativeSize>=22 && picker>=22);
+     // The compact single-vote badge and the larger picker have distinct sizes.
+     const badge=await reaction.evaluate(n=>{
+       const face=getComputedStyle(n, '::before');
+       const side=key=>parseFloat(face[key])||0;
+       return [n.classList.contains('is-single'), n.offsetWidth-side('left')-side('right'),
+         n.offsetHeight-side('top')-side('bottom')];
+     });
+     assert.deepEqual(badge,[true,28,28]);
+     assert.equal(symbol,14);
      assert.equal(await row(2).locator('.inline-emoji').textContent(),'👍🏽');
      assert.ok(await icons.evaluateAll(nodes=>nodes.every(n=>n.height>=34)));
    }

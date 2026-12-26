@@ -145,86 +145,173 @@ window.TaktConversationMenus = ({
     tipTimer = setTimeout(hideEditTip, 2400);
   }
   const menuChoices = () => [...messageMenu.querySelectorAll('button:not(:disabled)')].filter(b => b.getClientRects().length);
+  const stack = messageMenu?.querySelector('.message-menu-stack');
   const picker = messageMenu?.querySelector('.reaction-picker');
   const actions = messageMenu?.querySelector('.message-menu-actions');
   const toggleReactions = picker?.querySelector('[data-menu-reactions]');
+  const reactionMenu = actions?.querySelector('[data-message-action="more-reactions"]');
+  const choices = [...(picker?.querySelectorAll('[data-message-reaction]') || [])];
   const more = actions?.querySelector('[data-menu-more]');
   const back = actions?.querySelector('[data-menu-back]');
-  let anchorBubble, anchorPoint, placementFrame;
+  let anchorBubble, anchorPoint, placementFrame, leaveTimer;
+  const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
+  const isMobileMenu = () => stack.classList.contains('is-mobile');
+  const reactionsOpen = () => picker.classList.contains('is-expanded');
+  const setExpanded = expanded => {
+    clearTimeout(leaveTimer);
+    picker.classList.toggle('is-expanded', expanded);
+    reactionMenu.setAttribute('aria-expanded', String(expanded));
+    toggleReactions.setAttribute('aria-expanded', String(expanded));
+    toggleReactions.setAttribute('aria-label', expanded ? tr('Свернуть реакции', 'Collapse reactions') : tr('Все реакции', 'All reactions'));
+    picker.scrollTop = 0;
+  };
 
-  // The original bubble stays in the timeline. Place just the two glass
-  // surfaces around it, inside the visible WebView and its safe insets.
-  const placeMessageMenu = () => {
+  // Keep the entire phone menu on one side of the selected message. Once
+  // placed, expanding either section must not move the first row of emoji.
+  const placePhoneMenu = (bubble, bounds, width, keepOrigin) => {
+    const {top, bottom, left, right} = bounds;
+    const gap = 8;
+    const columns = Math.max(2, Math.floor((width - 12) / 44));
+    stack.style.setProperty('--reaction-columns', columns);
+    const expanded = reactionsOpen();
+    choices.forEach((button, index) => {
+      const hidden = !expanded && index >= columns - 1;
+      if (button.hidden !== hidden) button.hidden = hidden;
+    });
+    const edge = anchorBubble.closest('.outgoing') ? bubble.right - width : bubble.left;
+    stack.style.left = clamp(edge, left, right - width) - bounds.x + 'px';
+    const above = bubble.top - gap - top;
+    const below = bottom - bubble.bottom - gap;
+    const room = Math.max(above, below);
+    // At least a row of reactions and two actions. Tall media can fill the
+    // entire viewport, in which case anchor the stack near the touch point.
+    const beside = room >= 160;
+    const limit = beside ? Math.min(room, bottom - top) : bottom - top;
+    picker.style.maxHeight = Math.max(52, limit - 100) + 'px';
+    const strip = picker.offsetHeight + gap;
+    let origin;
+    if (keepOrigin) {
+      origin = bounds.y + stack.offsetTop;
+    } else if (beside) {
+      const fullHeight = actions.scrollHeight + actions.offsetHeight - actions.clientHeight + strip;
+      origin = below >= fullHeight || below >= above
+        ? bubble.bottom + gap : bubble.top - gap - Math.min(limit, fullHeight);
+    } else {
+      const point = anchorPoint?.y ?? (bubble.top + bubble.bottom) / 2;
+      origin = point - strip / 2;
+    }
+    if (!beside && !keepOrigin) origin = Math.min(origin, bottom - strip - actions.scrollHeight - 2);
+    origin = clamp(origin, top, bottom - strip - 52);
+    stack.style.top = origin - bounds.y + 'px';
+    const end = beside && origin < bubble.top ? Math.min(bottom, bubble.top - gap) : bottom;
+    actions.style.maxHeight = Math.max(0, end - origin - strip) + 'px';
+  };
+
+  const placeDesktopMenu = (bubble, bounds, width) => {
+    const {top, bottom, left, right} = bounds;
+    actions.style.maxHeight = Math.max(0, bottom - top) + 'px';
+    const px = anchorPoint?.x ?? bubble.right;
+    const y = clamp(anchorPoint?.y ?? bubble.top, top, bottom - actions.offsetHeight);
+    let x = clamp(px + width <= right ? px : px - width, left, right - width);
+    if (reactionsOpen()) {
+      picker.style.maxHeight = Math.max(0,Math.min(bottom - top, 365)) + 'px';
+      const flyWidth = picker.offsetWidth;
+      const toLeft = x + width + flyWidth > right;
+      if (toLeft) x = Math.max(left + flyWidth, x);
+      picker.style.left = (toLeft ? -flyWidth : width) + 'px';
+      const row = reactionMenu.offsetTop - actions.scrollTop;
+      picker.style.top = clamp(row, top - y, bottom - y - picker.offsetHeight) + 'px';
+    }
+    stack.style.left = x - bounds.x + 'px';
+    stack.style.top = y - bounds.y + 'px';
+  };
+
+  const placeMessageMenu = (keepOrigin = false) => {
     if (!anchorBubble || messageMenu.hidden) return;
     if (!messageArea.contains(anchorBubble)) return closeMessageMenu();
-    const b = anchorBubble.getBoundingClientRect();
+    const bubble = anchorBubble.getBoundingClientRect();
     const frame = messageMenu.getBoundingClientRect();
     const view = window.visualViewport;
-    const top = Math.max(0, (view?.offsetTop || 0) - frame.top);
-    const bottom = Math.min(frame.height, (view ? view.offsetTop + view.height : innerHeight) - frame.top);
-    const gap = 8;
-    const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
-    const end = b.left + b.right > frame.left + frame.right;
-    const place = (panel, y) => {
-      const x = (end ? b.right - panel.offsetWidth : b.left) - frame.left;
-      panel.style.left = clamp(x, 0, frame.width - panel.offsetWidth) + 'px';
-      panel.style.top = clamp(y, top, bottom - panel.offsetHeight) + 'px';
-      panel.style.transformOrigin = (end ? 'right ' : 'left ') + (y < upper ? 'bottom' : 'top');
+    const bounds = {
+      x:frame.left, y:frame.top,
+      top:Math.max(frame.top, view?.offsetTop || 0),
+      left:Math.max(frame.left, view?.offsetLeft || 0),
+      bottom:Math.min(frame.bottom, view ? view.offsetTop + view.height : innerHeight),
+      right:Math.min(frame.right, view ? view.offsetLeft + view.width : innerWidth),
     };
-    const upper = b.top - frame.top - gap;
-    const lower = b.bottom - frame.top + gap;
-    const above = upper - top, below = bottom - lower;
-    picker.style.maxHeight = Math.max(0, bottom - top) + 'px';
-    const strip = picker.offsetHeight;
-    if (actions.hidden) {
-      place(picker, above >= strip || above > below ? upper - strip : lower);
-      return;
+    const available = Math.max(0, bounds.right - bounds.left);
+    const mobile = mobileLayoutPreference.matches || available < 530;
+    if (mobile !== isMobileMenu()) {
+      stack.classList.toggle('is-mobile', mobile);
+      actions.classList.remove('is-expanded');
+      setExpanded(false);
+      picker.style.removeProperty('left');
+      picker.style.removeProperty('top');
+      picker.setAttribute('role', mobile ? 'group' : 'menu');
+      if (!mobile) choices.forEach(button => { button.hidden = false; });
+      keepOrigin = false;
     }
-    const full = actions.scrollHeight + actions.offsetHeight - actions.clientHeight;
-    const down = below >= full || (above < full && below >= above);
-    const together = (down ? above : below) < strip || (!down && above >= full + gap + strip);
-    const room = (down ? below : above) - (together ? strip + gap : 0);
-    const available = Math.max(0, bottom - top - strip - gap);
-    // A quote, video or tall message can fill the entire viewport. Keep
-    // the controls together near the pointer, not on opposite screen edges.
-    const long = room < 150;
-    actions.style.maxHeight = Math.min(available, long ? available : room) + 'px';
-    const height = actions.offsetHeight;
-    if (long || together) {
-      const point = anchorPoint?.y ?? (b.top + b.bottom) / 2;
-      const start = long ? point - frame.top - strip / 2 : down ? lower : upper - strip - gap - height;
-      const y = clamp(start, top, bottom - strip - gap - height);
-      place(picker, down ? y : y + height + gap);
-      place(actions, down ? y + strip + gap : y);
-    } else {
-      place(picker, down ? upper - strip : lower);
-      place(actions, down ? lower : upper - height);
-    }
+    stack.style.maxWidth = available + 'px';
+    if (mobile) placePhoneMenu(bubble, bounds, stack.offsetWidth, keepOrigin);
+    else placeDesktopMenu(bubble, bounds, stack.offsetWidth);
   };
   const queuePlacement = () => {
     if (!anchorBubble || placementFrame) return;
     placementFrame = requestAnimationFrame(() => { placementFrame = null; placeMessageMenu(); });
   };
-  const setMenuPage = (extra, expanded, focus) => {
+  const setMenuPage = (extra, focus) => {
     actions.classList.toggle('is-expanded', extra);
-    actions.hidden = expanded;
-    actions.scrollTop = picker.scrollTop = 0;
-    picker.classList.toggle('is-expanded', expanded);
-    toggleReactions.setAttribute('aria-expanded', String(expanded));
-    toggleReactions.setAttribute('aria-label', expanded ? tr('Свернуть реакции', 'Collapse reactions') : tr('Все реакции', 'All reactions'));
-    placeMessageMenu();
+    actions.scrollTop = 0;
+    setExpanded(false);
+    placeMessageMenu(Boolean(focus));
     focus?.focus({preventScroll:true});
+  };
+  const togglePicker = (expanded, focus) => {
+    if (!anchorBubble) return;
+    setExpanded(expanded);
+    placeMessageMenu(true);
+    if (focus) {
+      const trigger = isMobileMenu() ? toggleReactions : reactionMenu;
+      (expanded ? choices[0] : trigger).focus({preventScroll:true});
+    }
   };
   if (messageArea && messageMenu) {
     window.addEventListener('resize', queuePlacement);
     window.visualViewport?.addEventListener('resize', queuePlacement);
+    window.visualViewport?.addEventListener('scroll', queuePlacement);
     messageArea.addEventListener('scroll', queuePlacement, {passive:true});
-    more.addEventListener('click', () => setMenuPage(true, false, back));
-    back.addEventListener('click', () => setMenuPage(false, false, more));
-    toggleReactions.addEventListener('click', () => {
-      const expanded = !actions.hidden;
-      setMenuPage(actions.classList.contains('is-expanded'), expanded, expanded ? picker.querySelector('button') : toggleReactions);
+    more.addEventListener('click', () => setMenuPage(true, back));
+    back.addEventListener('click', () => setMenuPage(false, more));
+    toggleReactions.addEventListener('click', () => togglePicker(!reactionsOpen(), true));
+    const quick = actions.querySelector('.desktop-reactions');
+    for (const emoji of ['👎', '❤️', '👍', '😂']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.quickReaction = emoji;
+      button.textContent = emoji;
+      quick.append(button);
+    }
+    reactionMenu.addEventListener('click', () => togglePicker(true, true));
+    reactionMenu.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse' && !isMobileMenu()) togglePicker(true, false);
     });
+    // Give the pointer time to cross the seam, including diagonal movement.
+    const cancelLeave = () => clearTimeout(leaveTimer);
+    const scheduleLeave = event => {
+      if (event.pointerType !== 'mouse' || isMobileMenu() || !reactionsOpen()) return;
+      cancelLeave();
+      leaveTimer = setTimeout(() => togglePicker(false, false), 230);
+    };
+    picker.addEventListener('pointerenter', cancelLeave);
+    picker.addEventListener('pointerleave', scheduleLeave);
+    reactionMenu.addEventListener('pointerleave', scheduleLeave);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !anchorBubble || !reactionsOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      togglePicker(false, true);
+    }, true);
+
     // Some WebViews capture the pointer for swipe-to-reply and never send
     // contextmenu. Do not steal native text selection, links or a drag.
     let hold, suppressHoldClick = false;
@@ -307,21 +394,30 @@ window.TaktConversationMenus = ({
       }
     });
     messageMenu.addEventListener('keydown', event => {
+      if (event.key === 'ArrowRight' && event.target === reactionMenu) {
+        event.preventDefault();
+        togglePicker(true, true);
+        return;
+      }
+      if (event.key === 'ArrowLeft' && !isMobileMenu() && reactionsOpen()) {
+        event.preventDefault();
+        togglePicker(false, true);
+        return;
+      }
       if (event.key === 'ArrowRight' && event.target === more) {
         event.preventDefault();
-        setMenuPage(true, false, back);
+        setMenuPage(true, back);
         return;
       }
       if (event.key === 'ArrowLeft' && actions.classList.contains('is-expanded') && actions.contains(event.target)) {
         event.preventDefault();
-        setMenuPage(false, false, more);
+        setMenuPage(false, more);
         return;
       }
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (actions.hidden) return setMenuPage(actions.classList.contains('is-expanded'), false, toggleReactions);
-        if (actions.classList.contains('is-expanded')) return setMenuPage(false, false, more);
+        if (actions.classList.contains('is-expanded')) return setMenuPage(false, more);
         const anchor = keyboardAnchor;
         closeMessageMenu();
         if (anchor?.isConnected) anchor.focus({preventScroll:true});
@@ -331,7 +427,7 @@ window.TaktConversationMenus = ({
       const keys = ['Home','End','ArrowLeft','ArrowUp','ArrowRight','ArrowDown'];
       if (!keys.includes(event.key)) return;
       event.preventDefault();
-      const items = menuChoices();
+      const items = !isMobileMenu() && reactionsOpen() ? choices : menuChoices();
       const next = items.indexOf(event.target) + (['ArrowUp','ArrowLeft'].includes(event.key) ? -1 : 1);
       items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length-1 : (next+items.length)%items.length]?.focus();
     });
@@ -349,8 +445,8 @@ window.TaktConversationMenus = ({
     menuReplySelection = selectedReplyFragment(message);
     const chat = getState()?.chats?.find((item) => Number(item.id) === Number(getActiveChatId()));
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
-    for (const choice of messageMenu.querySelectorAll('[data-message-reaction]')) {
-      const emoji = choice.dataset.messageReaction;
+    for (const choice of messageMenu.querySelectorAll('[data-message-reaction], [data-quick-reaction]')) {
+      const emoji = choice.dataset.messageReaction || choice.dataset.quickReaction;
       const mine = Boolean(message.reactions?.some(reaction => reaction.emoji === emoji && reaction.mine));
       choice.setAttribute('aria-pressed', String(mine));
       choice.title = (mine ? tr('Снять реакцию', 'Remove reaction') : tr('Поставить реакцию', 'React with')) + ' ' + emoji;
@@ -374,6 +470,7 @@ window.TaktConversationMenus = ({
     const mediaAction = messageMenu.querySelector('[data-media-message]');
     mediaAction.hidden = !message.media?.provider_id;
     if (!mediaAction.hidden) syncFavoriteMessageMenu();
+    reactionMenu.querySelector('span').textContent = tr('Добавить реакцию', 'Add reaction');
     more.querySelector('span').textContent = tr('Ещё', 'More');
     back.querySelector('span').textContent = tr('Назад', 'Back');
     if (mobileLayoutPreference.matches) {
@@ -383,7 +480,7 @@ window.TaktConversationMenus = ({
     anchorBubble = row.querySelector('.message-bubble') || row;
     anchorPoint = coordinates;
     showPopover(messageMenu);
-    setMenuPage(false, false);
+    setMenuPage(false);
     if (!coordinates && target.matches?.('.message-menu-trigger:focus-visible')) {
       keyboardAnchor = target;
       menuChoices().find(button => button.dataset.action)?.focus({preventScroll:true});
@@ -392,6 +489,7 @@ window.TaktConversationMenus = ({
 
   const closeMessageMenu = () => {
     keyboardAnchor = null;
+    clearTimeout(leaveTimer);
     anchorBubble = anchorPoint = null;
     hidePopover(messageMenu);
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));

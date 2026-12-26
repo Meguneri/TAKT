@@ -431,7 +431,8 @@ test('Worker accepts every visible reaction and concurrent repeats keep one vote
     const choose = (emoji, active) => toggleReaction({json:async()=>({emoji,active})},db,1,{id:1});
     const template = readFileSync(new URL('../templates/messenger.html',import.meta.url),'utf8');
     const buttons = [...template.matchAll(/data-message-reaction="([^"]+)"/g)].map(m=>m[1]);
-    assert.deepEqual(buttons,['❤️','👍','😂','🔥','😮','😢','🙏','🎯','🙌','🤝','🗑️']);
+    assert.deepEqual(buttons,['❤️','👎','👍','🌚','🔥','🥰','👏','😂','😮','😢','🙏','🎯','🙌','🤝','🗑️']);
+    assert.equal(allowed.size,buttons.length);
     for (const emoji of buttons) {
       const responses = await Promise.all([choose(emoji,true),choose(emoji,true)]);
       assert.deepEqual(responses.map(response=>response.status),[200,200],emoji);
@@ -440,6 +441,7 @@ test('Worker accepts every visible reaction and concurrent repeats keep one vote
       assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM message_reactions').get().n,0);
     }
     assert.equal((await choose('not-a-reaction',true)).status,400);
+    assert.equal((await choose('👎👎',true)).status,400);
     assert.equal(sqlite.prepare('SELECT body FROM messages WHERE id=1').get().body,'private');
   } finally {sqlite.close();}
 });

@@ -58,7 +58,14 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor();
     const authorSelector = '.message-area .is-direct .message-author-avatar[data-avatar-expected-user-id="2"]';
-    await page.locator(authorSelector).last().waitFor({state:'visible',timeout:3000});
+    const checkMessagePortrait = async () => {
+      if (name==='desktop') await page.locator(authorSelector).last().waitFor({state:'visible',timeout:3000});
+      else {
+        await page.locator('.is-direct.incoming .message-author[data-action="open-peer-profile"]').first().waitFor({timeout:3000});
+        assert.equal(await page.locator('.message-area .message-author-avatar:visible').count(),0);
+      }
+    };
+    await checkMessagePortrait();
     const portraits = page.locator('.chat-header [data-avatar-expected-user-id="2"]');
     const author = portraits.last();
     await author.scrollIntoViewIfNeeded();
@@ -124,7 +131,8 @@ try {
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row[data-message-id]').first().waitFor({ timeout:5000 });
     await page.locator('.chat-header [data-avatar-state="visible"] img').waitFor({ timeout: 3000 });
-    await page.locator(authorSelector+' img').last().waitFor({state:'visible',timeout:3000});
+    await checkMessagePortrait();
+    if (name==='desktop') await page.locator(authorSelector+' img').last().waitFor({state:'visible',timeout:3000});
     assert.equal(avatarRequests, 1, 'The ready contact avatar should be shared with the header without a download per message');
     await page.waitForFunction(value => document.querySelector('.composer [data-message-input]')?.value === value, draft);
     const cachedMs = Date.now()-started;

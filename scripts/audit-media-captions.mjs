@@ -44,6 +44,9 @@ try{
     },id,{timeout:10000});
     sizes[label]=await row.evaluate(row=>{const image=row.querySelector('.message-media-open img');const rect=n=>{const r=n.getBoundingClientRect();return {width:r.width,height:r.height,left:r.left,right:r.right};};return {image:rect(image),figure:rect(row.querySelector('.message-media')),line:rect(row.querySelector('.message-bubble-line')),bubble:rect(row.querySelector('.message-bubble')),body:row.querySelector('.message-body')&&rect(row.querySelector('.message-body')),overflow:document.documentElement.scrollWidth>innerWidth+1,fit:getComputedStyle(image).objectFit};});
     assert.equal(sizes[label].overflow,false);assert.equal(sizes[label].fit,'contain');
+    const edge=width<=820 && c.direction==='outgoing' ? 'right' : 'left';
+    assert.ok(Math.abs(sizes[label].bubble[edge]-sizes[label].line[edge])<1,
+      name+'/'+c.direction+'/'+c.kind+': photo must follow the message edge');
     assert.ok(sizes[label].image.width<=Math.min(c.w,380)+1,`${name}/${c.kind}: image enlarged`);
     assert.ok(Math.abs(sizes[label].image.width/sizes[label].image.height-c.w/c.h)<.02);
    }
@@ -52,14 +55,14 @@ try{
     assert.ok(sizes[label].figure.left>=sizes[label].bubble.left && sizes[label].figure.right<=sizes[label].bubble.right,'Photo must stay inside its card');
    }
    if(c.kind==='portrait'){
-    // Both authors now use the whole phone column, with the avatar outside it.
+    // Equal available card widths even when phone messages use opposite edges.
     const available=width<=520?sizes.long.line.width:sizes.long.line.width-48;
     const peer=report.scenarios.find(item=>item.name===name && item.kind===c.kind && item.direction!==c.direction);
     if(peer){
      for(const label of ['plain','short','long']){
       const other=peer.sizes[label].bubble;
-      assert.ok(Math.abs(other.left-sizes[label].bubble.left)<1 && Math.abs(other.width-sizes[label].bubble.width)<1,
-        name+' must align both authors and use equal photo card widths');
+      assert.ok(Math.abs(other.width-sizes[label].bubble.width)<1,
+        name+' must use equal photo card widths for both authors');
      }
     }
     assert.ok(Math.abs(sizes.long.bubble.width-Math.min(520,available))<1,`${name}: long caption must use the available card width ${JSON.stringify(sizes)}`);

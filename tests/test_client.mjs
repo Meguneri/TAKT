@@ -3412,11 +3412,12 @@ test('media downloads use Android DownloadManager and force attachment responses
   assert.match(messageMedia, /url\.searchParams\.set\('download', '1'\)/);
 });
 
-test('phone chats use a compact header and one shared left-aligned message column', () => {
+test('phone chats keep compact headers and align outgoing messages opposite incoming ones', () => {
   assert.match(css, /@media \(max-width: 520px\), \(pointer: coarse\) and \(max-height: 520px\) \{[\s\S]*?\.chat-header \{ min-height: 64px; padding: 8px 10px; \}/);
   assert.match(css, /\.message-content \{ grid-column: 2;[^}]*justify-items: start;/);
-  assert.doesNotMatch(css, /\.message-row\.outgoing [^{]*\{[^}]*(?:justify-content: flex-end|justify-items: end)/);
-  assert.match(css, /\.message-row \{ grid-template-columns: 42px minmax\(0, 1fr\); column-gap: 8px;/);
+  assert.match(css, /\.message-row\.outgoing \.message-bubble-line \{ justify-content: flex-end; \}/);
+  assert.match(css, /\.message-row > :is\(\.message-author-avatar, \.message-author-spacer\) \{ display: none; \}/);
+  assert.match(css, /\.message-row > \.message-content \{ grid-column: 1; \}/);
   assert.match(css, /\.composer :is\(textarea, \[data-rich-editor\]\) \{ min-height: 42px;[^}]*font-size: 16px;/);
 });
 

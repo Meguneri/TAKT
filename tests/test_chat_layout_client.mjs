@@ -20,7 +20,7 @@ const row = side => `
   </div></div>
 </article>`;
 
-test('messages share a left edge and reaction circles stay on the bottom right and keep their touch area at every size', async t => {
+test('messages split on mobile, share a left edge on desktop and preserve reaction touch targets', async t => {
   const browser = await chromium.launch({executablePath: resolveAuditBrowser()});
   t.after(() => browser.close());
   for (const [width, touch] of [[1440, false], [900, false], [768, true], [390, true], [320, true]]) {
@@ -46,11 +46,12 @@ test('messages share a left edge and reaction circles stay on the bottom right a
         return {target:target.width, diameter, height, depth:bubble.bottom-target.top,
           centered:Math.abs(x-icon.x-icon.width/2)<1 && Math.abs(y-icon.y-icon.height/2)<1,
           fill:inset('left') ? pseudo.backgroundColor : getComputedStyle(button).backgroundColor,
-          left:bubble.left, right:bubble.right, bottom:bubble.bottom, x, y,
+          left:bubble.left, right:bubble.right, edge:row.getBoundingClientRect().right, bottom:bubble.bottom, x, y,
           hit:button.contains(document.elementFromPoint(x, y))};
       }));
       const [left, right] = boxes;
-      assert.ok(Math.abs(left.left - right.left) < 1, JSON.stringify(boxes));
+      if (touch) assert.ok(left.left < right.left && Math.abs(right.right - right.edge)<1, JSON.stringify(boxes));
+      else assert.ok(Math.abs(left.left - right.left) < 1, JSON.stringify(boxes));
       assert.ok(Math.abs(left.x - left.right) <= 7 && Math.abs(right.x - right.right) <= 7, JSON.stringify(boxes));
       for (const box of boxes) {
         assert.ok(box.y - box.bottom >= 1 && box.y - box.bottom <= 9, JSON.stringify(boxes));
@@ -287,51 +288,99 @@ test('glass menu leaves the chat untouched and keeps every action and reaction r
         dismissMobileKeyboard:none,tr:ru=>ru,
       });
     });
+    const mobile=width<=820 || (touch && height<=520);
+    const list=page.locator('.reaction-picker'), actions=page.locator('.message-menu-actions');
+    const options=list.locator('[data-message-reaction]:visible');
+    const trigger=actions.locator('[data-message-action="more-reactions"]');
+    const more=actions.locator('[data-menu-more]');
+    const inside=async locator=>locator.evaluate(node=>{
+      const r=node.getBoundingClientRect();
+      return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth && node.scrollWidth<=node.clientWidth;
+    });
     for (const edge of ['center','bottom','top','long']) {
-      const state=await page.evaluate(edge=>{
+      const unchanged=await page.evaluate(edge=>{
         const b=document.querySelector('.message-bubble'), mm=document.querySelector('.message-menu');
         controls.closeMessageMenu();
-        b.style.top=({center:'90px',bottom:(innerHeight-56)+'px',top:'9px',long:'-90px'})[edge];
+        b.style.top=({center:Math.round(innerHeight/2-24)+'px',bottom:(innerHeight-56)+'px',top:'9px',long:'-90px'})[edge];
         b.style.height=edge==='long'?'180vh':'47px';
         const before=b.getBoundingClientRect();
-        controls.openMessageMenu(b,{x:innerWidth-3,y:innerHeight-3});
-        const a=mm.querySelector('.message-menu-actions'), picker=mm.querySelector('.reaction-picker');
+        controls.openMessageMenu(b,{x:edge==='bottom'?innerWidth-3:60,y:Math.max(10,before.y+8)});
         const style=getComputedStyle(mm);
-        return {unchanged:before.y===b.getBoundingClientRect().y&&before.x===b.getBoundingClientRect().x&&
+        return before.y===b.getBoundingClientRect().y && before.x===b.getBoundingClientRect().x &&
           document.querySelectorAll('.message-bubble').length===1 && style.backdropFilter==='none'
-          && style.backgroundColor==='rgba(0, 0, 0, 0)' && getComputedStyle(b).filter==='none',
-          panels:[a,picker].map(node=>{
-            const r=node.getBoundingClientRect();
-            return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth && node.scrollWidth<=node.clientWidth;
-          }),scrolls:a.scrollHeight>a.clientHeight,above:a.getBoundingClientRect().bottom<=picker.getBoundingClientRect().top,
-          below:a.getBoundingClientRect().top>=picker.getBoundingClientRect().bottom};
+          && style.backgroundColor==='rgba(0, 0, 0, 0)' && getComputedStyle(b).filter==='none';
       },edge);
-      assert.ok(state.unchanged && state.panels.every(Boolean) && (state.above || state.below),JSON.stringify({width,edge,state}));
-      if(height>500 && edge!=='long') assert.equal(state.scrolls,false);
+      assert.ok(unchanged && await inside(actions),JSON.stringify({width,edge}));
+      const a=await actions.boundingBox();
+      if (height>500 && ['top','bottom'].includes(edge)) assert.ok(await actions.evaluate(a=>a.scrollHeight===a.clientHeight));
+      if (mobile) {
+        const p=await list.boundingBox();
+        assert.ok(await inside(list) && p.y+p.height<=a.y && a.y-p.y-p.height<=12,JSON.stringify({a,p,edge}));
+        assert.ok(Math.abs(p.x+p.width/2-a.x-a.width/2)<1);
+        assert.equal(await options.count(),width===320?5:7);
+        assert.ok(await trigger.isHidden());
+        if (edge!=='long' && height>500) {
+          const bubble=await page.locator('.message-bubble').boundingBox();
+          assert.ok(a.y+a.height<=bubble.y || p.y>=bubble.y+bubble.height,JSON.stringify({a,p,bubble}));
+          await list.locator('[data-menu-reactions]').click();
+          const expanded=await list.boundingBox();
+          assert.ok(Math.abs(expanded.y-p.y)<1 && await inside(actions));
+          assert.ok(expanded.y+expanded.height<=(await actions.boundingBox()).y);
+          await page.keyboard.press('Escape');
+          await more.click();
+          assert.ok(Math.abs((await list.boundingBox()).y-p.y)<1);
+          await page.locator('[data-menu-back]').click();
+        }
+      } else {
+        assert.ok(await list.isHidden());
+        assert.equal(await actions.locator('[data-quick-reaction]:visible').count(),4);
+        assert.ok(await trigger.isVisible());
+        if(touch) await trigger.tap(); else await trigger.hover();
+        await list.waitFor();
+        const p=await list.boundingBox();
+        assert.ok(await inside(list),JSON.stringify({width,edge,p,dim:await list.evaluate(l=>[l.clientWidth,l.scrollWidth,l.clientHeight,l.scrollHeight])}));
+        assert.ok(edge==='bottom'?p.x+p.width<=a.x+1:p.x>=a.x+a.width-1,JSON.stringify({a,p,edge}));
+        if(!touch) await options.first().hover();
+        assert.equal(await options.count(),15);
+        assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+        await page.keyboard.press('Escape');
+        assert.ok(await list.isHidden());
+        await page.mouse.move(0,0);
+      }
     }
-    const buttons=page.locator('[data-message-reaction]:visible');
-    assert.ok([5,6].includes(await buttons.count()));
     assert.equal(await page.locator('[data-action="menu-save"] use').getAttribute('href'),'#icon-star');
-    assert.ok(await page.locator('[data-action="menu-edit"]').isHidden());
-    const more=page.locator('[data-menu-more]');
-    await more.click();
-    for(const action of ['edit','pin','later','dispute-analysis']) assert.ok(await page.locator('[data-action="menu-'+action+'"]').isVisible());
-    await page.locator('[data-menu-back]').click();
-    await page.locator('[data-menu-reactions]').click();
-    assert.equal(await buttons.count(),11);
+    for(const action of ['edit','pin'])assert.ok(await page.locator('[data-action="menu-'+action+'"]').isVisible());
+    if(mobile)await more.click();
+    for(const action of ['later','dispute-analysis'])assert.ok(await page.locator('[data-action="menu-'+action+'"]').isVisible());
+    if(mobile){
+      await page.locator('[data-menu-back]').click();
+      await list.locator('[data-menu-reactions]').click();
+      assert.ok(await inside(list));
+    }else{
+      await trigger.focus();
+      await page.keyboard.press('ArrowRight');
+      assert.ok(await options.first().evaluate(n=>n===document.activeElement));
+    }
+    assert.equal(await options.count(),15);
     assert.equal(await page.locator('[data-message-reaction="😢"]').getAttribute('aria-pressed'),'true');
-    const targets=await buttons.evaluateAll(list=>list.map(button=>{
+    const targets=await options.evaluateAll(nodes=>nodes.map(button=>{
+      button.scrollIntoView({block:'nearest'});
       const r=button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))?Math.min(r.width,r.height):0;
     }));
     assert.ok(Math.min(...targets)>=(touch?44:32),JSON.stringify({width,targets}));
     await page.keyboard.press('Escape');
-    assert.ok(await more.isVisible());
-    await more.focus();
-    await page.keyboard.press('ArrowRight');
-    assert.ok(await page.locator('[data-menu-back]').isVisible());
-    await page.keyboard.press('Escape');
-    assert.ok(await more.evaluate(b=>b===document.activeElement));
+    if(mobile){
+      assert.ok(await more.isVisible());
+      await more.focus();
+      await page.keyboard.press('ArrowRight');
+      assert.ok(await page.locator('[data-menu-back]').isVisible());
+      await page.keyboard.press('Escape');
+      assert.ok(await more.evaluate(b=>b===document.activeElement));
+    }else{
+      assert.ok(await trigger.evaluate(b=>b===document.activeElement));
+      assert.ok(await list.isHidden());
+    }
     await page.keyboard.press('End');
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'menu-delete');
     await page.close();

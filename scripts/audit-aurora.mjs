@@ -96,13 +96,13 @@ async function exerciseShortcuts(context, mobile, message, editor) {
   assert.equal(await save.textContent(), 'Добавить в избранное');
   const options = menu.locator('[data-message-reaction]');
   const choices = await options.evaluateAll(nodes => nodes.map(node=>node.dataset.messageReaction));
-  assert.deepEqual(choices,['❤️','👍','😂','🔥','😮','😢','🙏','🎯','🙌','🤝','🗑️']);
+  assert.deepEqual(choices,['❤️','👎','👍','🌚','🔥','🥰','👏','😂','😮','😢','🙏','🎯','🙌','🤝','🗑️']);
   const original = await message.innerText();
   const badge = page.locator('.message-row[data-message-id="' + id + '"] .message-reaction.is-single.is-mine');
   for (const [index,emoji] of choices.entries()) {
     if (index) await openMenu();
     const option = options.nth(index);
-    if (!await option.isVisible()) await activate(menu.locator('[data-menu-reactions]'));
+    if (!await option.isVisible()) await activate(menu.locator(mobile ? '[data-menu-reactions]' : '[data-message-action="more-reactions"]'));
     assert.equal(await option.getAttribute('aria-pressed'), 'false');
     await write(option, 'reactions', 'PUT');
     await badge.waitFor();
@@ -113,7 +113,7 @@ async function exerciseShortcuts(context, mobile, message, editor) {
     assert.ok(Math.abs(box.width - diameter) < .01 && Math.abs(box.height - diameter) < .01, JSON.stringify(box));
     if (index%2) {
       await openMenu();
-      if (!await option.isVisible()) await activate(menu.locator('[data-menu-reactions]'));
+      if (!await option.isVisible()) await activate(menu.locator(mobile ? '[data-menu-reactions]' : '[data-message-action="more-reactions"]'));
       assert.equal(await option.getAttribute('aria-pressed'), 'true');
       await write(option, 'reactions', 'PUT');
     } else await write(badge, 'reactions', 'PUT');

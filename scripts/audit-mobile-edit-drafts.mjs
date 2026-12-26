@@ -79,7 +79,7 @@ try {
       assert.equal(await page.locator('[data-message-menu]').isVisible(),false,'Scrolling cancels delayed menu');
     }
     await row.locator('.message-body').click({button:'right'});
-    await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
+    await page.locator('[data-action="menu-edit"]').click();
     const draft=`Несохранённая правка ${name}, которая должна пережить смену чата.`;
     const editor=page.locator('[data-inline-message-editor] .inline-message-edit-input');
     if(!baseline) {
@@ -117,7 +117,7 @@ try {
       assert.equal(await editor.count(),0,'Explicit cancel closes the editor immediately');
       assert.equal(await page.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('takt.message-edit.')&&key.endsWith(`:1:${id}`)),message.id),false,'Cancel cannot recreate the journal during textarea removal');
       for(const method of ['pointer','focused-activation']) {
-        await row.locator('.message-body').click({button:'right'});await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
+        await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
         assert.equal(await editor.evaluate(node=>node.value),'Версия с другого устройства','Reopening starts from the message, not the cancelled draft');
         await editor.fill(`Отменённая правка ${method}`);
         const cancel=page.locator('[data-action="inline-edit-cancel"]');
@@ -127,7 +127,7 @@ try {
       }
       await page.reload();await open(1);
       assert.equal(await editor.count(),0,'Explicit cancel clears the edit draft');
-      await row.locator('.message-body').click({button:'right'});await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
+      await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
       await editor.fill('Сохранённая правка');
       const savedResponse=page.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===`/api/messages/${message.id}`);
       if(width>=821) await editor.press('Enter');else await page.locator('.inline-message-edit-save').click();
@@ -137,7 +137,7 @@ try {
       assert.equal(await editor.count(),0,'Saving clears the edit journal');
       await page.waitForFunction(id=>document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent==='Сохранённая правка',message.id);
       assert.equal(await row.locator('.message-body').innerText(),'Сохранённая правка');
-      await row.locator('.message-body').click({button:'right'});await page.locator('[data-menu-more]').click(); await page.locator('[data-action="menu-edit"]').click();
+      await row.locator('.message-body').click({button:'right'});await page.locator('[data-action="menu-edit"]').click();
       await editor.fill('Сохранить даже после удаления оригинала');
       await context.request.delete(base+`/api/messages/${message.id}`,{headers});
       await page.locator('.inline-edit-recovery').waitFor();
