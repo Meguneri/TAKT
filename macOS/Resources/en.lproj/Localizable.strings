@@ -146,6 +146,7 @@
 "Данные и память" = "Data and storage";
 "Данные изменились. Обновите чат и проверьте черновик." = "The data changed. Refresh the chat and review your draft.";
 "Данные профиля изменились. Откройте настройки заново." = "Profile changed. Reopen settings.";
+"Дата начала позже даты окончания" = "The start date is after the end date";
 "Действие необратимо." = "This action can’t be undone.";
 "Действия" = "Actions";
 "Действия с чатом" = "Chat actions";

@@ -2,6 +2,27 @@ import XCTest
 @testable import TaktCore
 
 final class SearchPreviewTests:XCTestCase {
+    func testIndependentLocalDatesUseTheWholeDayAndRespectDaylightSaving() throws {
+        var calendar = Calendar(identifier:.gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier:"America/New_York"))
+        let iso = ISO8601DateFormatter()
+        let spring = try XCTUnwrap(iso.date(from:"2026-03-08T16:30:00Z"))
+        let autumn = try XCTUnwrap(iso.date(from:"2026-11-01T06:00:00Z"))
+        func range(_ from:Date?,_ through:Date?) -> SearchDates {
+            SearchDates(from:from,through:through,calendar:calendar)
+        }
+        XCTAssertEqual(range(nil,nil).parameters,[:])
+        XCTAssertTrue(range(nil,nil).isEmpty)
+        XCTAssertFalse(range(nil,spring).isEmpty)
+        XCTAssertFalse(range(autumn,nil).isEmpty)
+        XCTAssertEqual(range(spring,nil).parameters,["from":"2026-03-08T05:00:00.000Z"])
+        XCTAssertEqual(range(nil,spring).parameters,["until":"2026-03-09T04:00:00.000Z"])
+        XCTAssertEqual(range(autumn,autumn).parameters,
+                       ["from":"2026-11-01T04:00:00.000Z","until":"2026-11-02T05:00:00.000Z"])
+        XCTAssertNil(range(autumn,spring).parameters)
+        XCTAssertFalse(range(autumn,spring).isEmpty)
+    }
+
     private func highlighted(_ snippet:SearchPreview) -> String {
         snippet.parts.filter(\.highlighted).map(\.text).joined(separator:"|")
     }

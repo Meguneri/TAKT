@@ -211,8 +211,9 @@ private struct FindPanel:View {
     @State private var restore:SharedReturn?
     @State private var anchor:Int?
     @State private var failed = false
-    @State private var useDates = false
-    @State private var from = Date.now.addingTimeInterval(-7*86400)
+    @State private var useFrom = false
+    @State private var useUntil = false
+    @State private var from = Calendar.current.date(byAdding:.day,value:-7,to:.now) ?? Date.now
     @State private var until = Date.now
     @State private var rows = [SearchItem]()
     @State private var filteredShared = [SearchItem]()
@@ -221,14 +222,15 @@ private struct FindPanel:View {
     @State private var token = UUID()
     @FocusState private var focus:Bool
     private struct Filters:Equatable {
-        let generation:Int, chat:Int, kind:String, query:String, sender:String, from:Date?, until:Date?
+        let generation:Int, chat:Int, kind:String, query:String, sender:String, dates:SearchDates
+        var isEmpty:Bool { chat == 0 && kind == "all" && query.isEmpty && sender.isEmpty && dates.isEmpty }
     }
     private struct FilteredMedia:Equatable {
         let count:Int, query:String, token:UUID
     }
     private var version:Filters {
         Filters(generation:client.generation,chat:chat,kind:kind,query:shared ? "" : query.trimmed,
-                sender:sender.trimmed,from:useDates ? from : nil,until:useDates ? until : nil)
+                sender:sender.trimmed,dates:SearchDates(from:useFrom ? from : nil,through:useUntil ? until : nil))
     }
     private var choices:[String] { shared ? ["media","photos","videos","gifs","stickers","files","links"] : ["all","media","files","audio","links"] }
     private var filtered:[SearchItem] {
@@ -239,8 +241,20 @@ private struct FindPanel:View {
         client.chats.filter { $0.id > 0 && !$0["removed_at"].present && !$0["trashed_at"].present }
     }
     private var matchingChats:[Value] {
-        guard !shared, chat == 0, !query.trimmed.isEmpty, sender.trimmed.isEmpty, kind == "all", !useDates else { return [] }
+        guard !shared, chat == 0, !query.trimmed.isEmpty, sender.trimmed.isEmpty, kind == "all", version.dates.isEmpty else { return [] }
         return Array(scopes.filter { SearchPreview.matches(chat:$0,query:query) }.prefix(8))
+    }
+    private var startDay:some View {
+        HStack(spacing:6) {
+            Toggle("С",isOn:$useFrom)
+            DatePicker("С",selection:$from,displayedComponents:.date).labelsHidden().disabled(!useFrom)
+        }.fixedSize()
+    }
+    private var endDay:some View {
+        HStack(spacing:6) {
+            Toggle("По",isOn:$useUntil)
+            DatePicker("По",selection:$until,displayedComponents:.date).labelsHidden().disabled(!useUntil)
+        }.fixedSize()
     }
     private static var names: [String: String] { ["all":ui("Все"),"media":ui("Медиа"),"photos":ui("Фото"),"videos":ui("Видео"),"gifs":"GIF","stickers":ui("Стикеры"),
                                 "files":ui("Файлы"),"audio":ui("Аудио"),"links":ui("Ссылки")] }
@@ -261,23 +275,22 @@ private struct FindPanel:View {
                         Text(verbatim:room.title).lineLimit(1).tag(room.id)
                     }
                 }.pickerStyle(.menu)
-                HStack {
-                    Toggle("Период",isOn:$useDates)
-                    if useDates {
-                        DatePicker("С",selection:$from,in:...until,displayedComponents:.date).fixedSize()
-                        DatePicker("По",selection:$until,in:from...,displayedComponents:.date).fixedSize()
-                    }
-                    Spacer()
-                }
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:16) { Text("Период"); startDay; endDay }.fixedSize()
+                    VStack(alignment:.leading,spacing:6) { startDay; endDay }
+                }.frame(maxWidth:.infinity,alignment:.leading)
             }
             let matches = matchingChats
             let results = filtered
-            if busy && rows.isEmpty { ProgressView().controlSize(.small) }
+            if !shared && !version.dates.isValid {
+                EmptyList(ui("Дата начала позже даты окончания"))
+            }
+            else if busy && rows.isEmpty { ProgressView().controlSize(.small) }
             else if failed && rows.isEmpty {
                 Button("Повторить") { Task { await load(next:false) } }
             }
             else if results.isEmpty && matches.isEmpty && before == 0 {
-                EmptyList(!shared && chat == 0 && query.isEmpty && sender.isEmpty && kind == "all" ? ui("Введите текст или выберите фильтр") : ui("Здесь ничего нет"))
+                EmptyList(!shared && version.isEmpty ? ui("Введите текст или выберите фильтр") : ui("Здесь ничего нет"))
             }
             ScrollViewReader { proxy in
               ScrollView {
@@ -343,22 +356,17 @@ private struct FindPanel:View {
         if !next { before = 0; rows = []; filteredShared = []; anchor = nil }
         defer { if token == request { busy = false } }
         do {
-            var params = ["kind":kind]
+            var params = ["kind":filter.kind]
             if shared {
                 params["limit"] = "24"
             } else {
+                guard !filter.isEmpty, let bounds = filter.dates.parameters else { return }
                 if !next { try await Task.sleep(for:.milliseconds(270)) }
-                if useDates {
-                    let c = Calendar.current
-                    let iso = ISO8601DateFormatter()
-                    iso.formatOptions.insert(.withFractionalSeconds)
-                    params["from"] = iso.string(from:c.startOfDay(for:from))
-                    params["until"] = iso.string(from:c.date(byAdding:.day,value:1,to:c.startOfDay(for:until)) ?? until)
-                }
+                guard !Task.isCancelled, token == request, filter == version else { return }
+                params.merge(bounds) { _, date in date }
                 params["q"] = String(filter.query.unicodeScalars.prefix(200))
                 params["sender"] = String(filter.sender.unicodeScalars.prefix(80))
-                if chat > 0 { params["chat_id"] = String(chat) }
-                if chat == 0 && kind == "all" && !useDates && filter.query.isEmpty && filter.sender.isEmpty { return }
+                if filter.chat > 0 { params["chat_id"] = String(filter.chat) }
             }
             var cursor = before
             let route = shared ? "chats/\(chat)/shared" : "search"

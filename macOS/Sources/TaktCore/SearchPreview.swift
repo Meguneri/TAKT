@@ -1,5 +1,32 @@
 import Foundation
 
+/// User-facing dates are inclusive local days. The API uses an exclusive end.
+public struct SearchDates: Equatable, Sendable {
+    private let lower:Date?
+    private let upper:Date?
+    public let isValid:Bool
+    public var isEmpty:Bool { isValid && lower == nil && upper == nil }
+
+    public init(from:Date?,through:Date?,calendar:Calendar = .current) {
+        lower = from.map { calendar.startOfDay(for:$0) }
+        upper = through.flatMap { calendar.dateInterval(of:.day,for:$0)?.end }
+        if let lower, let upper { isValid = lower < upper }
+        else { isValid = through == nil || upper != nil }
+    }
+
+    /// Invalid bounds must never fall back to an unrestricted search.
+    public var parameters:[String:String]? {
+        guard isValid else { return nil }
+        guard !isEmpty else { return [:] }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions.insert(.withFractionalSeconds)
+        var result = [String:String]()
+        if let lower { result["from"] = iso.string(from:lower) }
+        if let upper { result["until"] = iso.string(from:upper) }
+        return result
+    }
+}
+
 /// A plain-text excerpt for navigation. Only visible text participates in
 /// highlighting. Tapping the result still uses the original message ID.
 public struct SearchPreview: Sendable {
