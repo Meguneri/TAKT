@@ -1,21 +1,37 @@
+[CmdletBinding(DefaultParameterSetName='Shareable')]
 param(
     [string]$Serial,
+    [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$')]
     [string]$PackageName = 'chat.meguneri.takt',
     [string]$OutputDirectory,
+    [Parameter(ParameterSetName='Shareable')]
+    [ValidateSet('Inventory','Idle','Scroll','Typing','Locked','Background','Rotation','Doze')]
+    [string]$Scenario = 'Inventory',
+    [Parameter(ParameterSetName='Shareable')]
+    [ValidateRange(1,3600)][int]$Seconds = 60,
+    [Parameter(ParameterSetName='Shareable')]
+    [ValidateRange(1,300)][int]$IntervalSeconds = 10,
+    [Parameter(ParameterSetName='Shareable')]
+    [switch]$Checklist,
+    [Parameter(ParameterSetName='Private')]
+    [switch]$PrivateInventory,
+    [Parameter(ParameterSetName='Private')]
     [switch]$ExerciseDisplay
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDirectory) {
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $OutputDirectory = Join-Path $repoRoot "output\device-matrix\$stamp"
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $reportPath = Join-Path $OutputDirectory 'report.json'
+if (Test-Path -LiteralPath $reportPath) { throw 'Choose a fresh output directory to preserve the previous report.' }
 
 $adbCommand = Get-Command adb.exe -ErrorAction SilentlyContinue
+if (-not $adbCommand) { $adbCommand = Get-Command adb -CommandType Application -ErrorAction SilentlyContinue }
 if (-not $adbCommand) {
     $sdkRoot = [Environment]::GetEnvironmentVariable('ANDROID_HOME', 'Process')
     if (-not $sdkRoot) { $sdkRoot = [Environment]::GetEnvironmentVariable('ANDROID_HOME', 'User') }
@@ -34,7 +50,7 @@ $deviceListing = & $adb devices -l
 if ($LASTEXITCODE -ne 0) { throw 'adb devices -l failed.' }
 $connected = @($deviceListing | Select-String '^([^\s]+)\s+device(?:\s|$)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
 if ($Serial) {
-    if ($connected -notcontains $Serial) { throw "Android device '$Serial' is not connected and authorized." }
+    if ($connected -cnotcontains $Serial) { throw 'The selected Android device is not connected and authorized.' }
 }
 elseif ($connected.Count -eq 1) {
     $Serial = $connected[0]
@@ -50,7 +66,7 @@ elseif ($connected.Count -eq 0) {
     throw "No authorized Android device is connected. Evidence was written to $reportPath"
 }
 else {
-    throw "Several Android devices are connected; pass -Serial explicitly: $($connected -join ', ')"
+    throw 'Several Android devices are connected. Pass -Serial explicitly.'
 }
 
 function Invoke-AdbShell([string[]]$Arguments) {
@@ -67,19 +83,30 @@ function Write-Setting([string]$Namespace, [string]$Name, [string]$Value) {
     Invoke-AdbShell @('settings', 'put', $Namespace, $Name, $Value) | Out-Null
 }
 
-$model = Invoke-AdbShell @('getprop', 'ro.product.model')
-$product = Invoke-AdbShell @('getprop', 'ro.product.name')
-$fingerprint = Invoke-AdbShell @('getprop', 'ro.build.fingerprint')
 $hardware = Invoke-AdbShell @('getprop', 'ro.hardware')
-$abi = Invoke-AdbShell @('getprop', 'ro.product.cpu.abilist')
 $sdk = Invoke-AdbShell @('getprop', 'ro.build.version.sdk')
 $physicalCharacteristic = Invoke-AdbShell @('getprop', 'ro.boot.qemu')
-if ($physicalCharacteristic -eq '1' -or $hardware -match 'ranchu|goldfish') {
-    throw "Device '$Serial' is an emulator. Physical hardware evidence is required."
+$kernelQemu = Invoke-AdbShell @('getprop', 'ro.kernel.qemu')
+if ($Serial -match '^emulator-' -or $physicalCharacteristic -eq '1' -or $kernelQemu -eq '1' -or $hardware -match 'ranchu|goldfish') {
+    throw 'Emulator rejected. Physical hardware evidence is required.'
 }
 
 $packagePath = & $adb -s $Serial shell pm path $PackageName 2>&1
 $packageInstalled = $LASTEXITCODE -eq 0 -and ($packagePath -join '') -match '^package:'
+if (-not $PrivateInventory -and -not $ExerciseDisplay) {
+    . (Join-Path $PSScriptRoot 'android-device-evidence.ps1')
+    $publicReport = New-AndroidEvidence
+    $publicReport | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+    Write-Host "Shareable Android report: $reportPath"
+    return
+}
+
+# Legacy, explicitly requested local inventory. Raw Android dumps contain private data.
+Write-Warning 'Private mode. Do not share report.json. Run without -PrivateInventory or -ExerciseDisplay to export a redacted report.'
+$model = Invoke-AdbShell @('getprop', 'ro.product.model')
+$product = Invoke-AdbShell @('getprop', 'ro.product.name')
+$fingerprint = Invoke-AdbShell @('getprop', 'ro.build.fingerprint')
+$abi = Invoke-AdbShell @('getprop', 'ro.product.cpu.abilist')
 $fontScale = Read-Setting 'system' 'font_scale'
 $accelerometerRotation = Read-Setting 'system' 'accelerometer_rotation'
 $userRotation = Read-Setting 'system' 'user_rotation'
@@ -114,6 +141,7 @@ if ($ExerciseDisplay) {
 }
 
 $report = [ordered]@{
+    privacy = 'Private'
     at = (Get-Date).ToUniversalTime().ToString('o')
     status = 'Collected'
     serial = $Serial

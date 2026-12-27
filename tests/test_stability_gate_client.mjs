@@ -378,8 +378,14 @@ test('typing audit observes synthetic group state before background refresh can 
   assert.doesNotMatch(audit, /window\.__typingAudit\.type\(true\)\);\s*await page\.waitForTimeout/);
 });
 
-test('the physical Android matrix collector is evidence-based and restores display settings', () => {
+test('the physical Android matrix uses a read-only shareable default and isolates the explicit display exercise', () => {
   const matrix = read('../scripts/check-android-device-matrix.ps1');
+  const evidence = read('../scripts/android-device-evidence.ps1');
+  assert.match(matrix, /if \(-not \$PrivateInventory -and -not \$ExerciseDisplay\)[\s\S]*?New-AndroidEvidence[\s\S]*?return\s*\}/);
+  assert.doesNotMatch(evidence, /settings',\s*'put|force-idle|force-stop|logcat|screencap|fingerprint|serial\s*=|dumpsys',\s*'notification'/i);
+  assert.match(evidence, /appCpuPercent[\s\S]+deepIdle/);
+  assert.match(evidence, /operatorChecks = Read-OperatorChecks/);
+  assert.match(evidence, /dischargeMilliAh/);
   assert.match(matrix, /adb(?:\.exe)?['"]?\s+devices\s+-l/i);
   assert.match(matrix, /@\('dumpsys', 'input_method'\)/i);
   assert.match(matrix, /@\('dumpsys', 'media\.camera'\)/i);
