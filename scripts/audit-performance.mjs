@@ -54,11 +54,20 @@ const visiblePreviewsReady = display => {
 };
 const revealPreviews = async (page, timeout) => {
   const photos = page.locator('.message-area .attachment-image');
+  // scrollIntoView alone sends no reading intent. The chat can still be
+  // following the last message while decoded previews change row sizes.
+  await page.locator('.message-area').evaluate(area =>
+    area.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true})));
   for (let index = 3; index >= 0; --index) {
     await photos.nth(index).scrollIntoViewIfNeeded({timeout});
     await page.waitForFunction(i => {
-      const image = document.querySelectorAll('.message-area .attachment-image img')[i];
-      return image?.complete && image.naturalWidth > 96 && image.dataset.previewQuality === 'display';
+      // Cross-fades can temporarily mount two images in one tile.
+      const area = document.querySelector('.message-area');
+      const tile = area?.querySelectorAll('.attachment-image')[i];
+      const image = tile?.querySelector('img[data-preview-quality="display"]:not(.attachment-preview-upgrade):not(.attachment-preview-retained)');
+      if (!image?.complete || image.naturalWidth <= 96) return false;
+      const rect = tile.getBoundingClientRect(), bounds = area.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
     }, index, {timeout});
   }
   assert.equal(await photos.count(), 4);
@@ -904,6 +913,11 @@ try {
       rows:[...document.querySelectorAll('.message-row')].slice(-5).map(row=>({id:row.dataset.messageId,text:row.querySelector('.message-body')?.textContent})),
       composer:document.querySelector('[data-message-input]')?.value,
       sendBusy:document.querySelector('[data-action="send"]')?.getAttribute('aria-busy'),
+      scrollTop:document.querySelector('.message-area')?.scrollTop,
+      photos:[...document.querySelectorAll('.message-area .attachment-image')].slice(-4).map(tile=>({
+        id:tile.closest('.message-row')?.dataset.messageId,top:Math.round(tile.getBoundingClientRect().top),
+        frames:[...tile.querySelectorAll('img')].map(img=>[img.dataset.previewQuality,img.naturalWidth,img.complete]),
+      })),
       toasts:[...document.querySelectorAll('[role="status"],[role="alert"]')].map(node=>node.textContent).slice(-10),
       videos:[...document.querySelectorAll('.attachment-video')].slice(-3).map(card=>({id:card.closest('.message-row')?.dataset.messageId,
         image:card.querySelector('img')&&{complete:card.querySelector('img').complete,width:card.querySelector('img').naturalWidth,src:card.querySelector('img').getAttribute('src')}})),
