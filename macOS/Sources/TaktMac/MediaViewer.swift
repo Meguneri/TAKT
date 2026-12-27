@@ -10,13 +10,14 @@ struct MediaStrip:View {
     var sharedChat = 0
     var body:some View {
         let files = row.attachments
+        let origin = MediaOrigin(row,sharedChat:sharedChat,owner:client.account.id,rooms:client.chats)
         let cols = files.count >= 5 ? 3 : files.count > 1 ? 2 : 1
         let compact = cols > 1
         let w = compact ? (limit - CGFloat(cols-1)*4) / CGFloat(cols) : min(limit,342)
         LazyVGrid(columns:Array(repeating:GridItem(.fixed(w),spacing:4),count:cols),alignment:.leading,spacing:4) {
             ForEach(Array(files.enumerated()),id:\.element.id) { index,file in
-                MediaTile(file:file,width:w,compact:compact) {
-                    guard let origin = MediaOrigin(row,sharedChat:sharedChat,owner:client.account.id,rooms:client.chats) else { return }
+                MediaTile(file:file,width:w,compact:compact,origin:origin) {
+                    guard let origin, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
                     client.panel = .viewer(files,index,origin)
                 }
             }
@@ -29,6 +30,7 @@ private struct MediaTile:View {
     let file:Value
     let width:CGFloat
     let compact:Bool
+    let origin:MediaOrigin?
     let open:()->Void
     @State private var revealed = false
     @State private var picture:NSImage?
@@ -65,13 +67,13 @@ private struct MediaTile:View {
                         }.frame(width:width,height:height).clipShape(RoundedRectangle(cornerRadius:11))
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(file.safeName)
-                    DownloadButton(file:file).foregroundStyle(.white).background(.black.opacity(0.51),in:Capsule()).padding(6)
+                    DownloadButton(file:file,origin:origin).foregroundStyle(.white).background(.black.opacity(0.51),in:Capsule()).padding(6)
                 }.task(id:file.id) {
                     do { picture = try await client.media.picture(file,variant:compact ? "thumb" : "display") }
                     catch { if !Task.isCancelled { unavailable = true } }
                 }
             } else if file.audioFile && !compact {
-                VoicePlayer(file:file)
+                VoicePlayer(file:file,inlineOrigin:origin)
             } else {
                 HStack {
                     Button(action:open) {
@@ -81,7 +83,7 @@ private struct MediaTile:View {
                             Text(file.prettySize).font(.caption)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }.buttonStyle(.plain)
-                    DownloadButton(file:file)
+                    DownloadButton(file:file,origin:origin)
                 }.padding(7).frame(width:width)
             }
         }
@@ -344,7 +346,9 @@ private struct Speed:View {
 private struct VoicePlayer:View {
     @EnvironmentObject var client:MacClient
     let file:Value
+    // Only the full viewer requires a matching open panel for playback.
     var origin:MediaOrigin? = nil
+    var inlineOrigin:MediaOrigin? = nil
     @StateObject private var movie = Movie()
     var body:some View {
         VStack(alignment:.leading) {
@@ -361,7 +365,7 @@ private struct VoicePlayer:View {
                     Text(String(format:"%d:%02d",Int(movie.elapsed)/60,Int(movie.elapsed)%60)).font(.caption.monospacedDigit())
                 } else { Text("Голосовое").font(.callout); Spacer() }
                 Speed(movie:movie)
-                DownloadButton(file:file)
+                DownloadButton(file:file,origin:inlineOrigin ?? origin)
             }
             if !movie.error.isEmpty { Text(movie.error).font(.caption) }
         }.onDisappear { movie.stop() }
@@ -396,7 +400,7 @@ struct Viewer:View {
                     Text("\(position+1) / \(files.count)").monospacedDigit()
                     Glyph("chevron.right",ui("Вперёд")) { change(1) }.keyboardShortcut(.rightArrow,modifiers:[])
                 }
-                Text(verbatim:file.safeName).lineLimit(1).truncationMode(.middle)
+                Text(verbatim:shouldReveal ? ui("Спойлер") : file.safeName).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if file.imageFile && !shouldReveal {
                     Glyph("minus.magnifyingglass",ui("Уменьшить")) { zoom = max(0.5,zoom-0.25) }
@@ -417,7 +421,7 @@ struct Viewer:View {
                     }.fixedSize()
                     Speed(movie:movie)
                 }
-                DownloadButton(file:file)
+                if !shouldReveal { DownloadButton(file:file,origin:origin) }
                 Glyph("xmark",ui("Закрыть")) { client.panel = nil }.keyboardShortcut(.cancelAction)
             }
             Group {

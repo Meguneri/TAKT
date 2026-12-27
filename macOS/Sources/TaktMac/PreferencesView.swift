@@ -267,7 +267,8 @@ private struct AppearanceSettings:View {
                         if let url = LinkPolicy.external(client.artInfo["source_page"].string) { Link("Источник",destination:url) }
                         let download = client.artInfo["download"].string
                         if download.hasPrefix("/api/appearance/aestryon/original/") {
-                            DownloadButton(file:["name":"Aestryon.jpg"],path:download)
+                            let name = MediaSaveRequest.wallpaperName(client.artInfo["original"].string)
+                            DownloadButton(file:["name":.text(name)],path:download)
                         }
                     } else {
                         Text("\(settings.wallpaper+1)/\(Preferences.wallpapers.count)").monospacedDigit()

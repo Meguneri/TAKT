@@ -1,4 +1,5 @@
 import CoreServices
+import Darwin
 import SwiftUI
 import AppKit
 import CryptoKit
@@ -218,31 +219,93 @@ private extension Character {
             catch { show(ui("Не удалось сохранить файл")) }
         }
     }
-    func download(_ media:Value,path:String? = nil) {
-        let key = path ?? "attachments/\(media.id)"
-        guard downloads[key] == nil else { return }
-        let sheet = NSSavePanel()
-        sheet.nameFieldStringValue = media.safeName
-        guard sheet.runModal() == .OK, let url = sheet.url else { return }
-        downloads[key] = 0
-        perform { [self] in
-            defer { downloads[key] = nil }
-            let bytes = try await api.bytes(key,query:path == nil ? ["download":"1"] : [:]) { [weak self] amount in
-                Task { @MainActor in
-                    if self?.downloads[key] != nil { self?.downloads[key] = amount }
+    private func permitsSave(_ source:MediaSaveRequest) -> Bool {
+        currentRecipient && source.visible(owner:account.id,generation:generation,rooms:chats)
+    }
+
+    func download(_ source:MediaSaveRequest) {
+        guard permitsSave(source), downloads.begin(source) else { return }
+        let panel = NSSavePanel()
+        downloadPanel = panel
+        panel.nameFieldStringValue = source.name
+        let result = panel.runModal()
+        downloadPanel = nil
+        guard downloads.choosing == source, permitsSave(source), result == .OK, let url = panel.url else {
+            _ = downloads.confirm(source,at:nil)
+            return
+        }
+        guard downloads.confirm(source,at:MediaDestination(url)) else {
+            show(ui("Не удалось сохранить файл"))
+            return
+        }
+        runDownloads()
+    }
+
+    func cancelDownloads(where shouldCancel:(MediaSaveRequest) -> Bool) {
+        guard !downloads.empty else { return }
+        let choosing = downloads.choosing
+        for id in downloads.cancel(where:shouldCancel) { downloadTasks[id]?.cancel() }
+        if choosing != nil && downloads.choosing == nil { downloadPanel?.cancel(nil) }
+    }
+
+    private func runDownloads() {
+        while let job = downloads.next() {
+            downloadTasks[job.id] = Task { [self] in
+                var retry = false
+                defer {
+                    downloadTasks[job.id] = nil
+                    downloads.finish(job,retry:retry)
+                    runDownloads()
+                }
+                do { try await saveDownload(job) }
+                catch {
+                    guard !Task.isCancelled, downloads.isActive(job), permitsSave(job.source),
+                          !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+                    if MediaSaveRequest.canRetry(error) { retry = true }
+                    else if error is ServiceError { handle(error) }
+                    else { show(ui("Не удалось сохранить файл")) }
                 }
             }
-            if path == nil && media["size"].int > 0 && media["size"].int != bytes.count {
-                throw ServiceError(ui("Размер файла изменился. Скачайте его повторно."))
-            }
-            try await Task.detached(priority:.utility) {
-                try bytes.write(to:url,options:.atomic)
-                var target = url, values = URLResourceValues()
-                values.quarantineProperties = [kLSQuarantineTypeKey as String:kLSQuarantineTypeOtherDownload as String,
-                                               kLSQuarantineAgentNameKey as String:ui("Такт")]
-                try target.setResourceValues(values)
-            }.value
         }
+    }
+
+    private func saveDownload(_ job:MediaDownloadQueue.Job) async throws {
+        let source = job.source, url = job.destination.url
+        guard let token = await api.mediaSession(owner:source.owner) else {
+            if phase == .offline { throw URLError(.notConnectedToInternet) }
+            throw ServiceError(ui("Не удалось сохранить файл"))
+        }
+        guard !Task.isCancelled, downloads.isActive(job), permitsSave(source) else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard job.destination.unchanged else { throw CocoaError(.fileWriteFileExists) }
+        let folder = try FileManager.default.url(for:.itemReplacementDirectory,in:.userDomainMask,
+                                                 appropriateFor:url,create:true)
+        var staged = folder.appendingPathComponent(UUID().uuidString)
+        let empty = MediaDestination(staged)
+        defer {
+            // Remove only our empty staging directory, never its contents.
+            if empty?.unchanged == true { _ = rmdir(folder.path) }
+        }
+        let saved = try await api.saveMedia(source.path,query:source.origin == nil ? [:] : ["download":"1"],
+                                            owner:source.owner,expectedSize:source.expectedSize,to:staged) { [weak self] amount in
+            Task { @MainActor in
+                guard let self, self.downloads.isActive(job) else { return }
+                self.downloads.progress(job,percent:amount)
+            }
+        }
+        defer { saved.removeIfOwned(staged) }
+        // This is the last suspension before publication. An old session or
+        // revoked source must never touch the user's selected destination.
+        guard await api.mediaSession(owner:source.owner) == token,
+              !Task.isCancelled, downloads.isActive(job), permitsSave(source) else { return }
+        guard saved.matches(staged) else { throw CocoaError(.fileWriteUnknown) }
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String:kLSQuarantineTypeOtherDownload as String,
+                                       kLSQuarantineAgentNameKey as String:ui("Такт")]
+        try staged.setResourceValues(values)
+        guard saved.matches(staged) else { throw CocoaError(.fileWriteUnknown) }
+        try job.destination.publish(staged)
     }
     func follow(_ url:URL) {
         if let key = LinkPolicy.invite(url) { panel = .sharedLink(key); return }
@@ -257,14 +320,31 @@ struct DownloadButton:View {
     @EnvironmentObject var client:MacClient
     let file:Value
     var path:String? = nil
+    var origin:MediaOrigin? = nil
     var body:some View {
-        let key = path ?? "attachments/\(file.id)"
-        Button { client.download(file,path:path) } label: {
-            if let value = client.downloads[key] {
-                Text("\(value)%").font(.caption2.monospacedDigit()).frame(width:36,height:30)
-            } else {
-                Image(systemName:"arrow.down.to.line").frame(width:36,height:30)
-            }
-        }.buttonStyle(.plain).help("Сохранить как…").accessibilityLabel("Сохранить файл")
+        let source = MediaSaveRequest(file:file,name:file.safeName,path:path,origin:origin,
+                                   owner:client.account.id,generation:client.generation)
+        let state = source.flatMap { client.downloads.state($0.path) }
+        Button { if let source { client.download(source) } } label: {
+            Group {
+                switch state {
+                case .queued: Image(systemName:"clock")
+                case .receiving(let value?): Text(verbatim:"\(value)%").font(.caption2.monospacedDigit())
+                case .receiving(nil): ProgressView().controlSize(.small)
+                case nil: Image(systemName:"arrow.down.to.line")
+                }
+            }.frame(width:36,height:30)
+        }.buttonStyle(.plain).disabled(state != nil || source == nil)
+            .help("Сохранить как…").accessibilityLabel("Сохранить файл")
+            .accessibilityValue(Text(verbatim:description(state)))
+    }
+    private func description(_ state:MediaDownloadQueue.State?) -> String {
+        switch state {
+        case .queued: return ui("В очереди")
+        case .receiving(100): return ui("Сохраняем…")
+        case .receiving(let value?): return "\(value)%"
+        case .receiving(nil): return ui("Скачивание")
+        case nil: return ""
+        }
     }
 }

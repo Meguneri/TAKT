@@ -83,7 +83,9 @@ enum Panel: Identifiable {
     @Published var favorites:[Value] = []
     var favoritesReady = false
     var favoriteChanges = Set<String>()
-    @Published var downloads:[String:Int] = [:]
+    @Published var downloads = MediaDownloadQueue()
+    var downloadTasks:[UUID:Task<Void,Never>] = [:]
+    weak var downloadPanel:NSSavePanel?
     @Published var artInfo: Value = .none
     @Published var confirmation: Confirmation?
     private var observations = Set<AnyCancellable>()
@@ -115,6 +117,10 @@ enum Panel: Identifiable {
         phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
     }
     override func changed() {
+        if !downloads.empty {
+            let owner = account.id, token = generation, rooms = chats
+            cancelDownloads { !$0.visible(owner:owner,generation:token,rooms:rooms) }
+        }
         if let bookmark = materialsReturn, !canRestore(bookmark,loading:loading) { materialsReturn = nil }
         if case .shared(_,let bookmark?)? = panel, !canRestore(bookmark) { panel = nil }
         if let viewerOrigin, !viewerOrigin.visible(owner:account.id,rooms:chats) { panel = nil }
@@ -126,6 +132,7 @@ enum Panel: Identifiable {
         }
     }
     override func accessChanged(_ chatID:Int) {
+        cancelDownloads { $0.origin?.chat == chatID }
         if materialsReturn?.chat == chatID { materialsReturn = nil }
         recorder.cancel()
         selectedMessages = []
@@ -136,6 +143,7 @@ enum Panel: Identifiable {
         confirmation = nil
     }
     override func messagesDeleted(_ ids:Set<Int>,in chatID:Int) {
+        cancelDownloads { $0.origin?.removed(in:chatID,ids:ids) == true }
         if let bookmark = materialsReturn, bookmark.chat == chatID, ids.contains(bookmark.message) {
             materialsReturn = nil
         }
@@ -212,6 +220,8 @@ enum Panel: Identifiable {
     }
     override func receivedSignal(_ event: Value) { call.consume(event) }
     override func signedOut(revoked: Bool) {
+        cancelDownloads { _ in true }
+        coordinator?.drainDownloads(self)
         settings.stopAppearance()
         recorder.cancel()
         call.reset()

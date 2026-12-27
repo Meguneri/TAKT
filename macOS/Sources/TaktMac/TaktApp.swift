@@ -43,6 +43,19 @@ private final class SessionSlot: @unchecked Sendable {
     private var entering = false
     private var attempt = 0
     private var pendingNotification: [String:Int]?
+    private(set) var downloadCleanup:Task<Void,Never>?
+
+    func drainDownloads(_ client:MacClient) {
+        client.cancelDownloads { _ in true }
+        let tasks = Array(client.downloadTasks.values)
+        guard !tasks.isEmpty else { return }
+        let previous = downloadCleanup
+        downloadCleanup = Task {
+            await previous?.value
+            for task in tasks { await task.value }
+        }
+    }
+
     var loginAPI: TaktAPI { candidate }
 
     private func prepare(_ device: DeviceSession = DeviceSession()) {
@@ -84,6 +97,7 @@ private final class SessionSlot: @unchecked Sendable {
         catch { if active.currentRecipient { active.handle(error) }; return }
         guard active.currentRecipient, !loading else { return }
         guard !active.call.busy else { active.show(ui("Сначала завершите звонок")); return }
+        drainDownloads(active)
         active.panel = nil
         active.recorder.cancel()
         active.visibility(false)
@@ -184,6 +198,7 @@ private final class SessionSlot: @unchecked Sendable {
                 guard active.currentRecipient else { return }
                 try await active.saveForUserAction()
                 guard active.currentRecipient else { return }
+                active.coordinator?.drainDownloads(active)
                 try await active.api.send("auth/logout",.post,[:])
                 active.finish(revoked:false)
             }
@@ -228,18 +243,32 @@ private final class SessionSlot: @unchecked Sendable {
     func applicationDidResignActive(_ notification: Notification) { state?.client?.visibility(false) }
     func applicationWillHide(_ notification: Notification) { state?.client?.visibility(false) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let client = state?.client else { return .terminateNow }
+        guard let state else { return .terminateNow }
+        let client = state.client
+        if client?.downloads.busy == true {
+            let alert = NSAlert()
+            alert.messageText = ui("Прервать загрузки и выйти?")
+            alert.addButton(withTitle:ui("Остаться"))
+            alert.addButton(withTitle:ui("Прервать и выйти"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         Task {
             do {
-                try await client.saveForUserAction()
-                guard state?.client === client else {
+                try await client?.saveForUserAction()
+                guard state.client === client else {
                     sender.reply(toApplicationShouldTerminate:false)
                     return
                 }
-                if client.call.busy { client.call.end() }
+                if let client { state.drainDownloads(client) }
+                await state.downloadCleanup?.value
+                guard state.client === client else {
+                    sender.reply(toApplicationShouldTerminate:false)
+                    return
+                }
+                if let client, client.call.busy { client.call.end() }
                 sender.reply(toApplicationShouldTerminate:true)
             } catch {
-                client.show(ui("Черновик пока не сохранён. Проверьте место на диске."))
+                client?.show(ui("Черновик пока не сохранён. Проверьте место на диске."))
                 sender.reply(toApplicationShouldTerminate:false)
             }
         }

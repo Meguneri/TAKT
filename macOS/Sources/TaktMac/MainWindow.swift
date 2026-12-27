@@ -162,6 +162,16 @@ private struct MainNotice:View {
             Text(verbatim:client.notice).font(.callout).lineLimit(4).padding(.horizontal,16).padding(.vertical,9)
                 .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)).frame(maxWidth:450)
                 .padding(.top,9).allowsHitTesting(false).accessibilityAddTraits(.isStaticText)
+        } else if client.currentRecipient, let failed = client.downloads.failure {
+            HStack(spacing:10) {
+                Text(verbatim:ui("Не удалось сохранить %@",failed.name)).lineLimit(2).truncationMode(.middle)
+                Button("Повторить") {
+                    if client.downloads.failure == failed { client.download(failed) }
+                }.fixedSize()
+                Glyph("xmark",ui("Закрыть")) { client.downloads.dismiss(failed) }
+            }.font(.callout).padding(.horizontal,14).padding(.vertical,7)
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)).frame(maxWidth:450)
+                .padding(.top,9)
         }
     }
 }
