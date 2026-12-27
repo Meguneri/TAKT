@@ -50,19 +50,36 @@ test('startup retry reloads even when draft storage is unavailable',()=>{
  vm.runInContext(settingsCommandsSource+"window.TaktSettingsCommands(globalThis)['retry-startup']();",context);
  assert.equal(closed,1);assert.equal(reloads,1);
 });
-test('returning from back-forward cache restarts realtime, polling and queued sends',async()=>{
- let callback;const calls=[];
+test('returning from back-forward cache checks the owner before restarting realtime, polling and queued sends',async()=>{
+ let callback,retry;const calls=[];
  const context=vm.createContext({
    session:{cachedStartupPending:false,serverState:{current_user:{id:1}}},
    document:{addEventListener(){}},
-   window:{addEventListener:(name,fn)=>{if(name==='pageshow') callback=fn;},setInterval(){}},
+   window:{addEventListener:(name,fn)=>{if(name==='pageshow') callback=fn;},setInterval(){},setTimeout(fn){retry=fn;}},
    syncBrandVisibility(){},checkConnection(){},
    restartRealtime:()=>calls.push('realtime'),schedulePoll:()=>calls.push('poll'),
-   scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>calls.push('state'),
+   scheduleOutboxFlush:()=>calls.push('outbox'),loadState:async()=>{calls.push('state');if(calls.length===1)throw Error('offline');},
  });
  vm.runInContext(clientLifecycleSource+'window.TaktClientLifecycle(globalThis).bindClientLifecycle();',context);
  callback({persisted:false});assert.deepEqual(calls,[]);
- callback({persisted:true});assert.deepEqual(calls,['realtime','poll','outbox','state']);
+ callback({persisted:true});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,['state']);
+ assert.equal(context.session.restoredOwnerPending,true);
+ await retry();
+ assert.equal(context.session.restoredOwnerPending,false);
+ assert.deepEqual(calls,['state','state','realtime','poll','outbox']);
+ callback({persisted:true});
+ context.session.startupViewGeneration=2;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(context.session.restoredOwnerPending,true, 'A superseded check must not release the outbox');
+ await retry();
+ assert.equal(context.session.restoredOwnerPending,false, 'Cancelling a switch can resume after a fresh owner check');
+ calls.length=0;
+ callback({persisted:true});
+ context.session.serverState.current_user.id=2;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,['state']);
 });
 
 test('desktop foreground coalesces wake events and refreshes both the chat list and open conversation',async()=>{

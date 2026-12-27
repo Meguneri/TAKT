@@ -4,6 +4,7 @@
 window.TaktClientState = ({
   session, navigation, realtime, getView, getLocale, getInboxFilter, getCall, hasBackgroundPush, invalidateRecordingOwner,
   resetSharedContext, cancelVoiceRecording, resetReadActivity, chatPanel, remoteTypingByChat, typingIndicatorLabel,
+  persistDraft, invalidateComposerRestore, lockUnexpectedAccount,
   requestStartupJson, clearConversationViewCache, conversationCache, resetConversationCacheOwner, resetDownloadStatus, optimisticMessagesByChat,
   outboxOperationsByChat, pendingSendsByChat, renderNoActiveChat, preserveAcknowledgedReads, conversationCanMarkRead,
   manuallyUnreadChats, messageArea, preserveAcknowledgedDrafts, preserveAcknowledgedNotificationModes, closeDisputeAnalysis,
@@ -47,10 +48,17 @@ window.TaktClientState = ({
   const beginStateRequest = () => ++stateRequestSequence;
   const invalidateStateRequests = () => { stateCommittedSequence = beginStateRequest(); };
   let lastKnownInboxIds = new Set();
+  let accountReset = false;
+  const clearAccountDialogs = () => {
+    globalThis.TaktPrivateReview?.lock?.();
+    resetSharedContext();
+  };
   const resetStateSynchronization = () => {
+    accountReset = true;
+    session.restoredOwnerPending = false;
     ++session.startupViewGeneration;
     invalidateRecordingOwner();
-    resetSharedContext();
+    clearAccountDialogs();
     window.TaktFirebasePush?.clearRegistration?.();
     cancelVoiceRecording();
     invalidateStateRequests();
@@ -77,14 +85,39 @@ window.TaktClientState = ({
     const requestSequence = beginStateRequest();
     const nextState = await requestStartupJson('/api/state');
     const nextEventCursor = Number(nextState.event_cursor || 0);
-    if (!stateSnapshotCanCommit(requestSequence, nextEventCursor)) return session.serverState;
-    if (session.cachedStartupPending) {
-      if (Number(session.serverState?.current_user?.id) !== Number(nextState.current_user?.id)) {
-        ++navigation.chatRequestToken; navigation.activeChatId = null; navigation.renderedChatId = null; navigation.pendingConversationViewport = null;
-        clearConversationViewCache(); conversationCache.clear(); resetConversationCacheOwner();
-        optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear();
-        renderNoActiveChat();
+    if (requestSequence < stateCommittedSequence) return session.serverState;
+    const priorOwner = Number(session.serverState?.current_user?.id);
+    const changedOwner = priorOwner && priorOwner !== Number(nextState.current_user?.id);
+    // A cookie can change in another tab before its storage event arrives. A
+    // different account's cursor is not comparable to this session's cursor.
+    const unexpected = changedOwner && !session.cachedStartupPending && !accountReset;
+    if (!unexpected && !stateSnapshotCanCommit(requestSequence, nextEventCursor)) return session.serverState;
+    if (changedOwner) {
+      session.outboxSessionPaused = true;
+      if (navigation.activeChatId && Number(navigation.renderedChatId) === Number(navigation.activeChatId)) {
+        void persistDraft(navigation.activeChatId, {localOnly:true}).catch(() => {});
       }
+      invalidateComposerRestore(true);
+      if (unexpected) {
+        realtime.realtimeRunning = false;
+        realtime.realtimeAbort?.abort();
+        resetStateSynchronization();
+      } else if (!accountReset) clearAccountDialogs();
+      resetDownloadStatus?.();
+      chatPanel.finishClose?.();
+      ++navigation.chatRequestToken; navigation.activeChatId = null; navigation.renderedChatId = null; navigation.pendingConversationViewport = null;
+      clearConversationViewCache(); conversationCache.clear(); resetConversationCacheOwner();
+      optimisticMessagesByChat.clear(); outboxOperationsByChat.clear(); pendingSendsByChat.clear();
+      renderNoActiveChat();
+      if (unexpected) {
+        lockUnexpectedAccount();
+        session.serverState = null;
+        session.csrfToken = '';
+        throw new DOMException('Account changed', 'AbortError');
+      }
+    }
+    accountReset = false;
+    if (session.cachedStartupPending) {
       session.cachedStartupPending = false;
       ++session.startupViewGeneration;
     }
@@ -106,11 +139,8 @@ window.TaktClientState = ({
     }
     preserveAcknowledgedDrafts(nextState);
     preserveAcknowledgedNotificationModes(nextState);
-    const listChanged = renderCurrent && !sameListData(previousList, captureCurrentList(nextState));
-    if (session.serverState?.current_user?.id !== nextState.current_user?.id) {
-      if (session.serverState?.current_user?.id) resetDownloadStatus?.();
-      closeDisputeAnalysis();
-    }
+    const listChanged = renderCurrent && (changedOwner || !sameListData(previousList, captureCurrentList(nextState)));
+    if (session.serverState?.current_user?.id !== nextState.current_user?.id) closeDisputeAnalysis();
     const previous = session.serverState;
     session.serverState = nextState;
     reconcileConversationAccess?.(previous, nextState);

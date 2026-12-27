@@ -2356,7 +2356,8 @@ test('delayed draft save remains attached to the chat where typing happened', as
   let callback;
   const saved = [];
   const context = vm.createContext({
-    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer: () => ({ chatId: 7 }),
+    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer: () => ({ chatId: 7, userId: 2 }),
+    getState: () => ({ current_user: { id: 2 } }),
     window: { clearTimeout: () => {}, setTimeout: (fn) => { callback = fn; return 1; } },
     persistDraft: async (chatId) => saved.push(chatId),
   });
@@ -2365,6 +2366,11 @@ test('delayed draft save remains attached to the chat where typing happened', as
   callback();
   await Promise.resolve();
   assert.deepEqual(saved, [7]);
+  context.getState = () => ({current_user:{id:3}});
+  context.activeChatId = 7;
+  callback();
+  await Promise.resolve();
+  assert.deepEqual(saved, [7], 'A delayed save must not run in the next account, even for a shared chat id');
 });
 
 test('service worker never falls back to an asset from a different release', async () => {

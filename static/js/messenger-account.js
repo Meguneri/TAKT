@@ -111,6 +111,21 @@ window.TaktMessengerAccount = (runtime) => {
   const { loadState, resetStateSynchronization, invalidateStateRequests,
     getStateRequestSequence, getCommittedEventCursor } = window.TaktClientState({
     session, navigation, realtime, getView, getLocale, getInboxFilter,
+    persistDraft, invalidateComposerRestore,
+    lockUnexpectedAccount() {
+      activeUploadRequests.forEach(request => request.abort());
+      if (callState.currentCall) runtime.dialogs.cleanupCall('', false);
+      stopInlinePlayback();
+      resetSearch();
+      profilePopover.hidden = true;
+      for (const dialog of app.querySelectorAll('dialog[open]')) if (dialog !== authDialog) dialog.close();
+      runtime.context.list.replaceChildren();
+      session.accountSwitchPending = false;
+      app.querySelector('[data-cancel-account-switch]').hidden = true;
+      authForm.reset();
+      if (!session.hostedAuth) setAuthMode('login');
+      showAuth();
+    },
     reconcileConversationAccess(previous, next) {
       const id = Number(navigation.activeChatId);
       const old = id && previous?.chats?.find(chat => Number(chat.id) === id);

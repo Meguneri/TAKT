@@ -19,6 +19,7 @@ window.TaktClientLifecycle = ({
   const getUserId = () => Number(session.serverState?.current_user?.id || 0);
   let outboxSyncRunning = false;
   let pendingOutboxSignal = null;
+  let pageEpoch = 0;
   const ownsSignal = (signal) => signal.userId === getUserId() && signal.generation === session.startupViewGeneration;
 
   const refreshRemoteOutbox = async () => {
@@ -126,6 +127,8 @@ window.TaktClientLifecycle = ({
     void checkConnection();
     outboxChannel?.addEventListener('message', onOutboxSignal);
     window.addEventListener('pagehide', (event) => {
+      ++pageEpoch;
+      if (event.persisted && getUserId()) session.restoredOwnerPending = true;
       suspendForegroundSync();
       stopInlinePlayback();
       if (hasCall()) cleanupCall('', false);
@@ -145,12 +148,32 @@ window.TaktClientLifecycle = ({
     });
     window.addEventListener('pageshow', (event) => {
       if (!event.persisted || !session.serverState?.current_user) return;
-      if (session.cachedStartupPending) { void resumeStartupSession(); return; }
-      // pagehide closes local databases and stops realtime even for the back/forward cache.
-      restartRealtime();
-      schedulePoll();
-      scheduleOutboxFlush();
-      void loadState(true).catch(() => {});
+      if (session.cachedStartupPending) { session.restoredOwnerPending = false; void resumeStartupSession(); return; }
+      // A frozen tab can miss both an account switch and its storage event.
+      // Keep pending drafts local until the cookie has been checked again.
+      const epoch = ++pageEpoch, userId = getUserId();
+      session.restoredOwnerPending = true;
+      const current = () => epoch === pageEpoch && userId === getUserId() && session.restoredOwnerPending;
+      let delay = 3000;
+      const retry = () => {
+        if (!current()) return;
+        window.setTimeout(resume, delay);
+        delay = Math.min(delay * 2, 30000);
+      };
+      const resume = async () => {
+        if (!current()) return;
+        if (session.outboxSessionPaused) return retry();
+        const generation = session.startupViewGeneration;
+        try { await loadState(true); }
+        catch { return retry(); }
+        if (!current()) return;
+        if (session.outboxSessionPaused || generation !== session.startupViewGeneration) return retry();
+        session.restoredOwnerPending = false;
+        restartRealtime();
+        schedulePoll();
+        scheduleOutboxFlush();
+      };
+      void resume();
     });
   };
 

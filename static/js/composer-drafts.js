@@ -13,7 +13,10 @@ window.TaktComposerDrafts = ({
   let applyingComposerDraft = false;
   let draftTimer = 0;
   const invalidateComposerRestore = (resetHydration = false) => {
-    if (resetHydration) composerHydratedUserId = null;
+    if (resetHydration) {
+      composerHydratedUserId = null;
+      window.clearTimeout(draftTimer);
+    }
     ++composerRestoreToken;
   };
 
@@ -210,11 +213,12 @@ window.TaktComposerDrafts = ({
     localComposerDrafts.set(key, synced); writeComposerJournal(synced);
     void writeComposerRecord(synced).catch(showComposerSaveError);
   };
-  const persistDraft = async (chatId = getChatId()) => {
+  const persistDraft = async (chatId = getChatId(), {localOnly = false} = {}) => {
     const snapshot = captureLocalComposer(chatId);
     if (!snapshot) return;
     try {
       await writeComposerRecord(snapshot);
+      if (localOnly) return;
       // Persist live edits during preparation/transfer locally. They must not
       // replace the already-sending remote draft until transfer completes.
       if (snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
@@ -256,10 +260,12 @@ window.TaktComposerDrafts = ({
 
   const scheduleDraftSave = () => {
     if (applyingComposerDraft) return;
-    if (!captureLocalComposer()) return;
+    const draft = captureLocalComposer();
+    if (!draft) return;
     window.clearTimeout(draftTimer);
-    const chatId = getChatId();
-    draftTimer = window.setTimeout(() => void persistDraft(chatId).catch(() => {}), 500);
+    draftTimer = window.setTimeout(() => {
+      if (Number(getState()?.current_user?.id) === draft.userId) void persistDraft(draft.chatId).catch(() => {});
+    }, 500);
   };
 
   const applyDraft = (chatId) => {

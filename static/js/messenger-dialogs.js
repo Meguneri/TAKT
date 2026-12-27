@@ -43,7 +43,7 @@ window.TaktMessengerDialogs = (runtime) => {
 
   const { isPinterestActive, closePinterestSpace, resetPinterestSession, addPinterestToDraft, handlePinterestAction, bindPinterestSpace } = window.TaktPinterestSpace({
     app, packagedMac, pinterestEntry, profilePopover, messageInput, messageTextLimit,
-    getState: () => session.cachedStartupPending || session.outboxSessionPaused || session.accountSwitchPending ? null : getState(),
+    getState: () => session.cachedStartupPending || session.outboxSessionPaused || session.accountSwitchPending || session.restoredOwnerPending ? null : getState(),
     getChatId: getActiveChatId, getSessionGeneration,
     syncNavigationSemantics, navigateToChat, make, makeAvatar, openAppDialog, messageTextLength, scheduleDraftSave, tr, showToast,
   });

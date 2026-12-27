@@ -56,6 +56,63 @@ const waitForOwner = (page, id) => page.waitForFunction(async expected => {
   const response = await caches.match('/__takt/push-account');
   return response && await response.json() === expected;
 },id);
+async function switchThroughMenu(page, width) {
+  const firstDraft = await page.locator(editor).evaluate(element => element.value);
+  assert.ok(firstDraft);
+  for (const [username, id, expected] of [['anton', 2, ''], ['alexey', 1, firstDraft]]) {
+    if (width < 800) {
+      await page.locator('[data-action="mobile-back"]').click();
+      await page.locator('.mobile-settings-button').click();
+      await page.locator('[data-settings-dialog] [data-action="switch-account"]').click();
+    } else {
+      await page.locator('[data-action="profile"]').click();
+      await page.locator('[data-profile-popover] [data-action="switch-account"]').click();
+    }
+    await page.locator('[data-cancel-account-switch]').waitFor();
+    await page.locator('[data-auth-form] [name="username"]').fill(username);
+    await page.locator('[data-auth-form] [name="password"]').fill('demo12345');
+    await page.locator('[data-auth-submit]').click();
+    await waitForOwner(page,id);
+    await page.waitForFunction(id=>localStorage.getItem('takt.startup.account.v1')===String(id), id);
+    await page.locator(chat).click();
+    await page.locator(editor).waitFor();
+    assert.equal(await page.locator(editor).evaluate(element => element.value),expected);
+    assert.equal(await page.locator('[data-auth-submit]').isVisible(),false);
+  }
+  console.log('Verified account menu, isolated drafts and return to first account at', width);
+}
+async function verifyReplacedCookie(context, page) {
+  const text = 'Локальный черновик прежнего профиля';
+  await page.locator(editor).fill(text);
+  await page.waitForFunction(text => JSON.parse(localStorage.getItem('takt.composer.text.1:1') || '{}').body === text, text);
+  // Simulate another tab replacing the cookie while this tab is suspended.
+  // A request through the shared cookie jar generates no storage event.
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  const replacement = await context.request.post(base+'/api/auth/login', {
+    headers:{'X-Takt-Device-Id':device}, data:{username:'anton',password:'demo12345'},
+  });
+  assert.equal(replacement.status(),200);
+  const writes = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/draft') && request.method() !== 'GET') writes.push(request.method());
+  });
+  await page.route('**/api/state', async route => {
+    await pause(700); // Let an armed timer fire before the account is verified.
+    await route.continue();
+  }, {times:1});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await page.locator('[data-auth-submit]').waitFor();
+  assert.equal(await page.locator('[data-cancel-account-switch]').isVisible(),false);
+  assert.equal(await page.locator('[data-auth-form] [name="password"]').inputValue(),'');
+  await pause(650); // Include the entire delayed draft-save interval.
+  const state = await (await context.request.get(base+'/api/state',{headers:{'X-Takt-Device-Id':device}})).json();
+  assert.equal(state.current_user.id,2);
+  assert.ok(!state.drafts.some(draft=>draft.body===text));
+  assert.deepEqual(writes,[]);
+  assert.equal(await page.locator(editor).evaluate(element=>element.value),'');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('takt.composer.text.1:1')).body),text);
+  console.log('Verified a cookie change without a storage event keeps the draft on its original device and account');
+}
 async function pushAndSwitch(context, page) {
   await waitForOwner(page,1);
   const cdp = await context.newCDPSession(page);
@@ -247,6 +304,8 @@ try {
     await page.waitForFunction(()=>!document.querySelector('#messenger-app')?.classList.contains('is-connection-lost'));
     assert.deepEqual(errors,[]);
     console.log('Verified',width,resources.count,'shell entries, visible chat, draft and offline recovery');
+    await switchThroughMenu(page,width);
+    if (width===1280) await verifyReplacedCookie(context,page);
     if (width===390) await pushAndSwitch(context,page);
     assert.deepEqual(errors,[]);
     await context.close();
