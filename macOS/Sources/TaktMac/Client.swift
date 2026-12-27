@@ -29,7 +29,7 @@ enum Destination: Hashable, CaseIterable, Identifiable {
 }
 
 enum Panel: Identifiable {
-    case settings(SettingsPage), search(Int), create(Bool), profile(Value), members(Int), feeds
+    case settings(SettingsPage), search(Int,query:String = ""), create(Bool), profile(Value), members(Int), feeds
     case shared(Int), pins(Int), notifications(Int), summary(Int), later(Value), forward([Value])
     case emoji, report(Value), analysis([Value]), viewer([Value],Int,MediaOrigin), help, transcript(Value)
     case web(URL), sharedLink(String), stickers, reactions(Value), edit(Value), quote(Value)
@@ -75,7 +75,7 @@ enum Panel: Identifiable {
     @Published var zoom: Double = 1
     @Published var editingText = ""
     @Published var atTail = true
-    @Published var starred = Set<Int>()
+    @Published private(set) var saving = Set<Int>()
     @Published var favorites:[Value] = []
     var favoritesReady = false
     var favoriteChanges = Set<String>()
@@ -135,7 +135,7 @@ enum Panel: Identifiable {
     override var inspectedGroupID:Int {
         switch panel {
         case .viewer(_,_,let origin)?: return origin.chat
-        case .members(let id)?, .shared(let id)?, .search(let id)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
+        case .members(let id)?, .shared(let id)?, .search(let id,_)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
             return id
         default: return 0
         }
@@ -247,19 +247,39 @@ enum Panel: Identifiable {
         updateDraft(text)
         composerFocus += 1
     }
-    func saved(_ row: Value) {
-        guard savedID > 0 else { return }
+    func saved(_ row:Value,displayed:SavedMessageAction?) {
+        let source = current, owner = account.id, destination = savedID
+        guard destination > 0, destination != selected, row.id > 0, !row.deleted, row.kind != "system",
+              row["chat_id"].int == selected, source.id == selected,
+              displayed?.matches(owner:owner,source:row.id) != false else { return }
         perform { [self] in
-            let key = "messages/\(row.id)/saved"
-            let copy = try await api.send(key)["copy_id"].int
-            if copy > 0 {
-                try await api.send(key,.delete,["copy_id":.integer(copy)])
-                starred.remove(row.id)
+            guard saving.insert(row.id).inserted else { return }
+            defer { saving.remove(row.id) }
+            let action:SavedMessageAction
+            if let displayed { action = displayed }
+            else { action = try await api.savedAction(row.id,owner:owner) }
+            guard owner == account.id, current.sameAdmission(as:source), savedID == destination,
+                  !pending.items.contains(where:{ $0.chat == destination && $0.forward == row.id }) else { return }
+            if action.removes {
+                // Native menus can be invoked before the status lookup finishes.
+                // A neutral label is never permission to remove an existing copy.
+                if displayed == nil {
+                    confirm(ui("Убрать из избранного"),detail:row.synopsis,button:ui("Убрать из избранного")) { [weak self] in
+                        guard let self, self.current.sameAdmission(as:source) else { return }
+                        self.saved(row,displayed:action)
+                    }
+                    return
+                }
+                do { try await api.removeSaved(action) }
+                catch let issue as ServiceError where issue.status == 409 {
+                    show(ui("Избранное изменилось на другом устройстве. Откройте меню ещё раз."))
+                    return
+                }
                 show(ui("Убрано из «Избранного»"))
             } else {
-                try enqueue(Outgoing(owner:account.id,chat:savedID,forward:row.id))
-                starred.insert(row.id)
-                show(ui("Добавлено в «Избранное»"))
+                try enqueue(Outgoing(owner:owner,chat:destination,forward:row.id))
+                try await waitForWrites()
+                if owner == account.id { show(ui("Добавлено в очередь отправки")) }
             }
         }
     }

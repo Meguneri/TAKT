@@ -291,7 +291,7 @@ private struct Sidebar:View {
                 Spacer()
                 ContentUnavailableView(search.isEmpty ? ui("Здесь пока пусто") : ui("Ничего не найдено"),systemImage:tab.symbol)
                 if tab == .feeds { Button("Каталог лент") { client.panel = .feeds } }
-                if !search.isEmpty { Button("Искать везде") { client.panel = .search(0) } }
+                if !search.isEmpty { Button("Искать везде") { client.panel = .search(0,query:search) } }
                 Spacer()
             } else {
                 ScrollView {

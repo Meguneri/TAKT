@@ -99,7 +99,8 @@ actor MemoryStorage: LocalStorage {
         print("Profile, devices, support, permissions and admin history OK")
     }
     @MainActor static func check(port: UInt16) async throws {
-        let first = TaktAPI(fixturePort:port)
+        let credentials = SavedCredentials()
+        let first = TaktAPI(fixturePort:port,persist:{ credentials.store($0) })
         let second = TaktAPI(fixturePort:port)
         let fresh = try await first.send("session")
         try require(fresh["demo_available"].flag && !fresh["authenticated"].flag,"Isolated fixture")
@@ -179,6 +180,8 @@ actor MemoryStorage: LocalStorage {
         let saved = try await first.state()["chats"].items.first(where:\.isSaved)?.id ?? 0
         let forwarded = try await first.sendMessage(Outgoing(owner:me,chat:saved,forward:media.id))
         try require(forwarded.attachments.count == 2,"Saved album")
+        try await checkSaved(first,other:second,port:port,credentials:credentials.read(),
+                             source:media.id,destination:saved,copy:forwarded.id)
         try require(try await first.search("Снимки",chat:chat)["results"].items.contains(where: { $0.id == media.id }),"Search")
         let notices = try await first.notifySettings(chat:chat)
         _ = try await first.saveNotifications(notices["settings"],chat:chat,mode:"mentions")

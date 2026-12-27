@@ -172,6 +172,14 @@ public extension TaktAPI {
             }
         }
         let message = result["message"]
+        // A second forward into Saved may be deduplicated against a copy
+        // created under another client ID. Verify that precise private copy.
+        if item.forward > 0, result["duplicate"].flag, message["client_id"].string != item.id,
+           message.id > 0, message["chat_id"].int == item.chat, message["sender_id"].int == item.owner,
+           !message.deleted, !message["edited_at"].present, message["forward"].id == item.forward,
+           try await savedAction(item.forward,owner:item.owner).copyID == message.id {
+            return message
+        }
         guard message.id > 0, message["chat_id"].int == item.chat,
               message["sender_id"].int == item.owner, message["client_id"].string == item.id else {
             throw ServiceError(ui("Не получено подтверждение отправки"),status:502)

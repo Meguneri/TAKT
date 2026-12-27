@@ -237,7 +237,7 @@ private struct BubbleActions:View {
     let close:()->Void
     static let reactions = ["❤️","👍","😂","🔥","👎","🌚","🥰","👏","😮","😢","🙏","🎯","🙌","🤝","🗑️"]
     private var pinned:Bool { client.chat.pins.contains { $0.id == row.id } }
-    private var starred:Bool { client.starred.contains(row.id) }
+    @State private var savedStatus:SavedMessageAction?
     var body:some View {
         if popup {
             VStack(alignment:.leading,spacing:5) {
@@ -270,8 +270,21 @@ private struct BubbleActions:View {
         }
         action(ui("Копировать"),"doc.on.doc") { client.copy(row.selectableText) }
         action(ui("Переслать"),"arrowshape.turn.up.right") { client.panel = .forward([row]) }
-        if !client.current.isSaved {
-            action(starred ? ui("Убрать из избранного") : ui("В избранное"),starred ? "star.fill" : "star") { client.saved(row) }
+        if !client.current.isSaved && row.kind != "system" && client.savedID > 0 {
+            let owner = client.account.id
+            let choice = savedStatus?.matches(owner:owner,source:row.id) == true ? savedStatus : nil
+            let removing = choice?.removes == true
+            let label = choice == nil ? ui("Избранное") : removing ? ui("Убрать из избранного") : ui("В избранное")
+            let pending = client.pending.items.contains { $0.chat == client.savedID && $0.forward == row.id }
+            action(label,removing ? "star.fill" : "star") { client.saved(row,displayed:choice) }
+                .disabled(pending || client.saving.contains(row.id))
+                .task(id:row.id) {
+                    savedStatus = nil
+                    guard !pending, client.selected == row["chat_id"].int else { return }
+                    let fresh = try? await client.api.savedAction(row.id,owner:owner)
+                    guard !Task.isCancelled, client.account.id == owner else { return }
+                    savedStatus = fresh
+                }
         }
         if client.current.writable && row.mine && !row["media"].present { action(ui("Изменить"),"pencil") { client.panel = .edit(row) } }
         Divider()
