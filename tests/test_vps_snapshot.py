@@ -547,3 +547,33 @@ def test_one_command_resume_freezes_approved_sources(store,monkeypatch,change):
     with pytest.raises(backup.InvalidBackup):
         execute()
     assert tree(folder)==before
+
+def test_restore_previous_service_login_revocation_and_rollback(tmp_path,monkeypatch):
+    import shutil
+    import subprocess
+    import backup_bridge
+    if not shutil.which('git') or subprocess.run(
+        ['git','-C',str(restore_drill.ROOT),'cat-file','-e',restore_drill.LAST_RELEASE+'^{commit}'],
+        env=dict(os.environ,GIT_NO_LAZY_FETCH='1'),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL
+    ).returncode:
+        pytest.skip('needs the pinned previous release in Git history')
+    # Only the apparent free space is simulated. The SQLite databases, legacy
+    # server, API, restoration, session revocation, migration and files are real.
+    def available(path):
+        if isinstance(path,int):
+            assert os.fstat(path).st_dev==tmp_path.stat().st_dev
+        else:
+            assert Path(path).resolve().is_relative_to(tmp_path)
+        return 5 * 1024**3
+    monkeypatch.setattr(rotation,'available',available)
+    monkeypatch.setattr(backup_bridge,'_free',available)
+    monkeypatch.setattr(backup.shutil,'disk_usage',lambda path:SimpleNamespace(free=available(path)))
+    report=restore_drill.drill(tmp_path,current=True)
+    assert report['synthetic'] and report['migration_snapshots']==1
+    assert [test['schema'] for test in report['starts']]==[47,48,48]
+    assert report['rollback']['schema']==47
+    assert all(test['denied_after_restart'] for test in report['starts'][1:])
+    for test in [*report['starts'],report['rollback']]:
+        assert test['login'] and test['revoked'] and test['restored_sessions']==2
+        assert test['history']==3 and test['verified_attachments']==2
+    assert '_cookie' not in json.dumps(report) and 'password' not in json.dumps(report)
