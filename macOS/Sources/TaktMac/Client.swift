@@ -111,6 +111,7 @@ enum Panel: Identifiable {
         phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
     }
     override func changed() {
+        settings.resumeAppearance(self)
         objectWillChange.send()
         if unread != lastUnread && currentRecipient {
             lastUnread = unread
@@ -147,9 +148,9 @@ enum Panel: Identifiable {
         guard case .members(let current)? = panel else { return false }
         return current == id && groupRevision == revision
     }
-    override func appearanceChanged(_ next:Value) { settings.matchRemote(next) }
+    override func appearanceChanged(_ next:Value) { settings.matchRemote(next,client:self) }
     override func authenticated() {
-        settings.matchRemote(state["appearance"])
+        settings.matchRemote(state["appearance"],client:self)
         perform { [self] in _ = try await media.limit(settings.storageLimit*1024*1024) }
         perform { [weak self] in try await self?.refreshSecurity() }
     }
@@ -179,6 +180,7 @@ enum Panel: Identifiable {
     }
     override func receivedSignal(_ event: Value) { call.consume(event) }
     override func signedOut(revoked: Bool) {
+        settings.stopAppearance()
         recorder.cancel()
         call.reset()
         panel = nil

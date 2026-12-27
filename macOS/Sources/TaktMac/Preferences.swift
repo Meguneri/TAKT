@@ -99,12 +99,25 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
         "kda-desktop-kaisa.jpg","kda-desktop-ahri-baddest.webp","kda-desktop-akali-metro.webp",
         "kda-desktop-kda-allout.jpg","kda-desktop-evelynn-allout.webp","kda-desktop-kda-rooftop.webp"]
     private let prefix: String
-    private var version: Value = .none
-    private var pendingFields = Set<String>()
-    private var syncing = false
+    private let owner: Int
+    private var changes = AppearanceChanges()
+    private var syncTask: Task<Void,Never>?
+    private var retryTask: Task<Void,Never>?
+    private var laterAppearance: Value?
+    private var failures = 0
+    private var paused = false
     @Published var theme = "dark" { didSet { store(theme,"theme") } }
     @Published var color = "auto" { didSet { store(color,"color") } }
-    @Published var local = false { didSet { store(local,"device-only") } }
+    @Published var local = false {
+        didSet {
+            store(local,"device-only")
+            if local {
+                stopAppearance()
+                changes.clearPending()
+                persistChoices()
+            }
+        }
+    }
     @Published var zoom = 1.0 { didSet { store(zoom,"zoom") } }
     var language: String { InterfaceLanguage.current }
     @Published var notifications = true { didSet { store(notifications,"notifications") } }
@@ -140,6 +153,7 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
     }
     init(owner: Int) {
         let p = "takt.\(owner)."
+        self.owner = owner
         prefix = p
         let prefs = UserDefaults.standard
         func read<T>(_ key:String,_ fallback:T) -> T { prefs.object(forKey:p+key) as? T ?? fallback }
@@ -169,44 +183,114 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
         spelling = read("spelling",true)
         transcribe = read("transcribe",false)
         sendOnReturn = read("send-on-return",true)
+        if !local {
+            changes = AppearanceChanges(restoring:prefs.data(forKey:p+"appearance-pending"))
+            applyChoices()
+        }
     }
     private func store(_ value:Any,_ name:String) { UserDefaults.standard.set(value,forKey:prefix+name) }
 
-    func matchRemote(_ appearance: Value) {
-        guard !syncing else { return }
-        version = appearance["updated_at"]
-        guard !local else { return }
-        let incoming = appearance["theme"].string, outgoing = appearance["message_color"].string
-        if !pendingFields.contains("theme"), Self.themes.contains(where:{ $0.0 == incoming }), incoming != theme { theme = incoming }
-        if !pendingFields.contains("message_color"), Self.colors.contains(where:{ $0.0 == outgoing }), outgoing != color { color = outgoing }
+    private func persistChoices() {
+        let key = prefix + "appearance-pending"
+        if let data = changes.persisted { UserDefaults.standard.set(data,forKey:key) }
+        else { UserDefaults.standard.removeObject(forKey:key) }
     }
+
+    private func applyChoices() {
+        guard !local else { return }
+        let incoming = changes.value("theme"), outgoing = changes.value("message_color")
+        if incoming != theme && Self.themes.contains(where:{ $0.0 == incoming }) { theme = incoming }
+        if outgoing != color && Self.colors.contains(where:{ $0.0 == outgoing }) { color = outgoing }
+    }
+
+    func matchRemote(_ appearance: Value, client: MacClient) {
+        if syncTask != nil { laterAppearance = appearance; return }
+        let conflict = changes.receive(appearance)
+        persistChoices()
+        applyChoices()
+        if conflict { client.show(ui("Оформление изменилось на другом устройстве. Показаны последние настройки.")) }
+        resumeAppearance(client)
+    }
+
     func save(_ field:String,client:MacClient) {
-        if local { pendingFields = []; return }
-        if field == "all" { pendingFields = ["theme","message_color"] }
-        else { pendingFields.insert(field) }
-        guard !syncing else { return }
-        syncing = true
-        client.perform { [self] in
-            defer { syncing = false }
-            while !pendingFields.isEmpty && !local {
-                let fields = pendingFields
-                pendingFields = []
-                let body: Value = ["theme":.text(theme),"message_color":.text(color),
-                    "fields":.list(fields.sorted().map(Value.text)),"expected_updated_at":version]
-                do {
-                    let saved = try await client.api.send("preferences/appearance",.patch,body)["appearance"]
-                    version = saved["updated_at"]
-                } catch let issue as ServiceError where issue.code == "APPEARANCE_CONFLICT" {
-                    let current = try await client.api.state()["appearance"]
-                    syncing = false
-                    matchRemote(current)
-                    syncing = true
-                    client.show(ui("Оформление изменилось на другом устройстве. Показаны последние настройки."))
-                } catch {
-                    client.show(ui("Не удалось синхронизировать оформление. Локальный выбор сохранён."))
-                    throw error
+        guard !local else { return }
+        changes.choose(field,theme:theme,color:color)
+        persistChoices()
+        retryTask?.cancel()
+        retryTask = nil
+        paused = false
+        failures = 0
+        resumeAppearance(client)
+    }
+
+    func stopAppearance() {
+        syncTask?.cancel()
+        retryTask?.cancel()
+        syncTask = nil
+        retryTask = nil
+        laterAppearance = nil
+    }
+
+    func resumeAppearance(_ client:MacClient) {
+        guard changes.pending, !local, !paused, syncTask == nil, retryTask == nil,
+              client.phase == .ready, client.active, client.account.id == owner else { return }
+        let epoch = client.generation
+        syncTask = Task { [weak self,weak client] in
+            guard let self, let client else { return }
+            defer {
+                if !Task.isCancelled {
+                    self.syncTask = nil
+                    if let next = self.laterAppearance {
+                        self.laterAppearance = nil
+                        self.matchRemote(next,client:client)
+                    } else { self.resumeAppearance(client) }
                 }
             }
+            var attempts = 0
+            while !Task.isCancelled, !self.local, client.active, client.generation == epoch, client.phase == .ready,
+                  let body = self.changes.request(theme:self.theme,color:self.color) {
+                self.persistChoices()
+                do {
+                    let value:Value
+                    do {
+                        value = try await client.api.send("preferences/appearance",.patch,body)["appearance"]
+                    } catch let issue as ServiceError where issue.code == "APPEARANCE_CONFLICT" {
+                        value = try await client.api.state()["appearance"]
+                    }
+                    guard !Task.isCancelled, client.generation == epoch else { return }
+                    let conflict = self.changes.receive(value)
+                    self.persistChoices()
+                    self.applyChoices()
+                    if conflict { client.show(ui("Оформление изменилось на другом устройстве. Показаны последние настройки.")) }
+                    if !self.changes.pending { self.failures = 0; break }
+                    attempts += 1
+                    // Bound consecutive replays if the remote changes continuously.
+                    if attempts >= 3 { self.retryLater(client); break }
+                } catch {
+                    guard !Task.isCancelled, client.generation == epoch else { return }
+                    if let failure = error as? ServiceError, !failure.transient {
+                        self.paused = true
+                        client.handle(failure)
+                    } else {
+                        self.retryLater(client,after:(error as? ServiceError)?.retryAfter ?? 0)
+                        if self.failures == 1 { client.show(ui("Не удалось синхронизировать оформление. Локальный выбор сохранён.")) }
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    private func retryLater(_ client:MacClient,after minimum:Int = 0) {
+        let delays = [5,15,45,120,300]
+        let seconds = max(delays[min(failures,delays.count-1)],min(86400,minimum))
+        failures += 1
+        retryTask = Task { [weak self,weak client] in
+            do { try await Task.sleep(nanoseconds:UInt64(seconds)*1_000_000_000) }
+            catch { return }
+            guard !Task.isCancelled, let self, let client else { return }
+            self.retryTask = nil
+            self.resumeAppearance(client)
         }
     }
 }
