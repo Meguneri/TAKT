@@ -44,6 +44,25 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
     commands.settings();
   });
   const dialog=page.locator('[data-settings-dialog]');
+  const checkSessionCount=async container=>{
+    const counter=container.locator('[data-action=sessions] b');
+    assert.ok(await counter.isVisible());
+    const clipped=await counter.evaluate(b=>{
+      const button=b.closest('button'),original=b.textContent;
+      for(const node of [button,b]) node.style.fontSize=parseFloat(getComputedStyle(node).fontSize)*2+'px';
+      const failures=['2','12','123'].filter(count=>{
+        b.textContent=count;
+        const digits=document.createRange();
+        digits.selectNodeContents(b);
+        return digits.getClientRects().length!==1 || b.scrollWidth>b.clientWidth || button.scrollWidth>button.clientWidth;
+      });
+      b.textContent=original;
+      for(const node of [button,b]) node.style.removeProperty('font-size');
+      return failures;
+    });
+    assert.deepEqual(clipped,[],'Active session counts must fit on one line with 200% text');
+  };
+  await checkSessionCount(dialog.locator('.settings-shell'));
   await shot('settings');
   assert.equal(await dialog.locator('.appearance-scope').isVisible(),false);
   await dialog.locator('[data-settings-page="appearance"]').click({timeout:1500});
@@ -72,6 +91,7 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   assert.ok(await dialog.locator('.appearance-scope').isVisible());
   assert.ok(await fitsExample());
   const rail=dialog.locator('.settings-nav');
+  await checkSessionCount(rail);
   const storage=rail.locator('[data-settings-page="data"]');
   assert.equal(await dialog.locator('[data-action=privacy]').count(),1);
   assert.equal(await rail.locator('[data-action=privacy]').isVisible(),true);
