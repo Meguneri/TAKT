@@ -249,7 +249,7 @@ window.TaktMessageSearch = ({
           copy.append(heading, excerptNode);
           card.append(avatar); if (preview) { card.classList.add('has-preview'); card.append(preview); }
           card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(getLocale() === 'en' ? 'en-GB' : 'ru-RU')));
-          firstAppended ||= card;
+          if (!firstAppended) firstAppended = card;
           searchResults.append(card);
         });
         const nextCursor = data.next_before == null ? null : Number(data.next_before);

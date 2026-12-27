@@ -56,8 +56,10 @@ window.TaktPushRegistration = ({
   const ensureServiceWorker = async () => {
     if (!('serviceWorker' in navigator) || document.documentElement?.dataset.appShell === 'native') return null;
     if (!serviceWorkerRegistration) {
-      registering ||= navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`,
-        { scope: '/', updateViaCache:'none' }).finally(() => { registering = null; });
+      if (!registering) {
+        registering = navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`,
+          { scope: '/', updateViaCache:'none' }).finally(() => { registering = null; });
+      }
       serviceWorkerRegistration = await registering;
     }
     return serviceWorkerRegistration;
