@@ -44,7 +44,14 @@ def main():
     def status(step):
         print('TAKT ' + step, flush=True)
     rotation.status = status
-    result = rotation.run(root, *sys.argv[1:])
+    result = rotation.run(root, *sys.argv[1:], expected=EXPECTED)
+    if EXPECTED is not None:
+        if sys.argv[1] == 'apply':
+            b.require(result.get('kept') == 1 and (result.get('restored') or result.get('already_kept')),
+                      'unexpected_result')
+        else:
+            b.require(result.get('removed') == 0, 'unexpected_result')
+            result.pop('plan', None)
     print(json.dumps(result, separators=(',', ':')), flush=True)
 
 
@@ -83,11 +90,13 @@ def container_id():
     return info[0]
 
 
-def launch(args):
+def launch(args, *, expected_id=None):
     if not (args == ['prepare'] or
             (len(args) == 2 and args[0] == 'apply' and re.fullmatch('[0-9a-f]{64}', args[1]))):
         raise ValueError('expected_prepare_or_apply')
     cid = container_id()
+    if expected_id is not None and cid != expected_id:
+        raise ValueError('service_changed')
     command = DOCKER + ['exec','-i','--user','10001:10001',cid,'python','-IB','-',*args]
     result = subprocess.run(command, input=PROGRAM.encode('ascii'), env=ENV, stderr=subprocess.DEVNULL)
     if result.returncode:
@@ -96,8 +105,9 @@ def launch(args):
         raise ValueError('service_changed')
     print('OK ' + args[0], flush=True)
     return 0
+'''
 
-
+ENTRY = r'''
 if __name__ == '__main__':
     try:
         raise SystemExit(launch(sys.argv[1:]))
@@ -107,11 +117,16 @@ if __name__ == '__main__':
 '''
 
 
-def program():
-    source = 'SOURCES = ' + ascii({k: p.read_text(encoding='utf-8') for k,p in MODULES.items()}) + '\n' + INSIDE
-    kit = '# Takt snapshot. prepare adds a verified recovery point. apply requires its exact plan.\n'
-    kit += 'PROGRAM = ' + ascii(source) + '\n' + OUTSIDE
+def container_source(expected=None):
+    source = 'EXPECTED = ' + ascii(expected) + '\n'
+    source += 'SOURCES = ' + ascii({k: p.read_text(encoding='utf-8') for k,p in MODULES.items()}) + '\n' + INSIDE
     compile(source, '<container>', 'exec')
+    return 'PROGRAM = ' + ascii(source) + '\n' + OUTSIDE
+
+
+def program():
+    kit = '# Takt snapshot. prepare adds a verified recovery point. apply requires its exact plan.\n'
+    kit += container_source() + ENTRY
     compile(kit, '<host>', 'exec')
     return kit.encode('ascii')
 

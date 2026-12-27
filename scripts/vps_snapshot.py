@@ -91,6 +91,7 @@ def inspect_store(folder, schema):
             kind = 'database'
         else:
             require(not name.endswith(('.takt-backup.zip', '.takt-backup.parts')), 'unrecognized_archive')
+            require(migration is None, 'unrecognized_schema_copy')
             unknown += 1
             continue
         kinds[name] = kind
@@ -131,6 +132,39 @@ def inspect_store(folder, schema):
 
 def token_for(snapshot):
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def decision(folder, identity, store, pin, staged, singles):
+    # Preserve the wire format of the existing prepare command.
+    device, inode = folder.stat().st_dev, folder.stat().st_ino
+    return token_for([device, inode, identity[0], store, pin, identity, staged, singles,
+                      'one-conversation-backup-v1'])
+
+
+def check_ticket(expected, report, store):
+    require(report['database_user_version'] == expected['schema']
+            and report['upload_count'] == expected['upload_count']
+            and report['created_at'] == expected['created_at']
+            and store['unknown'] == expected['unknown'], 'different_snapshot')
+
+
+def check_witness(expected, folder, identity, current, original):
+    # Recreate the exact original decision, even after an interrupted restore.
+    # Before publication only a prefix of the approved independent archives
+    # can be missing, after their space was released for the restore.
+    saved, singles = original['store'], original['singles']
+    require(decision(folder, identity, saved, expected['sha256'], {}, singles) == expected['plan'],
+            'plan_changed')
+    kinds = Counter(k for k in saved['points'].values() if k != 'bridge')
+    require(dict(kinds) == expected['planned'] and len(singles) == expected['pending_full'],
+            'different_selection')
+    missing = set(saved['points']) - set(current['points'])
+    require(missing == set(singles[:len(missing)]), 'unexpected_removal')
+    # Embedded tuples become lists when the journal is read back.
+    remaining = {key: {k:v for k,v in saved[key].items() if k not in missing}
+                 for key in ('points','files','dates')}
+    require(token_for(dict(remaining, unknown=saved['unknown'])) == token_for(current), 'store_changed')
+    return singles[len(missing):]
 
 
 @contextmanager
@@ -417,7 +451,7 @@ def check_standard_restore(path, folder, proof):
     require(all(result[k] == proof[k] for k in fields), 'standard_restore_mismatch')
 
 
-def finish(data, identity, ready, action, token):
+def finish(data, identity, ready, action, token, expected=None):
     folder = data/'backups'
     journal = folder/JOURNAL
     stage = journal/'work'
@@ -438,6 +472,14 @@ def finish(data, identity, ready, action, token):
     info = fingerprint(saved, folder.stat().st_dev)
     require(info[5] == int(exists) + int(linked), 'unknown_final_link')
     proof = ready['proof']
+    if expected is not None:
+        require(ready['plan'] == expected['plan'] and 'approved' in ready, 'plan_changed')
+        if os.path.lexists(journal/'approved.json'):
+            require(read_proof(journal/'approved.json') == ready['approved'], 'plan_changed')
+        check_ticket(expected, proof, ready['store'])
+        check_witness(expected, folder, identity, ready['store'], ready['approved'])
+    else:
+        require('approved' not in ready, 'pinned_run_required')
     verified = verify_point(saved, folder, ready['schema'], proof['sha256'])
     require(verified == proof, 'final_digest')
     if action == 'prepare':
@@ -469,6 +511,9 @@ def finish(data, identity, ready, action, token):
     if stage.exists():
         stage.rmdir()
     (journal/'prepared.json').unlink(missing_ok=True)
+    if expected is not None and os.path.lexists(journal/'approved.json'):
+        require(read_proof(journal/'approved.json') == ready['approved'], 'plan_changed')
+        (journal/'approved.json').unlink()
     (journal/'ready.json').unlink()
     journal.rmdir()
     synced(folder)
@@ -479,10 +524,14 @@ def finish(data, identity, ready, action, token):
 
 
 
-def run(data, action, token=None):
+def run(data, action, token=None, *, expected=None):
     require(action in ('prepare','apply'), 'unknown_action')
     require((token is None and action == 'prepare') or
             (action == 'apply' and token and backup.CHECKSUM.fullmatch(token)), 'invalid_plan')
+    if expected is not None:
+        require(expected['schema'] == 47 and expected['can_compact'] is True and not expected['resume']
+                and not expected['removed'] and not expected['restored']
+                and (action == 'prepare' or token == expected['plan']), 'invalid_approval')
     data = backup.real_path(data, directory=True)
     folder = backup.real_path(data/'backups', directory=True)
     require(folder.stat().st_mode & 0o077 == 0, 'backup_permissions')
@@ -496,21 +545,26 @@ def run(data, action, token=None):
             fingerprint(journal, folder.stat().st_dev, True)
             require(not journal.stat().st_mode & 0o077, 'unsafe_journal')
             if os.path.lexists(journal/'ready.json'):
-                return finish(data, identity, read_proof(journal/'ready.json'), action, token)
+                return finish(data, identity, read_proof(journal/'ready.json'), action, token, expected)
         store = inspect_store(folder, schema)
         bridges = [folder/name for name, kind in store['points'].items() if kind == 'bridge']
         require(len(bridges) <= 1, 'multiple_bridges')
         pin = None
         if not bridges:
-            require(action == 'prepare', 'no_bridge')
+            require(action == 'prepare' or expected is not None, 'no_bridge')
             require(not journal.exists(), 'incomplete_journal')
             if len(store['points']) == len(store['dates']) == 1:
                 name, = store['dates']
                 age = time.time() - datetime.fromisoformat(store['dates'][name]).timestamp()
                 if name.startswith('takt-single-') and 0 <= age < 86400:
                     report = verify_point(folder/name, folder, schema)
+                    if expected is not None:
+                        check_ticket(expected, report, store)
+                        check_standard_restore(folder/name, folder, report)
                     return dict(kept=1, removed=0, sha256=report['sha256'], schema=schema,
+                                already_kept=True, created_at=report['created_at'],
                                 upload_count=report['upload_count'], free_mib=available(folder)//MIB)
+            require(expected is None, 'no_bridge')
             status("preparing")
             point, pin = make_bridge(data, folder, store)
             require(source_identity(data) == identity, 'changed_active_data')
@@ -524,6 +578,8 @@ def run(data, action, token=None):
             proof = read_proof(journal/'prepared.json')
             require(proof['identity'] == identity and point.name == proof['name'], 'changed_active_data')
             pin = proof['pin']
+        if expected is not None:
+            require(pin == expected['sha256'], 'different_snapshot')
         status("verifying")
         report = verify_point(point, folder, schema, pin)
         ensure_older(folder, store, report, point)
@@ -540,15 +596,28 @@ def run(data, action, token=None):
                 break
             approved.append(name)
         singles = approved
+        plan = decision(folder, identity, store, report['sha256'], staged, singles)
+        approval_file = journal/'approved.json'
+        resuming = os.path.lexists(approval_file)
+        require(not resuming or expected is not None, 'pinned_run_required')
+        if expected is not None:
+            check_ticket(expected, report, store)
+            if resuming:
+                witness = read_proof(approval_file)
+                singles = check_witness(expected, folder, identity, store, witness)
+                plan = expected['plan']
+            else:
+                require(not staged and plan == expected['plan'], 'plan_changed')
+                witness = dict(store=store, singles=singles)
+                check_witness(expected, folder, identity, store, witness)
         initial_reclaim = free_after(store, singles)
-        plan = token_for([folder.stat().st_dev, folder.stat().st_ino, schema, store,
-                          report['sha256'], identity, staged, singles, 'one-conversation-backup-v1'])
         delta = store['files'][point.name + '/delta.bin'][2]
         response = dict(schema=schema, planned=kinds, pending_full=len(singles),
                         delta_mib=round(delta/MIB, 1),
                         unknown=store['unknown'], free_mib=free//MIB,
                         first_reclaim_mib=initial_reclaim//MIB, trial_need_mib=(need+MIB-1)//MIB,
-                        can_compact=free+recoverable+initial_reclaim > need, resume=bool(staged), upload_count=report['upload_count'],
+                        can_compact=free+recoverable+initial_reclaim > need, resume=bool(staged) or resuming,
+                        upload_count=report['upload_count'],
                         sha256=report['sha256'], created_at=report['created_at'], removed=0,
                         restored=False, plan=plan)
         if action == 'prepare':
@@ -556,6 +625,11 @@ def run(data, action, token=None):
         require(token == plan, 'plan_changed')
         require(response['can_compact'], 'trial_restore_space')
         require(active_schema(data) == schema and inspect_store(folder, schema) == store, 'changed_source')
+        if expected is not None and not resuming:
+            require(time.time() - datetime.fromisoformat(report['created_at']).timestamp() < 23 * 3600,
+                    'insufficient_time_for_restore')
+            write_proof(approval_file, witness)
+            check_witness(expected, folder, identity, store, read_proof(approval_file))
         # Keep the verified current split and its parent. No original, installer,
         # key or release directory can be a member of either selection.
         status("verified_releasing_independent_archives")
@@ -579,5 +653,7 @@ def run(data, action, token=None):
         validate_age(proof, schema)
         ready = dict(target='takt-single-' + stamp() + '.takt-backup.zip', schema=schema, proof=proof,
                      identity=identity, store=current, removed=len(removable), plan=plan)
+        if expected is not None:
+            ready.update(approved=witness, removed=sum(expected['planned'].values()))
         write_proof(journal/'ready.json', ready)
-        return finish(data, identity, read_proof(journal/'ready.json'), 'apply', token)
+        return finish(data, identity, read_proof(journal/'ready.json'), 'apply', token, expected)

@@ -87,7 +87,11 @@ def tree(root):
             for p in root.rglob('*') if p.is_file()}
 
 
-def test_single_snapshot_is_independent_and_restores_everything(store,tmp_path):
+@pytest.mark.parametrize('zip64',[False,True])
+def test_single_snapshot_is_independent_and_restores_everything(store,tmp_path,monkeypatch,zip64):
+    if zip64:
+        # Force large-file records without consuming multiple GiB in CI.
+        monkeypatch.setattr(zipfile,'ZIP64_LIMIT',512)
     before=untouched(store)
     folder=store/'backups'
     old=tree(folder)
@@ -126,6 +130,9 @@ def test_single_snapshot_is_independent_and_restores_everything(store,tmp_path):
     with zipfile.ZipFile(kept) as z:
         assert len(z.namelist())==6
         assert all('key' not in item for item in z.namelist())
+        assert all(item.external_attr >> 16 == 0o100600 for item in z.infolist())
+        if zip64:
+            assert z.getinfo('database.sqlite3').extract_version >= 45
     assert 'private' not in json.dumps([status,result])
     with pytest.raises(backup.InvalidBackup):
         rotation.run(store,'apply',status['plan'])
@@ -271,13 +278,10 @@ def test_invalid_or_foreign_artifact_is_held_before_bridge_creation(store):
     assert tree(store)==before
 
 
-def test_packed_host_and_isolated_container_launch(store,monkeypatch):
+def local_container(code,store,monkeypatch):
     """Use the actual two stdin programs. Local fixtures replace Docker and /data."""
     import subprocess
-    import vps_snapshot_kit as kit
     outer={'__name__':'host_test'}
-    code=kit.program()
-    assert code.isascii() and code==kit.program()
     exec(compile(code,'<test-host>','exec'),outer)
     cid='1'*64
     trace=[]
@@ -313,6 +317,15 @@ os.environ.update(TAKT_DATABASE='/data/takt.sqlite3',TAKT_UPLOAD_FOLDER='/data/u
         return result
     monkeypatch.setattr(subprocess,'check_output',docker)
     monkeypatch.setattr(subprocess,'run',execute)
+    return outer,trace,cid
+
+
+def test_packed_host_and_isolated_container_launch(store,monkeypatch):
+    import subprocess
+    import vps_snapshot_kit as kit
+    code=kit.program()
+    assert code.isascii() and code==kit.program()
+    outer,trace,cid=local_container(code,store,monkeypatch)
     assert outer['launch'](['prepare'])==0
     prepared=json.loads(trace[-1].splitlines()[-1])
     assert prepared['removed']==0 and prepared['plan']
@@ -327,6 +340,48 @@ os.environ.update(TAKT_DATABASE='/data/takt.sqlite3',TAKT_UPLOAD_FOLDER='/data/u
     with pytest.raises(ValueError):
         outer['launch'](['prepare'])
     assert len(trace)==2
+
+
+def test_single_kit_checks_applies_and_rechecks_same_store(store,monkeypatch,capsys):
+    import vps_snapshot_once as once
+    monkeypatch.setattr(rotation,'available',lambda root:30*1024**3)
+    with closing(sqlite3.connect(store/'takt.sqlite3')) as db, db:
+        db.execute('CREATE TABLE realtime_events(id INTEGER)')
+    (store/'takt.breach-key').write_bytes(b'K'*32)
+    (store/'takt.breach-key').chmod(0o600)
+    approval=rotation.run(store,'prepare')
+    code=once.host_program(approval)
+    outer,trace,_=local_container(code,store,monkeypatch)
+    # Only substitute the Docker mount discovery and the tiny fixture's free
+    # space. The real schema check, monitor key metadata and probe run twice.
+    outer['PROBE'] += f"""
+def roots():
+    return (Path({str(store)!r}),)*4
+class FS:
+    def __getattr__(self,key): return getattr(__import__('os'),key)
+    def statvfs(self,path):
+        return SimpleNamespace(f_flag=0,f_bavail=31*2**20,f_frsize=1024)
+os=FS()
+"""
+    before=tree(store)
+    assert outer['once']('check')==0
+    assert tree(store)==before and '"plan"' not in trace[-1]
+    assert outer['once']('apply')==0
+    final=json.loads(trace[-1].splitlines()[-1])
+    assert final['kept']==1 and final['restored'] and final['removed']==5
+    remaining=tree(store)
+    assert outer['once']('apply')==0
+    assert json.loads(trace[-1].splitlines()[-1])['already_kept']
+    assert tree(store)==remaining
+    output=capsys.readouterr().out
+    assert 'OK check' in output and output.count('OK complete')==2
+    assert output.count('"before"')==3 and output.count('"after"')==2
+    assert output.count('"rollback"')==3
+    assert str(store) not in output and 'K'*32 not in output
+    assert approval['plan'] not in output and 'private text' not in ''.join(trace)
+    (store/'takt.breach-key').chmod(0o644)
+    assert outer['once']('apply')==2 and len(trace)==3
+    assert 'key_unsafe' in capsys.readouterr().out
 
 
 
@@ -394,3 +449,101 @@ def test_competing_snapshot_during_publication_preserves_older_points(store,monk
                                  'daily-20261219T214417Z-35b8996a-old.takt-backup.zip'])
 def test_do_not_infer_irregular_archives_are_daily_points(store,name):
     assert not rotation.FULL.fullmatch(name)
+
+@pytest.mark.parametrize('interruption', ['one','both','archive','final_check','publication','last_part'])
+def test_one_command_resumes_only_the_original_decision(store,monkeypatch,interruption):
+    folder=store/'backups'
+    before=untouched(store)
+    ticket=rotation.run(store,'prepare')
+    def execute():
+        return rotation.run(store,'apply',ticket['plan'],expected=ticket)
+    with monkeypatch.context() as patch:
+        unlink=Path.unlink
+        def stop(path,*args,**kwargs):
+            part=path.name
+            removed=unlink(path,*args,**kwargs)
+            if ((part.endswith('.zip') and path.parent==folder and
+                 len(list(folder.glob('*.takt-backup.zip')))=={'one':2,'both':1}.get(interruption))
+                or (interruption=='last_part' and part=='parent.zip')):
+                raise InterruptedError()
+            return removed
+        patch.setattr(Path,'unlink',stop)
+        def pause(step):
+            if {'final_check':'checking_standard_restore','publication':'standalone_verified'}.get(interruption)==step:
+                raise InterruptedError()
+        patch.setattr(rotation,'status',pause)
+        if interruption=='archive':
+            write=rotation.write_restored
+            def interrupt(*args):
+                write(*args)
+                raise InterruptedError()
+            patch.setattr(rotation,'write_restored',interrupt)
+        with pytest.raises(InterruptedError):
+            execute()
+    old=tree(folder)
+    checked=rotation.run(store,'prepare',expected=ticket)
+    assert checked['plan']==ticket['plan'] and checked['removed']==0
+    assert tree(folder)==old and untouched(store)==before
+    done=execute()
+    assert done['restored'] and done['kept']==1 and done['removed']==5
+    assert done['created_at']==ticket['created_at'] and done['sha256']!=ticket['sha256']
+    assert untouched(store)==before and not (folder/rotation.JOURNAL).exists()
+    kept=tree(folder)
+    for action in ('prepare','apply'):
+        again=rotation.run(store,action,ticket['plan'] if action=='apply' else None,expected=ticket)
+        assert again['already_kept'] and again['removed']==0 and again['sha256']==done['sha256']
+        assert kept==tree(folder)
+
+
+@pytest.mark.parametrize('change', ['later','earlier','token','source','unknown','count','timestamp','foreign_migration'])
+def test_one_command_refuses_other_tickets_or_insufficient_time(store,monkeypatch,change):
+    folder=store/'backups'
+    ticket=rotation.run(store,'prepare')
+    if change in ('earlier','later'):
+        now=rotation.time.time()
+        offset={'earlier':-300,'later':86400-60}[change]
+        monkeypatch.setattr(rotation.time,'time',lambda:now+offset)
+    elif change=='token': ticket['plan']='1'*64
+    elif change=='source': ticket['sha256']='1'*64
+    elif change=='unknown': ticket['unknown']+=1
+    elif change=='count': ticket['upload_count']+=1
+    elif change=='foreign_migration':
+        (folder/'operator-note').rename(folder/'pre-migration-v47-to-v48-20261227T215700Z-faedace0.sqlite3')
+    else: ticket['created_at']='2026-12-01T00:00:00+00:00'
+    before=tree(folder)
+    with pytest.raises(backup.InvalidBackup):
+        rotation.run(store,'apply',ticket['plan'],expected=ticket)
+    assert tree(folder)==before
+
+
+@pytest.mark.parametrize('change',['witness','new','other','unsafe_stage','outside_link'])
+def test_one_command_resume_freezes_approved_sources(store,monkeypatch,change):
+    folder=store/'backups'
+    ticket=rotation.run(store,'prepare')
+    def execute():
+        return rotation.run(store,'apply',ticket['plan'],expected=ticket)
+    with monkeypatch.context() as patch:
+        def interrupt(step):
+            if step=='trial_restore': raise InterruptedError()
+        patch.setattr(rotation,'status',interrupt)
+        with pytest.raises(InterruptedError):
+            execute()
+    journal=folder/rotation.JOURNAL
+    if change=='witness':
+        path=journal/'approved.json'
+        obj=json.loads(path.read_bytes())
+        obj['singles'].pop()
+        path.write_text(json.dumps(obj))
+    elif change=='new':
+        archive(folder/'daily-20261227T215100Z-0101abcd.takt-backup.zip',store/'takt.sqlite3')
+    elif change=='other':
+        (folder/'something-else').write_bytes(b'not a backup')
+    elif change=='unsafe_stage':
+        (journal/'work').mkdir()
+        (journal/'work'/'keep.user').write_bytes(b'do not touch')
+    else:
+        os.link(next(folder.glob('*.sqlite3')),store/'link.sqlite3')
+    before=tree(folder)
+    with pytest.raises(backup.InvalidBackup):
+        execute()
+    assert tree(folder)==before
