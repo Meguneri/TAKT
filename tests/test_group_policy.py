@@ -254,6 +254,45 @@ def test_history_policy_covers_previous_replies_search_attachments_and_reentry(g
     assert len(newcomer.get(path + "/messages").json["messages"]) == 3
 
 
+@pytest.mark.parametrize("forwarded", [False, True])
+def test_group_files_revalidate_before_304_and_range_after_removal_or_reentry(group, forwarded):
+    owner, peer, third, path = group
+    origin = path
+    if forwarded:
+        direct = owner.post("/api/chats", json={"kind": "direct", "usernames": ["third"]}).json["chat"]
+        origin = f"/api/chats/{direct['id']}"
+    sent = owner.post(origin + "/attachments", data={"file": (io.BytesIO(image_bytes()), "private.png")})
+    assert sent.status_code == 201
+    message = sent.json["message"]
+    if forwarded:
+        response = owner.post(f"/api/messages/{message['id']}/forward", json={"chat_id": int(path.split("/")[-1])})
+        assert response.status_code == 201
+    media = f"/api/attachments/{message['attachment']['id']}"
+    validators = {}
+    for suffix in ("", "?preview=thumb", "?preview=display", "?download=1"):
+        url = media + suffix
+        initial = peer.get(url)
+        assert initial.status_code == 200
+        assert initial.cache_control.private and initial.cache_control.no_cache
+        assert initial.cache_control.max_age == 0 and initial.cache_control.must_revalidate
+        assert "Cookie" in initial.vary
+        validators[url] = {"If-None-Match": initial.headers["ETag"]}
+        unchanged = peer.get(url, headers=validators[url])
+        assert unchanged.status_code == 304 and unchanged.cache_control.must_revalidate
+    if forwarded:
+        # The third account has access only through the direct chat.
+        assert third.get(media + "?preview=thumb").cache_control.max_age == 86400
+    assert peer.get(media, headers={"Range": "bytes=0-5"}).status_code == 206
+    assert owner.patch(path + "/group-policy", json={"history": "from_join"}).status_code == 200
+    assert owner.delete(f"{path}/members/{peer.uid}").status_code == 200
+    for reenter in (False, True):
+        if reenter:
+            assert owner.post(path + "/members", json={"username": "second"}).status_code == 200
+        for url, headers in validators.items():
+            assert peer.get(url, headers=headers).status_code == 404
+        assert peer.get(media, headers={"Range": "bytes=0-5"}).status_code == 404
+
+
 def test_late_admin_cannot_read_or_review_reports_on_earlier_messages(group):
     owner, peer, newcomer, path = group
     marker = "старый текст до вступления"

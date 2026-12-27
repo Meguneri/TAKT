@@ -37,14 +37,15 @@ VIDEO_EXTENSION_TYPES = {
 }
 
 VISIBLE_ATTACHMENT = """
-    a.id = ? AND EXISTS (
-        SELECT 1 FROM message_attachments ma
-        JOIN messages m ON m.id = ma.message_id
-        JOIN chat_members cm ON cm.chat_id = m.chat_id
-        WHERE ma.attachment_id = a.id AND m.deleted_at IS NULL
-          AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL AND m.id>cm.history_after
-    )
+    FROM attachments a
+    JOIN message_attachments ma ON ma.attachment_id = a.id
+    JOIN messages m ON m.id = ma.message_id
+    JOIN chats c ON c.id = m.chat_id
+    JOIN chat_members cm ON cm.chat_id = m.chat_id
+    WHERE a.id = ? AND m.deleted_at IS NULL AND cm.user_id = ?
+      AND cm.trashed_at IS NULL AND cm.removed_at IS NULL AND m.id > cm.history_after
 """
+GROUP_CACHE = "private, no-cache, max-age=0, must-revalidate"
 
 
 def register_attachment_routes(
@@ -332,11 +333,16 @@ def register_attachment_routes(
     @login_required
     def api_attachment(attachment_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        # A forward can expose the same file in another chat. Check the
+        # actual visible references before conditional or range handling.
         row = connection.execute(
-            f"SELECT a.* FROM attachments a WHERE {VISIBLE_ATTACHMENT}", (attachment_id, user_id),
+            f"SELECT a.*, MAX(c.kind = 'group') AS in_group {VISIBLE_ATTACHMENT} GROUP BY a.id",
+            (attachment_id, user_id),
         ).fetchone()
         if not row:
             return jsonify({"error": "Файл не найден"}), 404
+        # Group access and history can change without a session cookie change.
+        preview_cache = GROUP_CACHE if row["in_group"] else "private, max-age=86400"
         path = Path(str(current_app.config["UPLOAD_FOLDER"])) / row["storage_key"]
         if not path.is_file():
             return jsonify({"error": "Файл недоступен"}), 404
@@ -367,7 +373,7 @@ def register_attachment_routes(
                 response.headers["Cache-Control"] = "no-store"
             else:
                 response = make_response(send_file(result, mimetype="audio/mp4", conditional=True))
-                response.headers["Cache-Control"] = "private, max-age=86400"
+                response.headers["Cache-Control"] = preview_cache
                 response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Vary"] = "Cookie"
             return response
@@ -393,7 +399,7 @@ def register_attachment_routes(
                 response.headers["Retry-After"] = "3"
                 return response
             response = make_response(send_file(playable, mimetype="video/mp4", conditional=True))
-            response.headers["Cache-Control"] = "private, max-age=86400"
+            response.headers["Cache-Control"] = preview_cache
             response.headers["Vary"] = "Cookie"
             return response
         preview_variant = request.args.get("preview")
@@ -411,7 +417,7 @@ def register_attachment_routes(
             if preview_variant != "timeline":
                 warm_video_playback(path, str(row["content_type"]))
             response = make_response(send_file(preview, mimetype="image/webp", conditional=True))
-            response.headers["Cache-Control"] = "private, max-age=86400"
+            response.headers["Cache-Control"] = preview_cache
             response.headers["Vary"] = "Cookie"
             return response
         display_inline = not force_download and (
@@ -424,7 +430,7 @@ def register_attachment_routes(
             download_name=row["original_name"],
             conditional=True,
         ))
-        response.headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=60"
+        response.headers["Cache-Control"] = GROUP_CACHE if row["in_group"] else "private, max-age=3600, stale-while-revalidate=60"
         response.headers["Vary"] = "Cookie"
         return response
 
@@ -441,7 +447,7 @@ def register_attachment_routes(
         if not (1 <= width <= 8192 and 1 <= height <= 8192):
             return jsonify({"error": "Некорректный размер медиа"}), 400
         visible = connection.execute(
-            f"SELECT 1 FROM attachments a WHERE {VISIBLE_ATTACHMENT}", (attachment_id, user_id),
+            f"SELECT 1 {VISIBLE_ATTACHMENT} LIMIT 1", (attachment_id, user_id),
         ).fetchone()
         if not visible:
             return jsonify({"error": "Файл не найден"}), 404
