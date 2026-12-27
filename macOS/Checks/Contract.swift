@@ -220,6 +220,7 @@ actor MemoryStorage: LocalStorage {
         try require(workspace.pending.items.isEmpty,"Durable queue drained")
         let delivered = try await second.history(chat)["messages"].items
         try require(delivered.filter { $0["client_id"].string == queued.id }.map(\.id) == [accepted.id],"Replay after restart")
+        try await checkReadBoundary(workspace,sender:second,chat:chat)
         workspace.updateDraft(Draft("Не отправлять"))
         try await workspace.waitForWrites()
         let check = try await storage.read("delivery") ?? Data()

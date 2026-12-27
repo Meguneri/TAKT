@@ -278,6 +278,9 @@ public struct Notice: Sendable {
     }
     public func openChat(_ id: Int, focus message: Int = 0) {
         guard account.id > 0, id > 0 else { return }
+        // An explicit reopen releases a manual unread mark. Merely receiving
+        // the updated count while the conversation is visible must not.
+        if chats.contains(where:{ $0.id == id && $0["unread_count"].int > 0 }) { readMarks.removeValue(forKey:id) }
         selection += 1
         let ticket = selection
         chatLoad?.cancel()

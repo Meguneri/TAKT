@@ -215,7 +215,12 @@ struct ChatActions:View {
         if !row.isSaved {
             Divider()
             Button("Уведомления",systemImage:"bell") { client.panel = .notifications(row.id) }
-            Button("Отметить непрочитанным",systemImage:"envelope.badge") { client.update("chats/\(row.id)/unread") }
+            if let action = ChatReadAction(row,owner:client.account.id) {
+                Button(action.marksRead ? ui("Отметить прочитанным") : ui("Отметить непрочитанным"),
+                       systemImage:action.marksRead ? "envelope.open" : "envelope.badge") {
+                    client.perform { try await client.applyReadAction(action) }
+                }
+            }
             if row.isGroup {
                 let label = row.pendingGroupRequests > 0 ? ui("Заявки · %@", row.pendingGroupRequests) : ui("Участники и приглашения")
                 Button(label,systemImage:"person.2") { client.panel = .members(row.id) }
@@ -263,7 +268,7 @@ private struct Sidebar:View {
                         client.panel = tab == .feeds ? .feeds : .create(tab == .groups)
                     }
                 }
-                Glyph("magnifyingglass",ui("Поиск по сообщениям")) { client.panel = .search(0) }
+                Glyph("magnifyingglass",ui("Поиск по сообщениям")) { client.panel = .search(0,query:search) }
             }
             HStack {
                 Image(systemName:"magnifyingglass")
