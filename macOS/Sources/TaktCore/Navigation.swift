@@ -21,13 +21,16 @@ public extension LinkPolicy {
 
 public extension Workspace {
     func insertPin(_ input:String,into id:Int) throws {
-        guard let link = LinkPolicy.pin(input), id > 0, account.id > 0,
-              let chat = chats.first(where:{ $0.id == id }), chat.writable else { throw ServiceError(ui("Выберите доступный чат и ссылку на пин")) }
-        let draft = pending.drafts[id] ?? LocalDraft(Draft(),dirty:false)
-        var text = draft.text
+        guard let link = LinkPolicy.pin(input), id > 0, account.id > 0, pending.owner == account.id,
+              let chat = chats.first(where:{ $0.id == id }), chat.writable,
+              pending.drafts[id]?.visible(in:chat) != false else { throw ServiceError(ui("Выберите доступный чат и ссылку на пин")) }
+        let draft = pending.drafts[id]
+        var text = draft?.text ?? Draft()
         text.body += (text.body.isEmpty || text.body.hasSuffix("\n") ? "" : "\n") + link
         guard text.body.unicodeScalars.count <= 12000 else { throw ServiceError(ui("В черновике недостаточно места для ссылки")) }
-        pending.edit(chat:id,draft:LocalDraft(text,files:draft.files))
+        var updated = LocalDraft(text,files:draft?.files ?? [])
+        updated.admission = chat.admission
+        pending.edit(chat:id,draft:updated)
         saveDelivery()
         changed()
         scheduleDraft(id)

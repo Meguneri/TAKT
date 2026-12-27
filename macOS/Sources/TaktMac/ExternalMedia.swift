@@ -173,12 +173,18 @@ struct ProviderView:View {
                     }.frame(maxWidth:220)
                     Button("В черновик") {
                         do {
-                            try client.insertPin(pasted,into:share)
+                            let destination = share
+                            let generation = client.generation
+                            guard let chat = client.chats.first(where:{ $0.id == destination }) else { return }
+                            try client.insertPin(pasted,into:destination)
                             sending = true
                             client.perform {
                                 defer { sending = false }
                                 try await client.waitForWrites()
-                                client.enter(share)
+                                guard generation == client.generation, client.chats.contains(where: {
+                                    $0.writable && $0.sameAdmission(as:chat)
+                                }) else { return }
+                                client.enter(destination)
                             }
                         } catch { client.handle(error) }
                     }.buttonStyle(.borderedProminent).disabled(LinkPolicy.pin(pasted) == nil || share == 0 || sending)

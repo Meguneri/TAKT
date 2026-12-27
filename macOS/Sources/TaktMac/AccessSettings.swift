@@ -246,6 +246,7 @@ private struct MethodForm:View {
         let runtime = client.generation
         task = Task { @MainActor in
             defer { busy = false }
+            guard !Task.isCancelled, runtime == client.generation else { return }
             do {
                 var fields:Value = ["current_password":.text(old),"otp":.text(otp)]
                 switch mode {
@@ -277,11 +278,13 @@ private struct MethodForm:View {
                 case .connectGoogle:
                     let grant = try await GoogleLogin().start(client.api,mode:"link")
                     try Task.checkCancellation()
+                    guard runtime == client.generation else { return }
                     _ = try await client.api.identity(mode.rawValue,fields:fields.updated(grant))
                 case .createKey:
                     let data = try await client.api.identity(mode.rawValue,fields:fields)
                     let attestation = try await Passkey().credential(data["options"],registration:true,origin:client.latestSecurity["passkey_origin"].string)
                     try Task.checkCancellation()
+                    guard runtime == client.generation else { return }
                     fields = fields.updated(["credential":attestation,"ticket":data["ticket"]])
                     _ = try await client.api.identity("key-confirm",fields:fields)
                 case .extra:
@@ -295,11 +298,12 @@ private struct MethodForm:View {
                 client.show(ui("Настройки защиты обновлены"))
                 done()
             } catch let problem as ServiceError {
+                guard !Task.isCancelled, runtime == client.generation else { return }
                 if ["PASSWORD_LEAKED","PASSWORD_COMMON"].contains(problem.code) { risk = true; accept = false }
                 if problem.status == 401 { client.handle(problem) }
                 issue = problem.detail
                 otp = ""
-            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+            } catch { if !Task.isCancelled, runtime == client.generation { issue = error.localizedDescription } }
         }
     }
 }
