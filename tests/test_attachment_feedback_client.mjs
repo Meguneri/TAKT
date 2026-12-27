@@ -9,7 +9,8 @@ test('opening the Android gallery gives feedback immediately, dispatches once an
   const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
-  const menu=read('templates/messenger.html').match(/<div class="attachment-popover"[\s\S]*?<\/label>\s*<\/div>/)[0];
+  const menu=read('templates/messenger.html').match(/<div class="attachment-popover"[\s\S]*?<\/div>(?=\s*<section class="media-picker")/)[0];
+  assert.match(menu,/data-compression-preset/);
   await page.setContent(`<html data-app-shell="native" data-native-platform="android"><body><main>${menu}<input type="file" multiple hidden></main></body></html>`);
   await page.addScriptTag({content:read('static/js/messenger-interactions.js')});
   await page.evaluate(()=>{
