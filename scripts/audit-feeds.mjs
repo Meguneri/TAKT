@@ -318,11 +318,16 @@ try {
     await page.locator('[data-notifications-dialog] [data-action="close-notifications"]').click();
     await page.locator('[data-notifications-dialog]').waitFor({ state: 'hidden' });
     await capture('news');
+    const feedState = (await getState()).chats.find(chat => chat.id === fixtures.news.chatId);
+    assert.equal(feedState?.feed_key, 'news');
     await newsRow.click({ button: 'right' });
     const reacted = page.waitForResponse(result => result.request().method() === 'PUT'
-      && result.url().endsWith(`/api/messages/${fixtures.news.messageId}/reactions`));
+      && new URL(result.url()).pathname === `/api/messages/${fixtures.news.messageId}/reactions`);
     await page.locator(mobile ? '[data-message-menu] [data-message-reaction="👍"]' : '[data-quick-reaction="👍"]').click();
-    assert.equal((await reacted).status(), 200, 'Read-only feeds retain reactions.');
+    const reactionResponse = await reacted;
+    assert.equal(reactionResponse.status(), 200, 'Read-only feeds retain reactions.');
+    assert.deepEqual([...new URL(reactionResponse.url()).searchParams],
+      [['events_after', String(feedState.events_after ?? 0)]], 'The reaction uses the current feed membership.');
     assert.ok((await getHistory(fixtures.news.chatId)).messages
       .find(message => message.id === fixtures.news.messageId).reactions.some(reaction => reaction.emoji === '👍'));
     await newsRow.click({ button: 'right' });
