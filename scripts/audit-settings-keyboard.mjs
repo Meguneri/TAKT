@@ -43,6 +43,10 @@ try {
   await tabTo('[data-settings-dialog] [data-action="privacy"]');await page.keyboard.press('Enter');
   await page.locator('[data-privacy-dialog]').waitFor({state:'visible'});await page.keyboard.press('Escape');
   assert.equal(await dialog.isVisible(),true);assert.equal(await page.evaluate(()=>document.activeElement?.dataset.action),'privacy');
+  if (width<=820) {
+   await tabTo('[data-settings-page="appearance"]');await page.keyboard.press('Enter');
+   await dialog.locator('.settings-shell[data-page="appearance"]').waitFor({state:'visible'});
+  }
   await tabTo('[data-mobile-theme-choice="dark"]');await page.keyboard.press('ArrowRight');
   assert.equal(await page.evaluate(()=>document.activeElement?.dataset.mobileThemeChoice),'graphite');
   await page.keyboard.press('Enter');
@@ -52,6 +56,16 @@ try {
    await dialog.screenshot({path:resolve(output,`${width}-${theme}.png`)});
    const g=await dialog.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,right:el.getBoundingClientRect().right}));
    assert.ok(g.scroll<=g.width+1 && g.right<=width,JSON.stringify(g));
+  }
+  if (width<=820) {
+   await tabTo('[data-settings-back]');await page.keyboard.press('Enter');
+  }
+  await tabTo('[data-settings-page="data"]');await page.keyboard.press('Enter');
+  await dialog.locator('[data-cache-current]').waitFor({state:'visible'});
+  await tabTo('.cache-details summary');await page.keyboard.press('Enter');
+  assert.equal(await dialog.locator('[data-cache-settings-hint]').isVisible(),true);
+  if (width<=820) {
+   await tabTo('[data-settings-back]');await page.keyboard.press('Enter');
   }
   const language = dialog.locator('[data-action="language"]');
   await language.click();
