@@ -187,3 +187,97 @@ def test_database_pool_is_scoped_and_retires_a_replaced_database(tmp_path):
         with pytest.raises(sqlite3.ProgrammingError):
             first.execute('SELECT 1')
     worker.close()
+
+
+def _receipt_group(tmp_path, monkeypatch, before_commit):
+    """Two devices share a commit, while preserving each request's own binding."""
+    gevent = pytest.importorskip('gevent')
+    from takt_realtime import RealtimeWorker
+
+    server, sender, reader, token, _, _, first = pair(tmp_path)
+    other = server.test_client()
+    other_token = other.post('/api/auth/login', json={'username': 'anton', 'password': 'demo12345'}).json['csrf_token']
+    sender_token = sender.get('/api/session').json['csrf_token']
+    second = sender.post('/api/chats/1/messages', json={'body': 'second'}, headers=auth_headers(sender_token)).json['message']['id']
+    worker = server.extensions['realtime_worker'] = RealtimeWorker()
+    batch = worker.batch
+    writes = []
+
+    def intercept(operation, item, write, **kwargs):
+        def guarded(items):
+            if operation == 'delivery':
+                writes.append(len(items))
+                with closing(sqlite3.connect(server.config['DATABASE'])) as db:
+                    before_commit(db, items, first, second)
+                    db.commit()
+            return write(items)
+        return batch(operation, item, guarded, **kwargs)
+
+    def submit(client, csrf, mid):
+        return client.post('/api/delivery', json={'message_ids': [mid]}, headers=auth_headers(csrf)).status_code
+
+    monkeypatch.setattr(worker, 'batch', intercept)
+    jobs = [gevent.spawn(submit, reader, token, first), gevent.spawn(submit, other, other_token, second)]
+    gevent.joinall(jobs, timeout=8, raise_error=True)
+    assert all(job.ready() for job in jobs)
+    assert writes == [2] and worker.pending == {}
+    assert not worker.idle[1].in_transaction and not worker.idle[1].event_users
+    worker.close()
+    server.extensions['realtime_worker'] = None
+    return server, other, other_token, first, second, [job.value for job in jobs]
+
+
+@pytest.mark.parametrize('revoked', [0, 1])
+def test_batched_receipts_revalidate_every_device_including_the_writer(tmp_path, monkeypatch, revoked):
+    def revoke(db, items, first, second):
+        match = next(item for item in items if (first, second)[revoked] in item[2])
+        assert db.execute("UPDATE app_session_bindings SET revoked_at='gone' WHERE token_hash=?", (match[1][0],)).rowcount == 1
+
+    server, _, _, first, second, status = _receipt_group(tmp_path, monkeypatch, revoke)
+    assert status[revoked] == 401 and status[1 - revoked] == 200
+    with closing(sqlite3.connect(server.config['DATABASE'])) as db:
+        actual = db.execute('SELECT id FROM messages WHERE id IN (?,?) AND delivered_at IS NOT NULL', (first, second)).fetchall()
+        assert actual == [((first, second)[1 - revoked],)]
+        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE kind='delivery'").fetchone() == (1,)
+
+
+def test_batched_receipts_roll_back_every_device_on_failure_and_retry_cleanly(tmp_path, monkeypatch):
+    def abort(db, items, first, second):
+        last = next(iter(items[-1][2]))
+        db.execute(f"""CREATE TRIGGER fail_group BEFORE UPDATE OF delivered_at ON messages WHEN NEW.id={last}
+                       BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+
+    server, other, csrf, first, second, status = _receipt_group(tmp_path, monkeypatch, abort)
+    assert status == [500, 500]
+    with closing(sqlite3.connect(server.config['DATABASE'])) as db:
+        assert db.execute('SELECT COUNT(*) FROM messages WHERE id IN (?,?) AND delivered_at IS NULL', (first, second)).fetchone() == (2,)
+        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE kind='delivery'").fetchone() == (0,)
+        db.execute('DROP TRIGGER fail_group')
+        db.commit()
+        assert other.post('/api/delivery', json={'message_ids': [first, second]}, headers=auth_headers(csrf)).json == {'ok': True}
+        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE kind='delivery'").fetchone() == (2,)
+        assert db.execute('PRAGMA quick_check').fetchone() == ('ok',)
+
+
+@pytest.mark.parametrize('action', ['edited', 'deleted'])
+def test_replay_hides_replaced_text_and_quotes_in_the_original_event(tmp_path, action):
+    _, sender, device, _, state, _, source = pair(tmp_path)
+    headers = auth_headers(sender.get('/api/session').json['csrf_token'])
+    reply = sender.post('/api/chats/1/messages', headers=headers, json={
+        'body': 'follow-up', 'reply_to_id': source, 'reply_quote': 'offline'
+    }).json['message']['id']
+    url = f'/api/messages/{source}'
+    if action == 'edited':
+        assert sender.patch(url, headers=headers, json={'body': 'current'}).status_code == 200
+    else:
+        assert sender.delete(url, headers=headers).status_code == 200
+    for mode in ('&receipt=client-v1', ''):
+        response = device.get(f"/api/events?after={state['event_cursor']}&wait=0{mode}")
+        assert response.status_code == 200
+        assert 'offline' not in response.get_data(as_text=True)
+        source_event = next(e for e in response.json['events'] if e['payload'].get('message_id') == source)
+        assert source_event['kind'] == 'chat' and source_event['payload']['requires_history']
+        reply_event = next(e for e in response.json['events'] if e['payload'].get('message_id') == reply)
+        assert reply_event['payload']['body'] == 'follow-up'
+        assert not reply_event['payload'].get('reply')
+        assert response.json['cursor'] == response.json['latest_cursor']

@@ -10,6 +10,60 @@ from flask import Flask, Response, jsonify, request, session
 import takt_chat_access
 
 
+def _current_message_previews(connection, user_id, events):
+    """Do not replay deleted or replaced plaintext, including nested quotes.
+
+    Check one page in a single query. Keep cursor positions and invalidations
+    so clients can still fetch the authoritative history after an edit.
+    """
+    def valid(value):
+        return type(value) is int and 0 < value < 2**53
+
+    refs, ids = [], set()
+    for event in events:
+        payload = event["payload"]
+        message_id = payload.get("message_id") if event["kind"] == "message" else None
+        reply = payload.get("reply")
+        quoted = payload.get("reply_to_id") or (reply.get("id") if isinstance(reply, dict) else None)
+        if valid(message_id):
+            ids.add(message_id)
+        if valid(quoted):
+            ids.add(quoted)
+        if event["kind"] == "message" or quoted or reply:
+            refs.append((event, message_id, quoted))
+
+    current = {}
+    if ids:
+        placeholders = ",".join("?" for _ in ids)
+        current = {row["id"]: row for row in connection.execute(
+            f"""SELECT m.id, m.chat_id, m.edited_at, cm.events_after FROM messages m
+                JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+                WHERE m.id IN ({placeholders}) AND m.deleted_at IS NULL AND m.id>cm.history_after
+                  AND cm.removed_at IS NULL AND cm.trashed_at IS NULL""", [user_id, *ids]
+        )}
+
+    def visible(event, mid):
+        row = current.get(mid) if valid(mid) else None
+        return (row and event["chat_id"] == row["chat_id"] and event["id"] > row["events_after"]
+                and (not row["edited_at"] or row["edited_at"] < event["created_at"]))
+
+    accepted = set()
+    for event, mid, quoted in refs:
+        payload = event["payload"]
+        if event["kind"] == "message":
+            if not visible(event, mid):
+                replacement = {"requires_history": True}
+                if valid(mid):
+                    replacement["message_id"] = mid
+                event.update(kind="chat", payload=replacement)
+                continue
+            accepted.add(mid)
+        if (quoted or payload.get("reply")) and not visible(event, quoted):
+            for key in ("reply_to_id", "reply", "reply_quote"):
+                payload.pop(key, None)
+    return accepted
+
+
 def register_realtime_routes(
     app: Flask, *, release_poll, session_binding, login_required, csrf_required, current_user_id, get_db, session_credentials_revoked,
     request_supports_feeds, utc_now, record_delivery_latency_batch, user_is_online, emit_presence_event,
@@ -169,11 +223,7 @@ def register_realtime_routes(
             events.append(event)
         if session_credentials_revoked(connection, user_id):
             return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        message_ids = {
-            event["payload"]["message_id"] for event in events
-            if event["kind"] == "message" and type(event["payload"].get("message_id")) is int
-            and 0 < event["payload"]["message_id"] < 2**53
-        }
+        message_ids = _current_message_previews(connection, user_id, events)
         if not client_receipt and message_ids:
             confirm_delivery(connection, user_id, message_ids, supports_feeds)
             connection.commit()
