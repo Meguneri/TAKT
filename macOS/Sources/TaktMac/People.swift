@@ -179,7 +179,7 @@ private struct ProfileMaterials:View {
             } else if let rows {
                 if rows.isEmpty { Text("Здесь пока пусто").font(.callout).foregroundStyle(.secondary) }
                 ForEach(rows,id:\.row.id) { item in
-                    if item.origin.visible(owner:client.account.id,rooms:client.chats) {
+                    if !client.removedMaterials.contains(item.row.id) && item.origin.visible(owner:client.account.id,rooms:client.chats) {
                         ResultLine(row:item.row,preview:item.preview,origin:item.origin) {
                             if current { client.openMaterial(item,kind:kind,query:"",rows:rows) }
                         }

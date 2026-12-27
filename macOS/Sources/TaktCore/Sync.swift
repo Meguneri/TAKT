@@ -41,6 +41,49 @@ extension Workspace {
         if changed { groupChanged(room.id,revoked:false) }
     }
 
+    // A focused history page may have newer messages. Do not jump to the
+    // latest page or wait for /state to hide a deletion in that older window.
+    func reconcileHistoryEvents(_ events:[Value]) {
+        guard account.id > 0, phase != .ended else { return }
+        var revoked = Set<Int>(), removed = [Int:Set<Int>]()
+        for event in events where event.kind == "chat" {
+            let id = event["chat_id"].int, payload = event["payload"]
+            let action = payload["action"].string
+            guard id > 0, action == "access-revoked" || action == "message-deleted",
+                  let room = chats.first(where:{ $0.id == id }), event.id > room["events_after"].int else { continue }
+            if action == "access-revoked" { revoked.insert(id) }
+            else if payload["message_id"].int > room["history_after"].int {
+                removed[id,default:[]].insert(payload["message_id"].int)
+            }
+        }
+        guard !revoked.isEmpty || !removed.isEmpty else { return }
+        refreshTicket += 1
+        var next = state
+        next["chats"] = .list(chats.compactMap { room in
+            if revoked.contains(room.id) { return nil }
+            if let ids = removed[room.id] { return room.removingPreview(ids) }
+            return room
+        })
+        if state["inbox"].present {
+            next["inbox"] = .list(inbox.filter { item in
+                let id = item["chat_id"].int
+                return !revoked.contains(id) && removed[id]?.contains(item["message_id"].int) != true
+            })
+        }
+        for (id,ids) in removed where !revoked.contains(id) {
+            if selected == id && chat.chatID == id { chat.removeMessages(ids) }
+            messagesDeleted(ids,in:id)
+        }
+        if revoked.isEmpty { state = next; saveSnapshot() }
+        else {
+            for key in ["drafts","calls"] where state[key].present {
+                next[key] = .list(state[key].items.filter { !revoked.contains($0["chat_id"].int) })
+            }
+            applyState(next,mergeDrafts:false)
+        }
+        changed()
+    }
+
     func startLoops() {
         guard pollJob == nil, account.id > 0, phase != .ended else { return }
         let token = epoch
@@ -126,6 +169,7 @@ extension Workspace {
         let events = page["events"].items
         let reset = page["resync_required"].flag || page["reset"].flag || page["resync"].flag || page["cursor"].int < start
         reconcileGroupEvents(events,reset:reset)
+        reconcileHistoryEvents(events)
         if reset {
             try await refresh()
             guard token == epoch else { return }

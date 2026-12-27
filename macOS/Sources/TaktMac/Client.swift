@@ -64,11 +64,13 @@ enum Panel: Identifiable {
     @Published var panel: Panel? {
         didSet {
             if materialsReturn != nil { materialsReturn = nil }
+            if !removedMaterials.isEmpty { removedMaterials = [] }
             if case .members? = panel { groupRevision = UUID() }
         }
     }
     @Published private(set) var groupRevision = UUID()
     @Published private(set) var materialsReturn:SharedReturn?
+    @Published private(set) var removedMaterials = Set<Int>()
     @Published var editingID = 0
     @Published var selectedMessages = Set<Int>()
     @Published var scrollTarget: Int?
@@ -132,6 +134,25 @@ enum Panel: Identifiable {
         scrollTarget = nil
         if viewerOrigin == nil || viewerOrigin?.chat == chatID { panel = nil }
         confirmation = nil
+    }
+    override func messagesDeleted(_ ids:Set<Int>,in chatID:Int) {
+        if let bookmark = materialsReturn, bookmark.chat == chatID, ids.contains(bookmark.message) {
+            materialsReturn = nil
+        }
+        if selected == chatID {
+            selectedMessages.subtract(ids)
+            if ids.contains(editingID) { editingID = 0; editingText = "" }
+            if let scrollTarget, ids.contains(scrollTarget) { self.scrollTarget = nil }
+        }
+        switch panel {
+        case .shared(let id,let bookmark)? where id == chatID:
+            if let bookmark, ids.contains(bookmark.message) { panel = nil }
+            else { removedMaterials.formUnion(ids) }
+        case .profile(let person)? where person.sharedRoom(owner:account.id,rooms:chats)?.id == chatID:
+            removedMaterials.formUnion(ids)
+        case .viewer(_,_,let origin)? where origin.removed(in:chatID,ids:ids): panel = nil
+        default: break
+        }
     }
     var viewerOrigin:MediaOrigin? {
         if case .viewer(_,_,let origin)? = panel { return origin }
@@ -226,7 +247,8 @@ enum Panel: Identifiable {
         composerFocus += 1
     }
     func openMaterial(_ item:SearchItem,kind:String,query:String,rows:[SearchItem]) {
-        guard currentRecipient, let bookmark = SharedReturn(item:item,kind:kind,query:query,rows:rows,
+        guard currentRecipient, !removedMaterials.contains(item.row.id),
+              let bookmark = SharedReturn(item:item,kind:kind,query:query,rows:rows,
             owner:account.id,generation:generation,rooms:chats) else { return }
         switch panel {
         case .shared(let id,_)? where id == bookmark.chat: break

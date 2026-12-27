@@ -29,6 +29,9 @@ public struct MediaOrigin:Hashable,Sendable {
         guard owner == self.owner, let room = rooms.first(where:{ $0.id == chat }) else { return false }
         return room.admission == admission && room["history_after"].int == floor && message > floor
     }
+    public func removed(in chatID:Int,ids:Set<Int>) -> Bool {
+        chatID == chat && ids.contains(message)
+    }
 }
 
 public enum GIFPlayback {

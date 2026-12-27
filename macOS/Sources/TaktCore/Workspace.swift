@@ -101,6 +101,7 @@ public struct Notice: Sendable {
     open func appearanceChanged(_ next:Value) {}
     open func receivedSignal(_ event: Value) {}
     open func accessChanged(_ chatID:Int) {}
+    open func messagesDeleted(_ ids:Set<Int>,in chatID:Int) {}
     // A sidebar command can show a group's sheet while another chat is selected.
     open var inspectedGroupID: Int { 0 }
     open func groupChanged(_ id:Int, revoked:Bool) {}
@@ -320,7 +321,7 @@ public struct Notice: Sendable {
             try await refresh()
             return
         }
-        var page = replacing ? Conversation(id) : chat
+        var page = replacing ? chat.emptyPage() : chat
         guard page.apply(data,at:position) else { throw ServiceError(ui("Не удалось обновить историю")) }
         chat = page
         supportTimings.finish(timing)

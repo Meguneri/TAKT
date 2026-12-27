@@ -233,7 +233,7 @@ private struct FindPanel:View {
     private var choices:[String] { shared ? ["media","photos","videos","gifs","stickers","files","links"] : ["all","media","files","audio","links"] }
     private var filtered:[SearchItem] {
         let items = shared && !query.trimmed.isEmpty ? filteredShared : rows
-        return items.filter { $0.origin.visible(owner:client.account.id,rooms:client.chats) }
+        return items.filter { !client.removedMaterials.contains($0.row.id) && $0.origin.visible(owner:client.account.id,rooms:client.chats) }
     }
     private var scopes:[Value] {
         client.chats.filter { $0.id > 0 && !$0["removed_at"].present && !$0["trashed_at"].present }

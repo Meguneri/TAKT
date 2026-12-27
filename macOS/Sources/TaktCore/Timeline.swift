@@ -7,7 +7,37 @@ public struct Conversation: Sendable, Equatable {
     public private(set) var older: Int?
     public private(set) var newer: Int?
     public private(set) var chat: Value = .none
+    private var deletedIDs = Set<Int>()
     public init(_ chatID: Int) { self.chatID = chatID }
+
+    /// A history request started before a deletion can finish after its event.
+    /// Keep the removal for this conversation only, including quoted copies.
+    mutating func removeMessages(_ ids:Set<Int>) {
+        guard !ids.isEmpty else { return }
+        deletedIDs.formUnion(ids)
+        messages = messages.map(redacted)
+        setPins(pins)
+        chat = chat.removingPreview(ids)
+    }
+
+    private func redacted(_ row:Value) -> Value {
+        guard !deletedIDs.isEmpty else { return row }
+        if deletedIDs.contains(row.id) {
+            return ["id":row["id"],"chat_id":row["chat_id"],"deleted":true,"body":"",
+                    "created_at":row["created_at"],"sender_id":row["sender_id"],"sender":row["sender"],
+                    "mine":row["mine"],"avatar":row["avatar"],"client_id":row["client_id"]]
+        }
+        if deletedIDs.contains(row["reply_to_id"].int) || deletedIDs.contains(row["reply"].id) {
+            return row.updated(["reply":.none])
+        }
+        return row
+    }
+
+    func emptyPage() -> Conversation {
+        var page = Conversation(chatID)
+        page.deletedIDs = deletedIDs
+        return page
+    }
 
     @discardableResult public mutating func apply(_ data: Value, at position: HistoryPosition) -> Bool {
         let batch = data["messages"].items
@@ -15,8 +45,8 @@ public struct Conversation: Sendable, Equatable {
               batch.allSatisfy({ $0["chat_id"].int == chatID && $0.id > 0 }) else { return false }
         if case .before(let id) = position, older != id { return false }
         if case .after(let id) = position, newer != id { return false }
-        chat = data["chat"]
-        if data["pinned_messages"].present { pins = data["pinned_messages"].items }
+        chat = data["chat"].removingPreview(deletedIDs)
+        if data["pinned_messages"].present { setPins(data["pinned_messages"].items) }
         let before = data["next_before"].int
         let after = data["next_after"].int
         let left = before > 0 ? before : nil
@@ -42,13 +72,14 @@ public struct Conversation: Sendable, Equatable {
             newer = nil
         }
         var keyed = Dictionary(uniqueKeysWithValues:messages.map { ($0.id,$0) })
-        for row in batch { keyed[row.id] = row }
+        for row in batch { keyed[row.id] = redacted(row) }
         messages = keyed.values.sorted { $0.id < $1.id }
         return true
     }
 
-    public mutating func replace(_ row: Value) {
-        guard row.id > 0, row["chat_id"].int == chatID else { return }
+    public mutating func replace(_ incoming: Value) {
+        guard incoming.id > 0, incoming["chat_id"].int == chatID else { return }
+        let row = redacted(incoming)
         if let i = messages.firstIndex(where: { $0.id == row.id }) { messages[i] = row }
         else if newer == nil && row.id > (messages.last?.id ?? 0) { messages.append(row) }
         if let pin = pins.firstIndex(where: { $0.id == row.id }) { pins[pin] = row }
@@ -56,7 +87,7 @@ public struct Conversation: Sendable, Equatable {
     }
 
     public mutating func setPins(_ rows: [Value]) {
-        pins = rows.filter { $0["chat_id"].int == chatID && !$0.deleted }
+        pins = rows.filter { $0["chat_id"].int == chatID && !$0.deleted && !deletedIDs.contains($0.id) }.map(redacted)
     }
     public var lastReadCandidate: Int? { newer == nil ? messages.last?.id : nil }
     public func previous(at index:Int) -> Value? {
@@ -66,6 +97,22 @@ public struct Conversation: Sendable, Equatable {
     public func runStart(at index: Int) -> Bool {
         guard messages.indices.contains(index) else { return true }
         return MessageLayout(row:messages[index],previous:previous(at:index)).showsPortrait
+    }
+}
+
+extension Value {
+    func removingPreview(_ ids:Set<Int>) -> Value {
+        guard !ids.isEmpty else { return self }
+        let last = ids.contains(self["last_message_id"].int)
+        guard last || ids.contains(self["last_reply_to_id"].int) || ids.contains(self["last_reply"].id) else { return self }
+        var row = self
+        if last {
+            for key in ["last_message","last_attachment","last_attachment_count","last_media","last_kind"] {
+                row[key] = .none
+            }
+        }
+        for key in fields.keys where key.hasPrefix("last_reply") { row[key] = .none }
+        return row
     }
 }
 
