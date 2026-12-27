@@ -268,7 +268,7 @@ test('Windows controls share one glass capsule with independent highlights and f
   assert.equal(await group.isVisible(),false);
 });
 
-test('the Windows caption has a single dark glass capsule even with a light wallpaper',async()=>{
+test('the Windows caption stays quiet on each surface and restores contrast for focus and accessibility',async()=>{
   const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
   const bar=pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
   try {
@@ -281,7 +281,28 @@ test('the Windows caption has a single dark glass capsule even with a light wall
         return [glass.width,glass.height,glass.borderRadius,getComputedStyle(node).color,
           ...Array.from(node.querySelectorAll('button'),b=>[b.offsetWidth,b.offsetHeight])];
       });
-      assert.deepEqual(result,['134px','32px','999px','rgb(240, 244, 255)',[46,34],[46,34],[46,34]]);
+      const foreground = theme === 'light' ? 'rgb(34, 46, 67)' : 'rgb(240, 244, 255)';
+      assert.deepEqual(result,['134px','32px','999px',foreground,[46,34],[46,34],[46,34]]);
+      const caption=page.locator('.windows-window-controls');
+      const state=()=>caption.evaluate(node=>{
+        const glass=getComputedStyle(node,'::before');
+        return {shadow:glass.boxShadow,edge:glass.borderTopColor,
+          opacity:[...node.querySelectorAll('svg')].map(icon=>Number(getComputedStyle(icon).opacity))};
+      });
+      await page.emulateMedia({reducedMotion:'reduce',forcedColors:'none'});
+      await page.mouse.move(6,5);
+      const idle=await state();
+      assert.equal(idle.shadow,'none');
+      assert.equal(idle.edge,'rgba(0, 0, 0, 0)');
+      assert.ok(idle.opacity.every(alpha=>alpha>=.8 && alpha<.95));
+      await caption.locator('button').nth(1).hover();
+      assert.deepEqual((await state()).opacity,[idle.opacity[0],1,idle.opacity[2]]);
+      await page.mouse.move(6,5);
+      await page.keyboard.press('Tab');
+      assert.equal((await state()).opacity[0],1);
+      await page.emulateMedia({forcedColors:'active'});
+      assert.deepEqual((await state()).opacity,[1,1,1]);
+      await page.emulateMedia({forcedColors:'none'});
     }
   } finally {await browser.close();}
 });

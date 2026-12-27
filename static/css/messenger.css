@@ -156,10 +156,22 @@ html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { h
 .windows-window-controls::before {
   box-sizing: border-box;
   inset: 1px 3px 1px 1px;
-  background: linear-gradient(150deg, #ffffff24, transparent 60%), #09142bc4;
-  border-color: color-mix(in srgb, currentColor 20%, transparent);
-  box-shadow: inset 0 1px #ffffff24, 0 2px 5px #15122429;
-  backdrop-filter: blur(17px) saturate(135%);
+  /* Keep the shared outline quiet. Limit wallpaper luminance behind the icons. */
+  background: #152036aa;
+}
+@supports (backdrop-filter: blur(1px)) {
+  .windows-window-controls::before {
+    background: #27395640;
+    backdrop-filter: blur(11px) brightness(.46);
+  }
+}
+html:is([data-theme="light"], [data-custom-light]) .windows-window-controls { color: #222e43; }
+html:is([data-theme="light"], [data-custom-light]) .windows-window-controls::before {
+  background: #f8faffba;
+  backdrop-filter: blur(11px);
+}
+.windows-window-controls:is(:hover, :focus-within)::before {
+  border-color: color-mix(in srgb, currentColor 10%, transparent);
 }
 .windows-window-controls button {
   position: relative; display: grid; place-items: center; width: 46px; height: 34px;
@@ -167,19 +179,19 @@ html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { h
 }
 .windows-window-controls button::before { inset: 3px 4px; }
 .windows-window-controls button:is(:hover, :focus-visible)::before {
-  background-color: color-mix(in srgb, currentColor 13%, transparent);
-  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
 }
 .windows-window-controls button[data-window-control="close"]:hover { color: white; }
 .windows-window-controls button[data-window-control="close"]:hover::before {
-  background-color: #d53150; border-color: #ffa7af69;
+  background-color: #c92e49;
 }
 .windows-window-controls button:focus-visible { outline: none; }
 .windows-window-controls button:focus-visible::before { outline: 2px solid currentColor; outline-offset: -2px; }
 .windows-window-controls svg {
   position: relative; width: 16px; height: 16px; fill: none; stroke: currentColor;
-  stroke-width: 1.25; stroke-linecap: round; pointer-events: none;
+  stroke-width: 1.25; stroke-linecap: round; pointer-events: none; opacity: .84;
 }
+.windows-window-controls button:is(:hover, :focus-visible, :active) svg { opacity: 1; }
 .chrome-hint {
   --hint-fill: color-mix(in srgb, var(--surface-solid) 93%, transparent);
   --hint-edge: color-mix(in srgb, var(--text) 21%, transparent);
@@ -204,12 +216,21 @@ html[data-app-shell="native"][data-native-platform="windows"] .messenger-app { h
 @media (prefers-reduced-motion: no-preference) {
   .chrome-hint { animation: chrome-hint-in .125s cubic-bezier(.2,.8,.3,1); }
   .windows-window-controls button::before { transition: background-color .15s, border-color .15s; }
-  .windows-window-controls svg { transition: scale .12s; }
+  .windows-window-controls::before { transition: border-color .14s; }
+  .windows-window-controls svg { transition: scale .12s, opacity .12s; }
   .windows-window-controls button:active svg { scale: .85; }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .chrome-hint { --hint-fill: var(--surface-solid); backdrop-filter: none; }
   .windows-window-controls::before { background: #101b31; backdrop-filter: none; }
+  html:is([data-theme="light"], [data-custom-light]) .windows-window-controls::before {
+    background: #eef1f7; backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .windows-window-controls svg { opacity: 1; }
+  .windows-window-controls::before { border-color: currentColor; }
+  .windows-window-controls button:is(:hover,:focus-visible)::before { outline: 2px solid currentColor; outline-offset: -2px; }
 }
 .app-shell.is-pinterest-open > .list-panel { grid-column: 2; grid-row: 1; visibility: hidden; pointer-events: none; }
 .app-shell.is-pinterest-open > .chat-panel { grid-column: 3; grid-row: 1; visibility: hidden; pointer-events: none; }
