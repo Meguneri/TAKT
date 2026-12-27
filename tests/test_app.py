@@ -348,6 +348,10 @@ def test_native_youtube_embed_document_identifies_takt_without_exposing_app_acce
     assert "__takt_native_token" not in html
     assert client.get("/embed/youtube/abcde").status_code == 404
     assert "start=" not in client.get("/embed/youtube/M7lc1UVf-VE?start=invalid").get_data(as_text=True)
+    for value in ("²", "１２", "0", "2147483648"):
+        invalid = client.get("/embed/youtube/M7lc1UVf-VE", query_string={"start": value})
+        assert invalid.status_code == 200
+        assert "start=" not in invalid.get_data(as_text=True)
     assert "start=" not in client.get(f"/embed/youtube/M7lc1UVf-VE?start={'9' * 5000}").get_data(as_text=True)
 
 

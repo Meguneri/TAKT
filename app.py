@@ -2802,7 +2802,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if not YOUTUBE_VIDEO_ID_PATTERN.fullmatch(video_id):
             return make_response("", 404)
         raw_start = request.args.get("start", "")
-        start = int(raw_start) if raw_start.isdigit() and len(raw_start) <= 10 and 0 < int(raw_start) <= 2147483647 else None
+        start = int(raw_start) if raw_start.isascii() and raw_start.isdigit() and len(raw_start) <= 10 and 0 < int(raw_start) <= 2147483647 else None
         parameters = {
             "playsinline": "1",
             "autoplay": "1",
