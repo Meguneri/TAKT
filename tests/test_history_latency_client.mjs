@@ -90,6 +90,37 @@ test('cached and fetched history use the current measured prepend count without 
   assert.deepEqual(drawn.at(-1),[81,80]);
 });
 
+test('one fling to the top waits for the mounted rows, cancels after moving away and respects retry controls',()=>{
+  const frames=[],requests=[];
+  const noop=()=>{};
+  const window={requestAnimationFrame:task=>frames.push(task),clearTimeout:noop,setTimeout:noop};
+  vm.runInNewContext(readFileSync(new URL('../static/js/conversation-history-controls.js',import.meta.url),'utf8'),{window});
+  let busy=true,scroll;
+  const control={dataset:{}};
+  const area={scrollHeight:10000,scrollTop:60,clientHeight:620,querySelector:()=>control,
+    addEventListener:(_name,task)=>{scroll=task;}};
+  const api=window.TaktConversationHistoryControls({
+    getChatId:()=>7,getNavigationEpoch:()=>1,isLoadingEarlier:()=>busy,followsEnd:()=>false,
+    messageArea:area,dateScrollIndicator:{},conversationCache:new Map([[7,{}]]),
+    conversationRenderStart:new Map([[7,0]]),loadEarlierHistory:id=>requests.push(id),
+    scheduleConversationWindow:noop,syncConversationScrollIntent:noop,scheduleConversationViewportCapture:noop,
+    syncConversationJumpBottom:noop,syncConversationDateIndicator:noop,
+  });
+  api.bindHistoryScroll();
+  const frame=()=>frames.splice(0).forEach(task=>task());
+  scroll();scroll();frame();frame();
+  assert.deepEqual(requests,[]);
+  busy=false;frame();frame();
+  assert.deepEqual(requests,[7]);
+  busy=true;scroll();frame();
+  area.scrollTop=400;busy=false;frame();
+  assert.deepEqual(requests,[7]);
+  area.scrollTop=60;busy=true;scroll();frame();
+  control.dataset.loadFailed='true';busy=false;frame();
+  assert.deepEqual(requests,[7]);
+  assert.equal(frames.length,0);
+});
+
 test('background warming does not compete with an active history request',()=>{
   const warm=cacheSource.slice(cacheSource.indexOf('  const warmConversationCache ='), cacheSource.indexOf('  const scheduleConversationWarm ='));
   assert.match(warm,/if \(getForegroundRequests\(\) > 0\) return/);

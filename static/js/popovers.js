@@ -7,8 +7,10 @@ window.TaktPopovers = ({
   const closing = new WeakMap();
 
   const showPopover = (popover) => {
-    closing.delete(popover);
-    popover.getAnimations?.().forEach((animation) => animation.cancel());
+    // Reading animations flushes pending menu geometry. A fully hidden panel
+    // has no visible transition to interrupt on its first opening.
+    const reopening = closing.delete(popover);
+    if (reopening || !popover.hidden) popover.getAnimations?.().forEach((animation) => animation.cancel());
     delete popover.dataset.closing;
     popover.hidden = false;
   };

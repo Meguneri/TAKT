@@ -11,6 +11,38 @@ const messageMedia = readFileSync(new URL('../static/js/message-media.js', impor
 const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
+test('opening a hidden menu skips a forced animation lookup and reopening interrupts a pending close',()=>{
+  const window={};
+  vm.runInNewContext(readFileSync(new URL('../static/js/popovers.js',import.meta.url),'utf8'),{window});
+  const {showPopover,hidePopover}=window.TaktPopovers({motionPreference:{matches:false},motionValue:()=>140});
+  let reads=0,cancelled=0,active;
+  const listeners={};
+  const panel={
+    hidden:true,dataset:{},
+    getAnimations(){reads++;return active?[active]:[];},
+    animate(){
+      active={addEventListener(type,callback){listeners[type]=callback;},
+        cancel(){cancelled++;listeners.cancel?.();active=null;}};
+      return active;
+    },
+  };
+  showPopover(panel);
+  assert.equal(reads,0);
+  assert.equal(panel.hidden,false);
+  hidePopover(panel);
+  assert.equal(panel.dataset.closing,'true');
+  showPopover(panel);
+  assert.equal(cancelled,1);
+  assert.equal(panel.hidden,false);
+  assert.equal(panel.dataset.closing,undefined);
+  hidePopover(panel);
+  listeners.finish();
+  assert.equal(panel.hidden,true);
+  const before=reads;
+  showPopover(panel);
+  assert.equal(reads,before);
+});
+
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
   for(const count of [2,7]) {
     const deleted=[],puts=[];let fullReads=0;
@@ -429,7 +461,7 @@ function jumpHarness({total, limit, start, cost, top, height=600}) {
       state.start=lo;state.end=hi;
     },
   });
-  const frame=()=>{ assert.ok(frames.length); frames.shift()(); };
+  const frame=time=>{ assert.ok(frames.length); frames.shift()(time); };
   const flush=()=>{ let left=50;while(frames.length){assert.ok(left--);frame();}assert.equal(loading,false); };
   return {schedule,frame,flush,state,area,renders,leave:()=>{chat=9;}};
 }
@@ -441,6 +473,21 @@ test('jumping between overlapping history windows mounts only the missing edge',
   h.area.scrollTop=60;h.schedule();h.flush();
   assert.deepEqual(h.renders.at(-1),{lo:0,hi:72,added:9});
   assert.equal(h.renders.length,2);
+});
+
+test('overscan yields when a history page already filled this frame, but never defers a blank spacer',()=>{
+  const h=jumpHarness({total:500,limit:36,start:150,cost:8,top:15060});
+  h.state.lastHistoryPaint=120;
+  h.schedule();h.frame(100);
+  assert.equal(h.renders.length,0);
+  h.frame(130);
+  assert.equal(h.renders.length,1);
+  h.flush();
+  h.state.lastHistoryPaint=180;
+  h.area.scrollTop=60;
+  h.schedule();h.frame(170);
+  assert.equal(h.state.start,0);
+  h.flush();
 });
 
 test('expensive history fills the viewport first, then grows in bounded steps and yields to a second jump',()=>{

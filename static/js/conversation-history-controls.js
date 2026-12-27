@@ -98,10 +98,19 @@ window.TaktConversationHistoryControls = ({
     const earlierControl = messageArea.querySelector('.earlier-messages');
     if (!earlierControl || earlierControl.disabled || earlierControl.dataset.loadFailed === 'true') return;
     const epoch = getNavigationEpoch();
-    earlierMessagesFrame = window.requestAnimationFrame(() => {
+    const revealWhenSettled = () => {
       earlierMessagesFrame = 0;
-      if (Number(getChatId()) === chatId && getNavigationEpoch() === epoch) revealEarlierMessages();
-    });
+      if (Number(getChatId()) !== chatId || getNavigationEpoch() !== epoch || followsEnd() || messageArea.scrollTop > 140) return;
+      // A fling into the top spacer mounts its rows over several frames.
+      // The browser does not fire a second scroll event at the same scrollTop.
+      if (isLoadingEarlier()) {
+        earlierMessagesFrame = window.requestAnimationFrame(revealWhenSettled);
+        return;
+      }
+      const control = messageArea.querySelector('.earlier-messages');
+      if (control && !control.disabled && control.dataset.loadFailed !== 'true') revealEarlierMessages();
+    };
+    earlierMessagesFrame = window.requestAnimationFrame(revealWhenSettled);
   }, { passive: true });
 
   return { syncEarlierMessagesControl, syncLaterMessagesControl, revealEarlierMessages, bindHistoryScroll };

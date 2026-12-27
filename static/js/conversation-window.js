@@ -173,7 +173,7 @@ window.TaktConversationWindow = ({
     ? Math.min(maximum, Math.max(4, Math.floor(16 / state.recentRowCost)))
     : maximum;
 
-  const updateConversationWindow = () => {
+  const updateConversationWindow = (frameTime) => {
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
     if (!state || isLoadingEarlier() || Number(getRenderedChatId()) !== chatId || isClosing()) return;
@@ -189,6 +189,13 @@ window.TaktConversationWindow = ({
     if (!(first && first.getBoundingClientRect().top > area.top - 450)
         && !(last && last.getBoundingClientRect().bottom < area.bottom + 600)) return;
     const anchor = captureReadingAnchor();
+    // A page response may have filled the viewport after this frame began.
+    // Yield its extra overscan to the following frame. A jump into a blank
+    // spacer still takes priority and must be painted immediately.
+    if (anchor && state.lastHistoryPaint >= frameTime) {
+      scheduleConversationWindow();
+      return;
+    }
     const top = messageArea.scrollTop;
     // A fling can land in any spacer. Paint the viewport first instead of
     // constructing and laying out the entire buffer in the same frame.

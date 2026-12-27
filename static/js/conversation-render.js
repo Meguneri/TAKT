@@ -233,6 +233,7 @@ window.TaktConversationRender = ({
     if (mountedCount >= 4) {
       if (!windowState.typicalHeight && elapsed >= 16) measureConversationWindow(chatId);
       windowState.recentRowCost = Math.max(elapsed / mountedCount, (windowState.recentRowCost || 0) * 0.75);
+      if (isLoadingEarlier() && elapsed >= 16) windowState.lastHistoryPaint = window.performance?.now();
     }
     // Use observed rendering cost, not a device model or OS version. Expire
     // the hint so one expensive attachment cannot penalize a whole session.
