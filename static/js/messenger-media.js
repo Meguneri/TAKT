@@ -58,6 +58,7 @@ window.TaktMessengerMedia = ({
   });
 
   const { setAvatar, makeAvatar, captureListAvatars, reuseListAvatar, retryVisibleImages } = window.TaktAvatars({
+    mobileLayoutPreference,
     app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId: window.TaktImageSources.avatarUserId,
     loadYoutubePreview, getUserId,
   });

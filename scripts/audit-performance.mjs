@@ -318,6 +318,9 @@ try {
     }
     await page.locator('.message-area audio').evaluate(async audio=>{window.auditAudio=audio;audio.loop=true;await audio.play();});
     const started=await page.evaluate(()=>performance.now());
+    // Long task entries are relative to navigation, while the CPU profile
+    // begins here. Keep the offset so slow interactions can be located later.
+    result.profileOrigin=started;
     if(process.env.TAKT_AUDIT_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
     result.history=[];
     const earlierPages=new Set();

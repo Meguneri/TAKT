@@ -71,6 +71,48 @@ test('confirmed deletion yields after modal dismissal and revalidates the active
   assert.deepEqual(calls,['yield','yield','remove','queue']);
 });
 
+test('hidden mobile author images wait for a wide visible chat and never resume under another account',async()=>{
+  const {chromium}=await import('playwright-core');
+  const {resolveAuditBrowser}=await import('../scripts/audit-python.mjs');
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await page.route('http://127.0.0.1/**',route=>route.fulfill({contentType:'text/html',
+      body:'<style>@media(max-width:820px){.message-author-avatar{display:none}}</style><main></main>'}));
+    await page.goto('http://127.0.0.1/portrait-fixture');
+    await page.addScriptTag({content:readFileSync(new URL('../static/js/avatars.js',import.meta.url),'utf8')});
+    await page.evaluate(()=>{
+      const app=document.querySelector('main');
+      window.loaded=[];
+      window.user=42;
+      const {setAvatar}=window.TaktAvatars({app,mobileLayoutPreference:matchMedia('(max-width:820px)'),
+        getUserId:()=>window.user,isAvatarImage:()=>true,avatarUserId:value=>Number(value.slice(1)),
+        loadImageSource:(_,src)=>window.loaded.push(src)});
+      window.portrait=(name,id,owner=id)=>{
+        const button=document.createElement('button');
+        button.className='message-author-avatar';
+        setAvatar(button,'/'+id,name,owner);
+        return button;
+      };
+      window.parked=window.portrait('Bob',2);
+      window.previous=window.portrait('Al',3);
+      app.append(window.portrait('Иван',1),window.portrait('Other',9,7));
+    });
+    assert.deepEqual(await page.evaluate(()=>window.loaded),[]);
+    assert.deepEqual(await page.locator('button').allTextContents(),['И','O']);
+    await page.setViewportSize({width:1280,height:900});
+    await page.waitForFunction(()=>window.loaded.includes('/1'),null,{timeout:3000});
+    await page.evaluate(()=>document.querySelector('main').append(window.parked));
+    await page.waitForFunction(()=>window.loaded.includes('/2'),null,{timeout:3000});
+    await page.evaluate(async()=>{
+      window.user=48;
+      document.querySelector('main').append(window.previous);
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    });
+    assert.deepEqual(await page.evaluate(()=>window.loaded),['/1','/2']);
+  } finally {await browser.close();}
+});
+
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
   for(const count of [2,7]) {
     const deleted=[],puts=[];let fullReads=0;

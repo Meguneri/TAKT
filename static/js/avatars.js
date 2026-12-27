@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktAvatars = ({
-  app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId, loadYoutubePreview, getUserId,
+  app, list, make, canReachServer, loadImageSource, isAvatarImage, avatarUserId, loadYoutubePreview, getUserId, mobileLayoutPreference,
 }) => {
   const avatarInitials = (value) => {
     const name = String(value || '?').replace(/[\uD800-\uDFFF\uFFFD]/gu, '').trim();
@@ -14,6 +14,8 @@ window.TaktAvatars = ({
     return initials.toUpperCase() || '?';
   };
   const decodedAvatarCopies = new WeakMap();
+  const hiddenPortraits = new WeakMap();
+  let portraitObserver;
   // Only failed portraits need observation. A chat may be parked in a
   // DocumentFragment or scrolled off screen when the network comes back.
   const recoveryDelays = [2000, 8000, 30000];
@@ -69,6 +71,7 @@ window.TaktAvatars = ({
       return node;
     }
     cancelRecovery(node);
+    if (hiddenPortraits.delete(node)) portraitObserver.unobserve(node);
     const retry = node.dataset.avatarRetryValue === avatarValue;
     node.dataset.avatarValue = avatarValue;
     delete node.dataset.avatarRetryValue;
@@ -90,6 +93,28 @@ window.TaktAvatars = ({
     if (ownerUserId && sourceUserId && ownerUserId !== sourceUserId) {
       node.dataset.avatarState = 'mismatch';
       commitFallback();
+      return node;
+    }
+    // Phone layouts hide the whole author column. Keep the accessible button
+    // and initials, but wait for a wide viewport before decoding its image.
+    // Observation also covers a parked chat restored after a window resize.
+    if (mobileLayoutPreference?.matches && node.classList.contains('message-author-avatar')
+        && typeof IntersectionObserver === 'function') {
+      node.dataset.avatarState = 'deferred';
+      commitFallback();
+      if (!portraitObserver) portraitObserver = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+          if (!isIntersecting || mobileLayoutPreference.matches) continue;
+          const pending = hiddenPortraits.get(target);
+          portraitObserver.unobserve(target);
+          hiddenPortraits.delete(target);
+          if (!pending || pending.user !== getUserId?.() || target.dataset.avatarLoadToken !== pending.token) continue;
+          delete target.dataset.avatarValue;
+          setAvatar(target, pending.value, pending.fallback, pending.owner);
+        }
+      });
+      hiddenPortraits.set(node, {user:getUserId?.(), token, value:avatarValue, fallback:safeFallback, owner:ownerUserId});
+      portraitObserver.observe(node);
       return node;
     }
     // A displayed image may outlive its revoked blob URL. Copy its decoded
