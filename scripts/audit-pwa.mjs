@@ -52,10 +52,34 @@ const editor = '[data-message-input]';
 let browser, page;
 const errors = [];
 const action = name => page.locator('[data-action="'+name+'"]').first().evaluate(button=>button.click());
-const waitForOwner = (page, id) => page.waitForFunction(async expected => {
-  const response = await caches.match('/__takt/push-account');
-  return response && await response.json() === expected;
-},id);
+// This Playwright version tests a predicate before awaiting its result, so
+// waitForFunction(async () => false) can resolve on the first poll.
+async function waitForStoredState(page, expected) {
+  const deadline = Date.now() + 15000;
+  let actual;
+  do {
+    actual = await page.evaluate(async () => {
+      const sw = navigator.serviceWorker;
+      const [registration, shell, owner] = await Promise.all([
+        sw.getRegistration(),
+        caches.match('/?source=offline-shell',{cacheName:'takt-public-shell-v1'}),
+        caches.match('/__takt/push-account',{cacheName:'takt-push-deliveries-v1'}),
+      ]);
+      const version = worker => worker && new URL(worker.scriptURL).searchParams.get('v');
+      return {
+        shell:shell?.headers.get('x-takt-offline-shell'), owner:owner && await owner.json(),
+        controller:version(sw.controller), active:version(registration?.active), status:registration?.active?.state,
+        installing:version(registration?.installing), waiting:version(registration?.waiting),
+      };
+    });
+    if (Object.entries(expected).every(([key, value]) => actual[key] === value)) return;
+    await pause(100);
+  } while (Date.now() < deadline);
+  assert.fail('Expected ' + JSON.stringify(expected) + ', observed ' + JSON.stringify(actual));
+}
+const waitForOwner = (page, owner) => waitForStoredState(page, {owner});
+const waitForRelease = (page, version, shell = version) =>
+  waitForStoredState(page, {controller:version, active:version, status:'activated', shell});
 async function switchThroughMenu(page, width) {
   const firstDraft = await page.locator(editor).evaluate(element => element.value);
   assert.ok(firstDraft);
@@ -96,8 +120,10 @@ async function verifyReplacedCookie(context, page) {
   page.on('request', request => {
     if (new URL(request.url()).pathname.endsWith('/draft') && request.method() !== 'GET') writes.push(request.method());
   });
+  let verifiedAfterTimer = false;
   await page.route('**/api/state', async route => {
     await pause(700); // Let an armed timer fire before the account is verified.
+    verifiedAfterTimer = true;
     await route.continue();
   }, {times:1});
   await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
@@ -107,6 +133,7 @@ async function verifyReplacedCookie(context, page) {
   await pause(650); // Include the entire delayed draft-save interval.
   const state = await (await context.request.get(base+'/api/state',{headers:{'X-Takt-Device-Id':device}})).json();
   assert.equal(state.current_user.id,2);
+  assert.equal(verifiedAfterTimer,true);
   assert.ok(!state.drafts.some(draft=>draft.body===text));
   assert.deepEqual(writes,[]);
   assert.equal(await page.locator(editor).evaluate(element=>element.value),'');
@@ -248,8 +275,8 @@ try {
     page.on('pageerror',err=>errors.push(err.message.slice(0,140)));
     await page.goto(base+'/?source=installed',{waitUntil:'domcontentloaded'});
     await page.locator(chat).click();
-    await page.waitForFunction(()=>navigator.serviceWorker.controller && localStorage.getItem('takt.startup.account.v1'));
-    await page.waitForFunction(()=>caches.match('/?source=offline-shell',{cacheName:'takt-public-shell-v1'}).then(Boolean));
+    await page.waitForFunction(()=>localStorage.getItem('takt.startup.account.v1')==='1');
+    await waitForRelease(page,'qa-first');
     const resources=await page.evaluate(async()=>{
       const shell=await caches.open('takt-public-shell-v1');
       const entries=(await shell.keys()).map(r=>r.url);
@@ -265,6 +292,11 @@ try {
     assert.equal((await registrations()).length,1);
     const draft = 'Сохраняю при обновлении ' + width;
     await page.locator(editor).fill(draft);
+    if (width===1280) {
+      // Headers arrive now. The body stays open until the next worker controls the page.
+      const status = await page.evaluate(async () => (await fetch('/static/qa-delayed.js?v=qa-first')).status);
+      assert.equal(status,200);
+    }
     await release('second');
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     const reload = page.locator('[data-action="reload-app"]:visible').first();
@@ -279,12 +311,12 @@ try {
     if (width<800) await page.locator(chat).click();
     await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
     await page.locator(editor).waitFor();
-    await page.waitForFunction(async()=> (await caches.match('/?source=offline-shell'))?.headers.get('x-takt-offline-shell')==='qa-second');
-    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('v=qa-second'));
+    await waitForRelease(page,'qa-second');
+    assert.equal(await page.locator(editor).evaluate(input => input.value),draft);
     if (width===1280) {
       await release('incomplete');
       await page.evaluate(()=>navigator.serviceWorker.register('/service-worker.js?v=qa-incomplete',{scope:'/'}).then(()=>true));
-      await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('v=qa-incomplete'));
+      await waitForRelease(page,'qa-incomplete','qa-second');
       const changed=await page.evaluate(async()=>{
         const cache=await caches.open('takt-public-shell-v1');
         return (await cache.keys()).filter(r=>r.url.includes('qa-incomplete')).length;

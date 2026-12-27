@@ -172,7 +172,9 @@ self.addEventListener('fetch', (event) => {
       throw error;
     } finally { clearTimeout(timer); }
   })();
-  event.waitUntil(task.then(result => result.write).catch(() => {}));
+  // A slow copy in the optional write queue must not hold the old worker
+  // through an upgrade. This deadline never aborts the page's response.
+  event.waitUntil(task.then(result => result.write && staticDeadline(result.write, 2500)).catch(() => {}));
   event.respondWith(task.then(result => result.response));
 });
 

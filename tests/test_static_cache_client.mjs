@@ -80,6 +80,41 @@ test('cache failure never blocks the network and unversioned assets still work o
   assert.equal(await (await offline('/static/image.png')).text(), 'saved');
 });
 
+test('one delayed write cannot keep the old worker alive for the entire queue during an update', async () => {
+  const {cache, entries} = setup();
+  const handlers = {}, waiting = [], timers = new Map(), put = cache.put;
+  let release;
+  const blocked = new Promise(resolve => {release = resolve;});
+  cache.put = async (...args) => {await blocked; return put(...args);};
+  const context = vm.createContext({
+    self: {location:{origin:'https://takt.test'}, addEventListener:(name, fn) => handlers[name] = fn},
+    URL, Request, Response, Headers, AbortController, caches: {open: async () => cache},
+    setTimeout: (fn, ms) => {timers.set(fn, ms); return fn;},
+    clearTimeout: fn => timers.delete(fn),
+    fetch: async () => {
+      const response = new Response('fresh');
+      Object.defineProperty(response, 'type', {value:'basic'});
+      return response;
+    },
+  });
+  vm.runInContext(source, context);
+  const urls = ['a','b'].map(name => 'https://takt.test/static/' + name + '.js?v=1');
+  for (const url of urls) {
+    let response;
+    handlers.fetch({request:new Request(url), waitUntil:task => waiting.push(task), respondWith:task => response = task});
+    assert.equal(await (await response).text(), 'fresh');
+  }
+  assert.equal(waiting.length, 2);
+  assert.deepEqual([...timers.values()], [2500, 2500]);
+  for (const fn of timers.keys()) fn();
+  await Promise.all(waiting);
+  assert.equal(timers.size, 0);
+  assert.equal(entries.size, 0);
+  release();
+  await vm.runInContext('staticCacheWrites', context);
+  assert.deepEqual([...entries.keys()], urls);
+});
+
 test('a burst of small assets does not reread all cached responses per write', async () => {
   const {cache, store, entries} = setup();
   let matches = 0;
