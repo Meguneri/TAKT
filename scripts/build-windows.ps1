@@ -1,6 +1,8 @@
 param(
     [string]$ReleaseGateReceipt = '',
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BenchmarkRun
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BenchmarkRun,
+    [string]$PublisherThumbprint = '',
+    [string]$TimestampUrl = ''
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +11,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $tauriRoot = Join-Path $repoRoot "src-tauri"
 $configuredVersion = (Get-Content -Raw -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') | ConvertFrom-Json).version
 . (Join-Path $PSScriptRoot 'native-release.ps1')
+. (Join-Path $PSScriptRoot 'windows-publisher.ps1')
+$publisher = Resolve-TaktWindowsPublisher -Thumbprint $PublisherThumbprint -TimestampUrl $TimestampUrl -Unsigned ($env:TAKT_UNSIGNED_RELEASE -eq '1')
 $validatedReleaseReceipt = Initialize-TaktReleaseGate -RepoRoot $repoRoot -Version $configuredVersion -ReleaseGateReceipt $ReleaseGateReceipt
 & node (Join-Path $repoRoot 'scripts\build-native-client.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Native frontend preparation failed.' }
@@ -96,8 +100,10 @@ $env:TAKT_UPDATER_PUBLIC_KEY = $publicKey
 $buildTempDirectory = Join-Path $repoRoot '.build-temp'
 $updaterConfigPath = Join-Path $buildTempDirectory "tauri-updater-$PID.json"
 New-Item -ItemType Directory -Path $buildTempDirectory -Force | Out-Null
+$bundleOptions = @{ createUpdaterArtifacts = (-not $unsignedRelease) }
+if ($publisher) { $bundleOptions.windows = $publisher.config }
 [ordered]@{
-    bundle = @{ createUpdaterArtifacts = (-not $unsignedRelease) }
+    bundle = $bundleOptions
     plugins = [ordered]@{
         updater = [ordered]@{
             pubkey = $publicKey
@@ -147,6 +153,17 @@ if (-not $unsignedRelease -and -not (Test-Path -LiteralPath $installerSignatureP
 }
 if ($installer.VersionInfo.FileVersion -ne $version) {
     throw "Installer metadata does not match requested version $version."
+}
+if ($publisher) {
+    $application = Join-Path $cargoTargetRoot 'release\takt.exe'
+    $report = & (Join-Path $PSScriptRoot 'check-windows-defender.ps1') -Installer $installerPath -Executable $application -PublisherCertificateSHA256 $publisher.digest -MetadataOnly
+    $signedFiles = @((($report -join [Environment]::NewLine) | ConvertFrom-Json).files)
+    if ($signedFiles.Count -ne 2 -or @($signedFiles | Where-Object {
+        $_.authenticode -ne 'Valid' -or $_.certificateSHA256 -ne $publisher.digest -or -not $_.timestamped
+    }).Count -ne 0) {
+        throw 'Both the executable and installer must be signed by the selected publisher with a trusted timestamp.'
+    }
+    Write-Host "Verified Authenticode publisher certificate SHA256: $($publisher.digest)"
 }
 $appsDirectory = Join-Path $repoRoot $(if ($unsignedRelease) { "artifacts\unsigned" } else { "artifacts\apps" })
 if ($BenchmarkRun) { $appsDirectory = Join-Path $repoRoot ".build-temp\bench-$BenchmarkRun\windows" }

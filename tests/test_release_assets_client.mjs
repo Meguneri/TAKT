@@ -119,3 +119,27 @@ test('VPS verifies every staged package before exposing any installer', () => {
   assert.match(source, /sha256sum "\$staged"[\s\S]*done[\s\S]*mv -f/);
   assert.match(source, /if \(-not \$published\)/);
 });
+
+
+test('Windows publisher verification covers the payload and the installer separately from the updater', () => {
+  const build = readFileSync(new URL('../scripts/build-windows.ps1', import.meta.url), 'utf8');
+  const ci = readFileSync(new URL('../.github/workflows/build-windows.yml', import.meta.url), 'utf8');
+  const scan = readFileSync(new URL('../scripts/check-windows-defender.ps1', import.meta.url), 'utf8');
+  assert.match(build, /Resolve-TaktWindowsPublisher[\s\S]*\$bundleOptions\.windows = \$publisher\.config/);
+  assert.match(build, /-Installer \$installerPath -Executable \$application -PublisherCertificateSHA256 \$publisher\.digest/);
+  assert.match(build, /-not \$_\.timestamped[\s\S]*Copy-Item -LiteralPath \$installer\.FullName/);
+  assert.match(ci, /imageio-ffmpeg==0\.6\.0[\s\S]*ffmpeg\.exe'[\s\S]*-version[\s\S]*GITHUB_PATH/);
+  assert.match(ci, /check-windows-defender\.ps1[\s\S]*artifacts\/windows-verification\.json/);
+  assert.match(scan, /Get-MpThreatDetection[\s\S]*?Get-FileHash/);
+  assert.doesNotMatch(scan, /(?:Set|Add|Remove)-MpPreference|-DisableRemediation|Invoke-WebRequest|Invoke-RestMethod/);
+});
+
+for (const shell of process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe'] : ['pwsh']) {
+  test('Windows scan and publisher reporting use isolated synthetic fixtures in ' + shell, t => {
+    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-File', resolve('tests/test_windows_defender.ps1')],
+      { encoding: 'utf8', timeout: 30000 });
+    if (result.error?.code === 'ENOENT') return t.skip('PowerShell runtime is not installed');
+    assert.equal(result.status, 0, result.stderr || String(result.error || ''));
+    assert.match(result.stdout, /workflow checks passed on simulated inputs/);
+  });
+}
