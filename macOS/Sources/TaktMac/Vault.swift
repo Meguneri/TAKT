@@ -6,7 +6,12 @@ import TaktCore
 /// This Keychain service is independent of the Tauri build. Never read the
 /// legacy application's cookie files or import an unauthenticated identity.
 enum Keys {
-    private static let service = "chat.meguneri.takt.swiftui.local"
+    #if PRIVATE_REVIEW
+    static let namespace = "chat.meguneri.takt.swiftui.review"
+    #else
+    static let namespace = "chat.meguneri.takt.swiftui"
+    #endif
+    private static let service = namespace + ".local"
     private static func identifiers(_ account: String) -> [CFString:Any] {
         [kSecClass:kSecClassGenericPassword, kSecAttrService:service, kSecAttrAccount:account,
          kSecAttrSynchronizable:kCFBooleanFalse as Any]
@@ -67,7 +72,7 @@ actor Vault: LocalStorage {
         self.owner = owner
         let files = FileManager.default
         let base = try files.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-        let directory = base.appendingPathComponent("chat.meguneri.takt.swiftui/accounts/\(owner)",isDirectory:true)
+        let directory = base.appendingPathComponent(Keys.namespace+"/accounts/\(owner)",isDirectory:true)
         try files.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let contents = try files.contentsOfDirectory(atPath:directory.path)
         key = try Keys.storageKey(owner,existing:contents.contains { $0.hasSuffix(".sealed") })

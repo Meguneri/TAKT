@@ -10,7 +10,7 @@ import TaktCore
     func go(_ screen:Screen) { run { try await self.navigate(screen) } }
     func root() throws -> URL {
         let support = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-        return support.appendingPathComponent("chat.meguneri.takt.swiftui",isDirectory:true)
+        return support.appendingPathComponent(Keys.namespace,isDirectory:true)
     }
     func save(_ data:Data,_ name:String) throws {
         let panel = NSSavePanel()
