@@ -8,28 +8,43 @@ window.TaktClientRefresh = ({
   let pollBusy = false;
   let pollTimer = 0;
 
+  const receiptNeedsRefresh = (chat, cached, historical) => {
+    const id = Number(chat.last_sent_message_id);
+    if (!id || chat.saved || !chat.last_sent_read_at) return false;
+    if (cached?.peer_read_at && Number(cached.peer_read_through) >= id) return false;
+    if (cached?.messages) {
+      // On an unchanged live tail openChat fetches the latest 80 rows.
+      // Older, unloaded receipts cannot be repaired by repeating that page.
+      const page = historical ? cached.messages : cached.messages.slice(-80);
+      const sent = page.find(message => Number(message.id) === id);
+      if (!sent?.mine || sent.read_at || sent.provisional) return false;
+      if (!historical && sent.kind !== 'system') return true;
+    }
+    // Focused history and system events may not display a receipt at all.
+    const receipt = messageArea.querySelector(`[data-message-id="${id}"] .message-receipt`);
+    return receipt && receipt.getAttribute('aria-label') !== tr('Прочитано', 'Read');
+  };
+
   const poll = async () => {
     if (pollBusy || !session.serverState) return;
     if (session.cachedStartupPending) { void resumeStartupSession(); return; }
     pollBusy = true;
     try {
       const chatId = navigation.activeChatId;
+      const owner = session.serverState.current_user?.id;
+      const epoch = navigation.historyNavigationEpoch;
       const cached = conversationCache.get(chatId);
       // While reading an older page, the last rendered ID intentionally
       // differs from the live tail. Compare successive server summaries.
       const historical = cached?.focus_message_id && cached.next_after;
       const previousTail = historical ? session.serverState.chats.find(chat => chat.id === chatId)?.last_message_id : null;
       const state = await loadState(true);
-      if (!chatId || chatId !== navigation.activeChatId || document.hidden || pendingSendsByChat.has(chatId)) return;
+      if (!chatId || chatId !== navigation.activeChatId || epoch !== navigation.historyNavigationEpoch
+          || owner !== session.serverState?.current_user?.id || document.hidden || pendingSendsByChat.has(chatId)) return;
       const activeChat = state.chats.find(chat => chat.id === chatId);
       if (!activeChat) return;
-      const sentReceipt = activeChat.last_sent_message_id
-        ? messageArea.querySelector(`[data-message-id="${activeChat.last_sent_message_id}"] .message-receipt`)
-        : null;
-      const receiptNeedsRefresh = !activeChat.saved && activeChat.last_sent_read_at && (!historical || sentReceipt)
-        && sentReceipt?.getAttribute('aria-label') !== tr('Прочитано', 'Read');
       const expectedTail = historical ? previousTail || 0 : navigation.lastMessageId;
-      if ((activeChat.last_message_id || 0) !== expectedTail || receiptNeedsRefresh) {
+      if ((activeChat.last_message_id || 0) !== expectedTail || receiptNeedsRefresh(activeChat, conversationCache.get(chatId), historical)) {
         await openChat(navigation.activeChatId, true, app.classList.contains('chat-open'));
       }
     } catch { /* the next cycle retries */ }

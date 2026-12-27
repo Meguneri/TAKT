@@ -153,7 +153,16 @@ window.TaktClientState = ({
       const localDraft = localComposerDrafts.get(draftKey);
       if (!composerSendLocks.has(draftKey) && !localDraft?.dirty && !localDraft?.pendingItems && !localDraft?.attachments?.length) {
         const remoteDraft = (nextState.drafts || []).find((draft) => Number(draft.chat_id) === draftChatId);
-        if ((remoteDraft?.body || '') !== messageInput.value) applyDraft(draftChatId);
+        const before = previous?.drafts?.find(draft => Number(draft.chat_id) === draftChatId)?.reply;
+        // A snapshot received while preparing a send may never have reached the field.
+        const shown = localDraft ? localDraft.reply : before;
+        const reply = remoteDraft?.reply;
+        // A compact draft event may have supplied just an ID and quote.
+        // Restore the complete reply once, even if the typed text did not change.
+        if ((remoteDraft?.body || '') !== messageInput.value || Number(shown?.id || 0) !== Number(reply?.id || 0)
+            || (shown?.quote || '') !== (reply?.quote || '') || (before?.body == null && reply?.body != null)) {
+          applyDraft(draftChatId);
+        }
       }
     }
     syncAppearanceFromState(nextState.appearance);
