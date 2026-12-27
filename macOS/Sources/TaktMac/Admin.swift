@@ -23,6 +23,7 @@ private func caseTime(_ row:Value) -> String {
 
 struct AdminPanel:View {
     @EnvironmentObject var client:MacClient
+    @Environment(\.scenePhase) private var scenePhase
     @State private var page:ConsolePage = .overview
     @State private var kind = ""
     @State private var status = ""
@@ -34,6 +35,13 @@ struct AdminPanel:View {
     @State private var token = UUID()
     @State private var refresh = UUID()
     @State private var edits:[String:AdminEdit] = [:]
+    @State private var registrations = RegistrationUpdates()
+    @State private var registrationError = false
+    @State private var needsVerification = false
+    private var active:Bool {
+        guard case .admin? = client.panel else { return false }
+        return client.currentRecipient && client.active && scenePhase == .active && client.latestSecurity["admin"].flag
+    }
     private var requestKey:String { page.rawValue+"-"+kind+"-"+status+"-"+refresh.uuidString }
     var body:some View {
         if client.latestSecurity["admin"].flag {
@@ -44,6 +52,7 @@ struct AdminPanel:View {
                     }.pickerStyle(.segmented).labelsHidden()
                     Glyph("arrow.clockwise",ui("Обновить")) { refresh = UUID() }
                 }
+                if active && (!needsVerification || registrationError) { registrationNotice }
                 if page == .queue {
                     HStack {
                         Picker("Тип",selection:$kind) {
@@ -84,17 +93,71 @@ struct AdminPanel:View {
                         }
                         if working { ProgressView().controlSize(.small) }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,6)
-                }.id(requestKey)
+                }.id(requestKey).opacity(active && !needsVerification ? 1 : 0)
+                    .disabled(!active || needsVerification).accessibilityHidden(!active || needsVerification)
             }.task(id:requestKey) { await load(next:false) }
-                .onDisappear { stats = .none; rows = []; edits = [:]; token = UUID() }
+                .onChange(of:active) { _,visible in if !visible { needsVerification = true } }
+                .task(id:active) { if active { await pollRegistrations() } }
+                .onDisappear { stats = .none; rows = []; edits = [:]; token = UUID(); registrations = RegistrationUpdates() }
                 .privacySensitive()
         } else { EmptyList(ui("Требуются права администратора")) }
+    }
+    @ViewBuilder private var registrationNotice:some View {
+        if registrationError {
+            Text("Регистрации временно недоступны").font(.caption).foregroundStyle(.secondary)
+        } else if !registrations.sample.isEmpty {
+            HStack {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(ui("Новых регистраций · %@", registrations.count)).font(.headline)
+                    ForEach(registrations.sample,id:\.id) { row in
+                        let method = row["method"].string
+                        let whereFrom = [method,row["source"].string,row["country"].string,caseTime(row)]
+                        Text(verbatim:"@" + row["username"].string + " · " + whereFrom.filter { !$0.isEmpty }.joined(separator:" · "))
+                            .font(.caption).lineLimit(1)
+                    }
+                }
+                Spacer()
+                Button("Все регистрации") {
+                    if page == .registrations { refresh = UUID() }
+                    else { page = .registrations }
+                }
+            }
+        }
+    }
+    @MainActor private func pollRegistrations() async {
+        while active && !Task.isCancelled {
+            let ticket = token
+            do {
+                let result = try await client.api.send("admin/registrations")
+                guard active, !Task.isCancelled else { return }
+                registrationError = false
+                needsVerification = false
+                // Do not replace another tab, a paginated list or a newer manual load.
+                let viewing = page == .registrations && !working && ticket == token && rows.count <= 40
+                if registrations.observe(result,viewing:viewing) && viewing {
+                    rows = result["items"].items
+                    more = result["more"].flag
+                }
+            } catch {
+                guard active, !Task.isCancelled else { return }
+                if let failure = error as? ServiceError, [401,403].contains(failure.status) {
+                    client.confirmation = nil
+                    client.panel = nil
+                    client.handle(failure)
+                    if failure.status == 403 { try? await client.refreshSecurity() }
+                    return
+                }
+                registrationError = true
+            }
+            do { try await Task.sleep(nanoseconds:20_000_000_000) }
+            catch { return }
+        }
     }
     // Refreshing a resolved report rebuilds the queue. Preserve other private
     // drafts within this sheet, never in the account cache or in a decision.
     private func edit(for row:Value) -> Binding<AdminEdit> {
         let key = AdminEdit.key(row)
-        return Binding(get:{ edits[key] ?? AdminEdit(row) },set:{ draft in
+        return Binding(get:{ edits[key]?.refreshed(row) ?? AdminEdit(row) },set:{ draft in
             edits[key] = draft.changed(row) ? draft : nil
         })
     }
@@ -112,6 +175,10 @@ struct AdminPanel:View {
             if page == .queue { query["status"] = status; query["kind"] = kind }
             let value = try await client.api.send("admin/"+page.rawValue,query:query)
             guard token == ticket, !Task.isCancelled else { return }
+            if page == .registrations && !next {
+                registrations.observe(value,viewing:true)
+                registrationError = false
+            }
             if page == .overview { stats = value }
             else { rows += value["items"].items; more = value["more"].flag }
         } catch {

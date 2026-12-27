@@ -5,6 +5,32 @@ final class AdminReviewTests:XCTestCase {
     private let row:Value = ["id":42,"source":"message","status":"open"]
     private let rights:Value = ["admin":true,"service_moderator":true]
 
+    func testRegistrationNoticeSkipsTheBaselineAndStalePages() {
+        var updates = RegistrationUpdates()
+        let first:Value = ["items":[["id":8],["id":7]]]
+        let latest:Value = ["items":[["id":12],["id":11],["id":10],["id":9],["id":8]],"more":true]
+        XCTAssertFalse(updates.observe(first,viewing:false))
+        XCTAssertTrue(updates.sample.isEmpty)
+        XCTAssertTrue(updates.observe(latest,viewing:false))
+        XCTAssertEqual(updates.sample.map(\.id),[12,11,10])
+        XCTAssertEqual(updates.count,"4")
+        XCTAssertFalse(updates.observe(first,viewing:true))
+        XCTAssertFalse(updates.observe(latest,viewing:false))
+        XCTAssertEqual(updates.count,"4")
+        XCTAssertFalse(updates.observe(latest,viewing:true))
+        XCTAssertTrue(updates.sample.isEmpty)
+        XCTAssertTrue(updates.observe(["items":[["id":13]]],viewing:true))
+        XCTAssertTrue(updates.sample.isEmpty)
+    }
+
+    func testFirstNewRegistrationsAfterEmptyPageMayBeTruncated() {
+        var updates = RegistrationUpdates()
+        updates.observe(["items":[]],viewing:false)
+        XCTAssertTrue(updates.observe(["items":[["id":3],["id":2]],"more":true],viewing:false))
+        XCTAssertEqual(updates.count,"2+")
+        XCTAssertEqual(updates.sample.map(\.id),[3,2])
+    }
+
     func testDecisionUsesOnlyTheCurrentMessageReport() throws {
         for action in AdminReview.Action.allCases {
             for status in ["open","in_progress"] {
@@ -25,6 +51,9 @@ final class AdminReviewTests:XCTestCase {
         var edit = AdminEdit(row)
         edit.note = "For moderators only"
         XCTAssertThrowsError(try AdminReview(.dismiss,row:row,edit:edit,security:rights))
+        let refreshed = edit.refreshed(row.updated(["status":"in_progress"]))
+        XCTAssertEqual(refreshed.note,edit.note)
+        XCTAssertEqual(refreshed.status,"in_progress")
         edit.note = ""
         edit.status = "in_progress"
         XCTAssertThrowsError(try AdminReview(.remove,row:row,edit:edit,security:rights))

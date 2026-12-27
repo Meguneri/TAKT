@@ -1,10 +1,49 @@
 import Foundation
 
+/// The endpoint returns the most recent page, in descending registration ID.
+/// A first read establishes the baseline, including when the list is empty.
+public struct RegistrationUpdates:Sendable {
+    private var newest:Int?
+    public private(set) var sample:[Value] = []
+    public private(set) var count = ""
+    public init() {}
+
+    @discardableResult public mutating func observe(_ result:Value, viewing:Bool) -> Bool {
+        let entries = result["items"].items
+        let current = entries.first?.id ?? 0
+        let previous = newest
+        guard current >= (previous ?? 0) else { return false }
+        newest = current
+        let arrived = previous.map { current > $0 } ?? false
+        if viewing {
+            sample = []
+            count = ""
+        } else if arrived, let previous {
+            let fresh = entries.prefix { $0.id > previous }
+            sample = Array(fresh.prefix(3))
+            count = String(fresh.count) + (result["more"].flag && fresh.count == entries.count ? "+" : "")
+        }
+        return arrived
+    }
+}
+
 /// A support ticket and a message report can have the same numeric ID.
 public struct AdminEdit:Equatable,Sendable {
+    private let original:String
     public var status:String
     public var note = ""
-    public init(_ row:Value) { status = row["status"].string }
+    public init(_ row:Value) {
+        original = row["status"].string
+        status = original
+    }
+    /// Editing a note must not inadvertently revert another admin's status.
+    public func refreshed(_ row:Value) -> Self {
+        guard original != row["status"].string else { return self }
+        var next = AdminEdit(row)
+        if status != original { next.status = status }
+        next.note = note
+        return next
+    }
     public static func key(_ row:Value) -> String { "\(row["source"].string)/\(row.id)" }
     public func changed(_ row:Value) -> Bool { status != row["status"].string || !note.trimmed.isEmpty }
 }
