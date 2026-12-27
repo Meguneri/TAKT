@@ -6,7 +6,7 @@ extension Panel {
     var title:String {
         switch self {
         case .settings: return ui("Настройки")
-        case .search(let id): return id > 0 ? ui("Поиск в диалоге") : ui("Поиск в Такте")
+        case .search: return ui("Поиск в Такте")
         case .create(let group): return group ? ui("Новая группа") : ui("Новый диалог")
         case .profile: return ui("Профиль")
         case .members: return ui("Участники")
@@ -64,7 +64,7 @@ struct PanelScreen:View {
     }
     @ViewBuilder private var content:some View {
         switch panel {
-        case .search(let id): FindPanel(chat:id)
+        case .search(let id,let query): FindPanel(chat:id,query:query)
         case .create(let group): StartChat(group:group)
         case .profile(let profile): ProfilePanel(profile:profile)
         case .members(let id): GroupPanel(id:id)
@@ -116,22 +116,73 @@ struct ListPanel<Content:View>:View {
     }
 }
 
+private struct SearchThumbnail:View {
+    @EnvironmentObject var client:MacClient
+    let file:Value
+    let origin:MediaOrigin
+    @State private var image:NSImage?
+    var body:some View {
+        ZStack {
+            if let image {
+                Image(nsImage:image).resizable().scaledToFill()
+            } else {
+                Image(systemName:file.videoFile ? "film" : "photo").foregroundStyle(.secondary)
+            }
+        }.frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:9))
+            .accessibilityHidden(true).task(id:file.id) {
+                image = nil
+                guard !file["spoiler"].flag, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
+                let result = try? await client.media.picture(file,allowOriginal:false)
+                guard !Task.isCancelled, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
+                image = result
+            }
+    }
+}
+
 private struct ResultLine:View {
     @EnvironmentObject var client:MacClient
     let row:Value
+    var preview:SearchPreview?
+    var origin:MediaOrigin?
+    private var excerpt:Text {
+        guard let preview else { return Text(verbatim:row.synopsis) }
+        let label:String
+        switch preview.source {
+        case .message: label = ""
+        case .file: label = ui("Имя файла") + " · "
+        case .transcript: label = ui("Расшифровка") + " · "
+        }
+        var text = AttributedString(label)
+        for part in preview.parts {
+            var item = AttributedString(part.text)
+            if part.highlighted {
+                item.backgroundColor = client.palette.primary.opacity(0.26)
+                item.inlinePresentationIntent = .stronglyEmphasized
+            }
+            text += item
+        }
+        return Text(text)
+    }
+
     var body:some View {
-        let chat = row["chat_id"].int
-        Button { client.enter(chat,message:row.id) } label: {
+        let chat = origin?.chat ?? row["chat_id"].int
+        Button {
+            if let origin, !origin.visible(owner:client.account.id,rooms:client.chats) { return }
+            client.enter(chat,message:row.id)
+        } label: {
             HStack(alignment:.top,spacing:10) {
                 Portrait(row:row,size:33)
+                if let file = preview?.thumbnail, let origin {
+                    SearchThumbnail(file:file,origin:origin).id(origin)
+                }
                 VStack(alignment:.leading,spacing:5) {
                     HStack {
-                        Text(verbatim:row["sender"].string).font(.headline)
+                        Text(verbatim:row["sender"].string).font(.headline).lineLimit(1)
                         if row["chat_title"].present { Text(verbatim:row["chat_title"].string).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer()
                         Text(row.stamp("created_at")).font(.caption)
                     }
-                    Text(verbatim:row.synopsis).font(.callout).lineLimit(3)
+                    excerpt.font(.callout).lineLimit(4)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -140,26 +191,46 @@ private struct ResultLine:View {
 
 private struct FindPanel:View {
     @EnvironmentObject var client:MacClient
-    let chat:Int
-    var shared = false
-    @State private var query = ""
+    let shared:Bool
+    @State private var chat:Int
+    @State private var query:String
+    init(chat:Int,shared:Bool = false,query:String = "") {
+        self.shared = shared
+        _chat = State(initialValue:chat)
+        _query = State(initialValue:query)
+    }
     @State private var sender = ""
     @State private var kind = "all"
     @State private var useDates = false
     @State private var from = Date.now.addingTimeInterval(-7*86400)
     @State private var until = Date.now
-    @State private var rows = [Value]()
+    @State private var rows = [SearchItem]()
+    @State private var filteredShared = [SearchItem]()
     @State private var before = 0
     @State private var busy = false
     @State private var token = UUID()
     @FocusState private var focus:Bool
-    private var version:String { "\(kind)/\(query)/\(sender)/\(useDates)/\(from)/\(until)" }
+    private struct Filters:Equatable {
+        let generation:Int, chat:Int, kind:String, query:String, sender:String, from:Date?, until:Date?
+    }
+    private struct FilteredMedia:Equatable {
+        let count:Int, query:String, token:UUID
+    }
+    private var version:Filters {
+        Filters(generation:client.generation,chat:chat,kind:kind,query:shared ? "" : query.trimmed,
+                sender:sender.trimmed,from:useDates ? from : nil,until:useDates ? until : nil)
+    }
     private var choices:[String] { shared ? ["media","photos","videos","gifs","stickers","files","links"] : ["all","media","files","audio","links"] }
-    private var filtered:[Value] {
-        if !shared || query.trimmed.isEmpty { return rows }
-        return rows.filter { row in
-            row.synopsis.localizedCaseInsensitiveContains(query) || row.attachments.contains { $0.safeName.localizedCaseInsensitiveContains(query) }
-        }
+    private var filtered:[SearchItem] {
+        let items = shared && !query.trimmed.isEmpty ? filteredShared : rows
+        return items.filter { $0.origin.visible(owner:client.account.id,rooms:client.chats) }
+    }
+    private var scopes:[Value] {
+        client.chats.filter { $0.id > 0 && !$0["removed_at"].present && !$0["trashed_at"].present }
+    }
+    private var matchingChats:[Value] {
+        guard !shared, chat == 0, !query.trimmed.isEmpty, sender.trimmed.isEmpty, kind == "all", !useDates else { return [] }
+        return Array(scopes.filter { SearchPreview.matches(chat:$0,query:query) }.prefix(8))
     }
     private static var names: [String: String] { ["all":ui("Все"),"media":ui("Медиа"),"photos":ui("Фото"),"videos":ui("Видео"),"gifs":"GIF","stickers":ui("Стикеры"),
                                 "files":ui("Файлы"),"audio":ui("Аудио"),"links":ui("Ссылки")] }
@@ -173,24 +244,49 @@ private struct FindPanel:View {
                 ForEach(choices,id:\.self) { option in Text(Self.names[option] ?? "").tag(option) }
             }.pickerStyle(.segmented).labelsHidden()
             if !shared {
+                Picker("Искать в",selection:$chat) {
+                    Text("Все диалоги").tag(0)
+                    ForEach(scopes,id:\.id) { room in
+                        Text(verbatim:room.title).lineLimit(1).tag(room.id)
+                    }
+                }.pickerStyle(.menu)
                 HStack {
                     Toggle("Период",isOn:$useDates)
                     if useDates {
-                        DatePicker("С",selection:$from,displayedComponents:.date).fixedSize()
+                        DatePicker("С",selection:$from,in:...until,displayedComponents:.date).fixedSize()
                         DatePicker("По",selection:$until,in:from...,displayedComponents:.date).fixedSize()
                     }
                     Spacer()
                 }
             }
+            let matches = matchingChats
+            let results = filtered
             if busy && rows.isEmpty { ProgressView().controlSize(.small) }
-            else if filtered.isEmpty && before == 0 {
+            else if results.isEmpty && matches.isEmpty && before == 0 {
                 EmptyList(!shared && chat == 0 && query.isEmpty && sender.isEmpty && kind == "all" ? ui("Введите текст или выберите фильтр") : ui("Здесь ничего нет"))
             }
             ScrollView {
                 LazyVStack(spacing:6) {
-                    ForEach(filtered,id:\.id) { row in
+                    if !matches.isEmpty {
+                        Text("Найденные диалоги").font(.caption).foregroundStyle(.secondary)
+                        ForEach(matches,id:\.id) { room in
+                            Button { client.enter(room.id) } label: {
+                                ListPanel {
+                                    HStack {
+                                        Portrait(row:room,size:32)
+                                        Text(verbatim:room.title).lineLimit(1)
+                                        Spacer()
+                                        Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                                    }.contentShape(Rectangle())
+                                }
+                            }.buttonStyle(.plain).help("Открыть диалог")
+                        }
+                        if !results.isEmpty { Text("Совпадения в сообщениях").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    ForEach(results,id:\.row.id) { item in
+                        let row = item.row
                         ListPanel {
-                            ResultLine(row:row)
+                            ResultLine(row:row,preview:shared && query.trimmed.isEmpty ? nil : item.preview,origin:item.origin)
                             if shared && !row.attachments.isEmpty { MediaStrip(row:row,limit:380,sharedChat:chat) }
                             if shared && row["media"].present { StickerMessage(media:row["media"]) }
                             if shared && kind == "links" {
@@ -203,24 +299,31 @@ private struct FindPanel:View {
                     if before > 0 { Button("Загрузить ещё") { Task { await load(next:true) } }.disabled(busy) }
                 }
             }
-        }.task(id:shared ? kind : version) {
+        }.task(id:version) {
             if shared && kind == "all" { kind = "media"; return }
             await load(next:false)
+        }.task(id:FilteredMedia(count:rows.count,query:query,token:token)) {
+            guard shared else { return }
+            filteredShared = []
+            guard !query.trimmed.isEmpty else { return }
+            let matches = await SearchItem.filter(rows,query:query)
+            if !Task.isCancelled { filteredShared = matches }
         }.onAppear { if !shared { focus = true } }
+            .onDisappear { token = UUID() }
+            .onChange(of:scopes.map(\.id)) { _, ids in
+                if chat > 0 && !ids.contains(chat) { client.panel = nil }
+            }
     }
     @MainActor private func load(next:Bool) async {
-        let request = UUID()
+        let request = UUID(), filter = version, owner = client.account.id, rooms = client.chats
         token = request
         busy = true
-        if !next { before = 0; rows = [] }
+        if !next { before = 0; rows = []; filteredShared = [] }
         defer { if token == request { busy = false } }
         do {
             var params = ["kind":kind]
-            if before > 0 { params["before"] = String(before) }
-            let result:Value
             if shared {
                 params["limit"] = "24"
-                result = try await client.api.send("chats/\(chat)/shared",query:params)
             } else {
                 if !next { try await Task.sleep(for:.milliseconds(270)) }
                 if useDates {
@@ -230,16 +333,29 @@ private struct FindPanel:View {
                     params["from"] = iso.string(from:c.startOfDay(for:from))
                     params["until"] = iso.string(from:c.date(byAdding:.day,value:1,to:c.startOfDay(for:until)) ?? until)
                 }
-                params["q"] = query.trimmed
-                params["sender"] = sender.trimmed
+                params["q"] = String(filter.query.unicodeScalars.prefix(200))
+                params["sender"] = String(filter.sender.unicodeScalars.prefix(80))
                 if chat > 0 { params["chat_id"] = String(chat) }
-                result = try await client.api.send("search",query:params)
+                if chat == 0 && kind == "all" && !useDates && filter.query.isEmpty && filter.sender.isEmpty { return }
             }
-            guard request == token, !Task.isCancelled else { return }
-            let candidates = result[shared ? "messages" : "results"].items
-            var ids = Set(rows.map(\.id))
-            rows += candidates.filter { ids.insert($0.id).inserted }
-            before = result["next_before"].int
+            var cursor = before
+            let route = shared ? "chats/\(chat)/shared" : "search"
+            while request == token && version == filter && !Task.isCancelled {
+                if cursor > 0 { params["before"] = String(cursor) }
+                let result = try await client.api.send(route,query:params)
+                guard request == token, version == filter, !Task.isCancelled else { return }
+                let candidates = result[shared ? "messages" : "results"].items
+                cursor = try SearchPreview.nextCursor(result,previous:cursor)
+                let hits = await SearchItem.prepare(candidates,query:filter.query,chat:chat,owner:owner,rooms:rooms)
+                guard request == token, version == filter, !Task.isCancelled else { return }
+                var ids = Set(rows.map(\.row.id))
+                let fresh = hits.filter { $0.origin.visible(owner:client.account.id,rooms:client.chats) && ids.insert($0.row.id).inserted }
+                if !fresh.isEmpty || !candidates.isEmpty || cursor == 0 {
+                    rows += fresh
+                    before = cursor
+                    break
+                }
+            }
         } catch { if token == request && !Task.isCancelled { client.handle(error) } }
     }
 }
@@ -331,7 +447,7 @@ private struct Reactors:View {
                                 Portrait(row:person,size:30)
                                 Text(verbatim:person.title)
                                 Spacer()
-                                if person.id == client.account.id {
+                                if person.id == client.account.id && client.current.canReact {
                                     Button("Убрать") { client.react(row,emoji:entry.emoji); client.panel = nil }
                                 }
                             }

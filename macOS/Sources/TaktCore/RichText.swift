@@ -61,7 +61,7 @@ public enum RichText {
         public let styles:Set<Mark>
         public let link:URL?
     }
-    public static func preview(_ text:String) -> String {
+    public static func preview(_ text:String, limit:Int = 360) -> String {
         if text.hasPrefix("__TAKT_STICKER__:") { return ui("Стикер") }
         var result = "", concealed = false
         for run in runs(text) {
@@ -73,7 +73,7 @@ public enum RichText {
                 concealed = false
             }
         }
-        return String(result.prefix(360)).replacingOccurrences(of:"\n",with:" ")
+        return String(result.prefix(max(0,limit))).replacingOccurrences(of:"\n",with:" ")
     }
 
     private static let marks:[(String,Set<Mark>)] = [

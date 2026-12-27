@@ -159,6 +159,12 @@ actor MemoryStorage: LocalStorage {
         let media = try await first.sendMessage(album,load:{ _ in image })
         let repeated = try await first.sendMessage(album,load:{ _ in image })
         try require(repeated.id == media.id && media.attachments.count == 2,"Album replay")
+        let matches = try await second.search("Маяк 2",chat:chat)["results"].items
+        let results = await SearchItem.prepare(matches,query:"Маяк 2",chat:chat,owner:peer,rooms:try await second.state()["chats"].items)
+        let match = results.first { $0.row.id == media.id }
+        try require(match?.preview.source == .file && match?.preview.text == "Маяк 2.png" &&
+                    match?.preview.thumbnail?.id == media.attachments[1].id,"File search matches a visible album member")
+        print("File search, origin and spoiler-safe thumbnail OK")
         let photo = media.attachments[0].id
         try require(try await second.bytes("attachments/\(photo)") == image,"Attachment bytes")
         let part = try await second.attachmentPart(photo,owner:peer,range:3..<17)

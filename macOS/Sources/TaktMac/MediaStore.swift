@@ -118,7 +118,7 @@ actor MediaStore {
         guard let data = try? await get(request.key,path:request.path,query:["v":request.version]) else { return nil }
         return decode(data,key:request.key,limit:384)
     }
-    func picture(_ file:Value,variant:String = "thumb") async throws -> NSImage {
+    func picture(_ file:Value,variant:String = "thumb",allowOriginal:Bool = true) async throws -> NSImage {
         let key = "a-\(file.id)-\(variant)"
         if let image = images.object(forKey:key as NSString) { return image }
         guard file.id > 0, ["thumb","display","full","timeline","original"].contains(variant) else { throw ServiceError(ui("Файл недоступен")) }
@@ -126,7 +126,7 @@ actor MediaStore {
         let data:Data
         do {
             data = try await get(key,path:"attachments/\(file.id)",query:query)
-        } catch let issue as ServiceError where [404,415,422,503].contains(issue.status) && variant != "original" && file.imageFile {
+        } catch let issue as ServiceError where allowOriginal && [404,415,422,503].contains(issue.status) && variant != "original" && file.imageFile {
             return try await picture(file,variant:"original")
         }
         guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }

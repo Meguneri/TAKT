@@ -87,8 +87,10 @@
 "Вперёд" = "Forward";
 "Время входа истекло. Попробуйте ещё раз." = "Sign-in expired. Try again.";
 "Все" = "All";
+"Все диалоги" = "All chats";
 "Все закреплённые" = "All pinned messages";
 "Все категории" = "All categories";
+"Все регистрации" = "All sign-ups";
 "Все статусы" = "All statuses";
 "Все участники должны будут заново сверить код чата." = "All members will need to verify the new chat code.";
 "Всегда" = "Always";
@@ -182,6 +184,7 @@
 "Ещё раз" = "Repeat";
 "Жалоба" = "Report";
 "Жалоба уже рассматривается" = "Report already under review";
+"Жалоба уже рассмотрена" = "This report has already been reviewed";
 "Жалоба №%@ принята" = "Report #%@ received";
 "Жалобы · %@" = "Reports · %@";
 "Ждём ответа…" = "Waiting for an answer…";
@@ -232,6 +235,7 @@
 "Зелёный" = "Green";
 "Идёт подключение" = "Connecting";
 "Избранное" = "Favorites";
+"Избранное изменилось на другом устройстве. Откройте меню ещё раз." = "Saved Messages changed on another device. Reopen the menu.";
 "Избранные медиа" = "Favorite media";
 "Изменение" = "Editing";
 "Изменить" = "Edit";
@@ -242,8 +246,10 @@
 "Имя в Такте" = "Display name";
 "Имя или @ник" = "Name or @username";
 "Имя устройства" = "Device name";
+"Имя файла" = "File name";
 "Имя этого устройства" = "Name of this device";
 "Индиго" = "Indigo";
+"Искать в" = "Search in";
 "Искать в диалоге" = "Search current chat";
 "Искать в переписке" = "Search this chat";
 "Искать везде" = "Search everywhere";
@@ -334,6 +340,7 @@
 "Название темы" = "Theme name";
 "Назначить администратором" = "Make administrator";
 "Назначить администратором?" = "Make administrator?";
+"Найденные диалоги" = "Matching chats";
 "Найти" = "Find";
 "Найти чат" = "Find chat";
 "Написать" = "Message";
@@ -418,6 +425,7 @@
 "Новый приватный чат" = "New private chat";
 "Новый чат" = "New chat";
 "Новых заявок нет" = "No new requests";
+"Новых регистраций · %@" = "New sign-ups · %@";
 "Нужна сборка с правом на домен авторизации" = "Requires a build authorized for the sign-in domain";
 "Нужно войти в Такт" = "Sign in to Takt";
 "О приложении" = "About";
@@ -473,6 +481,7 @@
 "Открыть GIF" = "Open GIF";
 "Открыть архив" = "Open archive";
 "Открыть в браузере" = "Open in browser";
+"Открыть диалог" = "Open chat";
 "Открыть копию" = "Open a copy";
 "Открыть профиль" = "Open profile";
 "Открыть системные настройки" = "Open System Settings";
@@ -493,6 +502,7 @@
 "Отправить жалобу" = "Send report";
 "Отправить как файл без сжатия…" = "Send as an uncompressed file…";
 "Отправить обращение" = "Submit case";
+"Отправить тест" = "Send test";
 "Отправить удаление всем участникам?" = "Send the deletion to all chat members?";
 "Отправка" = "Sending";
 "Отправка до ответа сервера" = "Sending until server response";
@@ -571,6 +581,7 @@
 "Поиск в диалоге" = "Search this chat";
 "Поиск в настройках" = "Search settings";
 "Поиск на этом Mac" = "Search on this Mac";
+"Поиск не продвинулся. Попробуйте ещё раз." = "Search made no progress. Please retry.";
 "Поиск по переписке" = "Search conversation";
 "Поиск по сообщениям" = "Search messages";
 "Пока нет записей" = "No records yet";
@@ -654,6 +665,7 @@
 "Реакции" = "Reactions";
 "Реакция" = "Reaction";
 "Регистрации" = "Sign-ups";
+"Регистрации временно недоступны" = "Sign-ups are temporarily unavailable";
 "Регистрации за сутки" = "Daily sign-ups";
 "Регистрация" = "Create account";
 "Режим" = "Mode";
@@ -684,6 +696,7 @@
 "Сервер доставки недоступен. Сообщения в очереди останутся на этом Mac." = "Delivery server unavailable. Queued messages will stay on this Mac.";
 "Сервер не подтвердил доставку" = "Delivery not confirmed by the server";
 "Сервер не подтвердил звонок" = "The server did not confirm the call";
+"Сервер не подтвердил решение" = "The server did not confirm the decision";
 "Сервер не смог подготовить запись" = "The server couldn’t prepare this recording";
 "Сервер пока не предлагает лент" = "No feeds available yet";
 "Сжимать фотографии" = "Compress photos";
@@ -716,6 +729,7 @@
 "Сначала дождитесь подключения участника." = "Wait for the member to connect.";
 "Сначала завершите голосовую запись" = "Finish recording your voice message first";
 "Сначала завершите звонок" = "Finish the call first";
+"Сначала сохраните заметку или статус" = "Save the note or status first";
 "Снимок недоступен" = "Screenshot unavailable";
 "Снимок экрана" = "Screenshot";
 "Снимок.%@" = "Screenshot.%@";
@@ -726,6 +740,7 @@
 "Снять спойлер" = "Remove spoiler";
 "Совместимый формат" = "Compatible format";
 "Совпадений нет" = "No matches";
+"Совпадения в сообщениях" = "Message matches";
 "Согласен на регулярную проверку через XposedOrNot" = "Allow regular checks through XposedOrNot";
 "Соединение пока не готово." = "The connection isn’t ready.";
 "Создайте чат или запросите приглашение. Обычные диалоги останутся без изменений." = "Start a chat or request an invitation. Your regular conversations stay as they are.";
@@ -771,6 +786,7 @@
 "Справка и поддержка" = "Help and support";
 "Среди загруженных" = "Downloaded items";
 "Срок действия приглашения истёк." = "The invitation has expired.";
+"Ссылка" = "Link";
 "Ссылка на пин" = "Pin URL";
 "Ссылки" = "Links";
 "Старая переписка останется на устройстве. Новые сообщения ему не придут." = "History will remain on the device. It won’t receive new messages.";
@@ -789,6 +805,8 @@
 "Текущий сеанс останется открытым." = "This session will stay open.";
 "Тема" = "Theme";
 "Тестовая сборка" = "Test build";
+"Тестовое уведомление передано macOS" = "Test notification submitted to macOS";
+"Тестовое уведомление работает" = "Test notification works";
 "Тип" = "Type";
 "Тихие часы для всех чатов" = "Quiet hours for all chats";
 "Только мои устройства" = "My devices only";

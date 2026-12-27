@@ -28,7 +28,9 @@ public struct MessageExcerpt:Sendable {
                 text = Self.clean(name)
                 return
             }
-            if selected.isEmpty && (body.isEmpty || body == name || body == "Медиа · \(files.count)" || body == "Media · \(files.count)") {
+            // Existing album captions can come from either sender locale.
+            let automatic = ["Медиа","Media"].contains { body == $0 + " · \(files.count)" }
+            if selected.isEmpty && (body.isEmpty || body == name || automatic) {
                 let mime = first["content_type"].string.lowercased()
                 if files.count > 1 { text = ui("Медиа") + " · \(files.count)" }
                 else if mime.hasPrefix("image/") { text = ui("Фото") }
