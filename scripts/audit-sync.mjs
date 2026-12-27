@@ -180,33 +180,32 @@ async function overnight(layout, count) {
 
     const cursor = latest.next_before;
     assert.equal(cursor, latest.messages[0].id);
-    let olderRequested = false;
+    const olderRequests = result.olderRequests = [];
     h.page.on('request', request => {
       const url = new URL(request.url());
-      if (url.pathname === '/api/chats/1/messages' && url.searchParams.get('before') === String(cursor)) olderRequested = true;
+      if (url.pathname === '/api/chats/1/messages' && url.searchParams.has('before')) {
+        olderRequests.push(Number(url.searchParams.get('before')));
+      }
     });
     const olderResponse = h.page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === '/api/chats/1/messages' && url.searchParams.get('before') === String(cursor);
     }, { timeout: 5000 });
-    await h.page.locator('.message-area').hover();
-    for (let attempt = 0; attempt < 12; attempt++) {
-      await h.page.mouse.wheel(0, -10000);
-      await delay(150);
-      if (olderRequested) break;
-      const atCursor = await h.page.evaluate(cursor => {
-        const area = document.querySelector('.message-area');
-        return area.scrollTop < 2 && Number(area.querySelector('.message-row')?.dataset.messageId) === cursor;
-      }, cursor);
-      if (atCursor) { await h.page.locator('[data-action="load-earlier-messages"]').click(); break; }
-    }
+    // A single fling should request exactly one earlier page. A second
+    // wheel gesture or a locator click can scroll to a newly inserted
+    // control and unmount the very seam we want to inspect.
+    const area = h.page.locator('.message-area');
+    await area.hover();
+    await h.page.mouse.wheel(0, -await area.evaluate(node => node.scrollHeight));
     const older = await olderResponse;
     assert.equal(older.status(), 200);
     const olderPage = await older.json();
     assert.equal(olderPage.messages.at(-1).id, cursor - 1, 'Older history must join the latest page without skipping overnight messages');
     const previous = olderPage.messages.at(-1);
-    await h.page.waitForFunction(({ id, body }) => document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body,
-      { id: previous.id, body: previous.body }, { timeout: 3000 });
+    await h.page.waitForFunction(pair => pair.every(({ id, body }) =>
+      document.querySelector(`.message-row[data-message-id="${id}"] .message-body`)?.textContent === body),
+      [previous, latest.messages[0]], { timeout: 3000 });
+    assert.deepEqual(olderRequests, [cursor], 'One jump must not skip an additional history page');
     result.previousPageCursor = cursor;
     result.previousMessageVisible = previous.id;
     assert.equal(await h.page.locator('[data-message-input]').evaluate(node=>node.value), draft);
