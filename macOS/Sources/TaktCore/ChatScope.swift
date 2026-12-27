@@ -3,6 +3,10 @@ import Foundation
 public extension Value {
     // Even a group with full history may represent a new admission.
     var admission:Int? { kind == "group" ? self["events_after"].int : nil }
+    var pendingGroupRequests:Int {
+        guard kind == "group", !isSaved, !isFeed, self["current_role"].string == "admin" else { return 0 }
+        return max(0,self["pending_requests"].int)
+    }
     func sameAdmission(as other:Value) -> Bool {
         id > 0 && id == other.id && admission == other.admission
             && self["history_after"].int == other["history_after"].int

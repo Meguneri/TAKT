@@ -17,6 +17,30 @@ public enum NotificationPolicy {
 }
 
 extension Workspace {
+    var inspectedGroup:Value? {
+        let id = inspectedGroupID
+        guard id > 0 else { return nil }
+        return chats.first { $0.id == id && $0.kind == "group" && !$0.isFeed && !$0.isSaved }
+    }
+
+    // Owner transfers and policy edits may leave all /state summary fields unchanged.
+    // Invalidate the open sheet before waiting on /state, even if that request fails.
+    func reconcileGroupEvents(_ events:[Value],reset:Bool = false) {
+        guard let room = inspectedGroup else { return }
+        var changed = reset
+        for event in events where event.kind == "chat" && event["chat_id"].int == room.id {
+            guard event.id > room["events_after"].int else { continue }
+            switch event["payload"]["action"].string {
+            case "access-revoked":
+                groupChanged(room.id,revoked:true)
+                return
+            case "group-members","group-policy","group-requests": changed = true
+            default: break
+            }
+        }
+        if changed { groupChanged(room.id,revoked:false) }
+    }
+
     func startLoops() {
         guard pollJob == nil, account.id > 0, phase != .ended else { return }
         let token = epoch
@@ -44,6 +68,7 @@ extension Workspace {
                             return
                         }
                         runtime.session = result
+                        runtime.reconcileGroupEvents([],reset:true)
                         try await runtime.refresh()
                         guard runtime.epoch == token else { return }
                         runtime.phase = .ready
@@ -99,7 +124,9 @@ extension Workspace {
         let page = try await api.poll(start,seconds:seconds,receipts:explicit)
         guard token == epoch, start == cursor else { return }
         let events = page["events"].items
-        if page["resync_required"].flag || page["reset"].flag || page["resync"].flag || page["cursor"].int < start {
+        let reset = page["resync_required"].flag || page["reset"].flag || page["resync"].flag || page["cursor"].int < start
+        reconcileGroupEvents(events,reset:reset)
+        if reset {
             try await refresh()
             guard token == epoch else { return }
             let fresh = state["event_cursor"].int

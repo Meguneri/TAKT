@@ -192,21 +192,33 @@ struct GroupPanel:View {
     @State private var tab = 0
     @State private var username = ""
     @State private var busy = false
+    @State private var loaded:UUID?
+    @State private var failed:UUID?
     private var policy:Value { data["group_policy"] }
-    private var owner:Bool { policy["owner_id"].int == client.account.id && client.account.id > 0 }
+    private var owner:Bool { canManage && policy["owner_id"].int == client.account.id && client.account.id > 0 }
     private var canManage:Bool { data["current_role"].string == "admin" }
     private var title:String { data["chat"].title }
     private var base:String { "chats/\(id)" }
     var body:some View {
+        let revision = client.groupRevision
+        Group {
+            if loaded == revision { content }
+            else if failed == revision { Button("Повторить") { client.groupChanged(id,revoked:false) } }
+            else { ProgressView() }
+        }.task(id:revision) { await refresh(revision) }
+    }
+    private var content:some View {
         VStack(alignment:.leading,spacing:13) {
             HStack {
                 Text(verbatim:title).font(.headline)
                 Spacer()
                 Button("Покинуть группу",role:.destructive) {
+                    guard let revision = loaded else { return }
                     client.confirm(ui("Покинуть группу?"),detail:title,button:ui("Выйти")) {
                         client.perform {
+                            guard client.showingMembers(id,revision:revision) else { return }
                             try await client.api.send("\(base)/members/\(client.account.id)",.delete)
-                            client.panel = nil
+                            if client.showingMembers(id,revision:revision) { client.panel = nil }
                             try await client.refresh()
                         }
                     }
@@ -224,13 +236,13 @@ struct GroupPanel:View {
             switch tab {
             case 1: if canManage { invitations }
             case 2: if canManage {
-                ReportList(rows:moderation["reports"].items,canResolve:true) { await refresh() }
+                ReportList(rows:moderation["reports"].items,canResolve:true) { client.groupChanged(id,revoked:false) }
             }
             case 3: if canManage && policy.present { requests }
             case 4: if owner { rules }
             default: members
             }
-        }.disabled(busy).task { await refresh() }
+        }.disabled(busy)
     }
     @ViewBuilder private var members:some View {
         if canManage {
@@ -346,25 +358,51 @@ struct GroupPanel:View {
         }
     }
     private func change(_ suffix:String,_ method:Method,_ fields:Value) {
-        guard !busy else { return }
+        guard !busy, let revision = loaded, client.showingMembers(id,revision:revision), canManage else { return }
         busy = true
         client.perform {
             defer { busy = false }
-            try await client.api.send(base+suffix,method,fields)
-            username = ""
+            guard client.showingMembers(id,revision:revision) else { return }
+            do {
+                try await client.api.send(base+suffix,method,fields)
+            } catch {
+                if client.showingMembers(id,revision:revision) { client.groupChanged(id,revoked:false) }
+                throw error
+            }
+            if client.showingMembers(id,revision:revision) {
+                username = ""
+                client.groupChanged(id,revoked:false)
+            }
             try await client.refresh()
-            await refresh()
         }
     }
-    @MainActor private func refresh() async {
+    @MainActor private func refresh(_ revision:UUID) async {
+        guard client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
+        data = .none
+        moderation = .none
         do {
-            data = try await client.api.send(base+"/members")
-            if canManage {
-                moderation = try await client.api.send(base+"/moderation")
-                if tab == 4 && !owner { tab = 0 }
+            let members = try await client.api.send(base+"/members")
+            guard client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
+            var details:Value = .none
+            if members["current_role"].string == "admin" {
+                details = try await client.api.send(base+"/moderation")
             }
-            else { moderation = .none; tab = 0 }
-        } catch { client.handle(error) }
+            guard client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
+            data = members
+            moderation = details
+            if !canManage { username = ""; tab = 0 }
+            else if loaded == nil && policy.present && !details["requests"].items.isEmpty { tab = 3 }
+            else if (tab == 4 && !owner) || (tab == 3 && !policy.present) { tab = 0 }
+            loaded = revision
+        } catch {
+            guard client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
+            failed = revision
+            if let issue = error as? ServiceError, [403,404].contains(issue.status) {
+                client.groupChanged(id,revoked:true)
+                client.perform { try await client.refresh() }
+            }
+            client.handle(error)
+        }
     }
 }
 

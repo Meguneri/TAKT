@@ -61,7 +61,12 @@ enum Panel: Identifiable {
     let settings: Preferences
     let recorder = VoiceMemo()
     @Published var destination: Destination = .chats
-    @Published var panel: Panel?
+    @Published var panel: Panel? {
+        didSet {
+            if case .members? = panel { groupRevision = UUID() }
+        }
+    }
+    @Published private(set) var groupRevision = UUID()
     @Published var editingID = 0
     @Published var selectedMessages = Set<Int>()
     @Published var scrollTarget: Int?
@@ -120,6 +125,27 @@ enum Panel: Identifiable {
         scrollTarget = nil
         panel = nil
         confirmation = nil
+    }
+    override var inspectedGroupID:Int {
+        switch panel {
+        case .members(let id)?, .shared(let id)?, .search(let id)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
+            return id
+        default: return 0
+        }
+    }
+    override func groupChanged(_ id:Int,revoked:Bool) {
+        guard inspectedGroupID == id, id > 0 else { return }
+        if revoked {
+            confirmation = nil
+            panel = nil
+        } else if case .members? = panel {
+            confirmation = nil
+            groupRevision = UUID()
+        }
+    }
+    func showingMembers(_ id:Int,revision:UUID) -> Bool {
+        guard case .members(let current)? = panel else { return false }
+        return current == id && groupRevision == revision
     }
     override func appearanceChanged(_ next:Value) { settings.matchRemote(next) }
     override func authenticated() {

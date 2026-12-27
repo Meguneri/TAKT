@@ -54,18 +54,36 @@ public extension TaktAPI {
     }
 }
 
+/// Keep the membership the sender chose, even if an ID is reused on rejoining.
+public struct ForwardTargets: Sendable {
+    private var rooms:[Int:Value] = [:]
+    public init() {}
+    public var count:Int { rooms.count }
+    public var isEmpty:Bool { rooms.isEmpty }
+    public func contains(_ id:Int) -> Bool { rooms[id] != nil }
+    public mutating func toggle(_ room:Value) {
+        guard room.id > 0, room.writable else { return }
+        if rooms.removeValue(forKey:room.id) == nil { rooms[room.id] = room }
+    }
+    fileprivate func valid(in chats:[Value]) -> [Value] {
+        chats.filter { $0.writable && rooms[$0.id]?.sameAdmission(as:$0) == true }
+    }
+    public mutating func reconcile(_ chats:[Value]) {
+        rooms = Dictionary(valid(in:chats).map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
+    }
+}
+
 public extension Workspace {
-    func queueForwards(_ rows:[Value],targets:Set<Int>) throws {
-        let active = Set(chats.filter(\.writable).map(\.id))
+    func queueForwards(_ rows:[Value],targets:ForwardTargets) throws {
+        let active = targets.valid(in:chats)
         guard phase == .ready || phase == .offline, !targets.isEmpty, !rows.isEmpty,
-              targets.isSubset(of:active), account.id > 0,
+              active.count == targets.count, account.id > 0,
               rows.allSatisfy({ $0.id > 0 && !$0.deleted }), Set(rows.map(\.id)).count == rows.count
         else { throw ServiceError(ui("Проверьте получателей и выбранные сообщения")) }
         var next = pending
-        for chat in targets.sorted() {
+        for target in active.sorted(by:{ $0.id < $1.id }) {
             for row in rows {
-                guard let target = chats.first(where:{ $0.id == chat && $0.writable }) else { throw ServiceError(ui("Нет прав на пересылку")) }
-                try next.enqueue(Outgoing(owner:account.id,chat:chat,forward:row.id).bound(to:target))
+                try next.enqueue(Outgoing(owner:account.id,chat:target.id,forward:row.id).bound(to:target))
             }
         }
         pending = next

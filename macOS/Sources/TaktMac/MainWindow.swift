@@ -8,7 +8,10 @@ extension Value {
     var detailLine:String {
         if isSaved { return ui("Личные заметки") }
         if isFeed { return ui("Лента") }
-        if isGroup { return ui("Участников · %@", self["member_count"].int) }
+        if isGroup {
+            let count = ui("Участников · %@", self["member_count"].int)
+            return pendingGroupRequests > 0 ? ui("Заявки · %@", pendingGroupRequests) + " · " + count : count
+        }
         if self["peer_deleted"].flag { return ui("Аккаунт удалён") }
         if self["blocked_by_me"].flag { return ui("Заблокирован") }
         if self["online"].flag { return ui("В сети") }
@@ -213,7 +216,10 @@ struct ChatActions:View {
             Divider()
             Button("Уведомления",systemImage:"bell") { client.panel = .notifications(row.id) }
             Button("Отметить непрочитанным",systemImage:"envelope.badge") { client.update("chats/\(row.id)/unread") }
-            if row.isGroup { Button("Участники и приглашения",systemImage:"person.2") { client.panel = .members(row.id) } }
+            if row.isGroup {
+                let label = row.pendingGroupRequests > 0 ? ui("Заявки · %@", row.pendingGroupRequests) : ui("Участники и приглашения")
+                Button(label,systemImage:"person.2") { client.panel = .members(row.id) }
+            }
             if row.isFeed { Button("Ленты",systemImage:"newspaper") { client.panel = .feeds } }
             if row.kind == "direct" {
                 Button("Профиль",systemImage:"person.crop.circle") { client.mainInfo(row) }

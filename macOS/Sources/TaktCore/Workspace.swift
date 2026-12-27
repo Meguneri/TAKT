@@ -100,6 +100,9 @@ public struct Notice: Sendable {
     open func appearanceChanged(_ next:Value) {}
     open func receivedSignal(_ event: Value) {}
     open func accessChanged(_ chatID:Int) {}
+    // A sidebar command can show a group's sheet while another chat is selected.
+    open var inspectedGroupID: Int { 0 }
+    open func groupChanged(_ id:Int, revoked:Bool) {}
 
     public func show(_ message: String) {
         savedNotice?.cancel()
@@ -209,8 +212,19 @@ public struct Notice: Sendable {
         guard next["current_user"].id == account.id, account.id > 0 else { return }
         if state["appearance"] != next["appearance"] { appearanceChanged(next["appearance"]) }
         let previous = current
+        let inspected = inspectedGroup
         state = next
         account = next["current_user"]
+        if let old = inspected {
+            if let fresh = inspectedGroup, old.sameAdmission(as:fresh) {
+                if old["current_role"] != fresh["current_role"] || old.readOnly != fresh.readOnly ||
+                    old["member_count"] != fresh["member_count"] || old["pending_requests"] != fresh["pending_requests"] {
+                    groupChanged(old.id,revoked:false)
+                }
+            } else {
+                groupChanged(old.id,revoked:true)
+            }
+        }
         if mergeDrafts {
             let before = pending.drafts
             pending.reconcile(next["drafts"].items,rooms:chats)

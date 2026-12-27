@@ -140,7 +140,7 @@ struct ForwardPanel:View {
     @EnvironmentObject var client:MacClient
     let rows:[Value]
     @State private var filter = ""
-    @State private var selected = Set<Int>()
+    @State private var selected = ForwardTargets()
     @State private var busy = false
     private var dialogs:[Value] { client.chats.filter { $0.writable && (filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter)) } }
     var body:some View {
@@ -150,7 +150,7 @@ struct ForwardPanel:View {
                 LazyVStack {
                     ForEach(dialogs,id:\.id) { row in
                         Button {
-                            if !selected.insert(row.id).inserted { selected.remove(row.id) }
+                            selected.toggle(row)
                         } label: {
                             HStack {
                                 Portrait(row:row,size:35)
@@ -178,7 +178,7 @@ struct ForwardPanel:View {
                     }
                 }.buttonStyle(.borderedProminent).disabled(selected.isEmpty || busy)
             }
-        }
+        }.onChange(of:client.chats) { _,chats in selected.reconcile(chats) }
     }
 }
 
