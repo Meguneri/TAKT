@@ -10,6 +10,31 @@ actor MemoryStorage: LocalStorage {
     func write(_ data: Data?, to key: String) async throws { items[key] = data }
 }
 
+// Cancel synchronously at the first non-empty write. The fixture is small
+// enough that delaying cancellation until a UI task runs would be racy.
+private final class CancelDownload:@unchecked Sendable {
+    private let lock = NSLock()
+    private var job:Task<SavedMedia,Error>?
+    func start(_ api:TaktAPI,path:String,owner:Int,to file:URL) -> Task<SavedMedia,Error> {
+        lock.lock()
+        defer { lock.unlock() }
+        let task = Task<SavedMedia,Error> {
+            return try await api.saveMedia(path,query:["download":"1"],owner:owner,to:file) { [self] value in
+                if let value, (1...99).contains(value) { cancel() }
+            }
+        }
+        job = task
+        return task
+    }
+    private func cancel() {
+        lock.lock()
+        let current = job
+        job = nil
+        lock.unlock()
+        current?.cancel()
+    }
+}
+
 @main enum Contract {
     static func main() async {
         #if DEBUG
@@ -167,6 +192,8 @@ actor MemoryStorage: LocalStorage {
         print("File search, origin and spoiler-safe thumbnail OK")
         let photo = media.attachments[0].id
         try require(try await second.bytes("attachments/\(photo)") == image,"Attachment bytes")
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("takt-download-\(UUID()).part")
+        try await checkMediaDownload(second,owner:peer,photo:photo,image:image,temporary:temporary)
         let part = try await second.attachmentPart(photo,owner:peer,range:3..<17)
         try require(part.partial && part.total == image.count && part.bytes == image.subdata(in:3..<17),"Authenticated byte range")
         let tail = try await second.attachmentPart(photo,owner:peer,range:(image.count-4)..<(image.count+9))
@@ -248,7 +275,43 @@ actor MemoryStorage: LocalStorage {
         } catch is CancellationError {}
         print("Detached old profile OK")
         try await second.send("auth/logout",.post,[:])
+        do {
+            let stale = try await second.saveMedia("attachments/\(photo)",query:["download":"1"],owner:peer,
+                                                   expectedSize:image.count,to:temporary) { _ in }
+            stale.removeIfOwned(temporary)
+            throw ServiceError("Download after logout")
+        } catch is CancellationError {}
+        try require(!FileManager.default.fileExists(atPath:temporary.path),"No partial download after logout")
         try await checkProfileRemoval(port:port)
+    }
+
+    static func checkMediaDownload(_ api:TaktAPI,owner:Int,photo:Int,image:Data,temporary:URL) async throws {
+        let path = "attachments/\(photo)", query = ["download":"1"]
+        do {
+            let stale = try await api.saveMedia(path,query:query,owner:owner + 1,to:temporary) { _ in }
+            stale.removeIfOwned(temporary)
+            throw ServiceError("Cross-account download")
+        } catch is CancellationError {}
+        do {
+            let incomplete = try await api.saveMedia(path,query:query,owner:owner,expectedSize:image.count+1,to:temporary) { _ in }
+            incomplete.removeIfOwned(temporary)
+            throw ServiceError("Unexpected download size accepted")
+        } catch let error as ServiceError where error.code == "DOWNLOAD_SIZE" {}
+        try require(!FileManager.default.fileExists(atPath:temporary.path),"No partial download after a size mismatch")
+        do {
+            let interrupted = try await CancelDownload().start(api,path:path,owner:owner,to:temporary).value
+            interrupted.removeIfOwned(temporary)
+            throw ServiceError("Cancelled download completed")
+        } catch is CancellationError {}
+        try require(!FileManager.default.fileExists(atPath:temporary.path),"No partial file after cancellation")
+        let token = await api.mediaSession(owner:owner)
+        let saved = try await api.saveMedia(path,query:query,owner:owner,expectedSize:image.count,to:temporary) { _ in }
+        defer { saved.removeIfOwned(temporary) }
+        let same = await api.mediaSession(owner:owner)
+        try require(token != nil && token == same && saved.size == image.count && saved.mime == "image/png"
+                    && saved.matches(temporary),"Original download identity and session")
+        try require(try Data(contentsOf:temporary) == image,"Streamed original matches the uploaded bytes")
+        print("Authenticated streaming download OK")
     }
 
     static func checkProfileRemoval(port:UInt16) async throws {

@@ -34,14 +34,17 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
         let completion: CheckedContinuation<(Data,URLResponse),Error>
         let partialLimit: Int
         let wholeLimit: Int
+        let download:MediaDownload?
+        var fileError:Error?
         var buffer = Data()
         var overflow = false
         init(_ task:URLSessionDataTask, _ completion:CheckedContinuation<(Data,URLResponse),Error>,
-             _ partialLimit:Int, _ wholeLimit:Int) {
+             _ partialLimit:Int, _ wholeLimit:Int, _ download:MediaDownload?) {
             self.task = task
             self.completion = completion
             self.partialLimit = partialLimit
             self.wholeLimit = wholeLimit
+            self.download = download
         }
         func limit(_ response:URLResponse?) -> Int {
             switch (response as? HTTPURLResponse)?.statusCode {
@@ -55,7 +58,8 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
     private var reads: [Int:Read] = [:]
     private var closed = false
 
-    func bounded(_ request:URLRequest, session:URLSession, partial:Int, whole:Int) async throws -> (Data,URLResponse) {
+    func bounded(_ request:URLRequest, session:URLSession, partial:Int, whole:Int,
+                 download:MediaDownload? = nil) async throws -> (Data,URLResponse) {
         let task = session.dataTask(with:request)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { result in
@@ -66,7 +70,7 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
                     result.resume(throwing:CancellationError())
                     return
                 }
-                reads[task.taskIdentifier] = Read(task,result,partial,whole)
+                reads[task.taskIdentifier] = Read(task,result,partial,whole,download)
                 lock.unlock()
                 task.resume()
             }
@@ -81,6 +85,13 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
         for read in active { read.task.cancel() }
     }
 
+    func cancelDownloads() {
+        lock.lock()
+        let active = reads.values.filter { $0.download != nil }
+        lock.unlock()
+        for read in active { read.task.cancel() }
+    }
+
     // The session's delegate queue is serial. Only the registry is also
     // accessed by callers starting or cancelling reads.
     private func read(_ task:URLSessionTask) -> Read? {
@@ -90,7 +101,11 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
     }
     func urlSession(_ session:URLSession, dataTask:URLSessionDataTask, didReceive response:URLResponse,
                     completionHandler:@escaping (URLSession.ResponseDisposition) -> Void) {
-        if let transfer = read(dataTask), response.expectedContentLength > transfer.limit(response) {
+        guard let transfer = read(dataTask) else { completionHandler(.allow); return }
+        if let download = transfer.download {
+            do { try download.start(response,requested:dataTask.originalRequest?.url) }
+            catch { transfer.fileError = error; completionHandler(.cancel); return }
+        } else if response.expectedContentLength > transfer.limit(response) {
             transfer.overflow = true
             completionHandler(.cancel)
             return
@@ -98,7 +113,12 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
         completionHandler(.allow)
     }
     func urlSession(_ session:URLSession, dataTask:URLSessionDataTask, didReceive data:Data) {
-        guard let transfer = read(dataTask), !transfer.overflow else { return }
+        guard let transfer = read(dataTask), !transfer.overflow, transfer.fileError == nil else { return }
+        if let download = transfer.download {
+            do { try download.append(data) }
+            catch { transfer.fileError = error; dataTask.cancel() }
+            return
+        }
         guard data.count <= transfer.limit(dataTask.response) - transfer.buffer.count else {
             transfer.overflow = true
             dataTask.cancel()
@@ -111,7 +131,9 @@ private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked
         let transfer = reads.removeValue(forKey:task.taskIdentifier)
         lock.unlock()
         guard let transfer else { return }
-        if transfer.overflow {
+        if let fileError = transfer.fileError {
+            transfer.completion.resume(throwing:fileError)
+        } else if transfer.overflow {
             transfer.completion.resume(throwing:ServiceError(ui("Файл недоступен")))
         } else if let error {
             transfer.completion.resume(throwing:error)
@@ -157,6 +179,7 @@ public actor TaktAPI {
     private var closed = false
     private var httpReleased = false
     private var sessionRevision = 0
+    private var downloadRevision = Int.random(in:0...Int.max)
     private let http: URLSession
     private let boundary = OriginBoundary()
     public var ownerID: Int { login.owner }
@@ -207,6 +230,15 @@ public actor TaktAPI {
         confirmed = false
         csrf = ""
         login.cookie = ""
+    }
+
+    private func endDownloads() {
+        downloadRevision &+= 1
+        boundary.cancelDownloads()
+    }
+
+    public func mediaSession(owner:Int) -> Int? {
+        ownsPlayback(owner) && !login.cookie.isEmpty ? downloadRevision : nil
     }
 
     public static func url(base: URL = origin, path: String, query: [String: String] = [:]) throws -> URL {
@@ -302,7 +334,10 @@ public actor TaktAPI {
         guard !closed, let response = reply as? HTTPURLResponse, response.url == r.url else { throw CancellationError() }
         guard (200..<300).contains(response.statusCode) else {
             let problem = (try? Value.parse(data)) ?? .none
-            if response.statusCode == 401 && !r.url!.path.hasPrefix("/api/auth/") { confirmed = false }
+            if response.statusCode == 401 && !r.url!.path.hasPrefix("/api/auth/") {
+                confirmed = false
+                endDownloads()
+            }
             throw ServiceError(problem["error"].string.nilIfEmpty ?? ui("Ошибка HTTP %@", response.statusCode),
                                status:response.statusCode,code:problem["code"].string,
                                retryAfter:Int(response.value(forHTTPHeaderField:"Retry-After") ?? "") ?? problem["retry_after"].int)
@@ -358,6 +393,7 @@ public actor TaktAPI {
         let result: Value = data.isEmpty ? .none : try Value.parse(data)
         if path == "session", !result["authenticated"].flag {
             confirmed = false
+            endDownloads()
             return result
         }
         if path == "auth/logout" || (method == .delete && path == "account") {
@@ -386,13 +422,47 @@ public actor TaktAPI {
             if let token = result["csrf_token"].string.nilIfEmpty, csrf != token {
                 sessionRevision += 1
                 csrf = token
+                endDownloads()
             }
             if fresh != login {
+                if !login.sameDownloadSession(as:fresh) { endDownloads() }
                 if fresh.owner > 0 { try persist(fresh) }
                 login = fresh
             }
         }
         return result
+    }
+
+    /// Writes only to a new staging file. The UI owns the final Save dialog,
+    /// quarantine and publication after rechecking the room and media session.
+    @discardableResult public func saveMedia(_ path:String,query:[String:String] = [:],owner:Int,
+        expectedSize:Int? = nil,to temporary:URL,progress:@escaping @Sendable (Int?) -> Void) async throws -> SavedMedia {
+        try Task.checkCancellation()
+        let source = try MediaDownloadSource(path:path,query:query)
+        guard let token = mediaSession(owner:owner) else { throw CancellationError() }
+        var r = try request(.get,path:path,query:query,body:.none,files:[])
+        r.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        let transfer = try MediaDownload(source:source,expectedSize:expectedSize,temporary:temporary,progress:progress)
+        var complete = false
+        defer { if !complete { transfer.discard() } }
+        do {
+            let (empty,response) = try await boundary.bounded(r,session:http,partial:0,whole:0,download:transfer)
+            guard mediaSession(owner:owner) == token else { throw CancellationError() }
+            _ = try validated(empty,response,request:r)
+        } catch {
+            guard !Task.isCancelled, mediaSession(owner:owner) == token else { throw CancellationError() }
+            if (error as? ServiceError)?.status == 401 {
+                confirmed = false
+                endDownloads()
+            }
+            throw error
+        }
+        let saved = try await Task.detached(priority:.utility) { try transfer.finish() }.value
+        try Task.checkCancellation()
+        guard mediaSession(owner:owner) == token else { throw CancellationError() }
+        complete = true
+        progress(100)
+        return saved
     }
 
     public func bytes(_ path: String, query: [String:String] = [:], progress:(@Sendable (Int) -> Void)? = nil) async throws -> Data {
