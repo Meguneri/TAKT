@@ -172,6 +172,18 @@ final class RuntimeTests: XCTestCase {
         XCTAssertNil(group.updated(["avatar":"/api/users/4/avatar?v=009"]).avatarPath)
         XCTAssertEqual(group.updated(["avatar":"/api/users/2/avatar?v=abc"]).avatarPath?.key,"portrait-2-abc")
     }
+    func testPhotoPresetsNeverEnlargeOrCompressWithoutSavings() {
+        XCTAssertEqual(PhotoQuality.allCases.map { $0.target(width:1500,height:5000) },[4096,3072,1920])
+        XCTAssertEqual(PhotoQuality.detail.target(width:700,height:1080),1080)
+        XCTAssertNil(PhotoQuality.balanced.target(width:30000,height:31000))
+        XCTAssertTrue(PhotoQuality.eligible(mime:"image/heic",count:1048576))
+        XCTAssertFalse(PhotoQuality.eligible(mime:"image/jpeg",count:1048575))
+        XCTAssertFalse(PhotoQuality.eligible(mime:"image/png",count:1048577))
+        XCTAssertFalse(PhotoQuality.eligible(mime:"image/gif",count:1048577))
+        XCTAssertFalse(PhotoQuality.smaller(920,original:1000))
+        XCTAssertTrue(PhotoQuality.smaller(919,original:1000))
+    }
+
     func testPlaybackBackoff() {
         let preparing:Value = ["retry_after_ms":250,"retry_after":3]
         XCTAssertEqual((0...6).map { TaktAPI.playbackDelay(preparing,attempt:$0) },[250,500,1000,2000,3000,3000,3000])

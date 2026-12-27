@@ -42,6 +42,7 @@ public struct LocalUpload: Codable, Equatable, Identifiable, Sendable {
     public var spoiler: Bool
     public var voice: Bool
     public var transcript: String
+    public var asFile: Bool?
     public init(id: String = .newID, name: String, mime: String, spoiler: Bool = false, voice: Bool = false, transcript: String = "") {
         self.id = id
         self.name = name
@@ -161,7 +162,7 @@ public extension TaktAPI {
                 let key = item.uploads.count == 1 ? item.id : file.id
                 let fields: Value = ["client_id":.text(key),"message_client_id":.text(item.id),
                     "position":.integer(index),"total":.integer(item.uploads.count),
-                    "kind":.text(file.voice ? "voice" : "file"),"spoiler":.bool(file.spoiler),
+                    "kind":.text(file.voice ? "voice" : (file.mime.hasPrefix("image/") && file.asFile != true ? "image" : "file")),"spoiler":.bool(file.spoiler),
                     "transcript":.text(file.transcript)]
                 let data = try await load(file)
                 result = try await send(path+"/attachments",.post,item.draft.payload.updated(fields),query:query,

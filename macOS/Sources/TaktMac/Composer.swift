@@ -104,22 +104,27 @@ import TaktCore
 }
 
 @MainActor extension MacClient {
-    func chooseFiles() {
+    func chooseFiles(asFile:Bool = false) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
-        pick(panel.urls)
+        pick(panel.urls,asFile:asFile)
     }
-    func pick(_ urls:[URL]) {
-        let destination = selected
+    func pick(_ urls:[URL],asFile:Bool = false) {
+        let destination = selected, channel = current
+        let quality = settings.photoQuality
+        let compress = settings.photoCompression && !asFile
         guard !urls.isEmpty && urls.count + composer.files.count <= 20 else { show("До 20 файлов в одном сообщении"); return }
         perform { [self] in
             for url in urls {
                 let data = try await Visuals.data(url,maximum:100*1024*1024)
                 let type = UTType(filenameExtension:url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                let file = LocalUpload(name:url.lastPathComponent,mime:type == "audio/x-m4a" ? "audio/mp4" : type)
-                try await stage(file,bytes:data,for:destination)
+                var file = LocalUpload(name:url.lastPathComponent,mime:type == "audio/x-m4a" ? "audio/mp4" : type)
+                file.asFile = asFile
+                let ready = compress ? await quality.prepare(file,data) : (file,data)
+                guard current.sameAdmission(as:channel) else { throw CancellationError() }
+                try await stage(ready.0,bytes:ready.1,for:destination)
             }
         }
     }
@@ -277,6 +282,29 @@ private struct Editor:NSViewRepresentable {
     }
 }
 
+private struct AttachmentOptions:View {
+    @EnvironmentObject var client:MacClient
+    @ObservedObject var settings:Preferences
+    var body:some View {
+        Menu {
+            Button("Фото, видео и файлы…") { client.chooseFiles() }
+            Button("Отправить как файл без сжатия…") { client.chooseFiles(asFile:true) }
+            Divider()
+            Toggle("Сжимать фотографии",isOn:$settings.photoCompression)
+            if settings.photoCompression {
+                Picker("Качество фотографий",selection:$settings.photoQuality) {
+                    Text("Больше деталей · до 4096 px").tag(PhotoQuality.detail)
+                    Text("Баланс · до 3072 px").tag(PhotoQuality.balanced)
+                    Text("Меньше размер · до 1920 px").tag(PhotoQuality.compact)
+                }
+            }
+        } label: {
+            Image(systemName:"paperclip").font(.system(size:15,weight:.medium)).frame(width:32,height:32)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Прикрепить файлы").help("Файлы и качество фотографий")
+    }
+}
+
 struct Composer:View {
     @EnvironmentObject var client:MacClient
     @State private var height:CGFloat = 32
@@ -304,7 +332,7 @@ struct Composer:View {
                 Recording(controller:client.recorder)
             } else {
                 HStack(alignment:.bottom,spacing:3) {
-                    Glyph("paperclip","Прикрепить файлы") { client.chooseFiles() }
+                    AttachmentOptions(settings:client.settings)
                     ZStack(alignment:.leading) {
                         if draft.body.isEmpty {
                             Text("Напишите сообщение…").font(.system(size:14*client.zoom)).foregroundStyle(palette.muted)

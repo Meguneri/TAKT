@@ -128,6 +128,8 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
     @Published var reduceMotion = false { didSet { store(reduceMotion,"reduce-motion") } }
     @Published var videoQuality = "auto" { didSet { store(videoQuality,"video") } }
     @Published var storageLimit = 512 { didSet { store(storageLimit,"cache-limit") } }
+    @Published var photoCompression = true { didSet { store(photoCompression,"photo-compression") } }
+    @Published var photoQuality = PhotoQuality.balanced { didSet { store(photoQuality.rawValue,"photo-quality") } }
     @Published var spelling = true { didSet { store(spelling,"spelling") } }
     @Published var transcribe = false { didSet { store(transcribe,"transcribe") } }
     @Published var sendOnReturn = true { didSet { store(sendOnReturn,"send-on-return") } }
@@ -146,6 +148,8 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
         local = read("device-only",false)
         zoom = min(2,max(0.85,read("zoom",1.0)))
         language = read("language","ru")
+        photoCompression = read("photo-compression",true)
+        photoQuality = PhotoQuality(rawValue:read("photo-quality","balanced")) ?? .balanced
         notifications = read("notifications",true)
         privateBanners = read("private-banners",false)
         sound = read("sound",true)
