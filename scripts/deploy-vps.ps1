@@ -136,6 +136,13 @@ docker compose -p "$project" -f docker-compose.vps.yml config -q
 docker compose -p "$project" -f docker-compose.vps.yml build
 check_space before-switch
 check_configuration check
+predecessor=''
+if [ -z "$overlay_from" ] && [ -f "$current/.takt-api-209.json" ] && [ -f "$release/scripts/vps_release_history.py" ]; then
+  if ! predecessor="$(python3 -IB "$release/scripts/vps_release_history.py" --capture)"; then
+    predecessor=''
+    printf 'TAKT_DEPLOY_STEP previous-preserved-unconfirmed\n' >&2
+  fi
+fi
 docker compose -p "$project" -f docker-compose.vps.yml up -d --no-build
 
 health=starting
@@ -161,9 +168,20 @@ if [ "$health" != healthy ]; then
   exit 1
 fi
 
+# The code switch already succeeded. Missing evidence must never trigger a
+# reverse migration or allow deletion of an unconfirmed predecessor.
+if [ -n "$predecessor" ]; then
+  if ! python3 -IB "$release/scripts/vps_release_history.py" --record "$predecessor" --commit "$expected_commit"; then
+    printf 'TAKT_DEPLOY_STEP previous-preserved-unconfirmed\n' >&2
+  fi
+fi
 deployment_root="$(dirname -- "$release_parent")"
 ln -sfn "$release" "$deployment_root/current"
 
+protect=()
+if [ -f "$release/scripts/vps_release_history.py" ]; then
+  protect=(--previous-release "$current")
+fi
 # Keep bounded recovery points only after a verified backup and healthy switch.
 # This policy never touches dependencies, build caches or user attachments.
 if [ '__SKIP_RETENTION__' = '1' ]; then
@@ -171,9 +189,9 @@ if [ '__SKIP_RETENTION__' = '1' ]; then
 else
 data_root="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
 test -n "$data_root"
-python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" > "$release/retention-plan.json"
+python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" "${protect[@]}" > "$release/retention-plan.json"
 retention_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$release/retention-plan.json")"
-python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" --apply-plan "$retention_sha" > "$release/retention-result.json"
+python3 "$release/scripts/vps-retention.py" --data-root "$data_root" --release-root "$release_parent" --current-release "$release" "${protect[@]}" --apply-plan "$retention_sha" > "$release/retention-result.json"
 printf 'TAKT_DEPLOY_STEP retention-applied\n'
 fi
 

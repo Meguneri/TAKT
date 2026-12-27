@@ -107,11 +107,16 @@ def main():
     parser.add_argument('--data-root', type=Path, required=True)
     parser.add_argument('--release-root', type=Path, required=True)
     parser.add_argument('--current-release', type=Path, required=True)
+    parser.add_argument('--previous-release', type=Path, help='Confirmed working predecessor to keep regardless of mtime')
     parser.add_argument('--apply-plan', help='SHA-256 of the reviewed dry-run plan')
     args = parser.parse_args()
     ids = subprocess.check_output(['docker', 'ps', '-aq'], text=True).split()
     containers = json.loads(subprocess.check_output(['docker', 'inspect', *ids], text=True)) if ids else []
     protected = []
+    if args.previous_release:
+        if not contained(args.previous_release, args.release_root) or not args.previous_release.is_dir():
+            raise SystemExit('Previous working directory changed; retention refused')
+        protected.append(args.previous_release)
     for c in containers:
         protected += [m['Source'] for m in c.get('Mounts', [])]
         working = (c.get('Config', {}).get('Labels') or {}).get('com.docker.compose.project.working_dir')

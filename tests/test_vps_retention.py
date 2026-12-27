@@ -65,3 +65,22 @@ def test_split_backup_parent_is_never_an_old_backup_candidate(tmp_path):
     os.link(folder / "0.takt-backup.zip", parts / "parent.zip")
     candidates = m.plan(data, releases, releases / "current", now=100 * m.DAY)
     assert [Path(item["path"]).name for item in candidates] == ["1.takt-backup.zip"]
+
+
+def test_cli_pins_predecessor_even_if_it_is_the_oldest(tmp_path,monkeypatch,capsys):
+ import json,sys
+ data,releases=fixture(tmp_path)
+ for i in range(6):
+  p=releases/f'{i:07x}';p.mkdir();(p/'docker-compose.vps.yml').write_text('source');os.utime(p,(i,i))
+ monkeypatch.setattr(m.subprocess,'check_output',lambda *args,**kwargs:'')
+ argv=['vps-retention.py','--data-root',str(data),'--release-root',str(releases),
+       '--current-release',str(releases/'0000005'),'--previous-release',str(releases/'0000000')]
+ monkeypatch.setattr(sys,'argv',argv)
+ m.main()
+ report=json.loads(capsys.readouterr().out)
+ assert {Path(row['path']).name for row in report['items']}=={'0000001','0000002'}
+ (releases/'0000000').rename(tmp_path/'moved')
+ argv.extend(['--apply-plan',report['sha256']])
+ with pytest.raises(SystemExit,match='Previous working'):
+  m.main()
+ assert (releases/'0000001').exists()

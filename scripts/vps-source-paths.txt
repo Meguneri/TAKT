@@ -44,5 +44,6 @@ scripts/takt_backup.py
 scripts/backup_rotation.py
 scripts/vps_storage.py
 scripts/vps_env.py
+scripts/vps_release_history.py
 scripts/repair-image-attachments.py
 scripts/vps-source-paths.txt

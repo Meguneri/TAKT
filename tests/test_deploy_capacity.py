@@ -45,3 +45,12 @@ def test_deployment_can_preserve_all_historical_files_without_skipping_backup():
     assert 'retention-skipped' in skipped and '--apply-plan' not in skipped
     assert '--apply-plan' in retained.split('\nfi\n', 1)[0]
 
+
+
+def test_deploy_records_previous_only_after_health_and_protects_it_on_both_passes():
+    assert SOURCE.index('--capture') < SOURCE.index('up -d --no-build')
+    assert SOURCE.index('health" != healthy') < SOURCE.index('--record "$predecessor"')
+    assert SOURCE.index('--record "$predecessor"') < SOURCE.index('ln -sfn')
+    assert '--previous-release "$current"' in SOURCE
+    assert SOURCE.count('"$'+'{protect[@]}"') == 2
+
