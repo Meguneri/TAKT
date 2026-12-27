@@ -7,6 +7,18 @@ import UniformTypeIdentifiers
 import ImageIO
 
 enum Visuals {
+    static func animatedGIF(_ data:Data) -> NSImage? {
+        // NSImageView animates an NSBitmapImageRep. A CG thumbnail keeps only
+        // frame zero, which is still appropriate for the scrolling strip.
+        guard data.count <= GIFPlayback.maximumBytes, let source = CGImageSourceCreateWithData(data as CFData,nil),
+              CGImageSourceGetType(source) as String? == UTType.gif.identifier else { return nil }
+        let frames = CGImageSourceGetCount(source)
+        guard let canvas = GIFPlayback.canvas(data,frames:frames),
+              let rep = NSBitmapImageRep(data:data), (rep.value(forProperty:.frameCount) as? NSNumber)?.intValue == frames else { return nil }
+        let image = NSImage(size:NSSize(width:canvas.width,height:canvas.height))
+        image.addRepresentation(rep)
+        return image
+    }
     static func image(_ data:Data, limit:Int = 2048) -> NSImage? {
         guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData,nil),
               let raw = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
@@ -33,6 +45,17 @@ enum Visuals {
     }
     static func key(_ value:String) -> String {
         SHA256.hash(data:Data(value.utf8)).map { String(format:"%02x",$0) }.joined()
+    }
+}
+
+enum PlaybackContent:Sendable {
+    case local(Data)
+    case video(VideoSource)
+    var count:Int {
+        switch self {
+        case .local(let data): return data.count
+        case .video(let stream): return stream.count
+        }
     }
 }
 
@@ -71,6 +94,10 @@ actor MediaStore {
         loading[key] = task
         defer { loading[key] = nil }
         let value = try await task.value
+        await save(value,to:cacheKey,token:token)
+        return value
+    }
+    private func save(_ value:Data,to cacheKey:String,token:Int) async {
         if token == generation, cap > 0, value.count <= min(cap,32*1024*1024) {
             try? await vault.write(value,to:cacheKey)
             additions += value.count
@@ -79,7 +106,6 @@ actor MediaStore {
                 _ = try? await vault.mediaSize(limit:cap)
             }
         }
-        return value
     }
     private func decode(_ data:Data,key:String,limit:Int) -> NSImage? {
         guard let picture = Visuals.image(data,limit:limit) else { return nil }
@@ -106,10 +132,31 @@ actor MediaStore {
         guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }
         return picture
     }
-    func playback(_ file:Value,quality:String) async throws -> Data {
-        guard file.id > 0 else { throw ServiceError(ui("Запись недоступна")) }
-        guard let option = MediaVariant(rawValue:quality) else { throw ServiceError(ui("Недоступное качество")) }
-        return try await get("play-\(file.id)-\(option.rawValue)",path:"attachments/\(file.id)",query:[:],playback:(file,option))
+    func viewerPicture(_ file:Value) async throws -> NSImage {
+        guard file.id > 0 else { throw ServiceError(ui("Файл недоступен")) }
+        if file.animatedGIF {
+            let data = try await get("a-\(file.id)-original",path:"attachments/\(file.id)",query:[:])
+            try Task.checkCancellation()
+            if let image = Visuals.animatedGIF(data) ?? Visuals.image(data,limit:5000) { return image }
+            throw ServiceError(ui("Формат изображения не поддерживается"))
+        }
+        return try await picture(file,variant:"original")
+    }
+    func playback(_ file:Value,variant:MediaVariant,owner:Int) async throws -> PlaybackContent {
+        guard file.id > 0, owner > 0, owner == vault.owner, await api.ownerID == owner else { throw CancellationError() }
+        let key = "play-\(file.id)-\(variant.rawValue)"
+        guard file.videoFile else {
+            return .local(try await get(key,path:"attachments/\(file.id)",query:[:],playback:(file,variant)))
+        }
+        let cacheKey = "media-" + key
+        if let data = try? await vault.read(cacheKey), !data.isEmpty { return .local(data) }
+        try Task.checkCancellation()
+        let token = generation
+        let stream = try await api.video(file,owner:owner,variant:variant,cacheLimit:min(cap,32*1024*1024)) { [weak self] data in
+            guard !Task.isCancelled else { return }
+            await self?.save(data,to:cacheKey,token:token)
+        }
+        return .video(stream)
     }
     func wallpaper(_ slot:Int) async throws -> (Value,NSImage) {
         let result = try await api.send("appearance/aestryon",query:["layout":"desktop","slot":String(slot)])
@@ -121,6 +168,7 @@ actor MediaStore {
 }
 
 extension Value {
+    var animatedGIF:Bool { self["content_type"].string.lowercased().split(separator:";").first == "image/gif" }
     var imageFile:Bool { self["content_type"].string.hasPrefix("image/") || ["photo","image"].contains(kind) }
     var videoFile:Bool { self["content_type"].string.hasPrefix("video/") || kind == "video" }
     var audioFile:Bool { self["content_type"].string.hasPrefix("audio/") || kind == "voice" }

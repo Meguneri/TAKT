@@ -45,7 +45,7 @@ struct PanelScreen:View {
             switch panel {
             case .settings(let page): PreferencesView(page:page)
             case .web(let link): ProviderView(url:link)
-            case .viewer(let items,let index): Viewer(items,at:index)
+            case .viewer(let items,let index,let origin): Viewer(items,at:index,origin:origin).id(origin)
             default:
                 VStack(alignment:.leading,spacing:15) {
                     HStack {
@@ -191,7 +191,7 @@ private struct FindPanel:View {
                     ForEach(filtered,id:\.id) { row in
                         ListPanel {
                             ResultLine(row:row)
-                            if shared && !row.attachments.isEmpty { MediaStrip(row:row,limit:380) }
+                            if shared && !row.attachments.isEmpty { MediaStrip(row:row,limit:380,sharedChat:chat) }
                             if shared && row["media"].present { StickerMessage(media:row["media"]) }
                             if shared && kind == "links" {
                                 ForEach(row["links"].items,id:\.string) { item in

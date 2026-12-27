@@ -26,7 +26,101 @@ public struct Upload: Sendable {
     }
 }
 
-private final class OriginBoundary: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class OriginBoundary: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    // URLSession.data(for:) collects the entire response before returning.
+    // Use delegate delivery for range requests, on the same isolated session.
+    private final class Read {
+        let task: URLSessionDataTask
+        let completion: CheckedContinuation<(Data,URLResponse),Error>
+        let partialLimit: Int
+        let wholeLimit: Int
+        var buffer = Data()
+        var overflow = false
+        init(_ task:URLSessionDataTask, _ completion:CheckedContinuation<(Data,URLResponse),Error>,
+             _ partialLimit:Int, _ wholeLimit:Int) {
+            self.task = task
+            self.completion = completion
+            self.partialLimit = partialLimit
+            self.wholeLimit = wholeLimit
+        }
+        func limit(_ response:URLResponse?) -> Int {
+            switch (response as? HTTPURLResponse)?.statusCode {
+            case 206: return partialLimit
+            case 200: return wholeLimit
+            default: return 64 * 1024
+            }
+        }
+    }
+    private let lock = NSLock()
+    private var reads: [Int:Read] = [:]
+    private var closed = false
+
+    func bounded(_ request:URLRequest, session:URLSession, partial:Int, whole:Int) async throws -> (Data,URLResponse) {
+        let task = session.dataTask(with:request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { result in
+                lock.lock()
+                guard !closed, !Task.isCancelled else {
+                    lock.unlock()
+                    task.cancel()
+                    result.resume(throwing:CancellationError())
+                    return
+                }
+                reads[task.taskIdentifier] = Read(task,result,partial,whole)
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    func cancelReads() {
+        lock.lock()
+        closed = true
+        let active = Array(reads.values)
+        lock.unlock()
+        for read in active { read.task.cancel() }
+    }
+
+    // The session's delegate queue is serial. Only the registry is also
+    // accessed by callers starting or cancelling reads.
+    private func read(_ task:URLSessionTask) -> Read? {
+        lock.lock()
+        defer { lock.unlock() }
+        return reads[task.taskIdentifier]
+    }
+    func urlSession(_ session:URLSession, dataTask:URLSessionDataTask, didReceive response:URLResponse,
+                    completionHandler:@escaping (URLSession.ResponseDisposition) -> Void) {
+        if let transfer = read(dataTask), response.expectedContentLength > transfer.limit(response) {
+            transfer.overflow = true
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session:URLSession, dataTask:URLSessionDataTask, didReceive data:Data) {
+        guard let transfer = read(dataTask), !transfer.overflow else { return }
+        guard data.count <= transfer.limit(dataTask.response) - transfer.buffer.count else {
+            transfer.overflow = true
+            dataTask.cancel()
+            return
+        }
+        transfer.buffer.append(data)
+    }
+    func urlSession(_ session:URLSession, task:URLSessionTask, didCompleteWithError error:Error?) {
+        lock.lock()
+        let transfer = reads.removeValue(forKey:task.taskIdentifier)
+        lock.unlock()
+        guard let transfer else { return }
+        if transfer.overflow {
+            transfer.completion.resume(throwing:ServiceError(ui("Файл недоступен")))
+        } else if let error {
+            transfer.completion.resume(throwing:error)
+        } else if let response = task.response {
+            transfer.completion.resume(returning:(transfer.buffer,response))
+        } else {
+            transfer.completion.resume(throwing:URLError(.badServerResponse))
+        }
+    }
     #if os(macOS)
     private var observation:NSKeyValueObservation?
     private var report:(@Sendable (Int) -> Void)?
@@ -64,6 +158,7 @@ public actor TaktAPI {
     private var httpReleased = false
     private var sessionRevision = 0
     private let http: URLSession
+    private let boundary = OriginBoundary()
     public var ownerID: Int { login.owner }
     public var deviceID: String { login.deviceID }
 
@@ -94,7 +189,7 @@ public actor TaktAPI {
         #if os(macOS)
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         #endif
-        http = URLSession(configuration: config, delegate: OriginBoundary(), delegateQueue: nil)
+        http = URLSession(configuration: config, delegate: boundary, delegateQueue: nil)
     }
 
     public func invalidate() {
@@ -108,6 +203,7 @@ public actor TaktAPI {
 
     private func closeCredentials() {
         closed = true
+        boundary.cancelReads()
         confirmed = false
         csrf = ""
         login.cookie = ""
@@ -198,6 +294,10 @@ public actor TaktAPI {
         #else
         let (data, reply) = try await http.data(for:r)
         #endif
+        return try validated(data,reply,request:r)
+    }
+
+    private func validated(_ data:Data, _ reply:URLResponse, request r:URLRequest) throws -> (Data,HTTPURLResponse) {
         try Task.checkCancellation()
         guard !closed, let response = reply as? HTTPURLResponse, response.url == r.url else { throw CancellationError() }
         guard (200..<300).contains(response.statusCode) else {
@@ -208,6 +308,46 @@ public actor TaktAPI {
                                retryAfter:Int(response.value(forHTTPHeaderField:"Retry-After") ?? "") ?? problem["retry_after"].int)
         }
         return (data,response)
+    }
+
+    func ownsPlayback(_ owner:Int) -> Bool {
+        !closed && confirmed && owner > 0 && owner == login.owner
+    }
+
+    func mediaResponse(_ id:Int, owner:Int, variant:MediaVariant, range:Range<Int>?, validator:String?) async throws -> (Data,HTTPURLResponse) {
+        try Task.checkCancellation()
+        guard !closed, owner > 0, owner == login.owner else { throw CancellationError() }
+        let query = variant == .original ? [:] : ["playback":variant.rawValue,"playback_ready":"1"]
+        var r = try request(.get,path:"attachments/\(id)",query:query,body:.none,files:[])
+        r.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        if let range {
+            r.setValue("bytes=\(range.lowerBound)-\(range.upperBound-1)",forHTTPHeaderField:"Range")
+            if let validator { r.setValue(validator,forHTTPHeaderField:"If-Range") }
+        }
+        let revision = sessionRevision
+        let (data,reply) = try await boundary.bounded(r,session:http,partial:range?.count ?? 0,
+                                                       whole:(range?.lowerBound ?? 0) == 0 ? MediaPart.maximum : 0)
+        guard revision == sessionRevision, ownsPlayback(owner) else { throw CancellationError() }
+        return try validated(data,reply,request:r)
+    }
+
+    public func videoOptions(_ id:Int, owner:Int) async throws -> Value {
+        guard owner > 0, owner == login.owner else { throw CancellationError() }
+        return try await mediaMetadata(id,query:["playback_options":"1"])
+    }
+
+    func mediaMetadata(_ id:Int,query:[String:String]) async throws -> Value {
+        try Task.checkCancellation()
+        guard id > 0 else { throw ServiceError(ui("Файл недоступен")) }
+        let r = try request(.get,path:"attachments/\(id)",query:query,body:.none,files:[])
+        let revision = sessionRevision
+        // Older servers may ignore an options/status query and return the
+        // original movie. Never download a movie for a quality-menu request.
+        let (data,reply) = try await boundary.bounded(r,session:http,partial:0,whole:64*1024)
+        guard revision == sessionRevision, confirmed else { throw CancellationError() }
+        let (_,response) = try validated(data,reply,request:r)
+        guard response.mimeType == "application/json" else { throw ServiceError(ui("Запись недоступна")) }
+        return try Value.parse(data)
     }
 
     @discardableResult public func send(_ path: String, _ method: Method = .get, _ body: Value = .none,

@@ -64,6 +64,7 @@ actor MemoryStorage: LocalStorage {
         print("Two-account call signaling, cursor, restart request and termination OK")
     }
     static func checkSettings(admin:TaktAPI,user:TaktAPI,avatar:Data) async throws {
+        try await checkAppearance(user)
         let record = try await user.send("profile",.patch,["display_name":"Маргарита","bio":"Маяк"])
         try require(record["user"]["bio"].string == "Маяк","Profile")
         let photo = Upload(name:"photo.png",mime:"image/png",data:avatar)
@@ -159,6 +160,15 @@ actor MemoryStorage: LocalStorage {
         try require(repeated.id == media.id && media.attachments.count == 2,"Album replay")
         let photo = media.attachments[0].id
         try require(try await second.bytes("attachments/\(photo)") == image,"Attachment bytes")
+        let part = try await second.attachmentPart(photo,owner:peer,range:3..<17)
+        try require(part.partial && part.total == image.count && part.bytes == image.subdata(in:3..<17),"Authenticated byte range")
+        let tail = try await second.attachmentPart(photo,owner:peer,range:(image.count-4)..<(image.count+9))
+        try require(tail.partial && tail.bytes == image.suffix(4),"Range at end of file")
+        do {
+            _ = try await second.attachmentPart(photo,owner:me,range:0..<1)
+            throw ServiceError("Attachment read used the wrong account")
+        } catch is CancellationError {}
+        print("Authenticated media ranges, end of file and account boundary OK")
         let page = try await second.history(chat,count:2)
         try require(history.apply(page,at:.latest),"Page with limit")
         if let cursor = history.older {

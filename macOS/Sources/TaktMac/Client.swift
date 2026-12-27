@@ -31,7 +31,7 @@ enum Destination: Hashable, CaseIterable, Identifiable {
 enum Panel: Identifiable {
     case settings(SettingsPage), search(Int), create(Bool), profile(Value), members(Int), feeds
     case shared(Int), pins(Int), notifications(Int), summary(Int), later(Value), forward([Value])
-    case emoji, report(Value), analysis([Value]), viewer([Value],Int), help, transcript(Value)
+    case emoji, report(Value), analysis([Value]), viewer([Value],Int,MediaOrigin), help, transcript(Value)
     case web(URL), sharedLink(String), stickers, reactions(Value), edit(Value), quote(Value)
     case reports(Bool), admin
     #if PRIVATE_REVIEW
@@ -111,6 +111,7 @@ enum Panel: Identifiable {
         phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
     }
     override func changed() {
+        if let viewerOrigin, !viewerOrigin.visible(owner:account.id,rooms:chats) { panel = nil }
         settings.resumeAppearance(self)
         objectWillChange.send()
         if unread != lastUnread && currentRecipient {
@@ -124,11 +125,16 @@ enum Panel: Identifiable {
         editingID = 0
         editingText = ""
         scrollTarget = nil
-        panel = nil
+        if viewerOrigin == nil || viewerOrigin?.chat == chatID { panel = nil }
         confirmation = nil
+    }
+    var viewerOrigin:MediaOrigin? {
+        if case .viewer(_,_,let origin)? = panel { return origin }
+        return nil
     }
     override var inspectedGroupID:Int {
         switch panel {
+        case .viewer(_,_,let origin)?: return origin.chat
         case .members(let id)?, .shared(let id)?, .search(let id)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
             return id
         default: return 0

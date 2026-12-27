@@ -7,6 +7,7 @@ struct MediaStrip:View {
     @EnvironmentObject var client:MacClient
     let row:Value
     let limit:CGFloat
+    var sharedChat = 0
     var body:some View {
         let files = row.attachments
         let cols = files.count >= 5 ? 3 : files.count > 1 ? 2 : 1
@@ -14,7 +15,10 @@ struct MediaStrip:View {
         let w = compact ? (limit - CGFloat(cols-1)*4) / CGFloat(cols) : min(limit,342)
         LazyVGrid(columns:Array(repeating:GridItem(.fixed(w),spacing:4),count:cols),alignment:.leading,spacing:4) {
             ForEach(Array(files.enumerated()),id:\.element.id) { index,file in
-                MediaTile(file:file,width:w,compact:compact) { client.panel = .viewer(files,index) }
+                MediaTile(file:file,width:w,compact:compact) {
+                    guard let origin = MediaOrigin(row,sharedChat:sharedChat,owner:client.account.id,rooms:client.chats) else { return }
+                    client.panel = .viewer(files,index,origin)
+                }
             }
         }.frame(width:compact ? limit : w)
     }
@@ -84,37 +88,77 @@ private struct MediaTile:View {
     }
 }
 
-/// AVFoundation reads bounded ranges directly from memory. A local asset
-/// never has an API cookie or a plaintext media file in the shared cache.
-private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
-    let content:Data
+/// AVFoundation sees only an opaque local URL. Credentials, range requests
+/// and encrypted offline storage all stay inside the owning account.
+private final class PlaybackAsset:NSObject,AVAssetResourceLoaderDelegate {
+    let content:PlaybackContent
     let type:UTType
     let resourceURL:URL
-    init(data:Data,mime:String) throws {
+    let authorized:@MainActor () -> Bool
+    // Delegate callbacks and stop() run on the main queue. Network and
+    // block assembly execute on TaktAPI and VideoSource, respectively.
+    private var pending:[ObjectIdentifier:Task<Void,Never>] = [:]
+    private var stopped = false
+    private(set) var denial:ServiceError?
+    init(content:PlaybackContent,mime:String,authorized:@escaping @MainActor () -> Bool) throws {
         let type = UTType(mimeType:mime) ?? .data
         let ext = type.preferredFilenameExtension ?? "bin"
-        guard !data.isEmpty, let url = URL(string:"takt-asset://memory/\(String.newID).\(ext)") else { throw ServiceError(ui("Пустой файл")) }
-        content = data
+        guard content.count > 0, let url = URL(string:"takt-asset://memory/\(String.newID).\(ext)") else { throw ServiceError(ui("Пустой файл")) }
+        self.content = content
+        self.authorized = authorized
         self.type = type
         resourceURL = url
     }
+    func stop() {
+        stopped = true
+        for task in pending.values { task.cancel() }
+        pending.removeAll()
+    }
+    func resourceLoader(_ resourceLoader:AVAssetResourceLoader,didCancel req:AVAssetResourceLoadingRequest) {
+        pending.removeValue(forKey:ObjectIdentifier(req))?.cancel()
+    }
     func resourceLoader(_ resourceLoader:AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource req:AVAssetResourceLoadingRequest) -> Bool {
-        guard req.request.url == resourceURL, !req.isCancelled else { return false }
-        if let info = req.contentInformationRequest {
-            info.contentType = type.identifier
-            info.contentLength = Int64(content.count)
-            info.isByteRangeAccessSupported = true
+        guard req.request.url == resourceURL, !stopped, !req.isCancelled else { return false }
+        let key = ObjectIdentifier(req)
+        guard pending[key] == nil else { return true }
+        guard pending.count < 12 else { return false }
+        pending[key] = Task { @MainActor [weak self] in
+            defer { self?.pending[key] = nil }
+            do {
+                try Task.checkCancellation()
+                guard let self, !self.stopped, self.authorized(), !req.isCancelled else { throw CancellationError() }
+                if let info = req.contentInformationRequest {
+                    info.contentType = self.type.identifier
+                    info.contentLength = Int64(self.content.count)
+                    info.isByteRangeAccessSupported = true
+                }
+                if let request = req.dataRequest {
+                    let range = try VideoSource.requested(request.requestedOffset,current:request.currentOffset,
+                        length:request.requestedLength,toEnd:request.requestsAllDataToEndOfResource,count:self.content.count)
+                    var offset = range.lowerBound
+                    while offset < range.upperBound {
+                        try Task.checkCancellation()
+                        let chunk:Data
+                        switch self.content {
+                        case .local(let data): chunk = data.subdata(in:offset..<min(range.upperBound,offset+256*1024))
+                        case .video(let source): chunk = try await source.next(offset..<range.upperBound)
+                        }
+                        try Task.checkCancellation()
+                        guard !chunk.isEmpty, self.authorized(), !req.isCancelled, !req.isFinished else { throw CancellationError() }
+                        request.respond(with:chunk)
+                        offset += chunk.count
+                        if offset < range.upperBound { await Task.yield() }
+                    }
+                }
+                if !req.isCancelled && !req.isFinished { req.finishLoading() }
+            } catch {
+                if let issue = error as? ServiceError, [401,403,404].contains(issue.status) {
+                    self?.denial = issue
+                    self?.stop()
+                }
+                if !req.isCancelled && !req.isFinished { req.finishLoading(with:error) }
+            }
         }
-        if let request = req.dataRequest {
-            let start = max(request.currentOffset,request.requestedOffset)
-            guard start >= 0, start <= content.count, request.requestedLength >= 0,
-                  request.requestedOffset >= 0, request.requestedOffset <= content.count else { return false }
-            let stop = request.requestsAllDataToEndOfResource ? content.count :
-                Int(request.requestedOffset) + min(request.requestedLength,content.count-Int(request.requestedOffset))
-            if stop < start { return false }
-            if stop > start { request.respond(with:content.subdata(in:Int(start)..<stop)) }
-        }
-        req.finishLoading()
         return true
     }
 }
@@ -130,7 +174,9 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
     @Published var elapsed:Double = 0
     @Published var length:Double = 0
     @Published var playing = false
-    private var memory:MemoryAsset?
+    private var transport:PlaybackAsset?
+    private var options:Task<Void,Never>?
+    private var currentFile = 0
     private var observation:NSKeyValueObservation?
     private var time:Any?
     private var version = 0
@@ -151,60 +197,102 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
         version += 1
         operation?.cancel()
         operation = nil
+        options?.cancel()
+        options = nil
         observation?.invalidate()
         observation = nil
         if let time { av.removeTimeObserver(time); self.time = nil }
         av.pause()
         av.replaceCurrentItem(with:nil)
-        memory = nil
+        transport?.stop()
+        transport = nil
+        currentFile = 0
+        qualities = []
+        error = ""
+        elapsed = 0
+        length = 0
+        rate = 1
+        selected = "auto"
         loaded = false
         playing = false
         loading = false
     }
-    func start(_ file:Value,client:MacClient,quality:String = "auto",autoPlay:Bool = true) {
-        let position = loaded ? elapsed : 0
+    func start(_ file:Value,client:MacClient,origin:MediaOrigin? = nil,quality:String = "auto",autoPlay:Bool = true) {
+        let position = loaded && currentFile == file.id ? elapsed : 0
+        let resume = autoPlay && (!loaded || currentFile != file.id || !error.isEmpty || av.timeControlStatus != .paused)
+        let prior = currentFile == file.id ? qualities : []
+        let playbackRate = rate
         stop()
+        currentFile = file.id
+        qualities = prior
+        rate = playbackRate
         selected = quality
         loading = true
-        error = ""
         let token = version
-        operation = Task { [weak self] in
-            guard let self else { return }
-            if self.qualities.isEmpty && file.videoFile {
-                let info = try? await client.api.send("attachments/\(file.id)",query:["playback_options":"1"])
-                if token != self.version { return }
-                self.qualities = info?["qualities"].items ?? []
+        let owner = client.account.id, generation = client.generation
+        let authorized:@MainActor () -> Bool = { [weak self,weak client] in
+            guard let client, client.generation == generation, client.phase != .ended else { return false }
+            if let origin, client.viewerOrigin != origin { return false }
+            return owner > 0 && client.account.id == owner && self?.version == token
+        }
+        if qualities.isEmpty && file.videoFile {
+            options = Task { [weak self] in
+                let info = try? await client.api.videoOptions(file.id,owner:owner)
+                guard authorized(), !Task.isCancelled else { return }
+                self?.qualities = info?["qualities"].items ?? []
             }
-            let order = MediaVariant.order(file,choice:quality).map(\.rawValue)
+        }
+        operation = Task { [weak self] in
+            guard let self, authorized() else { return }
+            let order = MediaVariant.order(file,choice:quality)
             var reason = ui("Этот формат не поддерживается")
-            for key in order {
+            for variant in order {
                 do {
                     try Task.checkCancellation()
-                    let data = try await client.media.playback(file,quality:key)
-                    guard token == self.version else { return }
-                    let mime = key == "original" ? file["content_type"].string : file.videoFile ? "video/mp4" : "audio/mp4"
-                    let transport = try MemoryAsset(data:data,mime:mime)
+                    guard authorized() else { return }
+                    let data = try await client.media.playback(file,variant:variant,owner:owner)
+                    guard authorized() else { return }
+                    let mime = variant == .original ? file["content_type"].string.components(separatedBy:";")[0] : file.videoFile ? "video/mp4" : "audio/mp4"
+                    let transport = try PlaybackAsset(content:data,mime:mime,authorized:authorized)
+                    self.transport = transport
+                    defer {
+                        if !self.loaded || !authorized() {
+                            transport.stop()
+                            if self.transport === transport { self.transport = nil }
+                        }
+                    }
                     let asset = AVURLAsset(url:transport.resourceURL)
-                    asset.resourceLoader.setDelegate(transport,queue:DispatchQueue(label:"chat.meguneri.takt.playback"))
-                    guard try await asset.load(.isPlayable) else { continue }
-                    let duration = try await asset.load(.duration)
-                    guard token == self.version else { return }
-                    self.memory = transport
+                    asset.resourceLoader.setDelegate(transport,queue:.main)
+                    let duration:CMTime
+                    do {
+                        let playable = try await asset.load(.isPlayable)
+                        if let denial = transport.denial { throw denial }
+                        guard playable else { continue }
+                        duration = try await asset.load(.duration)
+                    } catch {
+                        // AVFoundation wraps loader failures. An access error
+                        // must not trigger a second quality or an offline copy.
+                        if let denial = transport.denial { throw denial }
+                        throw error
+                    }
+                    guard authorized() else { return }
                     self.length = duration.seconds.isFinite ? max(0,duration.seconds) : 0
                     let item = AVPlayerItem(asset:asset)
                     self.av.replaceCurrentItem(with:item)
                     self.observation = item.observe(\.status,options:[.new,.initial]) { [weak self] item,_ in
                         if item.status == .failed {
                             Task { @MainActor in
-                                guard let self, self.version == token else { return }
+                                guard let self, authorized() else { return }
                                 self.error = ui("Запись не воспроизводится. Выберите другое качество или сохраните оригинал.")
                                 self.loading = false
+                                self.playing = false
+                                self.transport?.stop()
                             }
                         }
                     }
                     self.time = self.av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { [weak self] value in
                         Task { @MainActor in
-                            guard let self, token == self.version, value.seconds.isFinite else { return }
+                            guard let self, authorized(), value.seconds.isFinite else { return }
                             self.elapsed = max(0,value.seconds)
                             self.playing = self.av.timeControlStatus != .paused
                         }
@@ -212,15 +300,33 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
                     self.loaded = true
                     self.loading = false
                     self.seek(min(self.length,position))
-                    if autoPlay { self.play() }
+                    if resume { self.play() }
                     return
                 } catch let issue as ServiceError {
                     reason = issue.detail
                     if [401,403,404].contains(issue.status) { break }
                 } catch { if Task.isCancelled { return } }
             }
-            if token == self.version { self.loading = false; self.error = reason }
+            if authorized() { self.loading = false; self.error = reason }
         }
+    }
+}
+
+private struct AnimatedPicture:NSViewRepresentable {
+    let image:NSImage
+    func makeNSView(context:Context) -> NSImageView {
+        let view = NSImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.imageAlignment = .alignCenter
+        view.animates = true
+        return view
+    }
+    func updateNSView(_ view:NSImageView,context:Context) {
+        if view.image !== image { view.image = image }
+    }
+    static func dismantleNSView(_ view:NSImageView,coordinator:()) {
+        view.animates = false
+        view.image = nil
     }
 }
 
@@ -256,6 +362,7 @@ private struct Speed:View {
 private struct VoicePlayer:View {
     @EnvironmentObject var client:MacClient
     let file:Value
+    var origin:MediaOrigin? = nil
     @StateObject private var movie = Movie()
     var body:some View {
         VStack(alignment:.leading) {
@@ -263,7 +370,7 @@ private struct VoicePlayer:View {
                 if movie.loading { ProgressView().controlSize(.small) }
                 else {
                     Glyph(movie.playing ? "pause.fill" : "play.fill",ui("Воспроизведение")) {
-                        if movie.loaded && movie.error.isEmpty { movie.play() } else { movie.start(file,client:client) }
+                        if movie.loaded && movie.error.isEmpty { movie.play() } else { movie.start(file,client:client,origin:origin) }
                     }
                 }
                 if movie.length > 0 {
@@ -282,6 +389,7 @@ private struct VoicePlayer:View {
 struct Viewer:View {
     @EnvironmentObject var client:MacClient
     let files:[Value]
+    let origin:MediaOrigin
     @State private var position:Int
     @State private var zoom:CGFloat = 1
     @State private var angle:Double = 0
@@ -290,8 +398,9 @@ struct Viewer:View {
     @State private var error = ""
     @State private var retry = 0
     @StateObject private var movie = Movie()
-    init(_ files:[Value],at:Int) {
+    init(_ files:[Value],at:Int,origin:MediaOrigin) {
         self.files = files
+        self.origin = origin
         _position = State(initialValue:max(0,min(files.count-1,at)))
     }
     var file:Value { files.indices.contains(position) ? files[position] : .none }
@@ -316,12 +425,12 @@ struct Viewer:View {
                 }
                 if file.videoFile && !shouldReveal {
                     Menu("Качество") {
-                        Button("Авто") { movie.start(file,client:client) }
+                        Button("Авто") { movie.start(file,client:client,origin:origin) }
                         ForEach(movie.qualities,id:\.feedRowKey) { item in
                             let id = item["id"].string
-                            Button(id == "original" ? ui("Оригинал") : "\(item["height"].int)p") { movie.start(file,client:client,quality:id) }
+                            Button(id == "original" ? ui("Оригинал") : "\(item["height"].int)p") { movie.start(file,client:client,origin:origin,quality:id) }
                         }
-                        Button("Совместимый формат") { movie.start(file,client:client,quality:"full") }
+                        Button("Совместимый формат") { movie.start(file,client:client,origin:origin,quality:"full") }
                     }.fixedSize()
                     Speed(movie:movie)
                 }
@@ -333,12 +442,15 @@ struct Viewer:View {
                     Button("Показать вложение") { revealed = true }.buttonStyle(.borderedProminent)
                 } else if !error.isEmpty || !movie.error.isEmpty {
                     VStack { Text(error.nilIfEmpty ?? movie.error); Button("Повторить") { retry += 1 } }
-                } else if file.audioFile { VoicePlayer(file:file).frame(maxWidth:400) }
+                } else if file.audioFile { VoicePlayer(file:file,origin:origin).id(file.id).frame(maxWidth:400) }
                 else if file.videoFile && movie.loaded { NativePlayer(player:movie.av) }
                 else if let picture {
                     GeometryReader { geo in
                         ScrollView([.horizontal,.vertical]) {
-                            Image(nsImage:picture).resizable().scaledToFit().rotationEffect(.degrees(angle))
+                            Group {
+                                if file.animatedGIF { AnimatedPicture(image:picture) }
+                                else { Image(nsImage:picture).resizable().scaledToFit() }
+                            }.rotationEffect(.degrees(angle))
                                 .frame(width:geo.size.width*zoom,height:geo.size.height*zoom)
                                 .onTapGesture(count:2) { zoom = zoom == 1 ? 2 : 1 }
                         }.defaultScrollAnchor(.center)
@@ -347,17 +459,22 @@ struct Viewer:View {
                 else { Label(file.prettySize,systemImage:"doc") }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.padding(14).frame(minWidth:640,idealWidth:824,maxWidth:.infinity,minHeight:410,idealHeight:578,maxHeight:.infinity)
-            .task(id:"\(position)-\(shouldReveal)-\(retry)") {
+            .task(id:"\(client.generation)-\(file.id)-\(position)-\(shouldReveal)-\(retry)") {
                 movie.stop()
                 picture = nil
                 error = ""
-                guard !shouldReveal else { return }
+                guard !shouldReveal, client.viewerOrigin == origin else { return }
                 if file.imageFile {
+                    let owner = client.account.id, generation = client.generation, current = file
                     do {
-                        let loaded = try await client.media.picture(file,variant:"original")
-                        if !Task.isCancelled { picture = loaded }
-                    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-                } else if file.videoFile { movie.start(file,client:client,quality:client.settings.videoQuality) }
+                        let loaded = try await client.media.viewerPicture(current)
+                        guard !Task.isCancelled, file.id == current.id, client.generation == generation,
+                              owner > 0, client.account.id == owner, client.viewerOrigin == origin else { return }
+                        picture = loaded
+                    } catch {
+                        if !Task.isCancelled && file.id == current.id && client.generation == generation { self.error = error.localizedDescription }
+                    }
+                } else if file.videoFile { movie.start(file,client:client,origin:origin,quality:client.settings.videoQuality) }
             }.onDisappear { movie.stop() }
     }
     private func change(_ step:Int) {
@@ -365,6 +482,7 @@ struct Viewer:View {
         angle = 0
         zoom = 1
         picture = nil
+        error = ""
         movie.stop()
         revealed = false
         position = (position+files.count+step)%files.count
