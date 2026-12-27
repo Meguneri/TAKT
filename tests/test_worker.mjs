@@ -504,7 +504,7 @@ test('shared Worker queries paginate mixed albums and authorize historical conte
       createConversationReads, messageSql,
       json: (data, status = 200) => ({ data, status }),
       messageJson: (row) => ({ id: row.id, attachments: JSON.parse(row.attachments_json) }),
-      chatForUser: async (_db, row) => row, URL,
+      chatForUser: async (_db, row) => row, URL, chatSummaryBatch: async () => ({}),
       pinnedMessagesForChat: async () => [],
     });
     vm.runInContext(`const hotsCatalog = ${readFileSync(new URL('../static/packs/hots/catalog.json', import.meta.url), 'utf8')};

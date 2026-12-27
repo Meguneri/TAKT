@@ -1113,32 +1113,33 @@ async function disputeAnalysis(request, env, user) {
 async function requireUser(request, db) {
   const user = await currentUser(request, db);
   if (!user) return json({ error: 'Войдите, чтобы открыть Такт', code: 'AUTH_REQUIRED', hosted_auth: true }, 401);
-  const deviceId = String(request.headers.get('x-takt-device-id') || '');
-  if (deviceId) {
-    const session = await db.prepare('SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?').bind(deviceId, user.id).first();
-    if (session?.revoked_at) return json({ error: 'Этот сеанс завершён', code: 'SESSION_REVOKED', hosted_auth: true }, 401);
-    await touchSession(request, db, user);
-  }
+  const session = await touchSession(request, db, user);
+  if (session?.revoked) return sessionRevoked();
   return user;
 }
 
 const validDeviceId = (value) => /^[a-zA-Z0-9_-]{16,80}$/.test(value);
+const sessionRevoked = () => json({ error: 'Этот сеанс завершён', code: 'SESSION_REVOKED', hosted_auth: true }, 401);
 
-async function touchSession(request, db, user, renew = false) {
+async function touchSession(request, db, user) {
   const id = String(request.headers.get('x-takt-device-id') || '');
-  if (!validDeviceId(id)) return null;
+  // Embedded resources can use only the platform-authenticated identity.
+  if (!id) return null;
+  if (!validDeviceId(id)) return {id:null, revoked:true};
   const now = new Date().toISOString();
   const label = String(request.headers.get('x-takt-device-label') || 'Браузер').trim().slice(0, 80) || 'Браузер';
   const publicKey = String(request.headers.get('x-takt-device-key') || '').trim().slice(0, 2000);
-  const existing = await db.prepare('SELECT revoked_at FROM app_sessions WHERE id = ? AND user_id = ?').bind(id, user.id).first();
-  if (existing?.revoked_at && !renew) return { id, revoked: true };
-  await db.prepare(`
+  // A concurrent revocation or an ID belonging to another account must fail
+  // the write itself. Never clear a tombstone on a later request.
+  const touched = await db.prepare(`
     INSERT INTO app_sessions (id, user_id, label, public_key, created_at, last_seen, revoked_at)
     VALUES (?, ?, ?, ?, ?, ?, NULL)
-    ON CONFLICT(id) DO UPDATE SET label = excluded.label, public_key = excluded.public_key,
-      last_seen = excluded.last_seen, revoked_at = NULL
-  `).bind(id, user.id, label, publicKey, now, now).run();
-  return { id, revoked: false };
+    ON CONFLICT(id) DO UPDATE SET label = excluded.label,
+      public_key = COALESCE(NULLIF(excluded.public_key, ''), app_sessions.public_key), last_seen = excluded.last_seen
+    WHERE app_sessions.user_id = excluded.user_id AND app_sessions.revoked_at IS NULL
+    RETURNING id
+  `).bind(id, user.id, label, publicKey, now, now).first();
+  return {id, revoked:!touched};
 }
 
 async function chatSummaryBatch(db, chats, userId) {
@@ -2058,8 +2059,13 @@ async function savePushSubscription(request, db, user) {
   const now = new Date().toISOString();
   const retained = await db.prepare('SELECT COUNT(*) AS total FROM push_subscriptions WHERE user_id = ? AND endpoint != ?').bind(user.id, endpoint).first();
   if (Number(retained.total) >= 32) return json({error: 'Достигнут лимит устройств для уведомлений', code: 'PUSH_SUBSCRIPTION_LIMIT'}, 409);
-  await db.prepare('INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, device_id = excluded.device_id, p256dh = excluded.p256dh, auth = excluded.auth, last_used_at = excluded.last_used_at')
-    .bind(user.id, deviceId, endpoint, p256dh, auth, now, now).run();
+  const saved = await db.prepare(`INSERT INTO push_subscriptions (user_id, device_id, endpoint, p256dh, auth, created_at, last_used_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM app_sessions WHERE id=? AND (user_id!=? OR revoked_at IS NOT NULL))
+    ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, device_id=excluded.device_id,
+      p256dh=excluded.p256dh, auth=excluded.auth, last_used_at=excluded.last_used_at`)
+    .bind(user.id, deviceId, endpoint, p256dh, auth, now, now, deviceId, user.id).run();
+  if (!saved.meta.changes) return sessionRevoked();
   return json({ ok: true, enabled: true });
 }
 
@@ -2517,7 +2523,6 @@ async function joinInvite(db, token, user) {
 }
 
 async function sessions(request, db, user) {
-  await touchSession(request, db, user);
   const currentId = String(request.headers.get('x-takt-device-id') || '');
   const rows = await db.prepare('SELECT id, label, public_key, created_at, last_seen, revoked_at FROM app_sessions WHERE user_id = ? ORDER BY last_seen DESC').bind(user.id).all();
   return json({ sessions: rows.results.map((item) => ({ ...item, current: item.id === currentId })) });
@@ -2698,12 +2703,20 @@ async function claimE2eeKeyPackages(request, db, user) {
 
 async function revokeSession(db, sessionId, user) {
   const now = new Date().toISOString();
-  const result = await db.prepare('UPDATE app_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?').bind(now, sessionId, user.id).run();
-  if (!result.meta.changes) return json({ error: 'Сеанс не найден' }, 404);
-  await db.batch([
-    db.prepare("UPDATE e2ee_devices SET status = 'revoked', revoked_at = ? WHERE device_id = ? AND user_id = ? AND status != 'revoked'").bind(now, sessionId, user.id),
-    db.prepare('DELETE FROM mls_key_packages WHERE device_id = ? AND claimed_at IS NULL').bind(sessionId),
+  const guard = 'EXISTS (SELECT 1 FROM app_sessions WHERE id=? AND user_id=? AND revoked_at IS NOT NULL)';
+  const [result] = await db.batch([
+    db.prepare('UPDATE app_sessions SET revoked_at=COALESCE(revoked_at, ?) WHERE id=? AND user_id=?')
+      .bind(now, sessionId, user.id),
+    db.prepare(`UPDATE e2ee_devices SET status='revoked', revoked_at=? WHERE device_id=? AND user_id=?
+      AND status!='revoked' AND ${guard}`).bind(now, sessionId, user.id, sessionId, user.id),
+    db.prepare(`DELETE FROM mls_key_packages WHERE device_id=? AND user_id=? AND claimed_at IS NULL AND ${guard}`)
+      .bind(sessionId, user.id, sessionId, user.id),
+    db.prepare(`DELETE FROM push_subscriptions WHERE device_id=? AND user_id=? AND ${guard}`)
+      .bind(sessionId, user.id, sessionId, user.id),
+    db.prepare(`DELETE FROM native_push_subscriptions WHERE device_id=? AND user_id=? AND ${guard}`)
+      .bind(sessionId, user.id, sessionId, user.id),
   ]);
+  if (!result.meta.changes) return json({ error: 'Сеанс не найден' }, 404);
   return json({ ok: true });
 }
 
@@ -2801,11 +2814,12 @@ async function callSignals(request, db, callId, user, url) {
 async function search(db, query, user, params = new URLSearchParams(), feedsEnabled = false) {
   const cleaned = query.trim();
   const sender = (params.get('sender') || '').trim().replace(/^@+/, '').toLocaleLowerCase('ru');
-  const kind = params.get('kind') || 'all';
-  const chatId = Number(params.get('chat_id') || 0), before = Number(params.get('before') || 0);
+  const kind = params.get('kind') ?? 'all';
+  const integer = value => value == null ? 0 : /^[0-9]+$/.test(value) ? Number(value) : NaN;
+  const chatId = integer(params.get('chat_id')), before = integer(params.get('before'));
   const dates = ['from', 'until'].map((key) => params.get(key) || '');
   if ([chatId, before].some((value) => !Number.isSafeInteger(value) || value < 0)
-      || cleaned.length > 200 || sender.length > 80 || !['all', 'media', 'files', 'audio', 'links'].includes(kind)
+      || [...cleaned].length > 200 || [...sender].length > 80 || !['all', 'media', 'files', 'audio', 'links'].includes(kind)
       || dates.some((value) => value && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value))
       || (dates[0] && dates[1] && dates[0] >= dates[1])) return json({ error: 'Проверьте фильтры поиска' }, 400);
   if (chatId && !await isMember(db, chatId, user.id)) return json({ error: 'Диалог не найден' }, 404);
@@ -2828,7 +2842,7 @@ async function search(db, query, user, params = new URLSearchParams(), feedsEnab
     where.push(condition);
   } else if (kind === 'links') where.push("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'");
   const rows = await db.prepare(`${messageSql(where.join(' AND '))} ORDER BY m.id DESC LIMIT 501`).bind(...args).all();
-  const results = [];
+  const selected = [];
   let examined = 0;
   for (const row of rows.results.slice(0, 500)) {
     examined += 1;
@@ -2837,11 +2851,22 @@ async function search(db, query, user, params = new URLSearchParams(), feedsEnab
     const names = JSON.parse(row.attachments_json || '[]').map((item) => item.name || '').join(' ');
     const haystack = normalizeSearch(`${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names}`);
     const matched = tokens.length ? tokens.every((token) => haystack.includes(token)) : haystack.includes(normalized);
-    const score = matched ? 1 : 0;
-    if (score) {
-      const chat = await db.prepare('SELECT * FROM chats WHERE id = ?').bind(row.chat_id).first();
-      results.push({ ...messageJson(row, user.id), score, chat_title: (await chatForUser(db, chat, user.id)).title });
-      if (results.length >= 30) break;
+    if (matched) selected.push(row);
+    if (selected.length >= 30) break;
+  }
+  // Resolve each title once, including the recipient-specific name of a
+  // direct chat. Recheck visibility after the initial scan.
+  const results = [];
+  if (selected.length) {
+    const ids = [...new Set(selected.map(row => row.chat_id))];
+    const chats = (await db.prepare(`SELECT c.* FROM chats c JOIN chat_members cm ON cm.chat_id=c.id
+      WHERE cm.user_id=? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+      AND c.id IN (${ids.map(() => '?').join(',')})`).bind(user.id, ...ids).all()).results;
+    const summaries = await chatSummaryBatch(db, chats, user.id);
+    const titles = new Map();
+    for (const chat of chats) titles.set(chat.id, (await chatForUser(db, chat, user.id, summaries)).title);
+    for (const row of selected) {
+      if (titles.has(row.chat_id)) results.push({...messageJson(row, user.id), score:1, chat_title:titles.get(row.chat_id)});
     }
   }
   return json({ query: cleaned, results, next_before: examined && examined < rows.results.length ? rows.results[examined - 1].id : null });
@@ -2941,7 +2966,8 @@ async function handleRequest(request, env, context) {
         if (!user) return json({ error: 'Войдите, чтобы открыть Такт', code: 'AUTH_REQUIRED' }, 401);
         const renewalLimit = await consumeRateLimit(env.DB, 'session-renew', `user:${user.id}`, 10, 300);
         if (!renewalLimit.allowed) return rateLimitResponse(renewalLimit);
-        const device = await touchSession(request, env.DB, user, true);
+        const device = await touchSession(request, env.DB, user);
+        if (!device || device.revoked) return sessionRevoked();
         return json({ authenticated: true, hosted_auth: true, session_id: device?.id || null, user });
       }
       if (url.pathname.startsWith('/api/auth/')) return json({ error: 'На опубликованном сайте вход выполняется через аккаунт площадки' }, 400);

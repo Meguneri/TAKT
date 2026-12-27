@@ -63,3 +63,31 @@ test('revoked VPS sessions show usable password login on phone and desktop',asyn
  }
  }finally{await browser.close();}
 });
+
+test('explicit Sites sign-in after a revoked session goes through platform sign-out', async () => {
+  const vm = await import('node:vm');
+  const window = {location:{href:'https://fixture.invalid/'}};
+  const localStorage = new Map();
+  vm.runInNewContext(readFileSync(new URL('../static/js/account-actions.js', import.meta.url), 'utf8'), {
+    window, crypto, localStorage:{setItem:(key,value) => localStorage.set(key,value)},
+  });
+  const session = {hostedAuth:false}, authError = {};
+  let code = 'SESSION_REVOKED';
+  const actions = window.TaktAccountActions({
+    session, authDialog:{open:true}, authError,
+    requestJson: async () => { throw Object.assign(new Error(code), {code}); },
+  });
+  await actions.renewSession();
+  assert.equal(authError.textContent, 'SESSION_REVOKED');
+  assert.equal(localStorage.size, 0);
+  session.hostedAuth = true;
+  code = 'NETWORK_UNAVAILABLE';
+  await actions.renewSession();
+  assert.equal(authError.textContent, code);
+  assert.equal(localStorage.size, 0);
+  assert.equal(window.location.href, 'https://fixture.invalid/');
+  code = 'SESSION_REVOKED';
+  await actions.renewSession();
+  assert.match(localStorage.get('takt.device.id'), /^[a-f0-9]{32}$/);
+  assert.equal(window.location.href, '/signout-with-chatgpt?return_to=/');
+});

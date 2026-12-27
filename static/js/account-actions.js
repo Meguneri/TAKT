@@ -91,7 +91,16 @@ window.TaktAccountActions = ({
       app.querySelector('[data-auth-submit]').hidden = false;
       hideAuth();
       await bootAuthenticated();
-    } catch (error) { showAuthError(error); }
+    } catch (error) {
+      if (session.hostedAuth && authDialog.open && error.code === 'SESSION_REVOKED') {
+        // Only an explicit sign-in action can leave the revoked device behind.
+        // End the platform login before returning to the app on a new device ID.
+        try { localStorage.setItem('takt.device.id', crypto.randomUUID().replace(/-/g, '')); } catch {}
+        window.location.href = '/signout-with-chatgpt?return_to=/';
+        return;
+      }
+      showAuthError(error);
+    }
   };
   const demoLogin = async () => {
     try {
