@@ -812,3 +812,118 @@ fn unavailable_inbox_does_not_destroy_history_or_report_a_network_loss_as_expiry
     assert!(!b.sync(&room, &server).unwrap().offline);
     assert_eq!(before, b.view(&room, "").unwrap());
 }
+
+#[test]
+fn redeliver_membership_recovers_lost_changes_after_restart_without_resending_a_post() {
+    let dir = temp();
+    let s = Server::default();
+    let (mut a, mut b, id) = pair(&dir, &s);
+    let before = b.get(&id).unwrap().comparison.clone();
+    let peer = b.data.device.clone();
+    let mailbox = b.get(&id).unwrap().inbox.route.id.clone();
+    let mut lost = vec![];
+    for _ in 0..3 {
+        a.rotate(&id).unwrap();
+        assert_eq!(a.sync(&id, &s).unwrap().sent, 2);
+        let mut boxes = s.inboxes.borrow_mut();
+        let frames = &mut boxes.get_mut(&mailbox).unwrap().frames;
+        lost.extend(frames.drain(..).map(|(_, frame)| frame));
+    }
+    a.act(&id, &eid(40), post(SENTINEL)).unwrap();
+    assert_eq!(a.sync(&id, &s).unwrap().sent, 1);
+    assert_eq!(b.sync(&id, &s).unwrap().deferred, 1);
+    let latest = a.get(&id).unwrap().comparison.clone();
+    drop(a);
+    drop(b);
+    let mut a = open(&dir, "a");
+    let mut b = open(&dir, "b");
+    assert_eq!(
+        b.redeliver_membership(&id, &a.data.device),
+        Err(Error::Denied)
+    );
+    assert_eq!(a.redeliver_membership(&id, &peer), Ok(7)); // first roster and three changes
+    assert_eq!(a.redeliver_membership(&id, &peer), Err(Error::Denied));
+    let repeated = a
+        .get(&id)
+        .unwrap()
+        .outbox
+        .iter()
+        .skip(1)
+        .map(|p| p.frame.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(repeated, lost);
+    assert_eq!(a.sync(&id, &s).unwrap().sent, 7);
+    for _ in 0..3 {
+        b.sync(&id, &s).unwrap();
+    }
+    assert!(!b.get(&id).unwrap().verified);
+    assert!(b.get(&id).unwrap().messages.is_empty());
+    assert_eq!(b.verify(&id, &before), Err(Error::Unverified));
+    b.verify(&id, &latest).unwrap();
+    assert_eq!(b.sync(&id, &s).unwrap().applied, 1);
+    assert_eq!(b.get(&id).unwrap().messages[0].text, SENTINEL);
+    a.redeliver_membership(&id, &peer).unwrap();
+    a.sync(&id, &s).unwrap();
+    assert_eq!(b.sync(&id, &s).unwrap().retried, 7);
+    assert_eq!(b.get(&id).unwrap().messages.len(), 1);
+    assert!(b.get(&id).unwrap().verified);
+    a.revoke(&id, &peer).unwrap();
+    assert!(a.get(&id).unwrap().controls.is_empty());
+    assert_eq!(a.redeliver_membership(&id, &peer), Err(Error::Denied));
+}
+
+#[test]
+fn redeliver_membership_restores_initial_binding_only_while_waiting() {
+    let dir = temp();
+    let s = Server::default();
+    let mut a = new(&dir, "a");
+    let mut b = new(&dir, "b");
+    let id = a.create("Новый чат", "А", false, &s).unwrap();
+    let request = b.offer(false).unwrap();
+    let invitation = a
+        .invite(&id, &request.packet, &request.comparison, "Б")
+        .unwrap();
+    b.join(&invitation.packet, &invitation.comparison, false, &s)
+        .unwrap();
+    let owner = a.data.device.clone();
+    let mailbox = a.get(&id).unwrap().inbox.route.id.clone();
+    assert_eq!(b.redeliver_membership(&id, &owner), Err(Error::Denied)); // still queued
+    assert_eq!(b.sync(&id, &s).unwrap().sent, 1);
+    s.inboxes
+        .borrow_mut()
+        .get_mut(&mailbox)
+        .unwrap()
+        .frames
+        .clear();
+    assert!(a.get(&id).unwrap().waiting);
+    assert_eq!(b.redeliver_membership(&id, &owner), Ok(1));
+    b.sync(&id, &s).unwrap();
+    a.sync(&id, &s).unwrap();
+    a.sync(&id, &s).unwrap();
+    b.sync(&id, &s).unwrap();
+    assert!(b.get(&id).unwrap().ready().is_ok());
+    assert!(b.get(&id).unwrap().controls.is_empty());
+    assert_eq!(b.redeliver_membership(&id, &owner), Err(Error::Denied));
+}
+
+#[test]
+fn redeliver_membership_has_bounded_retention_and_old_vaults_default_to_empty() {
+    let dir = temp();
+    let s = Server::default();
+    let (mut a, b, id) = pair(&dir, &s);
+    for _ in 0..9 {
+        a.rotate(&id).unwrap();
+        a.sync(&id, &s).unwrap();
+    }
+    assert_eq!(a.get(&id).unwrap().controls.len(), 16);
+    let mut old = serde_json::to_value(a.get(&id).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("controls");
+    let legacy: Room = serde_json::from_value(old).unwrap();
+    assert!(legacy.controls.is_empty());
+    let room = a.data.rooms.get_mut(&id).unwrap();
+    room.trim_controls(now() + 46 * 24 * 60 * 60);
+    assert_eq!(
+        a.redeliver_membership(&id, &b.data.device),
+        Err(Error::Denied)
+    );
+}

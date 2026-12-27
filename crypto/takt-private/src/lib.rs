@@ -157,6 +157,8 @@ struct Room {
     invitation: Option<Invitation>,
     notices: Vec<Notice>,
     outbox: VecDeque<Pending>,
+    #[serde(default)]
+    controls: VecDeque<membership::ControlDelivery>,
     processed: VecDeque<String>,
     retry_cursor: u64,
     messages: Vec<Message>,
@@ -292,6 +294,10 @@ impl Client {
         let mut mls = Self::restore_mls(&self.data)?;
         let mut staged = self.data.clone();
         let result = op(&mut staged, &mut mls)?;
+        let at = now();
+        for room in staged.rooms.values_mut() {
+            room.trim_controls(at);
+        }
         staged.snapshot.zeroize();
         staged.snapshot = bytes(&Zeroizing::new(
             mls.snapshot().map_err(|_| Error::Protocol)?,
@@ -337,7 +343,7 @@ impl Client {
         let members = r
             .contacts
             .iter()
-            .map(|(key, c)| json!({"key":key,"label":c.label,"since":c.since}))
+            .map(|(key, c)| json!({"key":key,"label":c.label,"since":c.since,"retry":r.can_redeliver(&self.data.device,key)}))
             .collect::<Vec<_>>();
         Ok(
             json!({"id":id,"title":r.title,"owner":r.owner,"personal":r.personal,"members":members,"epoch":r.epoch,

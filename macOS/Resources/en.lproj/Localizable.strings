@@ -541,6 +541,7 @@
 "Повернуть" = "Rotate";
 "Повторите фразу" = "Repeat passphrase";
 "Повторить" = "Retry";
+"Повторить доставку состава" = "Resend membership updates";
 "Подготовить запрос" = "Prepare request";
 "Подготовка записи…" = "Preparing recording…";
 "Поддержка" = "Support";
@@ -753,6 +754,7 @@
 "Сообщить об ошибке или пожаловаться" = "Send feedback or report a problem";
 "Состав диалога изменился. Проверьте выбор." = "This chat has changed. Check your selection.";
 "Состав изменён" = "Members changed";
+"Состав отправлен повторно" = "Membership updates queued again";
 "Состав подтверждён" = "Members confirmed";
 "Сохраните код отдельно. Он показывается один раз." = "Store this code separately. You’ll only see it once.";
 "Сохранить" = "Save";
@@ -833,6 +835,7 @@
 "Уменьшить текст" = "Smaller text";
 "Управление лентами" = "Manage feeds";
 "Устройства" = "Devices";
+"Устройству «%@» повторно отправятся только недавние служебные пакеты. Сообщения и файлы не пересылаются. После смены ключей сверьте код чата." = "Only recent membership packets will be sent to “%@” again. Messages and files are excluded. Compare the conversation code after a key change.";
 "Участник" = "Member";
 "Участник %@" = "Participant %@";
 "Участник не найден" = "Member not found";

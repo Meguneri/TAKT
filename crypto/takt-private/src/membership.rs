@@ -5,6 +5,126 @@ const TTL: u64 = 24 * 60 * 60;
 const MAX_DEVICES: usize = 16;
 const MAX_TRANSFER: usize = 512 * 1024;
 
+// The relay may acknowledge a control frame and later lose it. Keep only the
+// original sealed delivery, never an MLS snapshot, secret, or application body.
+// A retry is explicit and scoped to the same current device and mailbox.
+const RECOVERY_SECONDS: u64 = 45 * 24 * 60 * 60;
+const RECOVERY_PER_DEVICE: usize = 16;
+const RECOVERY_BYTES: usize = 1024 * 1024;
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct ControlDelivery {
+    recipient: String,
+    mailbox: String,
+    expires: u64,
+    frame: Envelope,
+}
+
+impl Room {
+    pub(super) fn trim_controls(&mut self, at: u64) {
+        self.controls.retain(|saved| {
+            saved.expires > at
+                && !self.removed
+                && self
+                    .contacts
+                    .get(&saved.recipient)
+                    .is_some_and(|c| c.route.id == saved.mailbox)
+        });
+    }
+
+    fn remember_controls(&mut self, first: usize) {
+        let expires = now().saturating_add(RECOVERY_SECONDS);
+        for pending in self.outbox.iter().skip(first) {
+            let recipient = &pending.recipient;
+            if self
+                .controls
+                .iter()
+                .filter(|saved| saved.recipient == *recipient)
+                .count()
+                >= RECOVERY_PER_DEVICE
+            {
+                if let Some(index) = self
+                    .controls
+                    .iter()
+                    .position(|saved| saved.recipient == *recipient)
+                {
+                    self.controls.remove(index);
+                }
+            }
+            self.controls.push_back(ControlDelivery {
+                recipient: recipient.clone(),
+                mailbox: pending.route.id.clone(),
+                expires,
+                frame: pending.frame.clone(),
+            });
+        }
+        let mut bytes: usize = self.controls.iter().map(|saved| saved.frame.size).sum();
+        while bytes > RECOVERY_BYTES {
+            let Some(oldest) = self.controls.pop_front() else {
+                break;
+            };
+            bytes -= oldest.frame.size;
+        }
+    }
+
+    fn queue_commit(&mut self, commit: &[u8]) -> Result<()> {
+        let first = self.outbox.len();
+        self.enqueue(&self.targets(&self.owner), 0, commit, "")?;
+        self.remember_controls(first);
+        Ok(())
+    }
+
+    pub(super) fn can_redeliver(&self, me: &str, device: &str) -> bool {
+        if self.removed
+            || me == device
+            || (me != self.owner && (!self.waiting || device != self.owner))
+        {
+            return false;
+        }
+        let Some(contact) = self.contacts.get(device) else {
+            return false;
+        };
+        let at = now();
+        self.controls.iter().any(|saved| {
+            saved.recipient == device && saved.mailbox == contact.route.id && saved.expires > at
+        }) && !self
+            .outbox
+            .iter()
+            .any(|pending| pending.recipient == device)
+    }
+}
+
+impl Client {
+    pub fn redeliver_membership(&mut self, id: &str, device: &str) -> Result<usize> {
+        self.edit(id, |room, mls| {
+            room.trim_controls(now());
+            if !room.can_redeliver(&identity(mls), device) {
+                return Err(Error::Denied);
+            }
+            let route = &room.contacts.get(device).ok_or(Error::Denied)?.route;
+            let before = room.outbox.len();
+            let mut queued: usize = room.outbox.iter().map(|f| f.frame.size).sum();
+            for saved in room
+                .controls
+                .iter()
+                .filter(|saved| saved.recipient == device)
+            {
+                queued += saved.frame.size;
+                if room.outbox.len() >= wire::MAX_PENDING || queued > wire::MAX_PENDING_BYTES {
+                    return Err(Error::Limit);
+                }
+                room.outbox.push_back(Pending {
+                    recipient: device.into(),
+                    route: route.clone(),
+                    frame: saved.frame.clone(),
+                    event: String::new(),
+                });
+            }
+            room.notice("membership_retry", device);
+            Ok(room.outbox.len() - before)
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Transfer {
     pub packet: String,
@@ -124,6 +244,7 @@ impl Room {
             invitation: None,
             notices: Vec::new(),
             outbox: VecDeque::new(),
+            controls: VecDeque::new(),
             processed: VecDeque::new(),
             retry_cursor: 0,
             messages: Vec::new(),
@@ -157,7 +278,9 @@ impl Room {
         check(&self.contacts, &room.members, None)?;
         let targets = self.targets(&self.owner);
         if !targets.is_empty() {
+            let first = self.outbox.len();
             self.send_packet(mls, &Packet::Roster(self.contacts.clone()), &targets, "")?;
+            self.remember_controls(first);
         }
         self.waiting = false;
         Ok(())
@@ -238,6 +361,7 @@ impl Room {
                                 self.notice("added", key)
                             }
                         }
+                        self.controls.clear(); // The initial binding was received.
                         self.contacts = contacts;
                         self.waiting = false;
                         self.notice("roster", &sender);
@@ -398,7 +522,7 @@ impl Client {
                 .map_err(|_| Error::Protocol)?;
             let state = r.set_epoch(mls, true)?;
             check(&r.contacts, &state.members, Some(&device))?;
-            r.enqueue(&r.targets(&r.owner), 0, &add.commit, "")?;
+            r.queue_commit(&add.commit)?;
             let first = Packet::Start(Bootstrap {
                 offer: request.clone(),
                 title: r.title.clone(),
@@ -499,12 +623,14 @@ impl Client {
             );
             r.set_epoch(mls, true)?;
             r.notice("boundary", &owner);
+            let first = r.outbox.len();
             r.send_packet(
                 mls,
                 &Packet::Bind(r.inbox.route.clone()),
                 &[(owner, route)],
                 "",
             )?;
+            r.remember_controls(first);
             data.rooms.insert(id.clone(), r);
             Ok(id)
         })
@@ -532,7 +658,7 @@ impl Client {
             let commit = mls
                 .rotate(&canonical(id, 32)?)
                 .map_err(|_| Error::Protocol)?;
-            r.enqueue(&r.targets(&r.owner), 0, &commit, "")?;
+            r.queue_commit(&commit)?;
             r.publish(mls)?;
             r.notice("rotated", "");
             Ok(())
@@ -550,7 +676,7 @@ impl Client {
                 .revoke(&canonical(id, 32)?, &canonical(device, 32)?)
                 .map_err(|_| Error::Protocol)?;
             r.outbox.retain(|p| p.recipient != device);
-            r.enqueue(&r.targets(&r.owner), 0, &commit, "")?;
+            r.queue_commit(&commit)?;
             r.contacts.remove(device);
             r.invitation = None;
             r.publish(mls)?;

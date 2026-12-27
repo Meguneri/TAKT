@@ -304,6 +304,9 @@
         const card=el('div','pr-device');
         card.append(el('strong','',m.label+(m.key===me?' · это устройство':'')+(m.key===room.owner?' · создатель':'')),
           note('С '+new Date(m.since*1000).toLocaleDateString('ru-RU')+' · '+m.key.slice(0,12)));
+        if (m.retry) card.append(button('Повторить доставку состава',()=>confirm('Повторить доставку состава',
+          'Для устройства «'+m.label+'» повторно отправятся только недавние служебные пакеты. Сообщения и файлы не пересылаются. После смены ключей сверьте код чата.',
+          'Повторить',async()=>{await command('redeliver_membership',{room:room.id,device:m.key});await back();},reload)));
         if (owner && m.key!==me) card.append(button('Отозвать',()=>revoke(m.key,m.label),'pr-warn'));
         return card;
       });
@@ -312,6 +315,7 @@
       const checkCode=field('Код с другого устройства');
       const notices=room.notices.slice(-12).reverse().map(n=>note(new Date(n.time*1000).toLocaleString('ru-RU')+' · '+({
         boundary:'Начало отдельной переписки',added:'Устройство добавлено',removed:'Доступ отозван',revoked:'Это устройство отозвано',
+        membership_retry:'Состав отправлен повторно',
         check_epoch:'Ключи изменены',rotated:'Ключи обновлены',invited:'Приглашение отправлено',verified:'Код сверен',roster:'Состав подтверждён',
       }[n.code]||'Состав изменён')+(n.device?' · '+n.device.slice(0,8):'')));
       view('devices','Устройства',back,
@@ -599,7 +603,7 @@
           else if (report.recipient_unavailable) {status.textContent='Одно из устройств недоступно. Сообщения остаются в очереди.';ms=60000;}
           else if (report.queue_full) {status.textContent='Очередь получателя заполнена. Повторим позже.';ms=60000;}
           else if (report.offline) {status.textContent='Нет связи · повторим позже';ms=20000;}
-          else if (report.deferred) {status.textContent='Часть данных ожидает проверки';ms=12000;}
+          else if (report.deferred) {status.textContent='Часть данных ожидает проверки. Если это не проходит, попросите владельца повторить доставку состава в «Устройствах».';ms=12000;}
           else if (report.more) ms=550;
         }catch(e){if(here()) problem(e);ms=20000;}
         finally{

@@ -49,6 +49,10 @@ enum Command {
     Rotate {
         room: String,
     },
+    RedeliverMembership {
+        room: String,
+        device: String,
+    },
     Revoke {
         room: String,
         device: String,
@@ -198,6 +202,7 @@ impl Bridge {
             } => json!(c.join(&packet, &code, personal, relay)?),
             Verify { room, code } => json!(c.verify(&room, &code)?),
             Rotate { room } => json!(c.rotate(&room)?),
+            RedeliverMembership { room, device } => json!(c.redeliver_membership(&room, &device)?),
             Revoke { room, device } => json!(c.revoke(&room, &device)?),
             View { room, query } => c.view(&room, &query)?,
             Sync { room } => json!(c.sync(&room, relay)?),

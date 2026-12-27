@@ -126,6 +126,7 @@ import TaktCore
     private let events = [
         "boundary":ui("Начало приватного чата"),"added":ui("Добавлено устройство"),"removed":ui("Доступ отозван"),
         "revoked":ui("Это устройство отключено"),"check_epoch":ui("Ключи изменены"),"rotated":ui("Ключи обновлены"),
+        "membership_retry":ui("Состав отправлен повторно"),
         "invited":ui("Создано приглашение"),"verified":ui("Код сверен"),"roster":ui("Состав подтверждён")
     ]
     var body:some View {
@@ -141,8 +142,19 @@ import TaktCore
                         if member["key"] == rooms.me { Text("Этот Mac").font(.caption) }
                         if member["key"] == room["owner"] { Text("Владелец").font(.caption) }
                         Spacer()
-                        if owner && member["key"] != rooms.me {
-                            Button("Отозвать",role:.destructive) { remove(member["key"]) }
+                        VStack(alignment:.trailing) {
+                            if member["retry"].flag {
+                                Button("Повторить доставку состава") {
+                                    if rooms.alert(ui("Повторить доставку состава"),
+                                        ui("Устройству «%@» повторно отправятся только недавние служебные пакеты. Сообщения и файлы не пересылаются. После смены ключей сверьте код чата.",member["label"].string),
+                                        ui("Повторить")) {
+                                        change("redeliver_membership",["device":member["key"]])
+                                    }
+                                }
+                            }
+                            if owner && member["key"] != rooms.me {
+                                Button("Отозвать",role:.destructive) { remove(member["key"]) }
+                            }
                         }
                     }
                 }

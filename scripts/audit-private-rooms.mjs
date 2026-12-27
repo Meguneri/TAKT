@@ -167,6 +167,17 @@ try{
   };
   await pump();
   await b.visible('Отправить');
+  const controlUploads = stats.uploads;
+  await a.click('Устройства');
+  await a.click('Повторить доставку состава');
+  await a.click('Отмена');
+  assert.equal(stats.uploads,controlUploads);
+  await a.click('Повторить доставку состава');
+  await a.click('Повторить');
+  await a.visible('Отправить');
+  await pump();
+  assert.equal(stats.uploads,controlUploads+1);
+  await b.visible('Отправить');
   await a.fill('Сообщение',text);
   disconnect=true;
   await a.click('Отправить');

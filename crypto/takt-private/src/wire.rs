@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 const CLASSES: [usize; 6] = [1024, 4096, 16384, 65536, 262144, 1048576];
+pub(super) const MAX_PENDING: usize = 4096;
+pub(super) const MAX_PENDING_BYTES: usize = 24 * 1024 * 1024;
 const HEADER: usize = 5;
 const AEAD: usize = 12 + 16;
 #[derive(Serialize, Deserialize, Clone)]
@@ -140,14 +142,14 @@ impl Room {
         data: &[u8],
         event: &str,
     ) -> Result<()> {
-        if self.outbox.len() + targets.len() > 4096 {
+        if self.outbox.len() + targets.len() > MAX_PENDING {
             return Err(Error::Limit);
         }
         let mut queued: usize = self.outbox.iter().map(|f| f.frame.size).sum();
         for (recipient, route) in targets {
             let frame = route.wrap(tag, data)?;
             queued += frame.size;
-            if queued > 24 * 1024 * 1024 {
+            if queued > MAX_PENDING_BYTES {
                 return Err(Error::Limit);
             }
             self.outbox.push_back(Pending {
