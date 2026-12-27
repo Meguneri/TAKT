@@ -233,7 +233,7 @@ window.TaktMessengerDialogs = (runtime) => {
 
   const { startOutgoingCall, showIncomingCall, acceptIncomingCall, endCurrentCall, cleanupCall,
     pollCallSignals, toggleCallTrack, switchCallDevice, refreshCallDevices, configureCallDialog } = window.TaktCallController({
-    state: callState,
+    state: callState, playSound: runtime.shell.playSound,
     app, headerName, headerAvatar, callAvatar, callStatus, callTitle, localVideo, remoteVideo, callDialog, dismissedCallIds, openAppDialog, setAvatar, showToast, loadState: (...args) => runtime.account.loadState(...args), tr, make, requestJson, waitForClientOperation
   });
 

@@ -28,6 +28,22 @@ test('FCM registration retains its authenticated recipient',async()=>{
   const h=fixture();assert.equal(await h.ctx.sync({native_android_enabled:true}),true);
   assert.deepEqual(h.remembered,[['device','token','key','1']]);assert.deepEqual(h.stored,['token']);
 });
+test('call wakeups require an explicit native capability and use the authenticated device binding', async () => {
+  for (const supported of [false, 'true', true]) {
+    const h = fixture(), bridge = h.ctx.nativeFcmBridge();
+    bridge.supportsCallAlerts = () => supported;
+    h.ctx.nativeFcmBridge = () => bridge;
+    h.ctx.requestNotificationJson = async (path, options) => {
+      assert.equal(path, '/api/push/native');
+      const body = JSON.parse(options.body);
+      assert.equal(body.call_alerts, supported === true ? true : undefined);
+      assert.equal(body.read_sync, true);
+      return {device_id: 'bound-after-account-switch', registration_key: 'key'};
+    };
+    assert.equal(await h.ctx.sync({native_android_enabled:true}), true);
+    assert.deepEqual(h.remembered, [['bound-after-account-switch','token','key','1']]);
+  }
+});
 test('account change before token resolution does not register the new user accidentally',async()=>{
   const h=fixture();let token;
   h.ctx.requestNativeFcmToken=()=>new Promise(r=>{token=r;});

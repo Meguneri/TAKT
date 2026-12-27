@@ -90,11 +90,13 @@ window.TaktPushRegistration = ({
     if (getUserId() !== ownerId || getSessionEpoch() !== ownerEpoch) return false;
     const bridge = nativeFcmBridge();
     const readSync = bridge?.supportsReadSync?.() === true;
+    const callAlerts = bridge?.supportsCallAlerts?.() === true;
     const registration = await requestNotificationJson('/api/push/native', {
-      method: 'PUT', body: JSON.stringify({ platform: 'android', token, read_sync: readSync }),
+      method: 'PUT', body: JSON.stringify({ platform: 'android', token, read_sync: readSync, ...(callAlerts && {call_alerts: true}) }),
     });
     if (getUserId() !== ownerId || getSessionEpoch() !== ownerEpoch) return false;
-    const remembered = bridge?.rememberRegistration?.(getDeviceId(), token, registration.registration_key, String(ownerId));
+    // A shared phone can receive a new server binding on an account switch.
+    const remembered = bridge?.rememberRegistration?.(registration.device_id || getDeviceId(), token, registration.registration_key, String(ownerId));
     if (remembered !== true) throw new Error(tr('Не удалось сохранить FCM-регистрацию', 'Could not save the FCM registration'));
     setStoredNativeFcmToken(token);
     return true;

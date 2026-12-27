@@ -156,7 +156,12 @@ window.TaktClientState = ({
       }
     }
     if (!navigation.activeChatId) renderNoActiveChat();
-    if (session.serverState.incoming_call && (getCall()?.id !== session.serverState.incoming_call.id)) showIncomingCall(session.serverState.incoming_call);
+    const pendingCall = window.TaktFirebasePush?.consumePendingCallId?.(String(nextState.current_user.id));
+    const incoming = pendingCall
+      ? nextState.calls?.find(call => call.id === pendingCall && call.status === 'ringing'
+        && Number(call.initiator_id) !== Number(nextState.current_user.id))
+      : nextState.incoming_call;
+    if (incoming && getCall()?.id !== incoming.id) showIncomingCall(incoming);
     refreshHeaderStatus();
     if (isConversationCacheOwner(session.serverState.current_user?.id)) scheduleConversationWarm(session.serverState.chats);
     return session.serverState;

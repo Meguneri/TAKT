@@ -47,6 +47,7 @@ function harness() {
     callStatus: node('status'), callTitle: node('title'), localVideo: node('local'), remoteVideo: node('remote'),
     callDialog: { open: false, close() { this.open = false; } },
     openAppDialog(dialog) { dialog.open = true; }, setAvatar() {}, showToast() {}, loadState: async () => {},
+    sounds: [], playSound: kind => context.sounds.push(kind),
     tr: (ru) => ru, make: (_tag, _class, textContent) => ({ textContent }),
     window: { RTCPeerConnection: Peer, setTimeout(fn) { timers.set(++timerId, fn); return timerId; }, clearTimeout(id) { timers.delete(id); } },
     navigator: { mediaDevices: { getUserMedia: async () => new Stream([track('audio', 'mic')]), enumerateDevices: async () => [] } },
@@ -105,6 +106,33 @@ test('an old poll cannot terminate a newer call or advance its cursor', async ()
   const newer = h.c.currentCall = { id: 'two' }; h.c.lastSignalId = 73;
   response.resolve({ call: { status: 'ended' } }); await polling;
   assert.equal(h.c.currentCall, newer); assert.equal(h.c.lastSignalId, 73); assert.equal(h.timers.size, 0);
+});
+test('Android opens the verified dialog without media or a second FCM alert', async () => {
+  for (const [claim, mode, sounds] of [[true, 'all', ['call']], [false, 'all', []], [true, 'muted', []]]) {
+    const h = harness(), claims = [];
+    h.c.serverState.chats[0].notification_mode = mode;
+    h.c.window.TaktFirebasePush = {claimCallSound(...args) { claims.push(args); return claim; }};
+    h.c.navigator.mediaDevices.getUserMedia = () => assert.fail('media requested before explicit acceptance');
+    const incoming = {id:'wake', chat_id:1, initiator_id:2, mode:'video', status:'ringing', created_at:new Date().toISOString()};
+    h.api.showIncomingCall(incoming);
+    h.api.showIncomingCall(incoming);
+    await tick();
+    assert.deepEqual(claims, [['1', 'wake']]);
+    assert.deepEqual(h.c.sounds, sounds);
+    assert.equal(h.c.callDialog.open, true);
+    assert.equal(h.node('[data-action="accept-call"]').hidden, false);
+    assert.equal(h.peers.length, 0);
+    assert.deepEqual(h.requests.map(r => [r.url, r.options]), [['/api/calls/wake', undefined]]);
+  }
+});
+test('expired, answered and cancelled snapshots never open or sound the incoming call', () => {
+  const h = harness();
+  h.c.window.TaktFirebasePush = {claimCallSound: () => assert.fail('stale alert')};
+  for (const status of ['active','ended','declined']) h.api.showIncomingCall({id:status, status, initiator_id:2});
+  h.api.showIncomingCall({id:'expired', status:'ringing', initiator_id:2, created_at:new Date(Date.now()-61000).toISOString()});
+  assert.equal(h.c.callDialog.open, false);
+  assert.equal(h.c.currentCall, null);
+  assert.equal(h.requests.length, 0);
 });
 test('incoming calls poll terminal state before acceptance without consuming offers', async () => {
   const h = harness(); h.api.showIncomingCall({ id: 'incoming', initiator_id: 2 }); await tick();

@@ -96,6 +96,12 @@ window.TaktClientLifecycle = ({
         void poll();
       }
     });
+    window.addEventListener('takt-open-call', (event) => {
+      // A cold launch already loads state after authentication. A warm launch
+      // must refresh it even if no new realtime event arrives after the tap.
+      if (!getUserId() || Number(event.detail?.userId) !== getUserId()) return;
+      void loadState(false).catch(() => {});
+    });
     window.addEventListener('takt-open-chat', (event) => {
       if (!session.serverState) return;
       if (event.detail?.userId && Number(event.detail.userId) !== Number(session.serverState.current_user?.id)) return;

@@ -174,7 +174,9 @@ window.TaktRealtimeEventRouter = ({
       }
       if (event.kind === 'call') {
         callSignal = true;
-        if (event.payload?.status === 'ringing') playSound('call');
+        // Android plays once when a live call reaches the dialog. A replayed
+        // event may already have been handled by FCM, cancelled or answered.
+        if (event.payload?.status === 'ringing' && typeof window.TaktFirebasePush?.claimCallSound !== 'function') playSound('call');
       }
       refreshState = true;
       if (Number(event.chat_id) === Number(getChatId()) && ['message', 'chat', 'delivery', 'read'].includes(event.kind)) {

@@ -1,7 +1,7 @@
 /* Call lifecycle isolated from chat rendering. No work starts until a call is requested. */
 (() => {
 'use strict';
-window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, callAvatar, callStatus, callTitle, localVideo, remoteVideo, callDialog, dismissedCallIds, openAppDialog, setAvatar, showToast, loadState, tr, make, requestJson, waitForClientOperation }) => {
+window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, callAvatar, callStatus, callTitle, localVideo, remoteVideo, callDialog, dismissedCallIds, openAppDialog, setAvatar, showToast, loadState, tr, make, requestJson, waitForClientOperation, playSound }) => {
   const callIsCurrent = (call) => Boolean(call && callState.currentCall === call);
   const requireCurrentCall = (call) => { if (!callIsCurrent(call)) throw new DOMException('Call cancelled', 'AbortError'); };
   const stopCallStream = (stream) => stream?.getTracks().forEach((track) => track.stop());
@@ -142,10 +142,13 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     window.clearTimeout(call.ringTimer);
     call.ringTimer = 0;
   };
-  const watchRinging = (call, data) => {
+  const remainingRingTime = (data) => {
     const ttl = Math.min(120, Math.max(15, Number(data.ring_timeout) || 60)) * 1000;
     const start = Date.parse(data.created_at);
-    const left = !Number.isFinite(start) ? ttl : Math.min(ttl, start + ttl - Date.now());
+    return !Number.isFinite(start) ? ttl : Math.min(ttl, start + ttl - Date.now());
+  };
+  const watchRinging = (call, data) => {
+    const left = remainingRingTime(data);
     stopRinging(call);
     call.ringTimer = window.setTimeout(() => {
       if (!callIsCurrent(call) || call.connected) return;
@@ -357,9 +360,14 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
   };
   const showIncomingCall = (incoming) => {
     if (callState.currentCall || dismissedCallIds.has(incoming.id)) return;
+    if ((incoming.status && incoming.status !== 'ringing') || remainingRingTime(incoming) <= 0) return;
     const call = callState.currentCall = { ...incoming };
     callState.lastSignalId = 0; callState.pendingIceCandidates = [];
     watchRinging(call, incoming);
+    if (window.TaktFirebasePush?.claimCallSound?.(String(callState.serverState.current_user.id), call.id) === true) {
+      const chat = callState.serverState.chats.find(item => item.id === call.chat_id);
+      if (chat && (chat.notification_mode || 'all') === 'all') playSound?.('call');
+    }
     configureCallDialog(call, true); showCallDeviceError(); void pollCallSignals(call);
   };
   const acceptIncomingCall = async () => {
