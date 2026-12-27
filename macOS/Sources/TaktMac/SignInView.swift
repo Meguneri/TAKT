@@ -6,7 +6,6 @@ struct SignInView: View {
     @State private var mode: AccessMode = .login
     @State private var form = AccessForm()
     @State private var error = ""
-    @State private var otp = false
     @State private var risk = false
     @State private var busy = false
     @State private var task: Task<Void,Never>?
@@ -50,9 +49,9 @@ struct SignInView: View {
                         }
                         if form.grant.present {
                             Label("Способ входа подтверждён",systemImage:"checkmark.seal.fill").foregroundStyle(.mint)
-                            Button("Другой способ") { reset() }.buttonStyle(.link)
+                            Button("Другой способ") { reset() }.buttonStyle(.link).disabled(busy || app.loading)
                         }
-                        if otp {
+                        if form.requiresOTP {
                             TextField("Код из приложения",text:$form.otp).textContentType(.oneTimeCode).focused($focused,equals:.code)
                         }
                         if !error.isEmpty || !app.launchNotice.isEmpty {
@@ -65,7 +64,7 @@ struct SignInView: View {
                         Button { send() } label: {
                             Text(action).frame(maxWidth:.infinity)
                         }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                            .disabled(busy || app.loading || (risk && !form.acceptRisk) || (otp && form.otp.count != 6))
+                            .disabled(busy || app.loading || (risk && !form.acceptRisk) || (form.requiresOTP && form.otp.count != 6))
                         if busy && !app.loading {
                             Button("Отменить подтверждение") { reset() }
                         } else if !form.grant.present && mode != .recover {
@@ -103,7 +102,6 @@ struct SignInView: View {
         form = AccessForm()
         app.launchNotice = ""
         error = ""
-        otp = false
         risk = false
         busy = false
         focused = .name
@@ -117,10 +115,8 @@ struct SignInView: View {
             do { try await app.submit(mode,form:form) }
             catch let issue as ServiceError {
                 if issue.code == "OTP_REQUIRED" {
-                    otp = true
-                    form.otp = ""
+                    form.requestOTP()
                     focused = .code
-                    if form.grant.present { form.grant = .none }
                 }
                 if ["PASSWORD_LEAKED","PASSWORD_COMMON"].contains(issue.code) {
                     risk = true
@@ -146,9 +142,9 @@ struct SignInView: View {
                     grant = ["method":"passkey","ticket":result["ticket"],"credential":key]
                 }
                 try Task.checkCancellation()
-                form.grant = grant
+                form.useGrant(grant)
                 busy = false
-                if mode == .login && !otp { send() }
+                if mode == .login { send() }
             } catch {
                 guard !Task.isCancelled else { return }
                 busy = false

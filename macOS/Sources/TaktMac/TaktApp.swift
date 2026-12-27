@@ -73,6 +73,7 @@ private final class SessionSlot: @unchecked Sendable {
     private func loginScreen() async throws {
         prepare()
         signingIn = true
+        clearAlerts()
         capabilities = .none
         capabilities = try await candidate.send("session")
     }
@@ -81,6 +82,7 @@ private final class SessionSlot: @unchecked Sendable {
         guard !loading else { return }
         do {
             try await client?.waitForWrites()
+            guard client?.call.busy != true else { client?.show("Сначала завершите звонок"); return }
             client?.panel = nil
             client?.recorder.cancel()
             client?.visibility(false)
@@ -95,7 +97,7 @@ private final class SessionSlot: @unchecked Sendable {
         Task { await expired.invalidate() }
         signingIn = false
         launchNotice = ""
-        client?.visibility(NSApp.isActive)
+        resumeClient()
     }
 
     func submit(_ mode: AccessMode, form: AccessForm) async throws {
@@ -141,10 +143,26 @@ private final class SessionSlot: @unchecked Sendable {
             old.coordinator = nil
             old.finish(revoked:false)
         }
-        next.visibility(NSApp.isActive)
-        NSApp.dockTile.badgeLabel = next.unread > 0 ? String(next.unread) : nil
+        resumeClient()
         if let pendingNotification { openNotification(pendingNotification) }
         if let url = deepLink { route(url) }
+    }
+
+    func acceptsAlert(for account: Int) -> Bool {
+        NotificationPolicy.acceptsRecipient(account,account:client?.account.id,signingIn:signingIn)
+    }
+    private func clearAlerts() {
+        NSApp.dockTile.badgeLabel = nil
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+    }
+    private func resumeClient() {
+        guard let client else { return }
+        client.visibility(NSApp.isActive)
+        NSApp.dockTile.badgeLabel = client.unread > 0 ? String(client.unread) : nil
+        // State can have changed while we were validating the new account.
+        if client.phase == .ready { client.incomingCall(client.state["incoming_call"]) }
     }
 
     func signOut() {
@@ -162,8 +180,7 @@ private final class SessionSlot: @unchecked Sendable {
         currentSlot?.retire()
         currentSlot = nil
         client = nil
-        NSApp.dockTile.badgeLabel = nil
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        clearAlerts()
         do { try Keys.forget("active-session") }
         catch { launchNotice = error.localizedDescription; return }
         launchNotice = revoked ? "Сеанс завершён на другом устройстве." : ""
@@ -172,7 +189,7 @@ private final class SessionSlot: @unchecked Sendable {
     func openNotification(_ payload: [String:Int]) {
         guard let client else { pendingNotification = payload; return }
         pendingNotification = nil
-        guard !signingIn, payload["account"] == client.account.id, let chat = payload["chat"] else { return }
+        guard acceptsAlert(for:payload["account"] ?? 0), let chat = payload["chat"] else { return }
         NSApp.activate(ignoringOtherApps:true)
         NSApp.windows.first(where:{ $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
         client.enter(chat,message:payload["message"] ?? 0)

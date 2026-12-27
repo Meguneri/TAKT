@@ -102,9 +102,12 @@ enum Panel: Identifiable {
             stream.sink { [weak self] _ in self?.objectWillChange.send() }.store(in:&observations)
         }
     }
+    var currentRecipient: Bool {
+        phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
+    }
     override func changed() {
         objectWillChange.send()
-        if unread != lastUnread && coordinator?.client === self {
+        if unread != lastUnread && currentRecipient {
             lastUnread = unread
             NSApp.dockTile.badgeLabel = unread > 0 ? String(unread) : nil
         }
@@ -125,7 +128,7 @@ enum Panel: Identifiable {
         perform { [weak self] in try await self?.refreshSecurity() }
     }
     override func received(_ notification: Notice) {
-        guard !isForeground, coordinator?.client === self, notification.id > 0, settings.notifications,
+        guard !isForeground, currentRecipient, notification.id > 0, settings.notifications,
               notified.insert(notification.id).inserted else { return }
         if notified.count > 1024 { notified = [notification.id] }
         let content = UNMutableNotificationContent()
@@ -135,10 +138,18 @@ enum Panel: Identifiable {
         content.threadIdentifier = "channel-\(account.id)-\(notification.chat)"
         if settings.sound { content.sound = settings.bannerSound }
         let request = UNNotificationRequest(identifier:"\(account.id)-\(notification.id)",content:content,trigger:nil)
-        UNUserNotificationCenter.current().add(request) { _ in }
+        let hub = UNUserNotificationCenter.current()
+        hub.add(request) { [weak self] error in
+            guard error == nil else { return }
+            Task { @MainActor [weak self] in
+                guard self?.currentRecipient != true else { return }
+                hub.removePendingNotificationRequests(withIdentifiers:[request.identifier])
+                hub.removeDeliveredNotifications(withIdentifiers:[request.identifier])
+            }
+        }
     }
     override func incomingCall(_ value: Value) {
-        if phase != .ended { call.incoming(value) }
+        if currentRecipient { call.incoming(value) }
     }
     override func receivedSignal(_ event: Value) { call.consume(event) }
     override func signedOut(revoked: Bool) {
@@ -222,6 +233,7 @@ enum Panel: Identifiable {
         confirmation = Confirmation(title:title,detail:detail,button:button,perform:then)
     }
     func visibility(_ on: Bool) {
+        guard !on || currentRecipient else { return }
         isForeground = on
         setActive(on)
         if on {

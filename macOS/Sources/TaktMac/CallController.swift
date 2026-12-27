@@ -80,7 +80,7 @@ import TaktCore
         Task { [weak self,weak client] in
             guard let settings = try? await client?.api.notifySettings(chat:call.chat),
                   let self, let client, current(token), stage == .incoming,
-                  client.settings.notifications,
+                  client.currentRecipient, client.settings.notifications,
                   NotificationPolicy.allow(chat:chat,payload:.none,settings:settings["settings"]) else { return }
             if NSApp.isActive {
                 if client.settings.sound { NSSound(named:"Glass")?.play() }
@@ -94,7 +94,10 @@ import TaktCore
             let id = "call-"+call.id
             let hub = UNUserNotificationCenter.current()
             try? await hub.add(UNNotificationRequest(identifier:id,content:content,trigger:nil))
-            if !current(token) || stage != .incoming { hub.removeDeliveredNotifications(withIdentifiers:[id]) }
+            if !current(token) || stage != .incoming || !client.currentRecipient {
+                hub.removePendingNotificationRequests(withIdentifiers:[id])
+                hub.removeDeliveredNotifications(withIdentifiers:[id])
+            }
         }
     }
     func accept() {

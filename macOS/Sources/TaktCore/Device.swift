@@ -40,9 +40,24 @@ public struct AccessForm: Sendable {
     public var password = ""
     public var recovery = ""
     public var otp = ""
+    public private(set) var requiresOTP = false
     public var acceptRisk = false
     public var grant: Value = .none
     public init() {}
+    public mutating func useGrant(_ next: Value) {
+        grant = next
+        requiresOTP = false
+        otp = ""
+    }
+    public mutating func requestOTP() {
+        // OTP_REQUIRED rolls back ticket consumption. Retry that same
+        // authentication method and replace only the one-time code.
+        requiresOTP = true
+        otp = ""
+    }
+    public func endpoint(_ mode: AccessMode) -> String {
+        mode == .login && grant.present ? "identity" : mode.rawValue
+    }
     public func payload(_ mode: AccessMode) -> Value {
         var result: Value = ["username":.text(username.trimmed), "password":.text(password)]
         if mode == .recover {
@@ -58,10 +73,15 @@ public struct AccessForm: Sendable {
     }
 }
 
+public extension NotificationPolicy {
+    static func acceptsRecipient(_ recipient:Int, account:Int?, signingIn:Bool) -> Bool {
+        !signingIn && recipient > 0 && recipient == account
+    }
+}
+
 public extension TaktAPI {
     func authorize(_ mode: AccessMode, form: AccessForm) async throws -> Value {
-        let endpoint = mode == .login && form.grant.present ? "identity" : mode.rawValue
-        try await send("auth/" + endpoint,.post,form.payload(mode))
+        try await send("auth/" + form.endpoint(mode),.post,form.payload(mode))
         let identity = try await send("session")
         guard identity["authenticated"].flag, identity["user"].id > 0 else { throw ServiceError("Вход не подтверждён") }
         return identity
