@@ -162,7 +162,7 @@ test('feed capability is an exact feature token and old state keeps ordinary cha
     assert.equal(newState.feeds[0].subscribed, true);
     for (const key of ['inbox', 'drafts', 'calls']) assert.equal(newState[key].length, 2);
     assert.match(source, /state\(env\.DB, user, supportsFeeds\(request\)\)/);
-    assert.match(source, /boundedRealtimeEvents\(env\.DB, url, user, supportsFeeds\(request\)\)/);
+    assert.match(source, /boundedRealtimeEvents\(env\.DB, url, user, supportsFeeds\(request\), request\.headers\.get\('x-takt-device-id'\)\)/);
   } finally { f.close(); }
 });
 

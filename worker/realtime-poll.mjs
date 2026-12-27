@@ -29,8 +29,8 @@ async function deliverEventPage(db, messageIds, recipientId, deliveredAt) {
   return results.flatMap((result, index) => index % 2 === 1 ? result.results : []);
 }
 
-export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, recordDeliveryLatencyBatch }) {
-  async function boundedRealtimeEvents(db, url, user, feedsEnabled = false) {
+export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, recordDeliveryLatencyBatch, sessionRevoked }) {
+  async function boundedRealtimeEvents(db, url, user, feedsEnabled = false, deviceId = null) {
     const budget = await consumeRateLimit(db, 'events-start', `user:${user.id}`, 480, 60);
     if (!budget.allowed) return rateLimitResponse(budget);
     const now = Date.now(), id = crypto.randomUUID();
@@ -39,11 +39,11 @@ export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, 
       SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM realtime_poll_leases WHERE user_id = ? AND expires_at > ?) < 16`)
       .bind(id, user.id, now + 30000, user.id, now).run();
     if (!lease.meta.changes) return json({error: 'Слишком много одновременных подключений', code: 'RATE_LIMITED'}, 429, {'retry-after': '2'});
-    try { return await realtimeEvents(db, url, user, feedsEnabled); }
+    try { return await realtimeEvents(db, url, user, feedsEnabled, deviceId); }
     finally { await db.prepare('DELETE FROM realtime_poll_leases WHERE id = ?').bind(id).run(); }
   }
 
-  async function realtimeEvents(db, url, user, feedsEnabled = false) {
+  async function realtimeEvents(db, url, user, feedsEnabled = false, deviceId = null) {
     const after = Math.max(0, Number.parseInt(url.searchParams.get('after') || '0', 10) || 0);
     const waitMs = Math.min(25000, Math.max(0, Number.parseInt(url.searchParams.get('wait') || '20000', 10) || 0));
     const deadline = Date.now() + waitMs;
@@ -60,6 +60,10 @@ export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, 
       if (rows.results.length || remaining <= 0) break;
       await new Promise(resolve => setTimeout(resolve, Math.min(remaining, 250)));
     } while (true);
+    // A poll may have started up to 25 seconds before a revocation. Check
+    // again before disclosing the page or generating delivery receipts.
+    if (deviceId && !await db.prepare('SELECT 1 FROM app_sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+      .bind(deviceId, user.id).first()) return sessionRevoked();
     const events = rows.results.filter((row) => feedsEnabled || row.feed_key == null).map((row) => {
       if (row.chat_id != null && row.chat_access === 0) return {
         id: row.id, chat_id: row.chat_id, kind: 'chat', payload: { action: 'access-revoked' }, created_at: row.created_at,

@@ -1,4 +1,5 @@
 // Local Worker contract tests. No service credentials, platform storage, or network.
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -103,4 +104,45 @@ export function seedHistory(db, clients = 1, messages = 1) {
     for (let j = 0; j < messages; j++) message.run(i, 2*i, 'Отчёт и договор ' + j, stamp);
   }
   db.exec('COMMIT');
+}
+
+// In-memory subset of R2 used by the upload, playback and recovery exercises.
+// No network endpoint or path on the local filesystem is accepted as a key.
+export class LocalBucket {
+  #objects = new Map();
+  async put(key, body, {httpMetadata = {}, uploaded = new Date()} = {}) {
+    const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+    const httpEtag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+    this.#objects.set(key, {bytes, metadata:{key, size:bytes.length, httpMetadata, uploaded, httpEtag}});
+    return this.head(key);
+  }
+  async head(key) { return structuredClone(this.#objects.get(key)?.metadata || null); }
+  async get(key, {range} = {}) {
+    const stored = this.#objects.get(key);
+    if (!stored) return null;
+    const {bytes, metadata} = stored;
+    const body = range ? bytes.slice(range.offset, range.offset + range.length) : bytes.slice();
+    return {...structuredClone(metadata), body, range:range && {offset:range.offset, length:body.length}};
+  }
+  async list({cursor = '', limit = 1000} = {}) {
+    const keys = [...this.#objects.keys()].sort().filter(key => key > cursor);
+    const objects = await Promise.all(keys.slice(0, limit).map(key => this.head(key)));
+    return {objects, truncated:keys.length > limit, cursor:objects.at(-1)?.key};
+  }
+  async delete(keys) {
+    for (const key of Array.isArray(keys) ? keys : [keys]) this.#objects.delete(key);
+  }
+}
+
+export async function uploadFixture(env, bytes, type, name, fields = {}) {
+  const form = new FormData();
+  form.set('file', new File([bytes], name, {type}));
+  form.set('client_id', crypto.randomUUID());
+  for (const [key, value] of Object.entries(fields)) form.set(key, value);
+  const response = await client(env, 1)('/api/chats/1/attachments', {method:'POST', body:form});
+  const result = await response.json();
+  if (!response.ok || !result.message?.attachment?.id) {
+    throw new Error('Synthetic upload failed ' + response.status + ' ' + result.error);
+  }
+  return result.message;
 }

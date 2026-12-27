@@ -1490,7 +1490,8 @@ test('built Sites worker serves its static assets without an asset binding', asy
   assert.match(css, /\.view-card-menu-button \{[\s\S]+position: absolute/);
   assert.match(messageRecordsSource, /attachment_width/);
   assert.match(workerSource, /private, no-cache, max-age=0, must-revalidate/);
-  assert.match(attachmentReadsSource, /private, max-age=3600, stale-while-revalidate=60/);
+  assert.match(attachmentReadsSource, /private, no-cache, max-age=0, must-revalidate/);
+  assert.doesNotMatch(attachmentReadsSource, /stale-while-revalidate/);
   assert.match(script, /openStandaloneMedia/);
   assert.match(page, /data-action="open-card-profile"/);
   assert.match(page, /data-action="view-peer-avatar"/);

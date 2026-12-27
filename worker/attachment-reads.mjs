@@ -14,6 +14,32 @@ const inlineTypes = new Set([
   'video/mp4', 'video/webm', 'video/quicktime',
 ]);
 
+// R2 accepts explicit offset + length. Limit each response to a single range
+// and keep malformed requests separate from genuine storage failures.
+function byteRange(value, size) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || (!match[1] && !match[2]) || size <= 0) return null;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+    const length = Math.min(size, suffix);
+    return { offset: size - length, length };
+  }
+  const offset = Number(match[1]), last = match[2] ? Number(match[2]) : size - 1;
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(last) || offset >= size || last < offset) return null;
+  return { offset, length: Math.min(last, size - 1) - offset + 1 };
+}
+
+// Recheck membership on every reuse. A private cache may keep the bytes
+// but must validate them with the Worker before showing them again.
+function fileCacheHeaders(object) {
+  return {
+    'cache-control': 'private, no-cache, max-age=0, must-revalidate',
+    vary: 'Cookie',
+    ...(object.httpEtag ? { etag: object.httpEtag } : {}),
+  };
+}
+
 export function createAttachmentReads({ json }) {
   async function getAttachment(request, env, attachmentId, user) {
     if (!env.FILES) return json({ error: 'Хранилище файлов не подключено' }, 503);
@@ -30,46 +56,65 @@ export function createAttachmentReads({ json }) {
       // This backend stores originals only; never advertise the original as HD/SD.
       return json({ state: 'unavailable' });
     }
-    const previewVariant = params.get('preview');
-    if (previewVariant && !forceDownload) {
+    if (!forceDownload && ['1', 'compat', 'full'].includes(params.get('playback'))) {
+      return json({ error: 'Доступен только исходный файл', code: 'PLAYBACK_UNAVAILABLE' }, 415);
+    }
+    const previewVariant = !forceDownload && params.get('preview');
+    let key = row.storage_key;
+    if (previewVariant) {
       if (!['thumb', 'display', 'full'].includes(previewVariant) || (previewVariant === 'full' && !String(row.content_type).startsWith('image/'))) return json({ error: 'Некорректный размер превью' }, 400);
       // This lightweight backend has no native image codec. Its compatible view
       // is the validated rendition supplied by the uploading client.
-      const key = `${row.storage_key}.preview-${previewVariant === 'full' ? 'display' : previewVariant}`;
-      const preview = await (headOnly ? env.FILES.head(key) : env.FILES.get(key));
-      if (!preview) return json({ error: 'Превью пока недоступно', code: 'PREVIEW_UNAVAILABLE' }, 503);
-      return new Response(headOnly ? null : preview.body, { headers: {
-        'content-type': preview.httpMetadata?.contentType || 'image/webp',
-        'content-length': String(preview.size), 'cache-control': 'private, max-age=86400',
-        vary: 'Cookie', 'x-content-type-options': 'nosniff',
+      key += '.preview-' + (previewVariant === 'full' ? 'display' : previewVariant);
+    }
+    let requested = headOnly || previewVariant ? null : request.headers.get('range');
+    const ifRange = requested && request.headers.get('if-range');
+    const validator = request.headers.get('if-none-match');
+    let object, range;
+    try {
+      if (headOnly || validator || ifRange) {
+        object = await env.FILES.head(key);
+        if (object && (validator === '*' || (object.httpEtag && validator?.split(',')
+          .some(value => value.trim().replace(/^W\//, '') === object.httpEtag)))) {
+          return new Response(null, { status: 304, headers: fileCacheHeaders(object) });
+        }
+        if (ifRange && ifRange !== object?.httpEtag) requested = null;
+      }
+      if (requested !== null) {
+        range = byteRange(requested, Number(row.size));
+        if (!range) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${row.size}` } });
+      }
+      if (!headOnly) object = await env.FILES.get(key, range ? { range } : undefined);
+    } catch {
+      return json({ error: 'Хранилище временно недоступно', code: 'STORAGE_UNAVAILABLE' }, 503);
+    }
+    if (previewVariant) {
+      if (!object) return json({ error: 'Превью пока недоступно', code: 'PREVIEW_UNAVAILABLE' }, 503);
+      return new Response(headOnly ? null : object.body, { headers: {
+        ...fileCacheHeaders(object), 'content-type': object.httpMetadata?.contentType || 'image/webp',
+        'content-length': String(object.size), 'x-content-type-options': 'nosniff',
       } });
     }
-    const rangeRequested = !headOnly && Boolean(request.headers.get('range'));
-    let object;
-    if (headOnly) {
-      object = await env.FILES.head(row.storage_key);
-    } else {
-      try {
-        object = await env.FILES.get(row.storage_key, rangeRequested ? { range: request.headers } : undefined);
-      } catch {
-        return new Response(null, { status: 416, headers: { 'content-range': `bytes */${row.size}` } });
-      }
-    }
     if (!object) return json({ error: 'Файл недоступен' }, 404);
+    // A provider can omit range metadata when it returned the whole object.
+    const actual = object.range || { offset: 0, length: object.size };
+    if (range && (Number(object.size) !== Number(row.size)
+      || actual.offset !== range.offset || actual.length !== range.length)) {
+      await object.body?.cancel?.();
+      return json({ error: 'Хранилище вернуло другой диапазон', code: 'STORAGE_RANGE_MISMATCH' }, 503);
+    }
     const inline = !forceDownload && inlineTypes.has(String(row.content_type).toLowerCase());
     const headers = new Headers({
+      ...fileCacheHeaders(object),
       'content-type': row.content_type,
-      'cache-control': 'private, max-age=3600, stale-while-revalidate=60',
-      vary: 'Cookie',
       'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
       'accept-ranges': 'bytes',
       'x-content-type-options': 'nosniff',
     });
-    if (rangeRequested && object.range) {
-      const length = Number(object.range.length || 0);
-      const offset = Number.isFinite(object.range.offset) ? Number(object.range.offset) : Math.max(0, Number(row.size) - length);
+    if (range) {
+      const { offset, length } = range;
       headers.set('content-length', String(length));
-      headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${row.size}`);
+      headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${row.size}`);
       return new Response(object.body, { status: 206, headers });
     }
     headers.set('content-length', String(row.size));

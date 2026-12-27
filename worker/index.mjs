@@ -1383,7 +1383,7 @@ async function emitPresenceEvent(db, user, online = true) {
 }
 
 const { boundedRealtimeEvents } = createRealtimePoll({
-  json, consumeRateLimit, rateLimitResponse, recordDeliveryLatencyBatch,
+  json, consumeRateLimit, rateLimitResponse, recordDeliveryLatencyBatch, sessionRevoked,
 });
 
 async function updatePresence(request, db, user) {
@@ -2813,7 +2813,10 @@ async function callSignals(request, db, callId, user, url) {
 
 async function search(db, query, user, params = new URLSearchParams(), feedsEnabled = false) {
   const cleaned = query.trim();
-  const sender = (params.get('sender') || '').trim().replace(/^@+/, '').toLocaleLowerCase('ru');
+  // The Python sender filter uses casefold. Handle common expansions and
+  // final sigma without changing the literal text search normalization.
+  const foldSender = name => name.toLocaleLowerCase('ru').replaceAll('ß', 'ss').replaceAll('ς', 'σ');
+  const sender = foldSender((params.get('sender') || '').trim().replace(/^@+/, ''));
   const kind = params.get('kind') ?? 'all';
   const integer = value => value == null ? 0 : /^[0-9]+$/.test(value) ? Number(value) : NaN;
   const chatId = integer(params.get('chat_id')), before = integer(params.get('before'));
@@ -2847,7 +2850,7 @@ async function search(db, query, user, params = new URLSearchParams(), feedsEnab
   for (const row of rows.results.slice(0, 500)) {
     examined += 1;
     if (kind === 'links' && !extractMessageLinks(row.body, 1).length) continue;
-    if (sender && !`${row.username} ${row.display_name}`.toLocaleLowerCase('ru').includes(sender)) continue;
+    if (sender && !foldSender(`${row.username} ${row.display_name}`).includes(sender)) continue;
     const names = JSON.parse(row.attachments_json || '[]').map((item) => item.name || '').join(' ');
     const haystack = normalizeSearch(`${row.body || ''} ${row.transcript || ''} ${row.original_name || ''} ${names}`);
     const matched = tokens.length ? tokens.every((token) => haystack.includes(token)) : haystack.includes(normalized);
@@ -3024,7 +3027,9 @@ async function handleRequest(request, env, context) {
         if (response.ok && context?.waitUntil) context.waitUntil(refreshAutomaticFeed(env, subscribeFeedMatch[1]));
         return response;
       }
-      if (request.method === 'GET' && url.pathname === '/api/events') return boundedRealtimeEvents(env.DB, url, user, supportsFeeds(request));
+      if (request.method === 'GET' && url.pathname === '/api/events') {
+        return boundedRealtimeEvents(env.DB, url, user, supportsFeeds(request), request.headers.get('x-takt-device-id'));
+      }
       if (request.method === 'POST' && url.pathname === '/api/presence') return updatePresence(request, env.DB, user);
       if (request.method === 'PATCH' && url.pathname === '/api/profile') return updateProfile(request, env.DB, user);
       if (request.method === 'PUT' && url.pathname === '/api/profile/avatar') return saveProfileAvatar(request, env, user);
