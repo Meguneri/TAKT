@@ -231,9 +231,25 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
       video.pause(); video.removeAttribute('src');
       onQuality(qualities, selected, fallback);
       let failed = false, blocked = false, visibilityResumePending = false, lastTime = resume.time;
-      let metadataLoaded = false;
+      let metadataLoaded = false, restoreTime = null, settleTimer = null;
+      const clearSettleTimer = () => { window.clearTimeout(settleTimer); settleTimer = null; };
+      const pausedFrameRestored = () => current() && !failed && !ready && restoring && metadataLoaded
+        && video.paused && (resume.paused || blocked) && !video.seeking && video.readyState >= 2
+        && Math.abs(video.currentTime - restoreTime) < .1;
       const reveal = () => {
-        if (!current() || failed || ready || restoring || video.seeking) return;
+        if (!current() || failed || ready || video.seeking) return;
+        if (restoring) {
+          // Some WebViews deliver the requested paused frame and canplay but
+          // omit seeked. Recheck after the normal events have had time to run.
+          if (settleTimer == null && pausedFrameRestored()) {
+            settleTimer = window.setTimeout(() => {
+              settleTimer = null;
+              if (!pausedFrameRestored()) return;
+              restoring = false; onWaiting?.(false); reveal();
+            }, 250);
+          }
+          return;
+        }
         ready = true; onReady();
       };
       const fail = (error, mediaFailure = false) => {
@@ -295,6 +311,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
             // changes, including user adjustments made while preparation waits.
             if (resume.time > 0) {
               const time = Number.isFinite(video.duration) ? Math.min(resume.time, Math.max(0, video.duration - .05)) : resume.time;
+              restoreTime = time;
               restoring = Math.abs(video.currentTime - time) > .01;
               video.currentTime = time;
             }
@@ -332,6 +349,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
           onseeking: () => { if (current() && !failed && !resume.paused) { onWaiting?.(true); watchPlayback(); } },
           onseeked: () => {
             if (!current() || failed) return;
+            clearSettleTimer();
             restoring = false;
             if (resume.paused || blocked) { clearPlaybackTimer(); onWaiting?.(false); reveal(); }
             else void playCurrent();
@@ -359,6 +377,7 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
         };
         playbackDocument?.addEventListener?.('visibilitychange', visibilityChanged);
         detachEvents = () => {
+          clearSettleTimer();
           for (const [name, handler] of Object.entries(events)) if (video[name] === handler) video[name] = null;
           playbackDocument?.removeEventListener?.('visibilitychange', visibilityChanged);
         };

@@ -394,6 +394,34 @@ test('paused, ended and hidden videos cannot automatically restart, and disposal
   assert.equal(h.timers.size, 0); assert.equal(h.document.listeners.size, 0);
 });
 
+test('a paused source with decoded data can settle if the WebView omits seeked',async()=>{
+  const h=harness(undefined,undefined,undefined,{time:18,paused:true,rate:1.5,volume:.3,muted:true});
+  await h.player.select('hd');
+  h.video.readyState=3;h.video.seeking=false;
+  h.video.onloadedmetadata();h.video.onloadeddata();h.video.oncanplay();
+  assert.equal(h.ready.length,0);assert.equal(h.timers.size,1);
+  [...h.timers.values()][0]();
+  assert.equal(h.ready.length,1);assert.equal(h.timers.size,0);
+  assert.equal(h.video.paused,true);assert.equal(h.video.currentTime,18);
+  assert.equal(h.video.playbackRate,1.5);assert.equal(h.video.volume,.3);assert.equal(h.video.muted,true);
+  h.video.onseeked();assert.equal(h.ready.length,1);
+});
+
+test('a missing seeked signal cannot reveal a stale, seeking or wrongly positioned frame',async()=>{
+  for(const action of ['switch','dispose','seeking','wrong-time','no-data']){
+    const h=harness(undefined,undefined,undefined,{time:12,paused:true});
+    await h.player.select('original');
+    h.video.readyState=3;h.video.seeking=false;h.video.onloadedmetadata();h.video.oncanplay();
+    const settle=[...h.timers.values()][0];assert.ok(settle);
+    if(action==='switch')await h.player.select('low');
+    if(action==='dispose')h.player.dispose();
+    if(action==='seeking')h.video.seeking=true;
+    if(action==='wrong-time')h.video.currentTime=0;
+    if(action==='no-data')h.video.readyState=1;
+    settle();assert.equal(h.ready.length,0,action);assert.equal(h.video.paused,true,action);
+  }
+});
+
 test('the native pause control during an outstanding restore is never treated as a stall', async () => {
   const h = harness(undefined, undefined, undefined, { time: 45, paused: false });
   h.video.play = function () { this.paused = false; return new Promise(() => {}); };
