@@ -18,6 +18,22 @@ window.TaktComposerDrafts = ({
   };
 
   const composerKey = (chatId, userId = getState()?.current_user?.id) => `${Number(userId)}:${Number(chatId)}`;
+  const sameAdmission = (record, chat) => Number(record?.eventsAfter || 0) === Number(chat?.events_after || 0);
+  const retireGroupDraft = (chatId, userId) => {
+    const key = composerKey(chatId, userId);
+    composerDraftCursors.delete(key);
+    const record = localComposerDrafts.get(key);
+    localComposerDrafts.delete(key);
+    composerAttachmentDrafts.get(chatId)?.forEach(releaseComposerAttachment);
+    composerAttachmentDrafts.delete(chatId);
+    if (!record) return;
+    // Replace only this admission's pending transfer, text and attachment
+    // references. Do not leave a restartable send after posting is revoked.
+    const empty = { key, userId, chatId, eventsAfter: record.eventsAfter, retired: true, body: '', reply: null,
+      attachments: [], dirty: false, updatedAt: Math.max(Date.now(), Number(record.updatedAt || 0) + 1) };
+    writeComposerJournal(empty);
+    void writeComposerRecord(empty).catch(showComposerSaveError);
+  };
   // A mutation acknowledgement can overtake both the event stream and a state
   // request. Fence only draft updates; unrelated realtime events must still run.
   const composerDraftCursors = new Map();
@@ -30,8 +46,22 @@ window.TaktComposerDrafts = ({
     if (Number(state?.current_user?.id) !== userId) return;
     const staleChatIds = new Set();
     const cursor = Number(nextState.event_cursor || 0);
+    const groups = new Map();
     for (const chat of nextState.chats || []) {
-      if (!(cursor >= (composerDraftCursors.get(composerKey(chat.id, userId)) || 0))) staleChatIds.add(Number(chat.id));
+      if (chat.kind === 'group' && !chat.feed_key) groups.set(Number(chat.id), chat);
+      if (chat.current_role !== 'restricted' && cursor < (composerDraftCursors.get(composerKey(chat.id, userId)) || 0)) {
+        staleChatIds.add(Number(chat.id));
+      }
+    }
+    for (const prior of state.chats || []) {
+      if (prior.kind !== 'group' || prior.feed_key) continue;
+      const id = Number(prior.id), chat = groups.get(id);
+      if (!chat || (chat.current_role === 'restricted' && prior.current_role !== 'restricted')
+          || Number(prior.events_after || 0) !== Number(chat.events_after || 0)
+          || Number(prior.history_after || 0) !== Number(chat.history_after || 0)) {
+        staleChatIds.delete(id);
+        retireGroupDraft(id, userId);
+      }
     }
     if (!staleChatIds.size) return;
     const acknowledgedByChat = new Map();
@@ -79,7 +109,8 @@ window.TaktComposerDrafts = ({
       const key = composerJournalKey(snapshot.key), raw = localStorage.getItem(key);
       const cached = writeComposerJournal.last;
       const previous = cached?.key === key && cached.raw === raw ? cached.value : JSON.parse(raw || 'null');
-      if (previous?.updatedAt > snapshot.updatedAt) return;
+      if (previous?.updatedAt > snapshot.updatedAt || (snapshot.retired && previous
+          && Number(previous.eventsAfter || 0) !== Number(snapshot.eventsAfter || 0))) return;
       const { attachments, pendingItems, ...text } = snapshot;
       const value = { ...text, attachmentIds: (attachments || []).map((attachment) => attachment.id) };
       const serialized = JSON.stringify(value);
@@ -93,7 +124,7 @@ window.TaktComposerDrafts = ({
     chatId = Number(chatId);
     if (!userId || !chatId) return null;
     const chat = getState()?.chats?.find((item) => Number(item.id) === chatId);
-    if (chat?.read_only || chat?.feed_key) return null;
+    if (!chat || chat.read_only || chat.feed_key) return null;
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
     if (chatId !== Number(getChatId())) return previous || null;
     const attachments = composerDraftAttachments(chatId);
@@ -103,6 +134,7 @@ window.TaktComposerDrafts = ({
         && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler) && attachment.compression === attachments[index].compression)) return previous;
     const snapshot = {
       key, userId, chatId, body: messageInput.value, reply: reply ? { ...reply } : null,
+      ...(chat.kind === 'group' ? { eventsAfter: Number(chat.events_after || 0) } : {}),
       attachments: attachments.map(({ id, file, kind, spoiler, compression }) => ({ id, file, kind, spoiler, compression })),
       revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: true,
     };
@@ -122,14 +154,22 @@ window.TaktComposerDrafts = ({
     if (!database) throw new Error('Local draft storage unavailable');
     const records = await waitForClientOperation(indexedRequest(database.transaction('drafts').objectStore('drafts').index('userId').getAll(userId)));
     if (Number(getState()?.current_user?.id) !== userId || token !== composerRestoreToken) return;
-    const merged = new Map(records.map((record) => [record.key, record]));
+    // Filter both stores before merging. An older pending file transfer
+    // must not replace a fresh text journal belonging to a later admission.
+    const chats = new Map(getState().chats.map(chat => [Number(chat.id), chat]));
+    const allowed = record => {
+      const chat = chats.get(record.chatId);
+      return !record.retired && chat && chat.current_role !== 'restricted' && sameAdmission(record, chat);
+    };
+    const merged = new Map(records.filter(allowed).map(record => [record.key, record]));
     try {
       for (let index = 0; index < localStorage.length; index += 1) {
         const journalKey = localStorage.key(index);
         if (!journalKey?.startsWith(`takt.composer.text.${userId}:`)) continue;
         let journal;
         try { journal = JSON.parse(localStorage.getItem(journalKey)); } catch { continue; }
-        if (!journal || journal.userId !== userId || !Number.isSafeInteger(journal.chatId) || journal.key !== composerKey(journal.chatId, userId)) continue;
+        if (!journal || journal.userId !== userId || !Number.isSafeInteger(journal.chatId)
+            || journal.key !== composerKey(journal.chatId, userId) || !allowed(journal)) continue;
         const stored = merged.get(journal.key);
         const attachments = (stored?.attachments || []).filter((attachment) => !Array.isArray(journal.attachmentIds) || journal.attachmentIds.includes(attachment.id));
         if (stored?.pendingItems && journal.updatedAt > stored.updatedAt) merged.set(journal.key, { ...stored, recoveredDraft: { ...journal, attachments } });
@@ -141,7 +181,7 @@ window.TaktComposerDrafts = ({
     for (const record of merged.values()) {
       if (Number(getState()?.current_user?.id) !== userId || token !== composerRestoreToken) return;
       const chat = getState().chats.find((item) => Number(item.id) === record.chatId);
-      if (!chat || chat.current_role === 'restricted') continue;
+      if (!chat || chat.current_role === 'restricted' || !sameAdmission(record, chat)) continue;
       if (record.reply?.id <= chat.history_after) record.reply = null;
       if (record.editingDraft?.reply?.id <= chat.history_after) record.editingDraft.reply = null;
       localComposerDrafts.set(record.key, record);
@@ -186,7 +226,8 @@ window.TaktComposerDrafts = ({
         if (Number(getState()?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
             || localComposerDrafts.get(snapshot.key)?.pendingItems || composerSendLocks.has(snapshot.key)) return;
         const chat = getState()?.chats?.find(item => Number(item.id) === snapshot.chatId);
-        if (chat?.current_role === 'restricted' || snapshot.reply?.id <= chat?.history_after) return;
+        if (!chat || chat.current_role === 'restricted' || !sameAdmission(snapshot, chat)
+            || snapshot.reply?.id <= chat.history_after) return;
         const empty = !snapshot.body.trim() && !snapshot.reply?.id;
         await enqueueOutboxOperation({ key: `draft-${snapshot.userId}-${snapshot.chatId}`, chatId: snapshot.chatId,
           method: empty ? 'DELETE' : 'PUT', url: `/api/chats/${snapshot.chatId}/draft`, operation: 'draft',
@@ -222,9 +263,10 @@ window.TaktComposerDrafts = ({
   };
 
   const applyDraft = (chatId) => {
-    const local = localComposerDrafts.get(composerKey(chatId));
     const remote = (getState()?.drafts || []).find((item) => item.chat_id === chatId);
     const chat = getState()?.chats?.find(item => Number(item.id) === Number(chatId));
+    const stored = localComposerDrafts.get(composerKey(chatId));
+    const local = sameAdmission(stored, chat) ? stored : null;
     const draft = chat?.current_role === 'restricted' ? null
       : local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
     applyingComposerDraft = true;

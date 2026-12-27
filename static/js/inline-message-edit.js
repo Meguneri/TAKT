@@ -18,6 +18,14 @@ window.TaktInlineMessageEdit = ({
   // can be suspended; never copy another account's record into the editor.
   const inlineMessageDrafts = new Map();
   const inlineMessageDraftUsers = new Set();
+  const editAllowed = (chatId, messageId, eventsAfter) => {
+    const chats = getState()?.chats;
+    if (!chats) return true;
+    const chat = chats.find(item => Number(item.id) === Number(chatId));
+    return Boolean(chat && !chat.read_only && chat.current_role !== 'restricted'
+      && Number(messageId) > Number(chat.history_after || 0)
+      && Number(eventsAfter || 0) === Number(chat.events_after || 0));
+  };
   const inlineMessageDraftKey = (userId, chatId, messageId) => `takt.message-edit.${userId}:${chatId}:${messageId}`;
   const readInlineMessageDraft = (chatId, messageId = null) => {
     const userId = Number(getState()?.current_user?.id);
@@ -41,10 +49,14 @@ window.TaktInlineMessageEdit = ({
       } catch { /* The in-memory copy still survives conversation eviction. */ }
     }
     const id = Number(chatId);
-    if (messageId) return inlineMessageDrafts.get(inlineMessageDraftKey(userId, id, messageId)) || null;
+    if (messageId) {
+      const draft = inlineMessageDrafts.get(inlineMessageDraftKey(userId, id, messageId));
+      return draft && editAllowed(id, messageId, draft.eventsAfter) ? draft : null;
+    }
     let latest = null;
     for (const draft of inlineMessageDrafts.values()) {
-      if (draft.userId === userId && draft.chatId === id && (!latest || draft.updatedAt > latest.updatedAt)) latest = draft;
+      if (draft.userId === userId && draft.chatId === id && (!latest || draft.updatedAt > latest.updatedAt)
+          && editAllowed(id, draft.messageId, draft.eventsAfter)) latest = draft;
     }
     return latest;
   };
@@ -60,11 +72,13 @@ window.TaktInlineMessageEdit = ({
   };
   const captureInlineMessageDraft = (form) => {
     if (!form?.isConnected || form.dataset.editClosed === 'true' || form.dataset.saving === 'true'
-      || Number(form.dataset.editOwner) !== Number(getState()?.current_user?.id)) return null;
+      || Number(form.dataset.editOwner) !== Number(getState()?.current_user?.id)
+      || !editAllowed(form.dataset.chatId, form.dataset.messageId, form.dataset.eventsAfter)) return null;
     const input = form.querySelector('.inline-message-edit-input');
     if (!input) return null;
     const previous = readInlineMessageDraft(Number(form.dataset.chatId), Number(form.dataset.messageId));
     const draft = { ...previous, userId: Number(form.dataset.editOwner), chatId: Number(form.dataset.chatId),
+      eventsAfter: Number(form.dataset.eventsAfter || 0),
       messageId: Number(form.dataset.messageId), originalBody: form.dataset.originalBody || '', body: input.value,
       selectionStart: input.selectionStart, selectionEnd: input.selectionEnd, selectionDirection: input.selectionDirection,
       updatedAt: Date.now() };
@@ -144,6 +158,7 @@ window.TaktInlineMessageEdit = ({
   const saveInlineMessageEdit = (form) => {
     if (!form || form.dataset.saving === 'true') return;
     if (Number(form.dataset.editOwner) !== Number(getState()?.current_user?.id)) return;
+    if (!editAllowed(form.dataset.chatId, form.dataset.messageId, form.dataset.eventsAfter)) return;
     syncInlineMessageEditConflict(form);
     if (form.dataset.conflict === 'true') return;
     const input = form.querySelector('.inline-message-edit-input');
@@ -203,6 +218,8 @@ window.TaktInlineMessageEdit = ({
     form.dataset.messageId = String(messageId);
     form.dataset.originalBody = draft?.originalBody ?? message.body ?? '';
     form.dataset.chatId = String(message.chat_id || getActiveChatId());
+    const chat = getState()?.chats?.find(item => Number(item.id) === Number(form.dataset.chatId));
+    form.dataset.eventsAfter = String(chat?.events_after || 0);
     form.dataset.editOwner = String(getState()?.current_user?.id || '');
     form.setAttribute('aria-label', tr('Изменить текст', 'Edit text'));
     let input = make('textarea', 'inline-message-edit-input');

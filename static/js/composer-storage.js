@@ -180,7 +180,11 @@ window.TaktComposerStorage = ({
           const store = transaction.objectStore('drafts');
           const read = store.get(record.key);
           read.addEventListener('success', () => {
-            try { if (!read.result || record.updatedAt >= read.result.updatedAt) store.put(record); }
+            try {
+              const prior = read.result;
+              if (prior && record.retired && Number(record.eventsAfter || 0) !== Number(prior.eventsAfter || 0)) return;
+              if (!prior || record.updatedAt >= prior.updatedAt) store.put(record);
+            }
             catch (error) { transaction.abort(); reject(error); }
           });
         });

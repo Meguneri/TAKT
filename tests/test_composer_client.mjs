@@ -190,6 +190,71 @@ test('leaving a read-only feed stores no draft and preserves an ordinary chat dr
   assert.equal(h.context.localComposerDrafts.get('1:7'), ordinary);
 });
 
+test('group drafts and every send item stay bound to the same admission', async () => {
+  const { context, db } = harness();
+  const member = { id: 7, kind: 'group', current_role: 'member', history_after: 0, events_after: 13 };
+  context.serverState.chats = [member];
+  context.messageInput.value = 'Отправить в эту группу';
+  await context.api.persistDraft();
+  assert.equal(db.drafts.get('1:7').eventsAfter, 13);
+  const resumed = harness(db).context;
+  resumed.serverState.chats = [member];
+  await resumed.api.restoreComposerDrafts();
+  resumed.api.applyDraft(7);
+  assert.equal(resumed.messageInput.value, context.messageInput.value);
+  const rejoined = harness(db).context;
+  rejoined.serverState.chats = [{ ...member, events_after: 32 }];
+  await rejoined.api.restoreComposerDrafts();
+  rejoined.api.applyDraft(7);
+  assert.equal(rejoined.messageInput.value, '');
+  assert.equal(rejoined.localComposerDrafts.has('1:7'), false);
+  await context.api.sendMessage();
+  const items = [...context.outboxMemory.values()];
+  assert.deepEqual(items.map(item => [item.type, item.eventsAfter]), [['text', 13], ['operation', 13]]);
+});
+
+test('a changed group role or admission retires the previous draft without touching other chats', async () => {
+  for (const change of [{current_role: 'restricted', read_only: true}, {events_after: 42}, null]) {
+    const { context } = harness();
+    const group = {id:7, kind:'group', current_role:'member', events_after:12};
+    context.serverState.chats = [group, {id:8}];
+    context.composerAttachmentDrafts.set(7, [{id:'photo', kind:'image', file:new File(['x'], 'user.jpg')}]);
+    context.messageInput.value = 'Личный черновик';
+    await context.api.persistDraft();
+    const other = {key:'1:8', chatId:8, body:'Сохранить', attachments:[]};
+    context.localComposerDrafts.set('1:8', other);
+    const next = {current_user:{id:1}, chats:[...(change ? [{...group,...change}] : []),{id:8}], drafts:[]};
+    context.api.preserveAcknowledgedDrafts(next);
+    assert.equal(context.localComposerDrafts.has('1:7'), false);
+    assert.equal(context.composerAttachmentDrafts.has(7), false);
+    assert.equal(context.localComposerDrafts.get('1:8'), other);
+  }
+});
+
+test('a group photo finishing preparation after reentry cannot replace the new composer', async () => {
+  const { context } = harness();
+  const old = {id:7,kind:'group',current_role:'member',events_after:8};
+  context.serverState.chats = [old];
+  context.composerAttachmentDrafts.set(7, [{id:'old-photo',kind:'image',file:new File(['old'],'image.jpg')}]);
+  context.messageInput.value = 'Ранее';
+  let ready, finish;
+  const started = new Promise(resolve => { ready = resolve; });
+  context.prepareAttachmentForUpload = async (file,kind) => {
+    ready();
+    return new Promise(resolve => { finish = () => resolve({file,kind,clientId:'old-photo'}); });
+  };
+  const sent = context.api.sendMessage();
+  await started;
+  const next = {current_user:{id:1},chats:[{...old,events_after:38}],drafts:[]};
+  context.api.preserveAcknowledgedDrafts(next);
+  context.serverState = next;
+  context.messageInput.value = 'После вступления';
+  finish();
+  await sent;
+  assert.equal(context.outboxMemory.size, 0);
+  assert.equal(context.messageInput.value, 'После вступления');
+});
+
 test('drop quality survives draft storage, restart and preparation independently of the global switch', async () => {
   const h=harness();
   h.context.composerAttachmentDrafts.set(7,[{id:'original',file:new File(['original-bytes'],'photo.jpg',{type:'image/jpeg'}),kind:'image',compression:false}]);

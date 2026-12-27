@@ -212,12 +212,19 @@ test('group typing status keeps identities and only a new author reply stops typ
  const headerStatus={classList:{toggle(){}},textContent:''};
  const panelClasses=new Set();
  const chatPanel={classList:{toggle(name,on){if(on)panelClasses.add(name);else panelClasses.delete(name);},remove(name){panelClasses.delete(name);}}};
+ const groupAction={};
  const context=vm.createContext({remoteTypingByChat,activeChatId:1,renderedChatId:1,
-  serverState:{chats:[{id:1,kind:'group',title:'Группа'}]},typingIndicatorLabel,
+  app:{querySelector:key=>key==='[data-group-action]'?groupAction:null},
+  serverState:{chats:[{id:1,kind:'group',title:'Группа',current_role:'admin',pending_requests:2}]},typingIndicatorLabel,
   headerStatus,chatPanel,syncHeaderPresence(){},formatPresence:()=>'',tr:ru=>ru,
   currentView:'chats',syncChatCardStatus(){},Date});
  vm.runInContext('const getChatId = () => activeChatId, getState = () => serverState, getView = () => currentView;\n'+section('  const activeRemoteTypers =','  const scheduleTypingExpiry =',presenceSource)+'globalThis.refresh=refreshHeaderStatus;globalThis.settle=settleRemoteTyping;',context);
  context.refresh();
+ assert.equal(headerStatus.textContent,'Аня, Борис печатают');
+ assert.equal(groupAction.textContent,'Участники и заявки · 2');
+ context.serverState.chats[0].current_role='member';
+ context.refresh();
+ assert.equal(groupAction.textContent,'Участники');
  assert.equal(headerStatus.textContent,'Аня, Борис печатают');
  assert.equal(typingIndicatorLabel.textContent,'печатает');
  assert.ok(panelClasses.has('is-peer-composing'));

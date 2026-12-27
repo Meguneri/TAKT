@@ -11,6 +11,13 @@ window.TaktComposerSend = ({
   messageTextLength, messageTextLimit, waitForClientOperation, openChat, getState, getChatId, getCompressUploads,
   prepareAttachmentForUpload, renderComposerAttachments, clearComposerAttachments, syncHotsComposerPreview,
 }) => {
+  const lostPostingAccess = snapshot => {
+    if (snapshot.eventsAfter == null) return false;
+    const state = getState();
+    if (Number(state?.current_user?.id) !== snapshot.userId) return true;
+    const chat = state.chats?.find(item => Number(item.id) === snapshot.chatId);
+    return !chat || chat.read_only || Number(chat.events_after || 0) !== snapshot.eventsAfter;
+  };
   const volatileAttachmentTransfer = (snapshot, error) => Boolean(
     snapshot?.pendingItems?.some((item) => ['attachment', 'album'].includes(item.type))
     && attachmentStorageUnavailable(error)
@@ -49,6 +56,7 @@ window.TaktComposerSend = ({
     const body = snapshot.body.trim();
     return groups.map((item, index) => ({
       ...item, userId: snapshot.userId, chatId: snapshot.chatId,
+      ...(snapshot.eventsAfter != null ? { eventsAfter: snapshot.eventsAfter } : {}),
       body: item.type === 'text' || (index === 0 && body) ? body : item.fileName || tr('Медиа', 'Media'),
       reply: index === 0 ? snapshot.reply : null, createdAt: new Date(Date.now() + index).toISOString(),
       status: 'queued', attempts: 0, nextAttemptAt: 0, progress: 0,
@@ -69,7 +77,7 @@ window.TaktComposerSend = ({
   };
   const finishComposerTransfer = async (snapshot, beforeRender = null) => {
     const items = snapshot.pendingItems;
-    if (!items?.length) return;
+    if (!items?.length || lostPostingAccess(snapshot)) return;
     const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
     const pendingAdditions = items.filter((item) => !existing.has(item.clientId));
     // The Android composer already detached picker-backed Files for its own
@@ -80,6 +88,7 @@ window.TaktComposerSend = ({
     // A previous send may finish while this transfer is in progress. Its
     // flush must not discover a new photo before that photo can be painted.
     await Promise.all(additions.map(prepareOutboxPreviewFrames));
+    if (lostPostingAccess(snapshot)) return;
     let queuedAdditions = additions;
     if (!snapshot.volatileTransfer) {
       try {
@@ -96,6 +105,7 @@ window.TaktComposerSend = ({
       queuedAdditions = additions.map((item) => ({ ...item, volatile: true }));
       showVolatileAttachmentWarning();
     }
+    if (lostPostingAccess(snapshot)) return;
     queuedAdditions.forEach((item) => outboxMemory.set(item.clientId, item));
     const current = localComposerDrafts.get(snapshot.key);
     const recovered = current?.pendingItems && current.clearRevision === snapshot.clearRevision
@@ -127,7 +137,7 @@ window.TaktComposerSend = ({
     const chatId = Number(getChatId()), userId = Number(getState()?.current_user?.id);
     if (!chatId || !userId || composerSendLocks.has(composerKey(chatId))) return;
     const chat = getState()?.chats?.find((item) => Number(item.id) === chatId);
-    if (chat?.read_only || chat?.feed_key) return;
+    if (!chat || chat.read_only || chat.feed_key) return;
     let snapshot = localComposerDrafts.get(composerKey(chatId));
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
     if (!snapshot || (!snapshot.body.trim() && !snapshot.reply?.id && !snapshot.attachments.length)) return;
@@ -147,9 +157,11 @@ window.TaktComposerSend = ({
       if (!snapshot.pendingItems) {
         if (Number(getChatId()) === chatId) renderComposerAttachments(chatId);
         const items = await prepareAndroidOutboxFiles(await prepareComposerItems(snapshot, preparation), preparation);
+        if (lostPostingAccess(snapshot)) return;
         if (preparation.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
         const clearRevision = crypto.randomUUID();
         items.push({ clientId: crypto.randomUUID(), userId, chatId, type: 'operation', operation: 'draft',
+          ...(snapshot.eventsAfter != null ? { eventsAfter: snapshot.eventsAfter } : {}),
           method: 'DELETE', url: `/api/chats/${chatId}/draft`, draftRevision: clearRevision,
           coalesceKey: `draft-${userId}-${chatId}`, createdAt: new Date(Date.now() + items.length).toISOString(),
           status: 'queued', attempts: 0, nextAttemptAt: 0 });

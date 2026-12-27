@@ -108,7 +108,23 @@ window.TaktMessengerAccount = (runtime) => {
   const { loadState, resetStateSynchronization, invalidateStateRequests,
     getStateRequestSequence, getCommittedEventCursor } = window.TaktClientState({
     session, navigation, realtime, getView, getLocale, getInboxFilter,
-    reconcileConversationAccess: (...args) => runtime.data.reconcileConversationAccess(...args),
+    reconcileConversationAccess(previous, next) {
+      const id = Number(navigation.activeChatId);
+      const old = id && previous?.chats?.find(chat => Number(chat.id) === id);
+      const chat = old?.kind === 'group' && !old.feed_key && next.chats.find(item => Number(item.id) === id);
+      runtime.data.reconcileConversationAccess(previous, next);
+      if (!old || old.kind !== 'group' || old.feed_key || previous.current_user?.id !== next.current_user?.id) return;
+      const changed = !chat || Number(old.events_after || 0) !== Number(chat.events_after || 0)
+        || Number(old.history_after || 0) !== Number(chat.history_after || 0);
+      if (!changed && old.read_only === chat.read_only) return;
+      runtime.dialogs.closeFloatingMenus();
+      if (changed || chat.read_only) {
+        ui.recordingOwnerEpoch += 1;
+        cancelVoiceRecording();
+        runtime.dialogs.cancelInlineMessageEdit({discard: false});
+      }
+      if (chat) { applyDraft(id); syncComposerState(); }
+    },
     getCall: () => callState.currentCall, hasBackgroundPush: () => notificationDevice.enabled, invalidateRecordingOwner: () => { ui.recordingOwnerEpoch += 1; },
     resetSharedContext: () => resetSharedContext(), cancelVoiceRecording: () => cancelVoiceRecording(),
     resetReadActivity, chatPanel, remoteTypingByChat, typingIndicatorLabel, requestStartupJson, clearConversationViewCache,

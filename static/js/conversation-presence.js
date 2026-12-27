@@ -72,9 +72,21 @@ window.TaktConversationPresence = ({
     return [...entries.values()];
   };
 
+  const syncGroupAction = chat => {
+    const action = app?.querySelector('[data-group-action]');
+    if (!action) return;
+    action.hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
+    if (!action.hidden) {
+      const label = chat.current_role === 'admin' && chat.pending_requests > 0
+        ? tr('Участники и заявки', 'Members and requests') + ' · ' + Number(chat.pending_requests)
+        : tr('Участники', 'Members');
+      if (action.textContent !== label) action.textContent = label;
+    }
+  };
   const refreshHeaderStatus = () => {
     const chat = getState()?.chats.find((item) => Number(item.id) === Number(getChatId()));
     if (!chat) { chatPanel.classList.remove('is-peer-composing'); return; }
+    if (chat.kind === 'group') syncGroupAction(chat);
     syncHeaderPresence(chat);
     const typers = activeRemoteTypers(getChatId());
     chatPanel.classList.toggle('is-peer-composing', typers.length > 0);
@@ -143,7 +155,12 @@ window.TaktConversationPresence = ({
     if (!chat) return;
     const stateChat = getState()?.chats.find((item) => Number(item.id) === Number(chat.id));
     if (stateChat) {
-      Object.assign(stateChat, chat);
+      // A cached window or an older /messages request can arrive after
+      // /state has changed a role. Keep the ordered membership snapshot.
+      if (stateChat.kind === 'group' && !stateChat.feed_key && stateChat.current_role) {
+        const {current_role, read_only, history_after, events_after, pending_requests, ...summary} = chat;
+        Object.assign(stateChat, summary);
+      } else Object.assign(stateChat, chat);
       if (markRead && Number(stateChat.last_message_id || 0) <= readThrough) stateChat.unread_count = 0;
     }
     if (markRead) {
@@ -171,14 +188,7 @@ window.TaktConversationPresence = ({
       headerStatus.textContent = formatPresence(presenceChat);
     }
     refreshHeaderStatus();
-    const groupAction = app.querySelector('[data-group-action]');
-    groupAction.hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
-    if (!groupAction.hidden) {
-      const group = stateChat || chat;
-      groupAction.textContent = group.current_role === 'admin' && group.pending_requests > 0
-        ? tr('Участники и заявки', 'Members and requests') + ' · ' + Number(group.pending_requests)
-        : tr('Участники', 'Members');
-    }
+    syncGroupAction(stateChat || chat);
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 

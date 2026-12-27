@@ -29,6 +29,22 @@ test('inline edit preserves original, selection and account/chat/message ownersh
   restored.context.remove(draft);assert.equal(h.records.size,1,'A stale callback cannot remove another account’s edit');
 });
 
+test('group edit recovery respects the current admission, history floor and read-only role',()=>{
+  const h=harness();
+  const chat={id:7,kind:'group',current_role:'member',events_after:4,history_after:2};
+  h.context.serverState.chats=[chat];
+  h.form.dataset.eventsAfter='4';
+  h.context.capture(h.form);
+  assert.equal(h.context.read(7,9).body,'Новая правка');
+  for(const grants of [{current_role:'restricted'}, {history_after:9}, {events_after:12}]) {
+    const loaded=harness(h.records);
+    loaded.context.serverState.chats=[{...chat,...grants}];
+    assert.equal(loaded.context.read(7,9),null);
+    assert.equal(loaded.context.read(7),null);
+    assert.equal(loaded.context.capture(h.form),null);
+  }
+});
+
 test('cancel and successful enqueue remove only their own edit and detached events cannot resurrect it',()=>{
   const h=harness();const draft=h.context.capture(h.form);
   h.context.write({...draft,messageId:10,body:'Другая правка'});
