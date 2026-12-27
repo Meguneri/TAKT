@@ -162,11 +162,13 @@ window.TaktMessengerDialogs = (runtime) => {
     resetPeerProfile();
   };
 
-  const { openSearch, closeSearch, resetSearch, isMessageSearchShortcut, messageSearchChatScope } = window.TaktMessageSearch({
+  const { openSearch, closeSearch, resetSearch, revokeSearchAccess, isMessageSearchShortcut, messageSearchChatScope } = window.TaktMessageSearch({
     app, getState, getLocale, getActiveChatId,
     make, makeAvatar, tr, requestJson, waitForClientOperation, compactMediaPreview, attachmentPreviewLabel,
     openAppDialog, closeFloatingMenus: () => closeFloatingMenus(),
     navigateToSource: (chatId, messageId, close) => navigateToSource('search', chatId, messageId, close),
+    openSearchChat: (chatId) => { switchView('chats'); return navigateToChat(chatId); },
+    openPeopleSearch: (query) => openNewChat(query),
   });
 
   const { addPerson, openNewChat, closeNewChat, bindNewChatForm } = window.TaktPeoplePicker({
@@ -242,7 +244,7 @@ window.TaktMessengerDialogs = (runtime) => {
     markInlineMessageDraftDeleted, restoreInlineMessageDraft, invalidatePeerProfilePages, pollCallSignals,
     captureInlineMessageDraft, readInlineMessageDraft, disputeAnalysis, cancelInlineMessageEdit,
     warmPeerProfilePreview, closePinterestSpace, cancelVoiceRecording, syncCurrentUserUI, resetSharedContext,
-    showIncomingCall, resetInlineEditDrafts, endCurrentCall, resetSearch, resetSharedMaterials, bindPinterestSpace,
+    showIncomingCall, resetInlineEditDrafts, endCurrentCall, resetSearch, revokeSearchAccess, resetSharedMaterials, bindPinterestSpace,
     bindMessageShortcuts, openProfileSettings, closeProfileSettings, chooseProfileAvatar, viewProfileAvatar,
     closeAvatarCrop, applyAvatarCrop, removeProfileAvatar, openSessions, closeSessions, openSearch, openShared,
     openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview,

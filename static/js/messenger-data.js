@@ -122,6 +122,7 @@ window.TaktMessengerData = (runtime) => {
     syncGroupPolicy: (...args) => runtime.dialogs?.syncGroupPolicy?.(...args),
     suspendConversationWarm: () => runtime.conversations.suspendConversationWarm(),
     discardAccess(id) {
+      runtime.dialogs?.revokeSearchAccess?.(id);
       conversationWindows.delete(id);
       conversationRenderStart.delete(id);
       for (const message of optimisticMessagesByChat.get(id)?.values() || []) {

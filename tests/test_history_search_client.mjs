@@ -193,7 +193,7 @@ function searchHarness() {
   const context = vm.createContext({
     AbortController, URLSearchParams, searchFilters: fields, searchResults: results,
     searchStatus: node(), searchMore: node(), searchController: null, searchCursor: null, searchSpecKey: '', searchRequestToken: 0,
-    searchDialog: { open: true }, tr: (ru) => ru, getLocale: () => 'ru',
+    searchDialog: { open: true }, searchTimer: 0, searchingChats: false, tr: (ru) => ru, getLocale: () => 'ru',
     make: (_tag, _class, text) => ({ ...node(), textContent: text }), makeAvatar: node,
     compactMediaPreview: (result) => result.attachment ? { ...node(), kind: 'preview' } : null,
     attachmentPreviewLabel: (attachment, count) => count > 1 ? `Медиа · ${count}` : attachment ? 'Файл' : 'Вложение',
@@ -427,4 +427,109 @@ test('queued history scrolling neither repeats work per frame nor changes a newl
   listener();
   frames.pop()();
   assert.deepEqual(requests, [8]);
+});
+
+test('search shortcuts use native focus, leave caret editing and IME untouched, and include pagination', () => {
+  const window = {};
+  vm.runInNewContext(searchSource, {window});
+  let focused = null;
+  const control = () => ({ focus() { focused = this; } });
+  const input = control(), first = control(), last = control(), more = control();
+  const results = {querySelectorAll: () => [first, last]};
+  const move = (target, key, overrides = {}, expected = true) => {
+    let prevented = false;
+    const event = {target, key, preventDefault() { prevented = true; }, ...overrides};
+    assert.equal(window.TaktSearchKeys(event, input, results, more), expected);
+    assert.equal(prevented, expected);
+    return focused;
+  };
+  assert.equal(move(input, 'ArrowDown'), first);
+  assert.equal(move(first, 'ArrowDown'), last);
+  assert.equal(move(last, 'End'), more);
+  assert.equal(move(more, 'Home'), first);
+  assert.equal(move(first, 'ArrowUp'), input);
+  more.hidden = true;
+  assert.equal(move(input, 'ArrowUp'), last);
+  assert.equal(move(last, 'ArrowDown'), last);
+  for (const key of ['Home', 'End', 'Tab', 'ArrowLeft']) move(input, key, {}, false);
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'isComposing', 'defaultPrevented']) {
+    move(input, 'ArrowDown', {[modifier]: true}, false);
+  }
+  move(last, 'Enter', {}, false);
+  move(control(), 'ArrowDown', {}, false);
+});
+
+test('local chat search matches folded names and logins without sending a query or exposing hidden chats', async () => {
+  const {context, results, requests} = searchHarness();
+  context.getState = () => ({chats: [
+    {id: 8, kind: 'group', title: 'Счёт на встрече'},
+    {id: 9, title: 'Елена', peer_username: 'lenaProject'},
+    {id: 10, title: 'Счёт', removed_at: 'yesterday'},
+    {id: 11, title: 'Счёт', trashed_at: 'today'},
+  ]});
+  context.searchingChats = true;
+  await context.api.renderSearch('СЧЕТ');
+  assert.deepEqual(results.children.map(button => button.dataset.searchConversation), [8]);
+  await context.api.renderSearch('елена @LENAPROJECT');
+  assert.deepEqual(results.children.map(button => button.dataset.searchConversation), [9]);
+  await context.api.renderSearch('нет такого чата');
+  assert.equal(results.childElementCount, 0);
+  assert.equal(requests.length, 0);
+  assert.equal(context.searchMore.hidden, true);
+});
+
+test('revocation invalidates a pending result even after search reopens for the same chat', async () => {
+  const element = () => ({
+    ...node(), value: '', listeners: {},
+    addEventListener(name, callback) { this.listeners[name] = callback; },
+    setAttribute() {}, focus() {}, select() {},
+    replaceChildren(...items) { this.children = items; },
+  });
+  const shell = element(), scope = element(), chats = element(), filters = element(), query = element();
+  const results = element(), status = element(), more = element(), label = element();
+  const dialog = {
+    ...element(), open: false, querySelectorAll: () => [],
+    close() { this.open = false; this.listeners.close(); },
+    querySelector: name => ({'.dialog-shell': shell, '.search-scope': scope, '.search-filters': filters,
+      '[data-search-chats]': chats, '[data-search-scope-label]': label}[name] || element()),
+  };
+  const chat = {...element(), dataset: { searchFilter: 'chat_id' },
+    get options() { return this.children; },
+    get selectedOptions() { return this.children.filter(o => o.value === this.value); }};
+  const kind = {...element(), dataset: { searchFilter: 'kind' }, value: 'all'};
+  const app = {...element(), querySelectorAll: () => [chat, kind],
+    querySelector: name => ({'[data-search-dialog]': dialog, '[data-global-search]': query,
+      '[data-search-results]': results, '[data-search-status]': status, '[data-search-more]': more}[name] || element())};
+  const state = {current_user:{id:1}, chats:[{id:7, title:'old group', events_after:0}]};
+  const requests = [];
+  const window = { clearTimeout() {} };
+  vm.runInNewContext(searchSource, {window, AbortController, URLSearchParams,
+    Option: class { constructor(text, value) { this.textContent = text; this.value = value; } }});
+  const api = window.TaktMessageSearch({
+    app, getState: () => state, getActiveChatId: () => 7, closeFloatingMenus() {},
+    tr: text => text, openAppDialog: value => { value.open = true; },
+    waitForClientOperation: promise => promise,
+    requestJson: (_, options) => new Promise(resolve => requests.push({resolve, signal: options.signal})),
+  });
+  query.value = 'sensitive';
+  api.openSearch(7);
+  assert.equal(requests.length, 1);
+  api.revokeSearchAccess(7);
+  assert.ok(requests[0].signal.aborted);
+  assert.equal(dialog.open, false);
+  assert.equal(label.textContent, '');
+  assert.equal(query.value, '');
+  assert.equal(chat.options.length, 0);
+  state.chats[0] = {id:7, title:'new group', events_after:82};
+  api.openSearch(7);
+  assert.equal(label.textContent, 'new group');
+  requests[0].resolve({results:[{id: 37, chat_id:7, body: 'old content'}]});
+  await tick();
+  assert.equal(results.childElementCount, 0);
+  assert.equal(more.hidden, true);
+  assert.match(status.textContent, /Ищем/);
+  requests[1].resolve({results: [], next_before:null});
+  await tick();
+  assert.match(status.textContent, /ничего не найдено/);
+  api.resetSearch();
 });

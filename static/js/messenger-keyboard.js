@@ -47,6 +47,15 @@ window.TaktMessengerKeyboard = ({
       if (hasSession()) openSearch(messageSearchChatScope(getChatId()));
     });
     document.addEventListener('keydown', (event) => {
+      // Ctrl+K belongs to link insertion in a focused message editor.
+      // The global history shortcut also works while typing a draft.
+      if (!event.defaultPrevented && !event.isComposing && !event.altKey && event.shiftKey
+          && (event.ctrlKey || event.metaKey) && (event.code === 'KeyF' || ['f', 'а'].includes(event.key.toLowerCase())) && hasSession()) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSearch(null);
+        return;
+      }
       if (isMessageSearchShortcut(event) && hasSession()) {
         event.preventDefault();
         event.stopPropagation();
@@ -71,7 +80,12 @@ window.TaktMessengerKeyboard = ({
         if (event.key === 'Escape') { event.preventDefault(); closeMediaViewer(); }
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && hasSession()) { event.preventDefault(); openSearch(); }
+      if (!event.defaultPrevented && !event.isComposing && !event.altKey && !event.shiftKey
+          && (event.ctrlKey || event.metaKey) && (event.code === 'KeyK' || ['k', 'л'].includes(event.key.toLowerCase())) && hasSession()) {
+        event.preventDefault();
+        openSearch(null);
+        return;
+      }
       if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
         if (handleNativeBack()) event.preventDefault();
       }

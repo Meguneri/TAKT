@@ -2,9 +2,31 @@
 (() => {
 'use strict';
 
+// Native buttons keep Tab, Enter and Space behavior. Arrow keys are a shortcut
+// between the input and results, never a replacement for text-field editing.
+window.TaktSearchKeys = (event, input, results, more) => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  const fromInput = event.target === input;
+  if (fromInput ? !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)
+    : !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return false;
+  const buttons = [...results.querySelectorAll('button:not(:disabled)')];
+  if (more && !more.hidden && !more.disabled && buttons.length) buttons.push(more);
+  const index = buttons.indexOf(event.target);
+  if (!buttons.length || (!fromInput && index < 0)) return false;
+  event.preventDefault();
+  let target;
+  if (event.key === 'End' || (fromInput && event.key === 'ArrowUp')) target = buttons.at(-1);
+  else if (event.key === 'Home' || fromInput) target = buttons[0];
+  else if (event.key === 'ArrowUp') target = buttons[index - 1] || input;
+  else target = buttons[index + 1] || event.target;
+  target.focus();
+  target.scrollIntoView?.({ block: 'nearest' });
+  return true;
+};
+
 window.TaktMessageSearch = ({
   app, getState, getLocale, getActiveChatId, make, makeAvatar, tr, requestJson, waitForClientOperation,
-  compactMediaPreview, attachmentPreviewLabel, openAppDialog, closeFloatingMenus, navigateToSource,
+  compactMediaPreview, attachmentPreviewLabel, openAppDialog, closeFloatingMenus, navigateToSource, openSearchChat, openPeopleSearch,
 }) => {
   const searchDialog = app.querySelector('[data-search-dialog]');
   const globalSearch = app.querySelector('[data-global-search]');
@@ -12,6 +34,8 @@ window.TaktMessageSearch = ({
   const searchFilters = [...app.querySelectorAll('[data-search-filter]')];
   const searchStatus = app.querySelector('[data-search-status]');
   const searchMore = app.querySelector('[data-search-more]');
+  const searchChats = searchDialog.querySelector('[data-search-chats]');
+  let searchingChats = false;
   let searchController = null;
   let searchCursor = null;
   let searchSpecKey = '';
@@ -26,20 +50,28 @@ window.TaktMessageSearch = ({
   searchDialog.querySelector('.dialog-shell').addEventListener('scroll', (event) => {
     if (searchDialog.open) searchScrollTop = event.target.scrollTop;
   }, { passive: true });
-  const searchContextKey = () => JSON.stringify([Number(getState()?.current_user?.id), globalSearch.value, ...searchFilters.map(field => field.value)]);
+  const searchContextKey = () => JSON.stringify([Number(getState()?.current_user?.id), getState()?.event_cursor, globalSearch.value, ...searchFilters.map(field => field.value)]);
   const syncSearchControls = () => {
     const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
     const kind = searchFilters.find(field => field.dataset.searchFilter === 'kind').value;
+    searchChats.setAttribute('aria-pressed', String(searchingChats));
+    searchDialog.querySelector('.search-scope').hidden = searchingChats;
+    searchDialog.querySelector('.search-filters').hidden = searchingChats;
     searchDialog.querySelectorAll('[data-search-scope]').forEach(button => {
       button.disabled = button.dataset.searchScope === 'current' && !getActiveChatId();
       button.setAttribute('aria-pressed', String(button.dataset.searchScope === 'all' ? !chat.value : Boolean(chat.value) && Number(chat.value) === Number(getActiveChatId())));
     });
     searchDialog.querySelector('[data-search-scope-label]').textContent = chat.value
       ? chat.selectedOptions[0]?.textContent || '' : tr('По всей истории ваших чатов', 'Across your chat history');
-    searchDialog.querySelectorAll('[data-search-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.searchKind === kind)));
+    searchDialog.querySelectorAll('[data-search-kind]').forEach(button => button.setAttribute('aria-pressed', String(!searchingChats && button.dataset.searchKind === kind)));
+  };
+  const clearFilters = () => {
+    searchFilters.forEach(field => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
   };
   const openSearch = (chatId = undefined) => {
     closeFloatingMenus();
+    if (chatId !== undefined) searchingChats = false;
+    if (chatId === null) clearFilters();
     const chatFilter = searchFilters.find((field) => field.dataset.searchFilter === 'chat_id');
     const selected = chatId === undefined ? chatFilter.value : chatId === null ? '' : String(chatId);
     chatFilter.replaceChildren(new Option(tr('Все чаты', 'All chats'), ''));
@@ -47,10 +79,11 @@ window.TaktMessageSearch = ({
     chatFilter.value = [...chatFilter.options].some((option) => option.value === selected) ? selected : '';
     syncSearchControls();
     openAppDialog(searchDialog);
-    if (retainedSearch?.key === searchContextKey()) {
+    if (!searchingChats && retainedSearch?.key === searchContextKey()) {
       searchDialog.querySelector('.dialog-shell').scrollTop = retainedSearch.scroll; searchMore.disabled = false;
     } else void renderSearch(globalSearch.value);
-    window.setTimeout(() => { if (searchDialog.open) globalSearch.focus({ preventScroll: true }); }, 30);
+    globalSearch.focus({ preventScroll: true });
+    globalSearch.select();
   };
 
   const searchParameters = (query) => {
@@ -141,13 +174,45 @@ window.TaktMessageSearch = ({
     return { label: selected.label, parts };
   };
 
+  const renderChatMatches = (query) => {
+    const fold = value => String(value || '').normalize('NFKC').toLowerCase().replace(/ё/g, 'е');
+    const words = fold(query).trim().split(/\s+/).filter(Boolean);
+    for (const chat of getState()?.chats || []) {
+      if (chat.removed_at || chat.trashed_at) continue;
+      const name = fold(chat.title + (chat.peer_username ? ' @' + chat.peer_username : ''));
+      if (!words.every(word => name.includes(word))) continue;
+      const button = make('button', 'search-source');
+      button.type = 'button';
+      button.dataset.searchConversation = chat.id;
+      const copy = make('div', 'search-source-copy');
+      const heading = make('span', 'search-source-heading');
+      heading.append(make('strong', '', chat.title));
+      const label = chat.peer_username ? '@' + chat.peer_username : chat.kind === 'group'
+        ? tr('Группа', 'Group') : tr('Чат', 'Chat');
+      copy.append(heading, make('span', '', label));
+      button.append(makeAvatar('avatar avatar-blue', chat.avatar, chat.title), copy);
+      searchResults.append(button);
+    }
+    const count = searchResults.childElementCount;
+    searchStatus.textContent = count ? tr(`Найдено чатов — ${count}`, `Chats found — ${count}`)
+      : tr('Чатов с таким названием нет.', 'No chats match this name.');
+  };
+
   const renderSearch = async (query, append = false) => {
+    if (searchTimer) { window.clearTimeout(searchTimer); searchTimer = 0; }
+    const focusAppended = append && globalThis.document?.activeElement === searchMore;
+    let firstAppended;
     const requestToken = ++searchRequestToken;
     searchController?.abort();
     const controller = new AbortController(); searchController = controller;
     searchMore.hidden = true; searchMore.disabled = true;
     if (!append) { searchResults.replaceChildren(); searchCursor = null; }
     try {
+      if (searchingChats) {
+        searchSpecKey = '';
+        renderChatMatches(query);
+        return;
+      }
       const params = searchParameters(query);
       const spec = params.toString();
       if (append && spec !== searchSpecKey) {
@@ -181,6 +246,7 @@ window.TaktMessageSearch = ({
           copy.append(heading, excerptNode);
           card.append(avatar); if (preview) { card.classList.add('has-preview'); card.append(preview); }
           card.append(copy, make('time', '', new Date(result.created_at).toLocaleDateString(getLocale() === 'en' ? 'en-GB' : 'ru-RU')));
+          firstAppended ||= card;
           searchResults.append(card);
         });
         const nextCursor = data.next_before == null ? null : Number(data.next_before);
@@ -192,7 +258,8 @@ window.TaktMessageSearch = ({
       }
       searchMore.dataset.append = 'true'; searchMore.hidden = !searchCursor;
       searchMore.textContent = searchResults.childElementCount ? tr('Показать ещё', 'Show more') : tr('Продолжить поиск', 'Keep searching');
-      searchStatus.textContent = searchResults.childElementCount ? tr('Сначала новые сообщения.', 'Newest messages first.')
+      const count = searchResults.childElementCount;
+      searchStatus.textContent = count ? tr(`Показано сообщений — ${count}. Сначала новые.`, `Messages shown — ${count}. Newest first.`)
         : searchCursor ? tr('В этой части истории совпадений нет. Можно продолжить поиск.', 'No matches in this part of history. You can keep searching.')
           : tr('По заданным условиям ничего не найдено.', 'No messages match these filters.');
     } catch (error) {
@@ -203,15 +270,33 @@ window.TaktMessageSearch = ({
     } finally {
       if (requestToken === searchRequestToken) {
         searchResults.classList.remove('is-loading'); searchMore.disabled = false; searchController = null;
+        if (focusAppended && searchDialog.open && [document.body, searchMore].includes(document.activeElement)) {
+          (firstAppended || (!searchMore.hidden && searchMore) || globalSearch).focus();
+        }
       }
     }
   };
 
   const scheduleSearch = () => {
     ++searchRequestToken; searchController?.abort();
+    searchResults.replaceChildren();
+    searchMore.hidden = true;
+    searchStatus.textContent = '';
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => { searchTimer = 0; void renderSearch(globalSearch.value); }, 220);
   };
+  searchChats.addEventListener('click', () => {
+    searchingChats = !searchingChats;
+    syncSearchControls();
+    void renderSearch(globalSearch.value);
+    globalSearch.focus();
+    globalSearch.select();
+  });
+  searchDialog.querySelector('[data-search-people]').addEventListener('click', () => {
+    const query = globalSearch.value;
+    closeSearch();
+    openPeopleSearch(query);
+  });
   searchFilters.forEach((field) => field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', () => { syncSearchControls(); scheduleSearch(); }));
   searchDialog.querySelectorAll('[data-search-scope]').forEach(button => button.addEventListener('click', () => {
     const chat = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
@@ -221,7 +306,7 @@ window.TaktMessageSearch = ({
   searchMore.addEventListener('click', () => void renderSearch(globalSearch.value, searchMore.dataset.append === 'true'));
   searchDialog.addEventListener('close', () => {
     if (searchDialog.open) return;
-    retainedSearch = !searchController && !searchTimer ? { key: searchContextKey(), scroll: searchScrollTop } : null;
+    retainedSearch = !searchController && !searchTimer && !searchingChats && searchSpecKey ? { key: searchContextKey(), scroll: searchScrollTop } : null;
     ++searchRequestToken; searchController?.abort(); window.clearTimeout(searchTimer); searchTimer = 0;
   });
   searchDialog.addEventListener('keydown', (event) => {
@@ -230,14 +315,33 @@ window.TaktMessageSearch = ({
       closeSearch();
       return;
     }
-    if (event.key === 'Enter' && event.target.matches('input')) { event.preventDefault(); window.clearTimeout(searchTimer); searchTimer = 0; void renderSearch(globalSearch.value); }
+    if (window.TaktSearchKeys(event, globalSearch, searchResults, searchMore)) return;
+    if (event.key === 'Enter' && event.target.matches('input') && !event.isComposing && !event.defaultPrevented) {
+      event.preventDefault();
+      const pending = renderSearch(globalSearch.value);
+      const token = searchRequestToken;
+      pending.then(() => {
+        if (searchDialog.open && token === searchRequestToken && document.activeElement === globalSearch) {
+          searchResults.querySelector('button')?.focus();
+        }
+      });
+    }
   });
   app.querySelector('[data-search-reset]').addEventListener('click', () => {
-    searchFilters.forEach((field) => { field.value = field.dataset.searchFilter === 'kind' ? 'all' : ''; });
+    clearFilters();
     syncSearchControls();
     void renderSearch(globalSearch.value);
   });
   searchResults.addEventListener('click', (event) => {
+    const chat = event.target.closest('[data-search-conversation]');
+    if (chat) {
+      const id = Number(chat.dataset.searchConversation);
+      if (getState()?.chats?.some(item => Number(item.id) === id && !item.trashed_at && !item.removed_at)) {
+        closeSearch();
+        void openSearchChat(id);
+      }
+      return;
+    }
     const source = event.target.closest('[data-search-message-id]');
     if (!source) return;
     const chatId = Number(source.dataset.searchChatId);
@@ -251,7 +355,8 @@ window.TaktMessageSearch = ({
     const hint = event.target.closest('[data-search-kind]');
     if (hint) {
       const filter = searchFilters.find(field => field.dataset.searchFilter === 'kind');
-      filter.value = filter.value === hint.dataset.searchKind ? 'all' : hint.dataset.searchKind;
+      filter.value = !searchingChats && filter.value === hint.dataset.searchKind ? 'all' : hint.dataset.searchKind;
+      searchingChats = false;
       syncSearchControls(); void renderSearch(globalSearch.value);
     }
   });
@@ -266,7 +371,26 @@ window.TaktMessageSearch = ({
     window.clearTimeout(searchTimer);
     searchTimer = 0;
     retainedSearch = null;
+    searchSpecKey = '';
+    searchCursor = null;
+    searchScrollTop = 0;
+    searchStatus.textContent = '';
+    searchResults.classList.remove('is-loading');
     searchResults.replaceChildren();
+    searchMore.hidden = true;
+    searchingChats = false;
+    globalSearch.value = '';
+    clearFilters();
+    searchFilters.find(field => field.dataset.searchFilter === 'chat_id').replaceChildren();
+    searchDialog.querySelector('[data-search-scope-label]').textContent = '';
+    closeSearch();
+  };
+
+  const revokeSearchAccess = (id) => {
+    const filter = searchFilters.find(field => field.dataset.searchFilter === 'chat_id');
+    const affected = searchingChats || !filter.value || Number(filter.value) === Number(id);
+    if (affected) resetSearch();
+    else [...filter.options].find(option => Number(option.value) === Number(id))?.remove();
   };
 
   const isMessageSearchShortcut = (event) => !event.altKey && !event.shiftKey
@@ -274,6 +398,6 @@ window.TaktMessageSearch = ({
     && (event.code === 'KeyF' || ['f', 'а'].includes(event.key.toLowerCase()));
   const messageSearchChatScope = (chatId) => Number(chatId) || null;
 
-  return { openSearch, closeSearch, resetSearch, isMessageSearchShortcut, messageSearchChatScope };
+  return { openSearch, closeSearch, resetSearch, revokeSearchAccess, isMessageSearchShortcut, messageSearchChatScope };
 };
 })();

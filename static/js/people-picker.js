@@ -6,6 +6,7 @@ window.TaktPeoplePicker = ({
   loadState, navigateToChat, switchView, getSessionGeneration,
 }) => {
   const peopleResults = app.querySelector('[data-people-results]');
+  const peopleStatus = app.querySelector('[data-people-status]');
   const groupTitle = app.querySelector('[data-group-title]');
   const errorBox = app.querySelector('[data-new-chat-error]');
   const submitButton = newChatForm.querySelector('[type="submit"]');
@@ -21,6 +22,7 @@ window.TaktPeoplePicker = ({
 
   const resetPeopleSearch = () => {
     cancelPeopleSearch();
+    peopleStatus.textContent = '';
     peopleResults.replaceChildren(make('p', '', tr('Введите имя — Такт покажет зарегистрированных пользователей.', 'Enter a name to find registered Takt users.')));
   };
 
@@ -33,6 +35,9 @@ window.TaktPeoplePicker = ({
     try {
       const data = await requestJson(`/api/users?q=${encodeURIComponent(query)}`);
       if (!current()) return;
+      peopleStatus.textContent = data.users.length
+        ? tr(`Найдено пользователей — ${data.users.length}`, `Users found — ${data.users.length}`)
+        : tr('Никого не нашли. Проверьте логин.', 'No one was found. Check the username.');
       if (!data.users.length) {
         peopleResults.replaceChildren(make('p', '', tr('Никого не нашли. Проверьте логин.', 'No one was found. Check the username.')));
         return;
@@ -60,11 +65,12 @@ window.TaktPeoplePicker = ({
     const kind = newChatForm.elements.kind.value;
     const values = kind === 'direct' ? [`@${username}`] : [...new Set([...current, `@${username}`])];
     peopleInput.value = `${values.join(', ')}${kind === 'group' ? ', ' : ''}`;
-    peopleResults.innerHTML = `<p>${tr('Участник добавлен. Можно создать чат.', 'Member added. You can create the chat.')}</p>`;
+    peopleStatus.textContent = tr('Участник добавлен. Можно создать чат.', 'Member added. You can create the chat.');
+    peopleResults.replaceChildren(make('p', '', peopleStatus.textContent));
     peopleInput.focus();
   };
 
-  const openNewChat = () => {
+  const openNewChat = (query = '') => {
     if (newChatDialog.open) return;
     const version = ++dialogVersion;
     newChatForm.reset();
@@ -73,6 +79,10 @@ window.TaktPeoplePicker = ({
     errorBox.hidden = true;
     resetPeopleSearch();
     openAppDialog(newChatDialog);
+    if (typeof query === 'string' && query.trim()) {
+      peopleInput.value = query.trim().slice(0, 80);
+      void renderPeople(++peopleRequestToken);
+    }
     window.setTimeout(() => {
       if (version === dialogVersion && newChatDialog.open) peopleInput.focus();
     }, 30);
@@ -113,7 +123,12 @@ window.TaktPeoplePicker = ({
   };
 
   const bindNewChatForm = () => {
+    newChatForm.addEventListener('keydown', event => {
+      window.TaktSearchKeys(event, peopleInput, peopleResults);
+    });
     peopleInput.addEventListener('input', () => {
+      peopleStatus.textContent = '';
+      peopleResults.querySelectorAll?.('[data-person-username]').forEach(button => button.remove());
       window.clearTimeout(peopleTimer);
       const requestToken = ++peopleRequestToken;
       peopleTimer = window.setTimeout(() => void renderPeople(requestToken), 180);
