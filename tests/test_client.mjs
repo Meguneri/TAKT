@@ -2485,6 +2485,7 @@ test('optimistic deletion removes the message and deleted reply preview from loc
     ${messageActionsSource}
     globalThis.remove = window.TaktMessageActions({
       ...globalThis, removeConversationMessage, getMenuMessage: () => menuMessage,
+      getState: () => ({chats: [conversationCache.get(activeChatId).chat]}),
       getChatId: () => activeChatId, getSessionGeneration: () => 1,
     }).deleteSelectedMessage;`, context);
   await context.remove();
@@ -2514,6 +2515,7 @@ test('a delete confirmation and a pin response are discarded after an account ch
   vm.runInNewContext(messageActionsSource, { window });
   const { deleteSelectedMessage, updatePinnedMessage } = window.TaktMessageActions({
     getSessionGeneration: () => generation, getChatId: () => 1, getMenuMessage: () => first,
+    getState: () => ({chats: [{id:1, kind:'direct'}]}),
     messagesById: new Map([['9', first]]), conversationCache: new Map([[1, {}]]),
     tr: (ru) => ru, closeFloatingMenus() {},
     requestAppConfirmation: () => new Promise((resolve) => { confirm = resolve; }),
@@ -2933,7 +2935,7 @@ test('message editing stays inline and ArrowUp opens the latest editable own mes
   assert.match(inlineEditSource, /const isEditableOwnMessage = \(message\) => Boolean\([\s\S]*?message\.kind !== 'system'[\s\S]*?message\.kind !== 'voice'[\s\S]*?!Boolean\(message\.media\)/);
   assert.doesNotMatch(inlineEditSource.slice(inlineEditSource.indexOf('  const isEditableOwnMessage ='), inlineEditSource.indexOf('  const startInlineMessageEdit =')), /message\.attachment/);
   assert.match(menusSource.slice(menusSource.indexOf('  const openMessageMenu ='), menusSource.indexOf('  const closeMessageMenu =')),
-    /\[data-edit-own-message\]'\)\.hidden = !isEditableOwnMessage\(message\)/);
+    /\[data-edit-own-message\]'\)\.hidden = restricted \|\| !isEditableOwnMessage\(message\)/);
   assert.match(inlineEditor,
     /if \(!isEditableOwnMessage\(message\) && !recovery\) return false/);
   assert.match(inlineEditSource, /if \(isEditableOwnMessage\(message\)\) return message/);
