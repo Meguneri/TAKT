@@ -77,7 +77,8 @@ public enum Value: Codable, Equatable, Sendable, ExpressibleByStringLiteral, Exp
     }
     public var isSaved: Bool { self["saved"].flag || self["saved_owner_id"].int > 0 }
     public var isFeed: Bool { kind == "feed" || !self["feed_key"].string.isEmpty }
-    public var writable: Bool { !isFeed && !self["blocked_by_me"].flag && !self["blocked_me"].flag && !self["peer_deleted"].flag }
+    public var readOnly: Bool { self["read_only"].flag || self["current_role"].string == "restricted" }
+    public var writable: Bool { !isFeed && !readOnly && !self["blocked_by_me"].flag && !self["blocked_me"].flag && !self["peer_deleted"].flag }
 }
 
 public struct ServiceError: LocalizedError, Sendable {

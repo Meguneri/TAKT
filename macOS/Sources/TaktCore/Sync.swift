@@ -48,7 +48,11 @@ extension Workspace {
                         guard runtime.epoch == token else { return }
                         runtime.phase = .ready
                         runtime.changed()
-                        if runtime.selected > 0 { try await runtime.loadPage(at:.latest) }
+                        let replace = runtime.cursor < runtime.state["replay_floor"].int
+                        let current = runtime.state["event_cursor"].int
+                        if runtime.selected > 0 { try await runtime.loadPage(at:.latest,replacing:replace) }
+                        guard runtime.epoch == token else { return }
+                        if replace { runtime.cursor = current }
                         runtime.flush()
                         await runtime.heartbeat()
                     }
@@ -90,14 +94,17 @@ extension Workspace {
 
     func syncOnce(seconds: Int = 20) async throws {
         let token = epoch, start = cursor
-        let page = try await api.poll(start,seconds:seconds)
+        let explicit = state["receipt"].string == "client-v1"
+        let page = try await api.poll(start,seconds:seconds,receipts:explicit)
         guard token == epoch, start == cursor else { return }
         let events = page["events"].items
-        if page["reset"].flag || page["resync"].flag || page["cursor"].int < start {
+        if page["resync_required"].flag || page["reset"].flag || page["resync"].flag || page["cursor"].int < start {
             try await refresh()
             guard token == epoch else { return }
-            if selected > 0 { try await loadPage(at:.latest) }
-            cursor = state["event_cursor"].int
+            let fresh = state["event_cursor"].int
+            if selected > 0 { try await loadPage(at:.latest,replacing:true) }
+            guard token == epoch else { return }
+            cursor = fresh
             return
         }
         var needState = false, needPage = false
@@ -150,6 +157,16 @@ extension Workspace {
                 }
             }
         }
+        guard token == epoch else { return }
+        if explicit && page["receipt"].string == "client-v1" {
+            let visibleRooms = Set(chats.map(\.id))
+            acceptDelivery(events.compactMap { event -> Int? in
+                let payload = event["payload"]
+                guard event.kind == "message", !payload["requires_history"].flag, visibleRooms.contains(event["chat_id"].int),
+                      payload["sender_id"].int > 0, payload["sender_id"].int != account.id else { return nil }
+                return payload["message_id"].int
+            })
+        }
         cursor = page["cursor"].int
     }
 
@@ -172,6 +189,46 @@ extension Workspace {
         editExpiry = Task { [weak self] in
             try? await Task.sleep(nanoseconds:3_500_000_000)
             if !Task.isCancelled { self?.stopTyping() }
+        }
+    }
+}
+
+extension Workspace {
+    func acceptDelivery(_ ids: [Int]) {
+        guard state["receipt"].string == "client-v1", phase == .ready, account.id > 0 else { return }
+        if pending.acknowledgeLater(ids) { saveDelivery() }
+        sendReceipts()
+    }
+
+    // A failed POST does not make reading or composing dependent on delivery.
+    // The durable pending IDs are retried by the existing heartbeat, on resume
+    // or after relaunch. A lost response can only repeat an idempotent POST.
+    func sendReceipts() {
+        guard phase == .ready, receiptJob == nil, state["receipt"].string == "client-v1",
+              receiptRetry <= Date(), !pending.nextReceipts.isEmpty else { return }
+        let token = epoch
+        receiptJob = Task { [weak self] in
+            guard let self else { return }
+            defer { receiptJob = nil }
+            while !Task.isCancelled, phase == .ready, epoch == token {
+                let batch = pending.nextReceipts
+                if batch.isEmpty { return }
+                do {
+                    try await waitForWrites()
+                    guard token == epoch, !Task.isCancelled else { return }
+                    try await api.confirmDelivery(batch)
+                    guard token == epoch else { return }
+                    pending.delivered(batch)
+                    saveDelivery()
+                } catch {
+                    guard token == epoch else { return }
+                    if let reason = error as? ServiceError, reason.status == 401 { finish(revoked:true); return }
+                    let delay = max(20, (error as? ServiceError)?.retryAfter ?? 0)
+                    receiptRetry = Date().addingTimeInterval(Double(delay))
+                    if !(error is ServiceError || error is URLError) { handle(error); saveDelivery() }
+                    return
+                }
+            }
         }
     }
 }

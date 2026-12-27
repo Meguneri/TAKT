@@ -23,7 +23,7 @@ target = Path(tempfile.mkdtemp(prefix='swift-api-', dir=checks))
 env = {key: val for key, val in os.environ.items() if not key.startswith(('TAKT_', 'GOOGLE_', 'OPENAI_'))}
 env.update(TAKT_AUDIT_FIXTURE=str(target), TAKT_DATABASE=str(target / 'audit.sqlite3'),
            TAKT_UPLOAD_FOLDER=str(target / 'uploads'), TAKT_BACKUP_FOLDER=str(target / 'backups'),
-           TAKT_DEMO_MODE='1', TAKT_PRODUCTION='0', TAKT_COOKIE_SECURE='0', TAKT_BREACH_CHECK='0',
+           TAKT_ADMIN_IDS='1', TAKT_DEMO_MODE='1', TAKT_PRODUCTION='0', TAKT_COOKIE_SECURE='0', TAKT_BREACH_CHECK='0',
            TAKT_FEEDS_ENABLED='0', TAKT_FEEDS_POLLING_ENABLED='0', TAKT_HOST='127.0.0.1', PORT=str(port))
 print('Swift API fixture', target, flush=True)
 with (target / 'server.log').open('wb') as log, subprocess.Popen(

@@ -79,6 +79,28 @@ public enum RichText {
     private static let marks:[(String,Set<Mark>)] = [
         ("***",[.strong,.italic]),("**",[.strong]),("__",[.underline]),("~~",[.strike]),("||",[.hidden]),("*",[.italic])
     ]
+    public struct Inline: Equatable, Sendable {
+        public let text:String
+        public let isToken:Bool
+    }
+    private static let icons = try? NSRegularExpression(pattern:":(?:hots|takt)_[A-Za-z0-9-]{1,48}_[A-Za-z0-9_-]{1,64}:")
+    public static func inline(_ run:Run) -> [Inline] {
+        let text = run.text
+        guard !run.styles.contains(.code), !run.styles.contains(.pre), run.link == nil,
+              text.contains(":hots_") || text.contains(":takt_"), let icons else {
+            return [Inline(text:text,isToken:false)]
+        }
+        var result:[Inline] = []
+        var start = text.startIndex
+        for found in icons.matches(in:text,range:NSRange(text.startIndex...,in:text)).prefix(128) {
+            guard let range = Range(found.range,in:text) else { continue }
+            if start < range.lowerBound { result.append(Inline(text:String(text[start..<range.lowerBound]),isToken:false)) }
+            result.append(Inline(text:String(text[range]),isToken:true))
+            start = range.upperBound
+        }
+        if start < text.endIndex { result.append(Inline(text:String(text[start...]),isToken:false)) }
+        return result
+    }
     public static func runs(_ text:String) -> [Run] {
         if text.isEmpty { return [] }
         let chars = Array(text.prefix(12000))

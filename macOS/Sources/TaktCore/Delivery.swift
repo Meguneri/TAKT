@@ -109,6 +109,7 @@ extension Workspace {
         for file in item.uploads { try? await disk.write(nil,to:"blob-" + file.id) }
     }
     public func flush() {
+        sendReceipts()
         guard phase == .ready, flushJob == nil else { return }
         retryJob?.cancel()
         for (key, draft) in pending.drafts where draft.dirty && draftJobs[key] == nil && !draftSyncing.contains(key) {

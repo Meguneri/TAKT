@@ -2,6 +2,31 @@ import XCTest
 @testable import TaktCore
 
 final class RuntimeTests: XCTestCase {
+    func testInlineIconsRespectLiteralCode() {
+        let text = "Фото :takt_nox_wave: :hots_malfurion_hi: ` :takt_nox_wave: `"
+        let pieces = RichText.runs(text).flatMap(RichText.inline)
+        XCTAssertEqual(pieces.filter(\.isToken).map(\.text),[":takt_nox_wave:",":hots_malfurion_hi:"])
+        XCTAssertTrue(pieces.contains { !$0.isToken && $0.text.contains(":takt_nox_wave:") })
+    }
+    func testDeliveryResumesInBoundedBatchesWithoutReading() throws {
+        let old = Data(#"{"owner":17,"items":[],"drafts":{}}"#.utf8)
+        var queue = try JSONDecoder().decode(DeliveryState.self,from:old)
+        XCTAssertFalse(queue.acknowledgeLater([-1,0]))
+        XCTAssertTrue(queue.acknowledgeLater(Array(1...233)+[15,30]))
+        XCTAssertFalse(queue.acknowledgeLater([17,33]))
+        let batch = queue.nextReceipts
+        XCTAssertEqual(batch,Array(1...100))
+        let saved = try JSONEncoder().encode(queue)
+        var recovered = try JSONDecoder().decode(DeliveryState.self,from:saved)
+        XCTAssertEqual(recovered.nextReceipts,batch)
+        recovered.delivered(batch)
+        recovered.delivered(batch)
+        XCTAssertEqual(recovered.nextReceipts,Array(101...200))
+        recovered.delivered(recovered.nextReceipts)
+        XCTAssertEqual(recovered.nextReceipts,Array(201...233))
+        recovered.delivered(recovered.nextReceipts)
+        XCTAssertEqual(recovered,DeliveryState(owner:17))
+    }
     func testNoCredentialsInExternalURLs() throws {
         for path in ["//other.test","/api/../user","https://other.test/api","events?a=1","a%2Fb","/api/a\\b","messages/0/.."] {
             XCTAssertThrowsError(try TaktAPI.url(path:path))
@@ -104,6 +129,43 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(MediaVariant.order(["kind":"voice","content_type":"text/html"],choice:"auto"),[.original])
         XCTAssertEqual(MediaVariant.order(["content_type":"video/mp4"],choice:"low"),[.low])
         XCTAssertEqual(MediaVariant.order(["content_type":"video/webm"],choice:"auto"),[.original,.full,.hd,.low])
+    }
+    func testPreviewPolicyAndCatalog() {
+        XCTAssertNil(PreviewLink.first("||https://youtu.be/123456789ab||"))
+        XCTAssertNil(PreviewLink.first("https://youtube.com.example.org/watch?v=123456789ab"))
+        XCTAssertEqual(PreviewLink.first("https://youtu.be/123456789ab"),.youtube("123456789ab"))
+        XCTAssertEqual(PreviewLink.first("[ссылка](https://open.spotify.com/track/01234567890123456789AB)"),.spotify("01234567890123456789AB"))
+        XCTAssertNil(Catalog.giphy("https://giphy.com@other.net/file"))
+        XCTAssertNil(Catalog.giphy("https://third-party-giphy.com/file"))
+        let object:Value = ["id":"a-123","images":["original":["url":"https://media.giphy.com/x.gif","width":"300"]]]
+        XCTAssertEqual(Catalog.rendition(object,kind:"gif")?["width"].int,300)
+        let svg = #"<svg viewBox="0 0 3 4"><view id="one" viewBox="1 1 2 3"/></svg>"#
+        XCTAssertTrue(Catalog.pack("trusted.svg",fragment:"one",source:svg)!.hasPrefix(#"<svg viewBox="1 1 2 3""#))
+        XCTAssertNil(Catalog.pack("trusted.svg",fragment:"gone",source:svg))
+    }
+    func testPinBoundary() {
+        XCTAssertEqual(LinkPolicy.pin("https://de.pinterest.com/pin/201/?utm_campaign=hello#frame"),"https://www.pinterest.com/pin/201/")
+        for address in ["https://pinterest.com/pin/123/", "https://www.pinterest.com:444/pin/27/",
+                        "https://www.pinterest.com/pin/1/x/", "https://user@www.pinterest.com/pin/124/",
+                        "https://www.pinterest.com.invalid/pin/7", "http://www.pinterest.com/pin/8/", "https://www.pinterest.com/pin/%31"] {
+            XCTAssertNil(LinkPolicy.pin(address))
+        }
+    }
+    func testReviewRequiresConsentAndOnlyReviewedText() throws {
+        let row:Value = ["id":17,"chat_id":9,"sender_id":107,"sender":"user1","body":"Вопрос", "attachment":["name":"private.jpg"]]
+        var review = ReviewedQuotes([row,row.updated(["id":18,"sender_id":105,"body":"Ответ"]),
+                                      row.updated(["id":19,"deleted":true]), row.updated(["media":["id":"abc"]])])
+        XCTAssertEqual(review.lines.count,2)
+        XCTAssertThrowsError(try review.packet())
+        review.confirmed = true
+        review.lines[0].text = "Отредактировано"
+        XCTAssertFalse(review.confirmed)
+        review.confirmed = true
+        let data = try review.packet()
+        XCTAssertEqual(data,["version":1,"confirmed":true,"question":"","quotes":[
+            ["number":1,"participant":"A","text":"Отредактировано"],["number":2,"participant":"B","text":"Ответ"]]])
+        review.lines[0].text = String(repeating:"⚡",count:3001)
+        XCTAssertThrowsError(try review.packet())
     }
     func testPublicLinks() throws {
         let invite = TaktAPI.origin.appendingPathComponent("").absoluteString

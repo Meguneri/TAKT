@@ -85,6 +85,19 @@ public struct DeliveryState: Codable, Equatable, Sendable {
     public let owner: Int
     public private(set) var items: [Outgoing] = []
     public private(set) var drafts: [Int: LocalDraft] = [:]
+    // Optional so a previous build's outbox decodes without migration.
+    private var receipts: Set<Int>?
+    public var nextReceipts: [Int] { Array((receipts ?? []).sorted().prefix(100)) }
+    @discardableResult public mutating func acknowledgeLater(_ ids: [Int]) -> Bool {
+        let valid = Set(ids.filter { $0 > 0 })
+        guard !valid.isEmpty, !valid.isSubset(of:receipts ?? []) else { return false }
+        receipts = (receipts ?? []).union(valid)
+        return true
+    }
+    public mutating func delivered(_ ids: [Int]) {
+        receipts?.subtract(ids)
+        if receipts?.isEmpty == true { receipts = nil }
+    }
     public init(owner: Int) { self.owner = owner }
     public mutating func edit(chat: Int, draft: LocalDraft) { drafts[chat] = draft }
     public mutating func completeDraft(chat: Int, revision: String) {

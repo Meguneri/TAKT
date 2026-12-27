@@ -34,6 +34,40 @@ actor MemoryStorage: LocalStorage {
     }
 
     #if DEBUG
+    static func checkSettings(admin:TaktAPI,user:TaktAPI,avatar:Data) async throws {
+        let record = try await user.send("profile",.patch,["display_name":"Маргарита","bio":"Маяк"])
+        try require(record["user"]["bio"].string == "Маяк","Profile")
+        let photo = Upload(name:"photo.png",mime:"image/png",data:avatar)
+        let picture = try await user.send("profile/avatar",.put,[:],files:[photo])
+        try require(picture["user"]["avatar"].string.hasPrefix("/api/users/"),"Avatar")
+        try await user.send("profile/avatar",.delete)
+        let devices = try await user.send("sessions")["sessions"].items
+        try require(devices.contains(where: { $0["current"].flag }),"Device identification")
+        let data:Value = ["kind":"bug","details":"Проверка нового клиента","version":"0.8.210","platform":"macos"]
+        let ticket = try await user.send("support",.post,data)
+        try require(ticket.id > 0,"Text support")
+        let media = try await user.send("support",.post,data,files:[Upload("screenshot",name:"screen.png",mime:"image/png",data:avatar)])
+        try require(media.id > ticket.id,"Screenshot support")
+        do {
+            try await user.send("admin/overview")
+            throw ServiceError("Admin endpoint accepted a non-administrator")
+        } catch let error as ServiceError where error.status == 403 {}
+        try require(try await admin.send("account/security")["admin"].flag,"Admin permission")
+        try require(try await admin.send("admin/overview")["daily"].items.count == 7,"Admin overview")
+        let queue = try await admin.send("admin/queue",query:["kind":"bug","status":"open"])["items"].items
+        try require(queue.count == 2 && queue.first?["has_image"].flag == true,"Support inbox")
+        try require(try await !admin.bytes("admin/screenshots/\(media.id)").isEmpty,"Support screenshot")
+        let path = "admin/queue/support/\(ticket.id)"
+        let step:Value = ["previous":"open","status":"in_progress","note":"Принято"]
+        try await admin.send(path,.patch,step)
+        do {
+            try await admin.send(path,.patch,step)
+            throw ServiceError("Concurrent admin change lost")
+        } catch let error as ServiceError where error.status == 409 {}
+        let log = try await admin.send("admin/log",query:["source":"support","case_id":String(ticket.id)])
+        try require(log["items"].items.count == 2,"Case history")
+        print("Profile, devices, support, permissions and admin history OK")
+    }
     @MainActor static func check(port: UInt16) async throws {
         let first = TaktAPI(fixturePort:port)
         let second = TaktAPI(fixturePort:port)
@@ -58,11 +92,20 @@ actor MemoryStorage: LocalStorage {
         let sent = try await first.sendMessage(item)
         let retry = try await first.sendMessage(item)
         try require(sent.id == retry.id,"Accepted response lost")
-        let updates = try await second.poll(starting["event_cursor"].int,seconds:0)
+        let newReceipts = starting["receipt"].string == "client-v1"
+        let updates = try await second.poll(starting["event_cursor"].int,seconds:0,receipts:newReceipts)
         try require(!updates["events"].items.isEmpty,"Realtime")
         var history = Conversation(chat)
         try require(history.apply(try await second.history(chat),at:.latest),"Initial page")
         try require(history.messages.filter{ $0.id == sent.id }.count == 1 && !history.messages[0].mine,"Exactly once")
+        if newReceipts {
+            let firstCheck = try await first.history(chat)["messages"].items
+            try require(firstCheck.first?["delivered_at"].present == false,"Event fetch cannot confirm delivery")
+            for _ in 0..<2 { try await second.confirmDelivery([sent.id]) }
+            let check = try await first.history(chat)["messages"].items
+            try require(check.first?["delivered_at"].present == true && check.first?["read_at"].present == false,"Delivered before read")
+            print("Client receipts verified")
+        }
         try await second.read(chat,through:sent.id)
         let marked = try await first.history(chat)["messages"].items
         try require(marked.first?["read_at"].present == true && marked.first?["delivered_at"].present == true,"Read and delivered")
@@ -78,6 +121,7 @@ actor MemoryStorage: LocalStorage {
         try require(try await first.setPinned(sent.id,on:true).count == 1,"Pin")
         try require(try await first.setPinned(sent.id,on:false).isEmpty,"Unpin")
         let image = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        try await checkSettings(admin:first,user:second,avatar:image)
         let files = (1...2).map { LocalUpload(name:"Маяк \($0).png",mime:"image/png",spoiler:$0==1) }
         let album = Outgoing(owner:me,chat:chat,draft:Draft("Снимки",replyingTo:response.id),uploads:files)
         let media = try await first.sendMessage(album,load:{ _ in image })
@@ -96,6 +140,23 @@ actor MemoryStorage: LocalStorage {
         let forwarded = try await first.sendMessage(Outgoing(owner:me,chat:saved,forward:media.id))
         try require(forwarded.attachments.count == 2,"Saved album")
         try require(try await first.search("Снимки",chat:chat)["results"].items.contains(where: { $0.id == media.id }),"Search")
+        let notices = try await first.notifySettings(chat:chat)
+        _ = try await first.saveNotifications(notices["settings"],chat:chat,mode:"mentions")
+        try require(try await first.notifySettings(chat:chat)["chat"]["mode"].string == "mentions","Per chat notification mode")
+        try await first.schedule(sent,at:Date().addingTimeInterval(3600),note:"Ровно через час")
+        let reminder = try await first.state()["inbox"].items.first { $0["message_id"].int == sent.id && $0["status"].string == "later" }
+        try require(reminder != nil,"Reminder appears in inbox")
+        if let reminder { try await first.send("inbox/\(reminder.id)",.patch,["status":"done"]) }
+        let sticker:Value = ["kind":"sticker","provider":"takt","provider_id":"hots-murky"]
+        let sentSticker = try await first.sendMessage(Outgoing(owner:me,chat:chat,media:sticker))
+        try require(sentSticker["media"]["provider_id"].string == "hots-murky","Original sticker catalog")
+        try await first.send("media/favorites/takt/hots-murky",.put,sticker)
+        try await first.send("emoji/favorites",.put,["emoji":"👍"])
+        let favorites = try await first.send("media/favorites",query:["include":"takt","emoji":"1"])["favorites"].items
+        try require(favorites.contains(where:{ $0["provider_id"].string == "👍" }) &&
+            favorites.contains(where:{ $0["provider_id"].string == "hots-murky" }),"Emoji and stickers saved")
+        let shared = try await first.send("chats/\(chat)/shared",query:["kind":"stickers"])
+        try require(shared["messages"].items.contains(where:{ $0.id == sentSticker.id }),"Shared materials")
         try await second.send("messages/\(response.id)",.delete)
         let storage = MemoryStorage()
         var pending = DeliveryState(owner:me)
@@ -120,6 +181,10 @@ actor MemoryStorage: LocalStorage {
         let check = try await storage.read("delivery") ?? Data()
         let stored = try JSONDecoder().decode(DeliveryState.self,from:check)
         try require(stored.drafts[chat]?.text.body == "Не отправлять","Crash-safe local draft")
+        try workspace.insertPin("https://www.pinterest.com/pin/123/?utm_source=fixture",into:chat)
+        try require(workspace.composer.text.body == "Не отправлять\nhttps://www.pinterest.com/pin/123/","Pin goes into the existing draft only")
+        try require(!workspace.sending.isEmpty || workspace.pending.items.isEmpty,"No auto-send")
+        try await workspace.waitForWrites()
         print("Durable queue, history and draft OK")
         try await first.send("auth/logout",.post,[:])
         print("First sign-out OK")

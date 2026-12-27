@@ -178,7 +178,7 @@ public actor TaktAPI {
         r.setValue("Takt macOS",forHTTPHeaderField:"X-Takt-Device-Label")
         if !login.cookie.isEmpty { r.setValue("session=" + login.cookie, forHTTPHeaderField:"Cookie") }
         if !csrf.isEmpty { r.setValue(csrf,forHTTPHeaderField:"X-CSRF-Token") }
-        if !files.isEmpty {
+        if !files.isEmpty || (path == "support" && method == .post) {
             let boundary = "Takt-" + String.newID
             r.setValue("multipart/form-data; boundary=\(boundary)",forHTTPHeaderField:"Content-Type")
             r.httpBody = try Self.multipart(fields:body,files:files,boundary:boundary)

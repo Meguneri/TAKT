@@ -118,8 +118,18 @@ public extension TaktAPI {
         try await send("chats/\(chat)/messages", query:["read":"1","through":String(id),"ack":"1"])
     }
 
-    func poll(_ cursor: Int, seconds: Int = 20) async throws -> Value {
-        try await send("events",query:["after":String(max(0,cursor)), "wait":String(min(max(0,seconds),25) * 1000)])
+    func poll(_ cursor: Int, seconds: Int = 20, receipts: Bool = false) async throws -> Value {
+        var query = ["after":String(max(0,cursor)), "wait":String(min(max(0,seconds),25) * 1000)]
+        if receipts { query["receipt"] = "client-v1" }
+        return try await send("events",query:query)
+    }
+
+    func confirmDelivery(_ ids: [Int]) async throws {
+        guard !ids.isEmpty, ids.count <= 100, ids.allSatisfy({ $0 > 0 }) else {
+            throw ServiceError("Некорректное подтверждение доставки")
+        }
+        let result = try await send("delivery",.post,["message_ids":.list(ids.map(Value.integer))])
+        guard result["ok"].flag else { throw ServiceError("Сервер не подтвердил доставку") }
     }
 
     func draft(_ chat: Int, _ draft: Draft) async throws {

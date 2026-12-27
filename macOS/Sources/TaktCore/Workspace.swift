@@ -75,6 +75,8 @@ public struct Notice: Sendable {
     var editExpiry: Task<Void,Never>?
     var chatLoad: Task<Void,Never>?
     var pollJob: Task<Void,Never>?
+    var receiptJob: Task<Void,Never>?
+    var receiptRetry = Date.distantPast
     var pulseJob: Task<Void,Never>?
     var flushJob: Task<Void,Never>?
     var retryJob: Task<Void,Never>?
@@ -93,6 +95,7 @@ public struct Notice: Sendable {
     open func authenticated() {}
     open func appearanceChanged(_ next:Value) {}
     open func receivedSignal(_ event: Value) {}
+    open func accessChanged(_ chatID:Int) {}
 
     public func show(_ message: String) {
         savedNotice?.cancel()
@@ -121,7 +124,7 @@ public struct Notice: Sendable {
         }
     }
     func cancelJobs() {
-        [savedNotice,typingExpiry,editExpiry,chatLoad,pollJob,pulseJob,flushJob,retryJob,snapshotJob].forEach { $0?.cancel() }
+        [savedNotice,typingExpiry,editExpiry,chatLoad,pollJob,pulseJob,receiptJob,flushJob,retryJob,snapshotJob].forEach { $0?.cancel() }
         for job in draftJobs.values { job.cancel() }
         draftJobs = [:]
     }
@@ -198,14 +201,27 @@ public struct Notice: Sendable {
     func applyState(_ next: Value, mergeDrafts: Bool) {
         guard next["current_user"].id == account.id, account.id > 0 else { return }
         if state["appearance"] != next["appearance"] { appearanceChanged(next["appearance"]) }
+        let previous = current
         state = next
         account = next["current_user"]
         if mergeDrafts { pending.reconcile(next["drafts"].items) }
-        if selected != 0 && !chats.contains(where:{ $0.id == selected }) {
-            selected = 0
-            selection += 1
-            loading = false
-            chat = Conversation(0)
+        if selected > 0 {
+            let refreshed = chats.first { $0.id == selected }
+            if refreshed == nil || previous["history_after"].int != refreshed?["history_after"].int {
+                let old = selected
+                chatLoad?.cancel()
+                typingExpiry?.cancel()
+                stopTyping()
+                selection += 1
+                readMarks.removeValue(forKey:old)
+                focus = 0
+                typing = ""
+                selected = 0
+                loading = false
+                chat = Conversation(0)
+                accessChanged(old)
+                if refreshed != nil { openChat(old) }
+            }
         }
         incomingCall(next["incoming_call"])
         saveSnapshot()
@@ -262,13 +278,19 @@ public struct Notice: Sendable {
             } catch { if ticket == selection { handle(error) } }
         }
     }
-    public func loadPage(at position: HistoryPosition) async throws {
+    public func loadPage(at position: HistoryPosition, replacing: Bool = false) async throws {
         guard selected > 0 else { return }
         let ticket = selection, id = selected
         pageTicket += 1
         let serial = pageTicket
         let data = try await api.history(id,at:position)
-        guard ticket == selection, serial == pageTicket, chat.apply(data,at:position) else { return }
+        guard ticket == selection, serial == pageTicket else { return }
+        var page = replacing ? Conversation(id) : chat
+        guard page.apply(data,at:position) else { throw ServiceError("Не удалось обновить историю") }
+        chat = page
+        acceptDelivery(data["messages"].items.filter {
+            !$0.mine && !$0.deleted && !$0["delivered_at"].present && !$0["read_at"].present
+        }.map(\.id))
         let delivered = pending.seenInHistory(chat.messages)
         for key in delivered where !sending.contains(key) { try await removePending(id:key) }
         saveSnapshot()
