@@ -76,6 +76,20 @@ try {
     await page.waitForTimeout(500);
     // Exercise the shared UI under each shell's CSS, without pretending to run its OS.
     await page.evaluate(platform => { document.documentElement.dataset.appShell=platform==='browser'?'web':'native'; document.documentElement.dataset.nativePlatform=platform; },platform);
+    const drag = (type,x) => page.locator('.message-area').dispatchEvent(type,{
+      pointerType:'touch',isPrimary:true,pointerId:23,button:0,buttons:1,clientX:x,clientY:200,
+    });
+    const revealList = async () => {
+      await drag('pointerdown',8);
+      await drag('pointermove',Math.round(width*.6));
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('.list-panel')).visibility==='visible' &&
+        document.querySelector('.chat-panel').getBoundingClientRect().left>innerWidth*.4,null,{timeout:5000});
+    };
+    const cancelSwipe = async () => {
+      await drag('pointercancel',8);
+      await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('is-chat-back-swiping')
+        && Math.abs(document.querySelector('.chat-panel').getBoundingClientRect().left)<1,null,{timeout:5000});
+    };
     for (const [theme,variant] of [['light',''],['dark',''],['dark','cosmos'],['dark','graphite']]) {
       await page.evaluate(({theme,variant}) => {
         const root = document.documentElement;
@@ -84,6 +98,18 @@ try {
         else delete root.dataset.themeVariant;
         window.__typingAudit.type();
       }, {theme,variant});
+      const shot = resolve(output,`${platform}-${variant||theme}.png`);
+      if (width < 821) {
+        // Check the chat at rest first. A covered list can skip painting
+        // but its status must be current when the user starts to go back.
+        await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('[data-chat-typing]')).opacity)>.99,
+          null,{timeout:5000});
+        const card = page.locator('.view-card[data-chat-id="1"]');
+        assert.equal(await card.locator('[data-chat-status]').textContent(),'печатает');
+        assert.ok(await card.evaluate(node=>node.classList.contains('is-peer-composing')));
+        await page.screenshot({path:shot});
+        await revealList();
+      }
       // A fixed sleep can end before the first painted frame on a busy runner.
       // Require the actual fade-in to finish; missing indicators still time out.
       await page.waitForFunction(() =>
@@ -134,7 +160,7 @@ try {
         dot.color===geometry.statusColor &&
         Math.abs(dot.center-dot.offset-geometry.labelCenter)<.1 && dot.offset>=-2 && dot.offset<=0),JSON.stringify({platform,geometry}));
       assert.ok(geometry.paddingBottom<=(width<521?19.5:17.5) && geometry.indicatorTop-geometry.lastBottom<24 && !geometry.overflow,JSON.stringify(geometry));
-      await page.screenshot({path:resolve(output,`${platform}-${variant||theme}.png`)});
+      if (width >= 821) await page.screenshot({path:shot});
       report.scenarios.push({platform,theme,variant,geometry});
       // Observe intermediate frames inside the renderer, without a round trip
       // that can arrive after the entire 420 ms transition has already ended.
@@ -152,6 +178,7 @@ try {
         return {intermediate,finished:false};
       });
       assert.deepEqual(fade,{intermediate:[true,true],finished:true},`${platform}/${theme}/${variant}: both accents must fade progressively`);
+      if (width < 821) await cancelSwipe();
     }
     const positions=await page.evaluate(()=>{
       const area=document.querySelector('.message-area');
@@ -164,6 +191,7 @@ try {
       return positions;
     });
     assert.ok(Math.max(...positions)-Math.min(...positions)<=1,'typing overlay must not move settled messages');
+    if (width < 821) await revealList();
     const stableCard=await page.evaluate(()=>{
       window.__typingAudit.stop();
       const before=document.querySelector('.view-card[data-chat-id="1"]');
@@ -191,6 +219,7 @@ try {
     });
     assert.ok(fadingCard.same && fadingCard.opacity>.9,'glow must start its exit fade even across a list refresh');
     assert.ok(fadingCard.progressive,'glow should fade out progressively after a list refresh');
+    if (width < 821) await cancelSwipe();
     await page.locator('[data-message-input]').fill('Черновик остаётся');
     await page.evaluate(()=>{window.__typingAudit.release();document.querySelector('.message-area').scrollTop-=220;});
     const oldTop=await page.locator('.message-area').evaluate(area=>area.scrollTop);
