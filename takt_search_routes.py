@@ -93,7 +93,13 @@ def register_search_routes(app: Flask, *, login_required, current_user_id, get_d
         if selected:
             ids = sorted({int(row["chat_id"]) for row in selected})
             placeholders = ",".join("?" for _ in ids)
-            chats = connection.execute(f"SELECT * FROM chats WHERE id IN ({placeholders})", ids).fetchall()
+            # Supply the viewer's role in the same batch as the titles. Otherwise
+            # chat_for_user has to fetch membership for every matching group.
+            chats = connection.execute(f"""
+                SELECT c.*, cm.role AS current_role, cm.history_after, cm.events_after
+                FROM chats c JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=?
+                WHERE cm.removed_at IS NULL AND cm.trashed_at IS NULL AND c.id IN ({placeholders})
+            """, [user_id, *ids]).fetchall()
             summaries = chat_summary_batch(connection, chats, user_id)
             titles = {chat["id"]: chat_for_user(connection, chat, user_id, summaries)["title"] for chat in chats}
         results = [serialize_message(row, user_id) | {"score": 1, "chat_title": titles[row["chat_id"]]}
