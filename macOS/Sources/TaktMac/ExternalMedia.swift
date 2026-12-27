@@ -98,12 +98,10 @@ struct LinkCards:View {
         }
         view.load(URLRequest(url:source))
     }
-    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,
-                 decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
+    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, let host = url.host, url.scheme == "https",
               url.port == nil, url.user == nil, url.password == nil, let frame = action.targetFrame else {
-            decisionHandler(.cancel)
-            return
+            return .cancel
         }
         let ok:Bool
         switch site {
@@ -111,7 +109,7 @@ struct LinkCards:View {
         case .youtube: ok = frame.isMainFrame ? url == source : ["www.youtube.com","www.youtube-nocookie.com"].contains(host)
         }
         if !ok && frame.isMainFrame { issue = ui("Переход на другой сайт ограничен") }
-        decisionHandler(ok ? .allow : .cancel)
+        return ok ? .allow : .cancel
     }
     func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) { loading = true; issue = "" }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) { loading = false }

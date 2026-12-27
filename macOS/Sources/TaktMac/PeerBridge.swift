@@ -128,7 +128,7 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
             }
         }
         guard !stopped, cameraRevision == ticket else {
-            if stopped || local?.isEnabled == false { camera.stopCapture() }
+            if stopped || local?.isEnabled == false { await camera.stopCapture() }
             throw CancellationError()
         }
     }
