@@ -115,8 +115,9 @@ def test_existing_history_backfills_and_uses_fts_plan(search_db):
     assert search('старыймаяк')['results'][0]['id'] == message
     assert list(__import__('pathlib').Path(app.config['BACKUP_FOLDER']).glob(f'pre-migration-v30-to-v{DATABASE_SCHEMA_VERSION}-*.sqlite3'))
     takt_search.register(db)
-    condition, args = takt_search.candidates(['старыймаяк'])
-    plan = ' '.join(str(row) for row in db.execute('EXPLAIN QUERY PLAN SELECT m.id FROM messages m WHERE '+condition, args))
+    query, args = takt_search.page_query('m.deleted_at IS NULL', [user], ['старыймаяк'])
+    plan = ' '.join(str(row) for row in db.execute('EXPLAIN QUERY PLAN ' + query, args))
+    assert 'MERGE (UNION ALL)' in plan
     assert 'VIRTUAL TABLE INDEX' in plan and __import__('re').search(r'INDEX[^\']*M[01]', plan)
 
 
@@ -142,3 +143,64 @@ def test_derived_index_can_be_rebuilt_without_changing_history(search_db):
     db.commit()
     assert db.execute('SELECT * FROM messages ORDER BY id').fetchall() == original
     assert search('восстановленныймаяк')['results'][0]['id'] == message
+
+
+def test_search_skips_busy_index_writer_without_waiting_or_changing_timeout(search_db):
+    app, db, user, add, search = search_db
+    message = add('покаидетзапись')
+    db.execute('PRAGMA busy_timeout=1730')
+    with sqlite3.connect(app.config['DATABASE']) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        writer.execute("UPDATE messages SET body='незафиксированнаяправка' WHERE id=?", (message,))
+        statements = []
+        db.set_trace_callback(statements.append)
+        takt_search.refresh_batch(db)
+        db.set_trace_callback(None)
+        assert any('busy_timeout=0' in sql.lower().replace(' ', '') for sql in statements)
+        assert db.execute('PRAGMA busy_timeout').fetchone()[0] == 1730
+        assert not db.in_transaction
+        assert [row['id'] for row in search('покаидетзапись')['results']] == [message]
+    assert not search('покаидетзапись')['results']
+    assert [row['id'] for row in search('незафиксированнаяправка')['results']] == [message]
+
+
+def test_search_merges_dirty_and_indexed_pages_after_group_readmission(search_db, monkeypatch):
+    app, db, user, add, search = search_db
+    ids = [add('сводкаархива') for _ in range(101)]
+    assert search('сводкаархива')['results'][0]['id'] == ids[-1]
+    # Interleave stale FTS hits, unindexed changes and a new admission. The
+    # first page must be full even when the two streams alternate by row ID.
+    db.executemany("UPDATE messages SET body='сводкаархива новая' WHERE id=?", ((i,) for i in ids[::2]))
+    db.execute("UPDATE messages SET body='другая запись' WHERE id=?", (ids[-3],))
+    db.execute('UPDATE chat_members SET history_after=?, events_after=300 WHERE user_id=? AND chat_id=1',
+               (ids[31], user))
+    db.commit()
+    monkeypatch.setattr(takt_search, 'refresh_batch', lambda connection: None)
+    for scope in [1, 0]:
+        for term in ['сводкаархива', 'св']:
+            found, before = [], 0
+            for _ in range(3):
+                page = search(term, before=before, chat_id=scope)
+                found.extend(row['id'] for row in page['results'])
+                before = page['next_before']
+                if before is None:
+                    break
+                assert len(page['results']) == 30
+            assert before is None
+            assert found == [i for i in reversed(ids[32:]) if i != ids[-3]]
+    db.execute("UPDATE chat_members SET removed_at='2026-09-28' WHERE user_id=? AND chat_id=1", (user,))
+    db.commit()
+    assert not search('сводкаархива', chat_id=0)['results']
+
+
+def test_sender_filter_precedes_search_scan_limit(search_db):
+    app, db, user, add, search = search_db
+    target = add('общаяфраза')
+    username = db.execute('SELECT username FROM users WHERE id=?', (user,)).fetchone()[0]
+    other = db.execute('SELECT id FROM users WHERE id!=? LIMIT 1', (user,)).fetchone()[0]
+    db.executemany("INSERT INTO messages(chat_id, sender_id, body, created_at) VALUES(1,?,'общаяфраза','2026-09-28')",
+                   [(other,)] * 530)
+    db.commit()
+    page = search('общаяфраза', sender='@' + username.upper())
+    assert [item['id'] for item in page['results']] == [target]
+    assert page['next_before'] is None

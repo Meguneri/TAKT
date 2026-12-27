@@ -13,7 +13,7 @@ import takt_search
 from takt_chat_access import request_supports_feeds, require_membership
 from takt_chat_summaries import chat_summary_batch
 from takt_message_content import message_links
-from takt_message_rows import message_select, serialize_message
+from takt_message_rows import serialize_message
 
 
 def register_search_routes(app: Flask, *, login_required, current_user_id, get_db, chat_for_user) -> None:
@@ -49,7 +49,10 @@ def register_search_routes(app: Flask, *, login_required, current_user_id, get_d
         parameters: list[Any] = [user_id]
         if not request_supports_feeds() and not chat_id:
             where.append("m.chat_id IN (SELECT id FROM chats WHERE feed_key IS NULL)")
-        for condition, value in (("m.chat_id = ?", chat_id), ("m.id < ?", before), ("julianday(m.created_at) >= julianday(?)", dates[0]), ("julianday(m.created_at) < julianday(?)", dates[1])):
+        for condition, value in (
+            ("m.chat_id = ?", chat_id), ("hit.rowid < ?" if normalized else "m.id < ?", before),
+            ("julianday(m.created_at) >= julianday(?)", dates[0]), ("julianday(m.created_at) < julianday(?)", dates[1]),
+        ):
             if value:
                 where.append(condition)
                 parameters.append(value)
@@ -65,15 +68,15 @@ def register_search_routes(app: Flask, *, login_required, current_user_id, get_d
             where.append(condition)
         elif kind == "links":
             where.append("(m.body LIKE '%.%' OR lower(m.body) LIKE '%http://%' OR lower(m.body) LIKE '%https://%') AND substr(m.body, 1, 15) != '__TAKT_GIPHY__:'")
+        if sender:
+            # Filter names before the 500-row scan window. SQLite lower() alone
+            # does not cover Cyrillic or case folds that expand a character.
+            where.append("m.sender_id IN (SELECT id FROM users WHERE instr(takt_search_casefold(username || ' ' || display_name), ?) > 0)")
+            parameters.append(sender)
         if normalized:
             takt_search.refresh_batch(connection)
-            condition, values = takt_search.candidates(tokens or [normalized])
-            if condition:
-                where.append(condition)
-                parameters.extend(values)
-        rows = connection.execute(
-            message_select(" AND ".join(where)) + " ORDER BY m.id DESC LIMIT 501", parameters,
-        )
+        sql, bindings = takt_search.page_query(" AND ".join(where), parameters, tokens or [normalized])
+        rows = connection.execute(sql, bindings)
         # Stop stepping SQLite when a page is full. Only one extra result is
         # needed to distinguish a continuation from the end of the search.
         selected = []

@@ -111,7 +111,8 @@ _REPLY_ALBUM = _album_sql("quoted.id")
 
 
 @lru_cache(maxsize=32)
-def message_select(where: str, *, chat_page: bool = False, pinned: bool = False, for_event: bool = False) -> str:
+def message_select(where: str, *, chat_page: bool = False, pinned: bool = False, for_event: bool = False,
+                   search_index: str = "") -> str:
     """First binding is always the viewer, except before personalized event fanout."""
     membership = "" if for_event else """
         JOIN chat_members viewer ON viewer.chat_id=m.chat_id AND viewer.user_id=?
@@ -122,9 +123,16 @@ def message_select(where: str, *, chat_page: bool = False, pinned: bool = False,
     # Drive the pinned view from its small, ordered index even for very large histories.
     source = ("chat_pinned_messages pin CROSS JOIN messages m ON m.id=pin.message_id AND m.chat_id=pin.chat_id"
               if pinned else f"messages m {index}")
-    pin_columns = "pin.pinned_by, pin.pinned_at," if pinned else ""
+    source_columns = "pin.pinned_by, pin.pinned_at," if pinned else ""
+    if search_index:
+        if search_index not in ("message_search", "message_search_dirty"):
+            raise ValueError("Unknown message search index")
+        # The two search streams share the full viewer, reply and attachment
+        # checks. Keep each stream in index order for SQLite's UNION ALL merge.
+        source = f"{search_index} hit CROSS JOIN messages m ON m.id=hit.rowid"
+        source_columns = "hit.rowid AS search_id,"
     return f"""
-        SELECT m.*, {pin_columns} u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
+        SELECT m.*, {source_columns} u.username, u.display_name, u.avatar, u.bio, u.last_seen, u.platform_user_id AS sender_platform_user_id,
                EXISTS(SELECT 1 FROM user_presence_sessions presence WHERE presence.user_id = u.id AND presence.active_until > CAST(strftime('%s', 'now') AS INTEGER)) AS sender_online,
                a.original_name, a.content_type,
                a.size AS attachment_size, a.kind AS attachment_kind,
