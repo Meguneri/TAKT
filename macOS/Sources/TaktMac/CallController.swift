@@ -200,6 +200,11 @@ import TaktCore
     func consume(_ event:Value) {
         guard let call = link, call.id == event["payload"]["call_id"].string else { return }
         let state = event["payload"]["status"].string
+        if negotiation.answeredElsewhere(state) {
+            reset()
+            client?.show("Ответили на другом устройстве")
+            return
+        }
         if state == "ended" || state == "declined" {
             reset()
             client?.show(state == "declined" ? "Звонок отклонён" : "Звонок завершён")
@@ -260,7 +265,7 @@ import TaktCore
                 do {
                     let fresh = try await client.api.checkCall(call)
                     try check(token)
-                    if fresh.ended || fresh.expired() || (fresh.status == "active" && stage == .incoming) {
+                    if fresh.ended || fresh.expired() || negotiation.answeredElsewhere(fresh.status) {
                         reset()
                         client.show(fresh.ended || fresh.expired() ? "Звонок завершён" : "Ответили на другом устройстве")
                         return

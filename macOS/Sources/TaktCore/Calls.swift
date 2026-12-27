@@ -1,5 +1,12 @@
 import Foundation
 
+public enum CallCamera {
+    public static func resolve(_ preference:String, available:[String]) -> String? {
+        if preference.isEmpty { return available.first }
+        return available.contains(preference) ? preference : nil
+    }
+}
+
 public struct CallLink:Equatable,Sendable {
     public let id:String
     public let chat:Int
@@ -137,6 +144,11 @@ public struct Negotiation:Sendable {
     private var connected = false
     private var answered = false
     public init(outgoing:Bool) { self.outgoing = outgoing }
+    // Until we create a local answer, an active incoming call belongs to
+    // another device. A subsequent ICE restart keeps the original owner.
+    public func answeredElsewhere(_ status:String) -> Bool {
+        status == "active" && !outgoing && !answered
+    }
     public mutating func sentOffer(_ sdp:String) { pendingOffer = sdp }
     public mutating func setOffer(_ sdp:String) {
         lastOffer = sdp

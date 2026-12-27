@@ -104,8 +104,9 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
     func capture(_ selected:String) async throws {
         guard !stopped, let camera else { return }
         let devices = Self.cameras
-        guard let device = devices.first(where:{$0.uniqueID == selected}) ?? devices.first else {
-            throw ServiceError("Нет доступной камеры")
+        guard let id = CallCamera.resolve(selected,available:devices.map(\.uniqueID)),
+              let device = devices.first(where:{$0.uniqueID == id}) else {
+            throw ServiceError(selected.isEmpty ? "Нет доступной камеры" : "Выбранная камера отключена. Подключите её или выберите другую в настройках звонков.")
         }
         let formats = RTCCameraVideoCapturer.supportedFormats(for:device)
         let choices = formats.compactMap { format -> (AVCaptureDevice.Format,Int,Int)? in
