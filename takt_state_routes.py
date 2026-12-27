@@ -55,7 +55,7 @@ def register_state_routes(
                    ) END AS pending_requests,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
-                   m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
+                   m.sender_id AS last_sender_id, last_sender.display_name AS last_sender, last_sender.avatar AS last_avatar,
                    last_quoted.id AS last_reply_to_id,
                    CASE WHEN last_quoted.id IS NOT NULL THEN m.reply_quote ELSE '' END AS last_reply_quote,
                    last_quoted.body AS last_reply_body,

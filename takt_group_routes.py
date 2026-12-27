@@ -166,6 +166,8 @@ def register_group_routes(
         return result, 200
 
     def members_response(connection, chat_id, user_id):
+        if not connection.in_transaction:
+            connection.execute("BEGIN")
         payload, status = group_members_payload(connection, chat_id, user_id)
         return (jsonify(payload), status) if payload else (jsonify({"error": "Диалог не найден"}), status)
 
@@ -268,6 +270,8 @@ def register_group_routes(
             return jsonify({"error": "Неизвестная роль"}), 400
         if member_id == actor["owner_id"] and member_id != user_id:
             return jsonify({"error": "Роль владельца защищена"}), 403
+        if member_id == actor["owner_id"] and role != "admin":
+            return jsonify({"error": "Сначала передайте группу другому участнику"}), 409
         target = connection.execute(
             "SELECT role FROM chat_members WHERE chat_id=? AND user_id=? AND removed_at IS NULL", (chat_id, member_id)
         ).fetchone()
@@ -530,6 +534,12 @@ def register_group_routes(
                 )
                 notify_moderators(connection, chat_id, now)
             connection.commit()
+            # 0.8.209 treats any 2xx as admission and opens chat.id. Its
+            # existing error handler displays the status without opening a chat.
+            features = {tag.strip().casefold() for tag in request.headers.get("X-Takt-Features", "").split(",")}
+            if "feeds-v1" in features and "group-policy-v1" not in features:
+                return jsonify({"code": "GROUP_REQUEST_PENDING",
+                                "error": "Заявка отправлена. Группа появится после одобрения."}), 409
             return jsonify({"pending": True}), 202
         admitted = _admit(connection, chat_id, user_id, now, token)
         if admitted is None:

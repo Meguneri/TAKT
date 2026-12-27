@@ -102,6 +102,7 @@ def test_owner_protected_transfer_members_and_idempotent_invites(group):
     }
     assert peer.post(path + "/transfer", json={"user_id": peer.uid}).status_code == 403
     assert owner.patch(f"{members}/{peer.uid}", json={"role": "admin"}).status_code == 200
+    assert owner.patch(f"{members}/{owner.uid}", json={"role": "member"}).status_code == 409
     assert peer.patch(path + "/group-policy", json={"history": "from_join"}).status_code == 403
     assert peer.patch(f"{members}/{owner.uid}", json={"role": "member"}).status_code == 403
     assert peer.delete(f"{members}/{owner.uid}").status_code == 403
@@ -134,6 +135,13 @@ def test_pending_join_authorized_once_and_stale_decisions_rejected(group):
     assert owner.patch(path + "/group-policy", json={"history": "unknown"}).status_code == 400
     assert owner.patch(path + "/group-policy", json={"approval_required": True}).status_code == 200
     url = invite(owner, path)
+    # 0.8.209 dereferences chat.id on every success. Its existing error
+    # handler can show a pending status without claiming access to a chat.
+    legacy = newcomer.post(url, headers={"X-Takt-Features": "feeds-v1"})
+    assert legacy.status_code == 409 and legacy.json["code"] == "GROUP_REQUEST_PENDING"
+    assert "заявка" in legacy.json["error"].lower() and "chat" not in legacy.json
+    modern = newcomer.post(url, headers={"X-Takt-Features": "feeds-v1, group-policy-v1"})
+    assert modern.status_code == 202 and modern.json == {"pending": True}
     for _ in range(2):
         pending = newcomer.post(url)
         assert pending.status_code == 202 and pending.json == {"pending": True}
@@ -172,6 +180,7 @@ def test_restricted_cannot_publish_or_recover_role_on_any_device(group):
     assert other.put(path + "/draft", json={"body": "queued"}).status_code == 200
     url = invite(owner, path)
     assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "restricted"}).status_code == 200
+    assert owner.post(path + "/transfer", json={"user_id": peer.uid}).status_code == 409
     assert other.post(url).json["chat"]["current_role"] == "restricted"
     assert owner.post(path + "/members", json={"username": "second"}).status_code == 200
     for client in (peer, other):
@@ -243,6 +252,43 @@ def test_history_policy_covers_previous_replies_search_attachments_and_reentry(g
     assert newcomer.get(path + "/messages").status_code == 404
     assert newcomer.post(url).status_code == 200
     assert len(newcomer.get(path + "/messages").json["messages"]) == 3
+
+
+def test_late_admin_cannot_read_or_review_reports_on_earlier_messages(group):
+    owner, peer, newcomer, path = group
+    marker = "старый текст до вступления"
+    old = peer.post(path + "/messages", json={"body": marker}).json["message"]
+    reported = owner.post(f"/api/messages/{old['id']}/reports", json={"reason": "spam"}).json["report_id"]
+    assert owner.patch(path + "/group-policy", json={"history": "from_join", "approval_required": True}).status_code == 200
+    assert newcomer.post(invite(owner, path)).status_code == 202
+    assert owner.post(path + "/messages", json={"body": "ещё до решения"}).status_code == 201
+    request_id = owner.get(path + "/moderation").json["requests"][0]["id"]
+    assert owner.patch(f"{path}/requests/{request_id}", json={"action": "approve"}).status_code == 200
+    assert owner.patch(f"{path}/members/{newcomer.uid}", json={"role": "admin"}).status_code == 200
+    assert newcomer.get(path + "/messages").json["messages"] == []
+    assert newcomer.get(path + "/summary").json["source_count"] == 0
+    assert newcomer.get(path + "/moderation").json["reports"] == []
+    assert newcomer.patch(f"/api/reports/{reported}", json={"action": "dismiss"}).status_code == 404
+    assert owner.get(path + "/moderation").json["reports"][0]["message_excerpt"] == marker
+    visible = peer.post(path + "/messages", json={"body": "теперь видно"}).json["message"]
+    chat = next(chat for chat in newcomer.get("/api/state").json["chats"] if chat["title"] == "Private")
+    assert chat["last_sender_id"] == peer.uid and chat["last_sender"] == visible["sender"]
+    assert chat["last_avatar"] == visible["avatar"] and chat["last_avatar"] != chat["avatar"]
+    assert chat["unread_count"] == 1
+
+
+def test_issuer_demotion_revokes_pending_decisions_and_live_invites(group):
+    owner, peer, newcomer, path = group
+    assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "admin"}).status_code == 200
+    assert owner.patch(path + "/group-policy", json={"approval_required": True}).status_code == 200
+    link = invite(peer, path)
+    assert newcomer.post(link).status_code == 202
+    request_id = owner.get(path + "/moderation").json["requests"][0]["id"]
+    assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "member"}).status_code == 200
+    assert peer.get(path + "/moderation").status_code == 403
+    assert owner.get(path + "/moderation").json["requests"] == []
+    assert owner.patch(f"{path}/requests/{request_id}", json={"action": "approve"}).status_code == 404
+    assert newcomer.post(link).status_code == 404
 
 
 def test_account_retirement_reassigns_owner_without_leaving_valid_links(group):
