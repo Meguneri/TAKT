@@ -37,8 +37,11 @@ struct MessageList:View {
                     ScrollView {
                         LazyVStack(alignment:.leading,spacing:4) {
                             if let token = client.chat.older { older(token,proxy) }
-                            ForEach(Array(client.chat.messages.enumerated()),id:\.element.id) { index,row in
-                                entry(row,index,area.size.width).id(row.id).background(Bounds(id:row.id))
+                            // Lazy rows may render after a refresh or a chat switch.
+                            // Indices and neighbours must come from the same snapshot.
+                            let timeline = client.chat
+                            ForEach(Array(timeline.messages.enumerated()),id:\.element.id) { index,row in
+                                entry(row,index,in:timeline,width:area.size.width).id(row.id).background(Bounds(id:row.id))
                             }
                             if let token = client.chat.newer { more(token,proxy) }
                             if client.chat.newer == nil {
@@ -103,13 +106,13 @@ struct MessageList:View {
             }
         }
     }
-    @ViewBuilder private func entry(_ row:Value,_ index:Int,_ width:CGFloat) -> some View {
-        let previous = index > 0 ? client.chat.messages[index-1] : Value.none
+    @ViewBuilder private func entry(_ row:Value,_ index:Int,in timeline:Conversation,width:CGFloat) -> some View {
+        let previous = timeline.previous(at:index) ?? Value.none
         let date = row["created_at"].string.taktDate
         let different = index == 0 || date.map {
             !Calendar.current.isDate($0,inSameDayAs:previous["created_at"].string.taktDate ?? .distantPast)
         } == true
-        let showPortrait = different || client.chat.runStart(at:index)
+        let showPortrait = different || timeline.runStart(at:index)
         VStack(alignment:.leading,spacing:5) {
             if different, let date {
                 Text(date.formatted(.dateTime.day().month(.wide).year())).font(.caption.weight(.medium))

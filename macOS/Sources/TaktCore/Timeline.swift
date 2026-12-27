@@ -59,9 +59,13 @@ public struct Conversation: Sendable, Equatable {
         pins = rows.filter { $0["chat_id"].int == chatID && !$0.deleted }
     }
     public var lastReadCandidate: Int? { newer == nil ? messages.last?.id : nil }
+    public func previous(at index:Int) -> Value? {
+        guard index > 0, messages.indices.contains(index) else { return nil }
+        return messages[index-1]
+    }
     public func runStart(at index: Int) -> Bool {
-        guard index > 0, messages.indices.contains(index) else { return true }
-        let prior = messages[index-1], current = messages[index]
+        guard let prior = previous(at:index) else { return true }
+        let current = messages[index]
         guard prior["sender_id"] == current["sender_id"], prior.kind != "system", current.kind != "system",
               !prior.deleted, !current.deleted else { return true }
         return prior["created_at"].string.prefix(10) != current["created_at"].string.prefix(10)

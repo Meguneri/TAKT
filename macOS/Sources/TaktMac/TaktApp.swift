@@ -122,7 +122,10 @@ private final class SessionSlot: @unchecked Sendable {
         try await next.boot()
         guard token == attempt else { next.finish(revoked:false); return }
         if next.phase == .ended || next.phase == .login {
-            try Keys.forget("active-session")
+            // A rejected switch has never installed its candidate in Keychain.
+            // The current account remains valid if the user goes back.
+            next.finish(revoked:true)
+            if currentSlot == nil { try Keys.forget("active-session") }
             try await loginScreen()
             launchNotice = ui("Сеанс завершён. Войдите снова.")
             return

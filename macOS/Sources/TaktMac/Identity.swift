@@ -188,7 +188,19 @@ private extension Data {
         auth.delegate = self
         controller = auth
         retained = self
-        return try await withCheckedThrowingContinuation { waiting = $0; auth.performRequests() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiting = continuation
+                guard !Task.isCancelled else { finish(.failure(CancellationError())); return }
+                auth.performRequests()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let active = self.controller else { return }
+                self.finish(.failure(CancellationError()))
+                active.cancel()
+            }
+        }
     }
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { anchor ?? NSWindow() }
     func authorizationController(controller:ASAuthorizationController,didCompleteWithAuthorization authorization:ASAuthorization) {
@@ -206,10 +218,13 @@ private extension Data {
     }
     func authorizationController(controller:ASAuthorizationController,didCompleteWithError error:Error) { finish(.failure(error)) }
     private func finish(_ value: Result<Value,Error>) {
-        waiting?.resume(with:value)
+        guard let pending = waiting else { return }
         waiting = nil
+        controller?.delegate = nil
+        controller?.presentationContextProvider = nil
         controller = nil
         anchor = nil
         retained = nil
+        pending.resume(with:value)
     }
 }

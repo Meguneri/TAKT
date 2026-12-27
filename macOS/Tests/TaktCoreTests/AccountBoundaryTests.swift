@@ -2,6 +2,20 @@ import XCTest
 @testable import TaktCore
 
 final class AccountBoundaryTests: XCTestCase {
+    func testLazyRowNeighboursBelongToTheRenderedPage() {
+        var current = Conversation(5)
+        let first: Value = ["id":3,"chat_id":5,"sender_id":8]
+        let second: Value = ["id":4,"chat_id":5,"sender_id":8]
+        XCTAssertTrue(current.apply(["chat":["id":5],"messages":[first,second]],at:.latest))
+        let rendered = current
+        XCTAssertTrue(current.apply(["chat":["id":5],"messages":[]],at:.latest))
+        XCTAssertNil(current.previous(at:1))
+        XCTAssertNil(rendered.previous(at:0))
+        XCTAssertEqual(rendered.previous(at:1),first)
+        XCTAssertFalse(rendered.runStart(at:1))
+        XCTAssertTrue(current.runStart(at:1))
+    }
+
     func testExternalSignInKeepsTheSameProofAcrossOTPAttempts() {
         let google:Value = ["method":"google","ticket":"login","proof":"proof"]
         let passkey:Value = ["method":"passkey","ticket":"login","credential":["id":"key"]]
