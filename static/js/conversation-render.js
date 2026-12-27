@@ -40,10 +40,11 @@ window.TaktConversationRender = ({
     const {confirmed, combinedMessages} = projectMessages(chatId, payload.messages);
     const nearBottom = followsEnd();
     const oldTop = preserveScroll && !nearBottom ? messageArea.scrollTop : 0;
-    const anchor = preserveScroll && !nearBottom && !isLoadingEarlier() ? captureReadingAnchor() : null;
+    const keepAnchor = preserveScroll && !nearBottom && !isLoadingEarlier();
     const sameConversation = !force && getRenderedChatId() === Number(payload.chat.id);
     const previousLastId = getLastMessageId();
-    if (sameConversation) measureConversationWindow(chatId);
+    const anchor = sameConversation ? measureConversationWindow(chatId, keepAnchor)
+      : keepAnchor ? captureReadingAnchor() : null;
     messageArea.classList.toggle('has-message-content', combinedMessages.length > 0);
     const cachedWindow = conversationWindows.get(chatId);
     const limit = windowLimit ?? (isLoadingEarlier() ? cachedWindow?.prependLimit : cachedWindow?.bufferLimit) ?? conversationRenderLimit;

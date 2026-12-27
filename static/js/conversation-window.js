@@ -55,12 +55,15 @@ window.TaktConversationWindow = ({
     return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m22 || 1 : 1;
   };
 
-  const captureReadingAnchor = () => {
-    const area = messageArea.getBoundingClientRect();
-    for (const row of messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')) {
-      const rect = row.getBoundingClientRect();
+  const captureReadingAnchor = (geometry) => {
+    const area = geometry?.area ?? messageArea.getBoundingClientRect();
+    const rows = geometry?.rows ?? messageArea.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)');
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (row.dataset.messageId == null) continue;
+      const rect = geometry?.rects?.[index] ?? row.getBoundingClientRect();
       if (rect.bottom > area.top + 1 && rect.top < area.bottom) {
-        return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: (rect.top - area.top) / panelScale() };
+        return { id: row.dataset.messageId, clientId: row.dataset.outboxClientId, offset: (rect.top - area.top) / (geometry?.scale ?? panelScale()) };
       }
     }
     return null;
@@ -78,9 +81,9 @@ window.TaktConversationWindow = ({
       : fallbackTop;
   };
 
-  const measureConversationWindow = (chatId) => {
+  const measureConversationWindow = (chatId, keepAnchor = false) => {
     const state = conversationWindows.get(chatId);
-    if (!state) return;
+    if (!state) return keepAnchor ? captureReadingAnchor() : null;
     const width = messageArea.clientWidth;
     if (state.width !== width) {
       state.heights.clear();
@@ -118,6 +121,9 @@ window.TaktConversationWindow = ({
       spacing.sort((a,b) => a-b);
       state.rowSpacing = Math.min(150, Math.max(48, spacing[Math.floor(spacing.length / 4)]));
     }
+    // Share only this synchronous measurement. Re-read the anchor after
+    // DOM updates, including when the type size changes at the same width.
+    return keepAnchor ? captureReadingAnchor({rows,rects,scale}) : null;
   };
 
   const conversationMessageHeight = (state, message) => state.heights.get(String(message.id))
@@ -206,7 +212,7 @@ window.TaktConversationWindow = ({
     const area = messageArea.getBoundingClientRect();
     if (!(first && first.getBoundingClientRect().top > area.top - 450)
         && !(last && last.getBoundingClientRect().bottom < area.bottom + 600)) return;
-    const anchor = captureReadingAnchor();
+    const anchor = captureReadingAnchor({area});
     // A page response may have filled the viewport after this frame began.
     // Yield its extra overscan to the following frame. A jump into a blank
     // spacer still takes priority and must be painted immediately.

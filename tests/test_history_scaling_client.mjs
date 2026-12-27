@@ -212,7 +212,7 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
     for (const name of ['message-rows','conversation-window','conversation-history-controls','conversation-render']) {
       await page.addScriptTag({content:readFileSync(new URL('../static/js/'+name+'.js', import.meta.url),'utf8')});
     }
-    const result = await page.evaluate(() => {
+    const {geometry, ...result} = await page.evaluate(() => {
       const messageArea = document.querySelector('main');
       let following = false;
       const noop = () => {};
@@ -250,6 +250,26 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       const stable = top === messageArea.querySelector('.is-top') && bottom === messageArea.querySelector('.is-bottom')
         && messageArea.firstElementChild.classList.contains('earlier-messages') && top.nextElementSibling.dataset.messageId==='13';
       const target = messageArea.querySelector('[data-message-id="26"]');
+      const geometry = [];
+      document.body.classList.add('chat-panel');
+      for (const [font,scale] of [[16,0.985],[28,1]]) {
+        document.body.style.transform = 'scale('+scale+')';
+        messageArea.style.fontSize = font+'px';
+        const offset = () => target.getBoundingClientRect().top-messageArea.getBoundingClientRect().top;
+        messageArea.scrollTop += offset()/scale + 7;
+        const before = offset();
+        let reads = 0;
+        const rows = messageArea.querySelectorAll('.message-row');
+        for (const row of rows) row.getBoundingClientRect = () => {
+          reads++;
+          return Element.prototype.getBoundingClientRect.call(row);
+        };
+        refresh();
+        for (const row of rows) delete row.getBoundingClientRect;
+        geometry.push({count:rows.length,reads,delta:Math.abs(offset()-before)});
+      }
+      document.body.classList.remove('chat-panel');
+      document.body.style.transform = messageArea.style.fontSize = '';
       messages[25].read_at='now';
       messages[27].body='Edited';
       refresh();
@@ -299,8 +319,12 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       renderMessages({chat:{id:7,kind:'direct'}, messages:messages.slice(-1)}, true);
       refresh();
       const initialPage = [...messageArea.querySelectorAll('.message-row')].map(row=>row.dataset.messageId);
-      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, liveStable, liveAppend, fullHeight, newest,initialPage};
+      return {geometry,writes:writes.length, stable, receipt, edited, atStart, atEnd, liveStable, liveAppend, fullHeight, newest,initialPage};
     });
+    for (const {count,reads,delta} of geometry) {
+      assert.equal(reads,count+1,'Measure each row once and only re-read the anchor after reconciliation');
+      assert.ok(delta<=1,'The same message should remain at its reading position');
+    }
     assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,liveStable:true,liveAppend:true,fullHeight:true,newest:'New arrival',
       initialPage:Array.from({length:18},(_,i)=>String(i+74))});
   } finally { await browser.close(); }
