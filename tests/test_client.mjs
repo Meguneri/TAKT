@@ -4229,7 +4229,13 @@ test('version checks reveal both notices only for a new release and retry networ
   assert.ok(h.banners.every((banner) => !banner.hidden));
   h.respond(new Error('offline'));
   await h.check();
-  assert.ok(h.banners.every((banner) => !banner.hidden), 'The notice persists until a manual refresh');
+  assert.ok(h.banners.every((banner) => !banner.hidden), 'A network failure must not erase a known update');
+  h.respond({ release: 'current' });
+  await h.check();
+  assert.ok(h.banners.every((banner) => banner.hidden), 'A rollback to the loaded build clears both notices');
+  h.respond({ release: 'later' });
+  await h.check();
+  assert.ok(h.banners.every((banner) => !banner.hidden), 'Another release shows both notices again');
   assert.ok(h.requests.every((request) => request.cache === 'no-store' && request.credentials === 'same-origin'));
 });
 

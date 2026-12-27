@@ -84,4 +84,3 @@ log-file=stdout
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-

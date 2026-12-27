@@ -79,4 +79,3 @@ def test_audio_unsupported_or_mislabelled_never_queued(tmp_path, mime, monkeypat
     assert client.get(url + '?playback=audio&playback_status=1').status_code == 415
     assert client.get(url + '?playback=audio').status_code == 415
     assert client.get(url + '?playback=audio&download=1').data == data
-

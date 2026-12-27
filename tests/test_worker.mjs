@@ -966,7 +966,8 @@ test('Sites worker includes forwarding, missed calls, version notices, and mutua
   assert.match(messengerSource, /togglePeerBlock/);
   assert.match(messengerSource, /checkForUpdate/);
   const updater = readFileSync(new URL('../static/js/app-update-ui.js', import.meta.url), 'utf8');
-  assert.match(updater, /updateBanners\.forEach\(\(banner\) => \{ banner\.hidden = false;/);
+  assert.match(updater, /webUpdateAvailable = data\.release !== clientRelease;/);
+  assert.match(updater, /updateBanners\.forEach\(\(banner\) => \{ banner\.hidden = !webUpdateAvailable;/);
   assert.doesNotMatch(updater, /app\.classList\.add\('has-update'\)/);
   assert.doesNotMatch(messengerCss, /has-update|update-ready-frame/);
   assert.match(messengerCss, /\.update-banner \{ position: static; flex: 0 0 auto/);
