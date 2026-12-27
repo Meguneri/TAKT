@@ -34,10 +34,10 @@ private struct ChatText:View {
                 if run.styles.contains(.strong) { font = font.bold() }
                 if run.styles.contains(.italic) { font = font.italic() }
                 part.font = font
-                if code { part.backgroundColor = surface.ink.opacity(0.12) }
+                if code { part.backgroundColor = surface.codeSurface.color }
                 if run.styles.contains(.strike) { part.strikethroughStyle = .single }
                 if run.styles.contains(.underline) { part.underlineStyle = .single }
-                if run.styles.contains(.quote) { part.foregroundColor = surface.ink.opacity(0.86) }
+                if run.styles.contains(.quote) && !code { part.foregroundColor = surface.secondaryText.color }
                 if let link = run.link { part.link = link }
                 result = result + Text(part)
             }
@@ -48,7 +48,7 @@ private struct ChatText:View {
         formatted
             .font(.system(size:14*client.zoom)).lineSpacing(2.5).textSelection(.enabled)
             .lineLimit(nil).fixedSize(horizontal:false,vertical:true)
-            .tint(surface.light ? Pigment(0x174769).color : Pigment(0xb2edff).color)
+            .tint(surface.linkText.color)
             .environment(\.openURL,OpenURLAction { url in
                 if url.scheme == "takt-reveal" { revealed = true }
                 else { client.follow(url) }
@@ -76,7 +76,7 @@ struct Quote:View {
             .foregroundStyle(swatch.ink)
             .background(swatch.color,in:RoundedRectangle(cornerRadius:9))
             .overlay(alignment:.leading) {
-                Capsule().fill(swatch.light ? Pigment(0x13587a).color : Pigment(0x98eff7).color)
+                Capsule().fill(swatch.quoteRule.color)
                     .frame(width:3).padding(.vertical,3)
             }.clipShape(RoundedRectangle(cornerRadius:9))
     }
@@ -130,7 +130,7 @@ struct MessageRow:View {
                 }.buttonStyle(.plain)
             }
             if row.deleted {
-                Text("Сообщение удалено").font(.callout.italic()).opacity(0.8)
+                Text("Сообщение удалено").font(.callout.italic()).foregroundStyle(surface.secondaryText.color)
             } else {
                 if forwarded.present {
                     Button {
@@ -157,7 +157,7 @@ struct MessageRow:View {
                     Button("Расшифровка",systemImage:"text.alignleft") { client.panel = .transcript(row) }.buttonStyle(.plain).font(.caption)
                 }
             }
-            Stamp(row:row)
+            Stamp(row:row).foregroundStyle(surface.secondaryText.color)
         }.padding(.horizontal,12).padding(.vertical,8)
             .foregroundStyle(surface.ink)
             .background(surface.color,in:UnevenRoundedRectangle(topLeadingRadius:first ? 4 : 13,bottomLeadingRadius:13,bottomTrailingRadius:15,topTrailingRadius:15))
@@ -181,7 +181,7 @@ private struct Stamp:View {
                 Image(systemName:read ? "envelope.open" : delivered ? "envelope.fill" : "envelope")
                     .accessibilityLabel(read ? ui("Прочитано") : delivered ? ui("Доставлено") : ui("Отправлено"))
             }
-        }.font(.system(size:10,weight:.medium).monospacedDigit()).opacity(0.78)
+        }.font(.system(size:10,weight:.medium).monospacedDigit())
     }
 }
 
