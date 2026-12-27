@@ -266,3 +266,96 @@ for (const mobile of [false,true]) {
     }
   });
 }
+
+function inboxClearHarness(items, onWrite, confirm = async () => true) {
+  const source = readFileSync(new URL('../static/js/inbox-actions.js', import.meta.url), 'utf8');
+  const context = vm.createContext({window:{}});
+  vm.runInContext(source,context);
+  let owner = 1;
+  const touched = [], notices = [], calls = [], prompts = [];
+  const cards = items.map(item => ({
+    dataset: {inboxId:String(item.id), status:item.status, inboxRevision:String(item.message_id ?? '')},
+    classList: {add:()=>touched.push(item.id),remove:()=>touched.push(-item.id)},
+  }));
+  const api = context.window.TaktInboxActions({
+    app:{querySelectorAll:()=>[]},list:{querySelectorAll:()=>cards},tr:ru=>ru,
+    getState:()=>({inbox:items}),getSessionGeneration:()=>owner,showToast:label=>notices.push(label),
+    requestAppConfirmation:async options=>{prompts.push(options);return confirm();},
+    requestJson:async (path,{body})=>{calls.push([path,JSON.parse(body)]);return onWrite(path);},
+    loadState:async()=>calls.push('reload'),
+  });
+  return {api,cards,touched,notices,calls,prompts,switchAccount:()=>++owner};
+}
+
+test('bulk dismissal protects snoozed and replaced messages, snapshots the confirmation and coalesces repeat clicks', async () => {
+  const items=[{id:2,message_id:42,status:'active'},{id:3,message_id:43,status:'later'},{id:4,message_id:null,status:'active'}];
+  let accept;
+  const t=inboxClearHarness(items, path=>{
+    if (path==='/api/inbox/2') throw Object.assign(Error('moved'),{status:409,code:'INBOX_STATUS_CHANGED'});
+  },()=>new Promise(resolve=>{accept=resolve;}));
+  const first=t.api.clearInbox();
+  const again=t.api.clearInbox();
+  assert.equal(t.prompts.length,1);
+  assert.match(t.prompts[0].message,/Отложенные/);
+  assert.deepEqual(t.calls,[]);
+  items[0].message_id=44;
+  items.push({id:5,status:'active',message_id:99});
+  accept(true);
+  await Promise.all([first,again]);
+  assert.deepEqual(t.calls,[
+    ['/api/inbox/2',{status:'done',expected_status:'active',expected_message_id:42}],
+    ['/api/inbox/4',{status:'done',expected_status:'active',expected_message_id:null}],
+    'reload',
+  ]);
+  assert.ok(!t.touched.includes(3));
+  assert.ok(t.touched.includes(4));
+  assert.equal(t.notices.length,1);
+  assert.match(t.notices[0],/измен|новые/i);
+});
+
+test('a declined or stale inbox confirmation does not write, and a new owner can still use the same control', async () => {
+  let ok=false;
+  const t=inboxClearHarness([{id:1,status:'active',message_id:4}],noop,async()=>ok);
+  await t.api.clearInbox();
+  ok=true;
+  const old=t.api.clearInbox();
+  t.switchAccount();
+  await old;
+  assert.deepEqual(t.calls,[]);
+  assert.deepEqual(t.notices,[]);
+  await t.api.clearInbox();
+  assert.equal(t.calls.length,2);
+});
+
+test('a partial failure reconciles completed writes and leaves active cards usable', async () => {
+  const rows=Array.from({length:8},(_,index)=>({id:index+1,message_id:index+6,status:'active'}));
+  let active=0,peak=0;
+  const t=inboxClearHarness(rows,async path=>{
+    active++;peak=Math.max(peak,active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    if (path==='/api/inbox/2') throw Error('Недоступно');
+  });
+  await t.api.clearInbox();
+  assert.ok(peak>0 && peak<=4);
+  assert.equal(active,0);
+  assert.equal(t.calls.at(-1),'reload');
+  assert.deepEqual(t.notices,['Недоступно']);
+  assert.equal(t.touched.reduce((sum,id)=>sum+id,0),0);
+});
+
+test('a single active card carries its rendered message ID, an explicit reminder cancellation remains available', async () => {
+  const items=[{id:3,status:'active',message_id:91},{id:5,status:'later',message_id:66}];
+  const t=inboxClearHarness(items,path=>{
+    if(path==='/api/inbox/3') throw Object.assign(Error('moved'),{status:409,code:'INBOX_STATUS_CHANGED'});
+  });
+  items[0].message_id=92;
+  await t.api.markDone({closest:()=>t.cards[0]});
+  assert.deepEqual(t.calls[0],['/api/inbox/3',{status:'done',expected_status:'active',expected_message_id:91}]);
+  assert.equal(t.calls[1],'reload');
+  assert.match(t.notices[0],/измен|новые/i);
+  await t.api.markDone({closest:()=>t.cards[1]});
+  assert.equal(t.calls[2][1].status,'done');
+  assert.ok(!('expected_status' in t.calls[2][1]));
+  assert.match(t.notices[1],/отменено/i);
+});

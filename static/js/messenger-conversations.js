@@ -45,7 +45,7 @@ window.TaktMessengerConversations = (runtime) => {
   const { formatReminder, openLater, markDone, restoreInboxItem, clearInbox, saveReminder,
     syncAttentionIndicator, closeReadInboxItems } = window.TaktInboxActions({
     app, list, laterDialog, tr, getState, getChatId: getActiveChatId, getMenuMessage: () => ui.menuMessage,
-    getLocale, getSessionGeneration, showToast, requestJson, openAppDialog,
+    getLocale, getSessionGeneration, showToast, requestJson, openAppDialog, requestAppConfirmation: runtime.context.requestAppConfirmation,
     loadState: (renderCurrent) => runtime.account.loadState(renderCurrent),
   });
 

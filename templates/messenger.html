@@ -209,7 +209,6 @@
         <div class="attention-summary" hidden data-attention-summary>
           <div class="summary-ring"><strong>4</strong></div>
           <div><strong>Требуют внимания</strong><span>Остальное может подождать</span></div>
-          <button type="button" data-action="clear-all">Разобрать</button>
         </div>
 
         <div class="filter-row" role="tablist" aria-label="Фильтр входящих сообщений" hidden data-filter-row>
@@ -218,7 +217,10 @@
           <button class="filter-chip" type="button" role="tab" aria-selected="false" data-filter="later">Отложено <span data-filter-count>0</span></button>
         </div>
 
-        <p class="inbox-guide" data-inbox-guide></p>
+        <div class="inbox-guide" data-inbox-guide hidden>
+          <span data-inbox-guide-text></span>
+          <button type="button" data-action="clear-all" hidden>Разобрать</button>
+        </div>
         <div class="inbox-list" data-inbox-list aria-busy="true"></div>
 
         <div class="caught-up" hidden data-caught-up>

@@ -38,6 +38,7 @@ window.TaktInboxList = ({
       card.dataset.inboxId = item.id;
       card.dataset.kind = item.kind;
       card.dataset.status = item.status;
+      if (item.status === 'active') card.dataset.inboxRevision = String(item.message_id ?? '');
       const avatar = reuseListAvatar(retainedAvatars, item.chat_id, `avatar avatar-${item.accent || 'blue'}`, item.avatar, item.title, item.peer_user_id);
       const main = make('div', 'card-main');
       const heading = make('div', 'card-heading');
@@ -102,13 +103,18 @@ window.TaktInboxList = ({
     const guide = app.querySelector('[data-inbox-guide]');
     if (guide) {
       guide.hidden = !items.length;
-      guide.textContent = filter === 'later'
-        ? tr('Когда придёт время, сообщение вернётся в «Новые».', 'When the reminder is due, the message returns to New.')
-        : filter === 'reply'
-          ? tr('Нажмите «Ответить», чтобы открыть чат с цитатой.', 'Choose Reply to quote the message in the chat.')
-          : items.some(item => item.kind === 'reminder')
-            ? tr('Напоминания остаются здесь, пока вы не нажмёте «Убрать».', 'Reminders stay here until you choose Dismiss.')
-            : tr('Личные сообщения, ответы и упоминания. «Убрать» скроет карточку только здесь.', 'Direct messages, replies and mentions. Dismiss hides the card only here.');
+      const clear = guide.querySelector('[data-action="clear-all"]');
+      clear.hidden = filter !== 'all' || filterCounts.all < 2;
+      clear.textContent = tr('Разобрать', 'Clear');
+      guide.querySelector('[data-inbox-guide-text]').textContent = !clear.hidden
+        ? tr('Сообщения останутся в чатах.', 'Messages stay in their chats.')
+        : filter === 'later'
+          ? tr('Когда придёт время, сообщение вернётся в «Новые».', 'When the reminder is due, the message returns to New.')
+          : filter === 'reply'
+            ? tr('Нажмите «Ответить», чтобы открыть чат с цитатой.', 'Choose Reply to quote the message in the chat.')
+            : items.some(item => item.kind === 'reminder')
+              ? tr('Напоминания остаются здесь, пока вы не нажмёте «Убрать».', 'Reminders stay here until you choose Dismiss.')
+              : tr('Личные сообщения, ответы и упоминания. «Убрать» скроет карточку только здесь.', 'Direct messages, replies and mentions. Dismiss hides the card only here.');
     }
     list.hidden = false;
     caughtUp.hidden = true;

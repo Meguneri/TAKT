@@ -190,6 +190,76 @@ async function checkReturn(viewport, sources) {
   console.log(JSON.stringify({ viewport, restore: sources[0].inboxId, done: sources[1].inboxId }));
 }
 
+async function checkBulk(viewport, sources) {
+  const { context, headers, page, activate } = await openSession(viewport);
+  const update = async (source, data) => {
+    const reply = await context.request.patch(base + '/api/inbox/' + source.inboxId, {headers, data, maxRedirects:0});
+    assert.equal(reply.status(),200,await reply.text());
+  };
+  for (const source of sources) await update(source, {status:'active'});
+  await page.goto(base);
+  await page.locator('.view-card[data-chat-id="1"]').waitFor();
+  await activate(page.locator('[data-view="inbox"]'));
+  const button = page.locator('[data-action="clear-all"]');
+  const accept = page.locator('[data-confirm-accept]');
+  const writes = [];
+  page.on('response', response => {
+    const request = response.request();
+    if (request.method() === 'PATCH' && new URL(request.url()).pathname.startsWith('/api/inbox/')) {
+      writes.push({path:new URL(request.url()).pathname,status:response.status(),data:request.postDataJSON()});
+    }
+  });
+  await button.waitFor();
+  const replies = page.locator('[data-filter="reply"]');
+  const replyCount = await page.locator('.inbox-card[data-kind="reply"][data-status="active"]').count();
+  const total = await page.locator('.inbox-card[data-status="active"]').count();
+  assert.ok(total >= 2);
+  assert.equal(await replies.isVisible(), replyCount > 0 && replyCount < total);
+  if (replyCount && replyCount < total) {
+    await activate(replies);
+    assert.equal(await button.isVisible(), false);
+  }
+  await activate(page.locator('[data-filter="later"]'));
+  assert.equal(await button.isVisible(), false);
+  await activate(page.locator('[data-filter="all"]'));
+  const shape = await button.evaluate(button => {
+    const r = button.getBoundingClientRect(), guide = button.closest('[data-inbox-guide]');
+    return {width: r.width,height:r.height, fits:guide.scrollWidth <= guide.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth};
+  });
+  assert.ok(shape.fits && shape.height >= (viewport.width < 821 ? 44 : 36), JSON.stringify(shape));
+  await activate(button);
+  await activate(page.locator('[data-confirm-cancel]'));
+  assert.equal(writes.length,0);
+  await activate(button);
+  await accept.waitFor();
+  // A second session postpones the first reminder while confirmation is open.
+  const other = await openSession(viewport);
+  try {
+    const data = {status:'later',note:'С другого устройства',remind_at:new Date(Date.now()+86400000).toISOString()};
+    const response = await other.context.request.patch(base + '/api/inbox/' + sources[0].inboxId, { headers:other.headers, data });
+    assert.equal(response.status(),200,await response.text());
+  } finally { await other.context.close(); }
+  const conflict = page.waitForResponse(response =>
+    response.status() === 409 && new URL(response.url()).pathname === '/api/inbox/' + sources[0].inboxId);
+  await activate(accept);
+  assert.equal((await (await conflict).json()).code, 'INBOX_STATUS_CHANGED');
+  await page.locator('.inbox-card[data-status="active"]').first().waitFor({state:'hidden'});
+  assert.equal(await button.isVisible(),false);
+  for (const [i,source] of sources.entries()) {
+    const updates = writes.filter(write => write.path === '/api/inbox/' + source.inboxId);
+    assert.equal(updates.length,1);
+    assert.equal(updates[0].status,i === 0 ? 409 : 200);
+    assert.deepEqual(updates[0].data, {status:'done', expected_status:'active',expected_message_id:source.id});
+  }
+  await activate(page.locator('[data-filter="later"]'));
+  const saved = page.locator('.inbox-card[data-inbox-id="' + sources[0].inboxId + '"]');
+  await activate(saved.locator('summary'));
+  assert.equal(await saved.locator('details p').textContent(), 'С другого устройства');
+  await context.close();
+  console.log(JSON.stringify({viewport, bulk:shape, concurrentSnooze:true}));
+}
+
+
 let passed = false;
 const server = spawn(python, ['-B', 'scripts/run-audit-server.py'], { env, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
 let log = '';
@@ -210,6 +280,7 @@ try {
   assert.equal(seed.status, 0, seed.stderr);
   assert.ok(JSON.parse(seed.stdout).firstMessageId > sources[1].id);
   for (const viewport of layouts) await checkReturn(viewport, sources);
+  for (const viewport of layouts) await checkBulk(viewport, sources);
   assert.deepEqual(errors, []);
   passed = true;
 } catch (error) {
