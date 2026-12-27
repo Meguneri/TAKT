@@ -1,0 +1,13 @@
+[package]
+name = "takt-interop-tests"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Test-only MLS 1.0 message exchange across two independent implementations"
+
+[dev-dependencies]
+takt-mls = { path = "../takt-mls" }
+mls-rs = { version = "=0.58.2", default-features = false, features = ["std", "rfc_compliant"] }
+mls-rs-crypto-openssl = "=0.23.0"
+mls-rs-codec = "0.7"
