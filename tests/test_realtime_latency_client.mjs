@@ -37,14 +37,18 @@ test('desktop notification bursts share portrait work and a failed portrait can 
 });
 
 test('a newer state snapshot cannot acknowledge realtime events that have not been handled',async()=>{
-  const context=vm.createContext({cachedStartupPending:false,Number,Math,realtimeCursor:5,realtimeRunning:true,serverState:{},
+  const context=vm.createContext({cachedStartupPending:false,Number,Math,realtimeCursor:5,realtimeRunning:true,
+    serverState:{current_user:{id:1}},accountReset:false,stateCommittedSequence:0,
     beginStateRequest:()=>1,stateSnapshotCanCommit:()=>true,captureCurrentList:()=>null,preserveAcknowledgedReads(){},
-    requestStartupJson:async()=>({event_cursor:10})});
+    requestStartupJson:async()=>({current_user:{id:1},event_cursor:10})});
   const start=clientStateSource.indexOf('  const loadState =');
   context.realtime = context;
   vm.runInContext(workflowStateBindings + clientStateSource.slice(start,clientStateSource.indexOf('    const activeChatIsVisible =',start))+'return nextState;};globalThis.load=loadState;',context);
   await context.load();assert.equal(context.realtimeCursor,5,'Only handled events can move a running stream cursor');
   context.realtimeRunning=false;
+  context.stateCommittedSequence=2;
+  await context.load();assert.equal(context.realtimeCursor,5,'A stale request cannot move the initial cursor');
+  context.stateCommittedSequence=0;
   await context.load();assert.equal(context.realtimeCursor,10,'Initial bootstrap still starts from the loaded snapshot');
 });
 
