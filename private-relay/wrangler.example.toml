@@ -20,5 +20,18 @@ namespace_id = "1001" # Replace with a unique positive integer in the independen
   limit = 20
   period = 60
 
+# Separate traffic budget for all reads, sends and delivery acknowledgements.
+[[ratelimits]]
+name = "TRAFFIC_RATE_LIMITER"
+namespace_id = "1002" # Assign a different namespace in the independent account.
+
+  [ratelimits.simple]
+  limit = 600
+  period = 60
+
+# Keep request URLs and custom authentication headers out of Worker logs.
+[observability]
+enabled = false
+
 [triggers]
 crons = ["17 * * * *"]

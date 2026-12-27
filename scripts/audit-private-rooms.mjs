@@ -1,10 +1,10 @@
 // Two real Rust vaults, two UI layouts, and the production relay Worker on
 // isolated SQLite. No web login, network contacts, fixture transcript or keys.
 import {strict as assert} from 'node:assert';
-import {DatabaseSync} from 'node:sqlite';
+import {relayFixture} from './private-relay-fixture.mjs';
 import {randomBytes} from 'node:crypto';
 import {spawn,execFileSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -17,17 +17,7 @@ const example = JSON.parse('[' + execFileSync('cargo',['build','--manifest-path'
   '--example','review-stdio','--message-format','json'],{encoding:'utf8',maxBuffer:8_000_000}).trim().split('\n').join(',')+']')
   .find(record => record.target?.name==='review-stdio' && record.executable)?.executable;
 assert.ok(example);
-const database=new DatabaseSync(':memory:');
-database.exec(readFileSync('private-relay/drizzle/0001_private_envelope_relay.sql','utf8'));
-const env = {
-  REGISTRATION_POW_BITS: '12', REGISTRATION_RATE_LIMITER: {limit: async () => ({success:true})},
-  DB:{prepare(sql){
-    return {bind(...args){
-      const q=database.prepare(sql);
-      return {first:async()=>q.get(...args),all:async()=>({results:q.all(...args)}),run:async()=>({meta:q.run(...args)})};
-    }};
-  }},
-};
+const {database,env}=relayFixture();
 const random = () => randomBytes(32).toString('base64url');
 const text = 'Давай к старому маяку?';
 const name = 'Закрытый тест';
