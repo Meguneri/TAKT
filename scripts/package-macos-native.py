@@ -370,8 +370,17 @@ def private_folder(folder):
 def record_build(folder,bundle,meta,identifier):
     signed = verify(bundle,identifier)
     receipt = {"source":meta["commit"],"code":signed.code_hash,"team":signed.team}
-    with (folder / "checked.json").open("x",encoding="utf-8") as handle:
-        json.dump(receipt,handle)
+    # Publish a complete receipt in one operation, keeping the previous
+    # exclusive-create behaviour. Interrupted temporary files are never read.
+    descriptor,temporary = tempfile.mkstemp(dir=folder,prefix=".checked-")
+    try:
+        with os.fdopen(descriptor,"w",encoding="utf-8") as handle:
+            json.dump(receipt,handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary,folder / "checked.json")
+    finally:
+        os.unlink(temporary)
 
 
 def install_built(store,current,meta,identifier):
@@ -385,12 +394,24 @@ def install_built(store,current,meta,identifier):
             continue
         if not bundle.is_dir() or bundle.is_symlink():
             continue
-        check(receipt.stat().st_size <= 2048,"Проверьте запись об испытанной сборке")
-        record = json.loads(receipt.read_text(encoding="utf-8"))
+        candidates.append((receipt.stat().st_mtime_ns,bundle,receipt))
+    # Older kits could leave a truncated receipt. A subsequent successful
+    # check supersedes it. Never fall back past a damaged newer receipt or a
+    # failed verification of the selected application.
+    damaged = "Запись о проверенной сборке повреждена. Повторите --build-only"
+    for _,bundle,receipt in sorted(candidates,key=lambda item:item[0],reverse=True):
+        check(receipt.stat().st_size <= 2048,damaged)
+        try:
+            record = json.loads(receipt.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError,json.JSONDecodeError):
+            raise SystemExit(damaged) from None
+        check(isinstance(record,dict) and all(isinstance(record.get(key),str)
+              for key in ("source","code","team")),damaged)
+        check(re.fullmatch(r"[a-f0-9]{40}",record["source"]),damaged)
         if record["source"] == meta["commit"]:
-            candidates.append((receipt.stat().st_mtime_ns,bundle,record))
-    check(candidates,"Для этой версии сначала выполните --build-only")
-    _,bundle,record = max(candidates,key=lambda item:item[0])
+            break
+    else:
+        raise SystemExit("Для этой версии сначала выполните --build-only")
     signed = verify(bundle,identifier)
     check(signed.properties.get("TaktSource") == meta["commit"]
           and signed.properties["CFBundleShortVersionString"] == meta["version"]

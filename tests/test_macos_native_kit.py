@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -248,3 +249,141 @@ def test_checked_native_build_can_be_installed_once_without_rebuilding(tmp_path,
     for flags in [["--build-only"],["--identity","other"],["--rollback"],["--build-number","1"]]:
         with pytest.raises(SystemExit):
             native.options(["--install-built",*flags])
+
+
+@pytest.fixture
+def local_kit(tmp_path,monkeypatch):
+    meta = {"version":"0.8.210","revision":10,"commit":"a"*40}
+    props = native.info(meta,native.options([]))
+    identifier = props["CFBundleIdentifier"]
+    store = tmp_path / ".takt-native"
+    current = tmp_path / native.NAME
+
+    def verify(bundle,expected):
+        assert expected == identifier
+        return native.Verified(props,"",(bundle/"code").read_text())
+
+    def candidate(name,code):
+        bundle = store / ("candidate-"+name) / current.name
+        bundle.mkdir(parents=True)
+        (bundle/"code").write_text(code*40)
+        return bundle
+
+    monkeypatch.setattr(native,"verify",verify)
+    monkeypatch.setattr(native,"is_running",lambda:False)
+    return store,current,meta,identifier,candidate
+
+
+def test_checked_record_is_never_published_partially(local_kit,monkeypatch):
+    store,current,meta,identifier,candidate = local_kit
+    app = candidate("only","1")
+    receipt = app.parent / "checked.json"
+
+    def interrupt(record,handle):
+        handle.write('{"source":')
+        handle.flush()
+        assert not receipt.exists()
+        raise OSError("interrupted write")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native.json,"dump",interrupt)
+        with pytest.raises(OSError,match="interrupted write"):
+            native.record_build(app.parent,app,meta,identifier)
+    assert app.is_dir() and not receipt.exists()
+    with pytest.raises(SystemExit,match="--build-only"):
+        native.install_built(store,current,meta,identifier)
+    assert not current.exists()
+    native.record_build(app.parent,app,meta,identifier)
+    assert json.loads(receipt.read_text())["code"] == "1"*40
+    with pytest.raises(FileExistsError):
+        native.record_build(app.parent,app,meta,identifier)
+
+
+def test_checked_install_recovers_from_older_torn_receipt_only_after_new_build(local_kit):
+    store,current,meta,identifier,candidate = local_kit
+    incomplete = candidate("interrupted","1")
+    receipt = incomplete.parent / "checked.json"
+    receipt.write_text('{"source":')
+    os.utime(receipt,(100,100))
+    with pytest.raises(SystemExit,match="--build-only"):
+        native.install_built(store,current,meta,identifier)
+    assert not current.exists()
+    fresh = candidate("fresh","2")
+    native.record_build(fresh.parent,fresh,meta,identifier)
+    native.install_built(store,current,meta,identifier)
+    assert (current/"code").read_text() == "2"*40
+    assert incomplete.is_dir() and not fresh.exists()
+
+
+@pytest.mark.parametrize("failure",["torn","missing","bad-source","changed","verification"])
+def test_checked_install_never_falls_back_from_failed_latest_build(local_kit,monkeypatch,failure):
+    store,current,meta,identifier,candidate = local_kit
+    old = candidate("old","1")
+    native.record_build(old.parent,old,meta,identifier)
+    os.utime(old.parent / "checked.json",(100,100))
+    fresh = candidate("fresh","2")
+    native.record_build(fresh.parent,fresh,meta,identifier)
+    receipt = fresh.parent / "checked.json"
+    current.mkdir()
+    (current/"code").write_text("0"*40)
+    expected = "--build-only"
+    if failure == "torn":
+        receipt.write_text('{"source":')
+    elif failure == "missing":
+        receipt.write_text(json.dumps({"source":meta["commit"]}))
+    elif failure == "bad-source":
+        receipt.write_text(json.dumps({"source":"","code":"2"*40,"team":""}))
+    elif failure == "changed":
+        (fresh/"code").write_text("3"*40)
+        expected = "Подпись"
+    else:
+        expected = "Verification failed"
+        verify = native.verify
+        def reject_selected(bundle,identifier):
+            if bundle == fresh:
+                raise SystemExit(expected)
+            return verify(bundle,identifier)
+        monkeypatch.setattr(native,"verify",reject_selected)
+    with pytest.raises(SystemExit,match=expected):
+        native.install_built(store,current,meta,identifier)
+    assert old.is_dir() and fresh.is_dir() and (current/"code").read_text() == "0"*40
+    assert not list(store.glob("previous-*"))
+
+
+@pytest.mark.parametrize("review",[False,True])
+def test_rollback_after_interruption_between_moves(tmp_path,monkeypatch,review):
+    args = native.options(["--rollback"] + (["--private-review"] if review else []))
+    meta = {"version":"0.8.210","revision":10,"commit":"a"*40}
+    props = native.info(meta,args)
+    apps = tmp_path / "Applications"
+    store = apps / (".takt-native-review" if review else ".takt-native")
+    current = apps / native.application_name(args)
+    for index in (1,2,3):
+        folder = store / f"previous-{index}"
+        folder.mkdir(parents=True)
+        if index < 3:
+            (folder / current.name).mkdir()
+            (folder / current.name / "version").write_text(str(index))
+        os.utime(folder,(100*index,100*index))
+    other = apps / (".takt-native" if review else ".takt-native-review") / "other"
+    data = tmp_path / "Library" / "Application Support" / "Takt" / "draft"
+    for marker in (data,other):
+        marker.parent.mkdir(parents=True)
+        marker.write_text("unchanged")
+
+    def verify(bundle,identifier):
+        assert identifier == props["CFBundleIdentifier"]
+        return native.Verified(props,"",(bundle/"version").read_text())
+
+    monkeypatch.setattr(native.Path,"home",classmethod(lambda cls:tmp_path))
+    monkeypatch.setattr(native.platform,"system",lambda:"Darwin")
+    monkeypatch.setattr(native.platform,"machine",lambda:"arm64")
+    monkeypatch.setattr(native.platform,"mac_ver",lambda:("14.0",(),None))
+    monkeypatch.setattr(native,"verify",verify)
+    monkeypatch.setattr(native,"is_running",lambda:False)
+    assert not current.exists()
+    native.install(None,meta,args,props)
+    assert (current/"version").read_text() == "2"
+    assert (store/"previous-1"/current.name/"version").read_text() == "1"
+    assert not (store/"previous-2"/current.name).exists()
+    assert data.read_text() == other.read_text() == "unchanged"
