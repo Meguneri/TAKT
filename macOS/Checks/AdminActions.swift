@@ -8,6 +8,8 @@ extension Contract {
         let rights = try await admin.send("account/security")
         for action in AdminReview.Action.allCases {
             let message = try await admin.sendMessage(Outgoing(owner:owner,chat:chat,draft:Draft("Тест обращения")))
+            let initial = try await user.history(chat)["messages"].items.first { $0.id == message.id }
+            try require(initial?["body"].string == "Тест обращения","Report target visible before review")
             let report = try await user.send("messages/\(message.id)/reports",.post,["reason":"other"])
             let id = report["report_id"].int
             try require(id > 0 && report["status"].string == "open","Report submitted")
@@ -24,7 +26,12 @@ extension Contract {
             try require(log.contains { $0["action"].string == action.rawValue } &&
                 log.contains { $0["note"].string == "Private fixture note" },"Moderation and private notes")
             let copy = try await user.history(chat)["messages"].items.first { $0.id == message.id }
-            try require(copy?.deleted == (action == .remove),"Moderation effect on the original message")
+            // The history endpoint omits removed messages. Live events can carry tombstones.
+            if action == .remove {
+                try require(copy == nil,"Removed message excluded from history")
+            } else {
+                try require(copy?.deleted == false && copy?["body"] == initial?["body"],"Dismissal preserves original message")
+            }
             do {
                 try await admin.review(review)
                 throw ServiceError("A stale report decision was accepted")
