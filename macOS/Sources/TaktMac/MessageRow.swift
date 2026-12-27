@@ -191,13 +191,17 @@ private struct ReactionChips:View {
     var body:some View {
         LazyVGrid(columns:[GridItem(.adaptive(minimum:51,maximum:70),spacing:4)],alignment:.leading,spacing:4) {
             ForEach(row["reactions"].items,id:\.emoji) { reaction in
-                Button { client.react(row,emoji:reaction.emoji) } label: {
+                Button {
+                    if client.current.canReact { client.react(row,emoji:reaction.emoji) }
+                    else { client.panel = .reactions(row) }
+                } label: {
                     HStack(spacing:4) {
                         Text(verbatim:reaction.emoji)
                         Text("\(reaction["count"].int)").font(.caption.weight(.medium))
                     }.padding(.horizontal,7).padding(.vertical,4)
                         .background(reaction["mine"].flag ? client.palette.primary.opacity(0.28) : client.palette.panel,in:Capsule())
                 }.buttonStyle(.plain).help(reaction["users"].items.map(\.title).joined(separator:", "))
+                    .accessibilityAddTraits(reaction["mine"].flag ? .isSelected : [])
                     .contextMenu { Button("Кто отреагировал") { client.panel = .reactions(row) } }
             }
         }.frame(width:CGFloat(min(5,row["reactions"].items.count))*60)
@@ -241,25 +245,31 @@ private struct BubbleActions:View {
     var body:some View {
         if popup {
             VStack(alignment:.leading,spacing:5) {
-                HStack(spacing:11) {
-                    ForEach(Self.reactions.prefix(4),id:\.self) { emoji in
-                        Button(emoji) { close(); client.react(row,emoji:emoji) }
-                            .font(.system(size:19)).frame(width:41,height:37).background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
-                    }
-                }.frame(maxWidth:.infinity)
+                if client.current.canReact {
+                    HStack(spacing:11) {
+                        ForEach(Self.reactions.prefix(4),id:\.self) { emoji in
+                            Button(emoji) { close(); client.react(row,emoji:emoji) }
+                                .font(.system(size:19)).frame(width:41,height:37).background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                        }
+                    }.frame(maxWidth:.infinity)
+                }
                 controls
             }.padding(11).buttonStyle(.plain).frame(width:246)
         } else {
-            ControlGroup {
-                ForEach(Self.reactions.prefix(4),id:\.self) { emoji in Button(emoji) { client.react(row,emoji:emoji) } }
-            }.controlGroupStyle(.compactMenu)
+            if client.current.canReact {
+                ControlGroup {
+                    ForEach(Self.reactions.prefix(4),id:\.self) { emoji in Button(emoji) { client.react(row,emoji:emoji) } }
+                }.controlGroupStyle(.compactMenu)
+            }
             controls
         }
     }
     @ViewBuilder private var controls:some View {
-        Menu {
-            ForEach(Self.reactions,id:\.self) { emoji in Button(emoji) { close(); client.react(row,emoji:emoji) } }
-        } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
+        if client.current.canReact {
+            Menu {
+                ForEach(Self.reactions,id:\.self) { emoji in Button(emoji) { close(); client.react(row,emoji:emoji) } }
+            } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
+        }
         if !row["reactions"].items.isEmpty {
             action(ui("Кто отреагировал"),"person.2") { client.panel = .reactions(row) }
         }
