@@ -39,19 +39,31 @@ window.createPartial = () => {
   button.append(image);figure.append(button);row.append(appendMediaRetry(figure,{}));document.querySelector('main').append(row);
 };
 window.recoverVisible=retryVisibleImages;
-window.createAlbum = () => {
+window.createAlbum = (first = 1) => {
   const host = document.querySelector('main');
+  host.replaceChildren();
   window.decodedUpgrades = [];
-  new MutationObserver(records => {
-    for (const record of records) for (const node of record.addedNodes) {
-      if (node.classList?.contains('attachment-preview-upgrade')) window.decodedUpgrades.push(node.complete && node.naturalWidth > 0);
-    }
-  }).observe(host, {childList:true, subtree:true});
-  for(let index=1;index<=9;index++) {
+  for(let index=first;index<first+9;index++) {
     const row=document.createElement('div');row.className='message-row has-media';
     const figure=document.createElement('figure');figure.className='message-media attachment-image is-loading';
     const button=document.createElement('button');button.className='message-media-open';
-    button.append(attachmentPreviewImage({url:'/api/attachments/'+index,content_type:'image/png'},'display',()=>figure.classList.remove('is-loading')));
+    const thumb=attachmentPreviewImage({url:'/api/attachments/'+index,content_type:'image/png'},'display',()=>figure.classList.remove('is-loading'));
+    let ready=false;
+    thumb.addEventListener('load',()=>{ready=true;});
+    button.append(thumb);
+    const observer=new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.dataset?.previewQuality !== 'display') continue;
+        const fading=node.classList.contains('attachment-preview-upgrade');
+        window.decodedUpgrades.push({index,ready,fading,decoded:node.complete && node.naturalWidth>0,
+          visible:fading ? thumb.isConnected && thumb.naturalWidth>0 :
+            getComputedStyle(node).opacity==='1' && !figure.classList.contains('is-loading')});
+        // A fading image is moved a second time when it replaces the thumb.
+        observer.disconnect();
+        return;
+      }
+    });
+    observer.observe(button,{childList:true});
     figure.append(button);row.append(figure);host.append(row);
   }
 };
@@ -70,12 +82,12 @@ window.createBlocked = () => {
   }));
   document.querySelector('main').append(figure);
 };`;
-const output = resolve('output/ui-audit', `media-preview-loading-${Date.now()}`);
+const output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve('output/ui-audit', `media-preview-loading-${Date.now()}`));
 mkdirSync(output, {recursive: true});
 const png = generateAuditPhoto(process.cwd(), resolve(output, 'photo.png'), 320, 240);
 const report = {scenarios: [], errors: []};
 let state;
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   if(url.pathname === '/') {
     response.setHeader('content-type', 'text/html; charset=utf-8');
@@ -89,6 +101,7 @@ const server = createServer((request, response) => {
   state.attempts[key] = (state.attempts[key] || 0) + 1;
   if(!variant) state.originals++;
   if(variant === 'display' && request.method === 'GET') { state.active++; state.maximum = Math.max(state.maximum, state.active); response.on('close', () => state.active--); }
+  if (id >= 21 && variant === 'display') await state.thumbsReady;
   const cold = state.attempts[key] <= 2 && (variant === 'thumb' && id >= 8 && id <= 9 || variant === 'display' && [1,4,7].includes(id));
   setTimeout(() => {
     if(id === 10 && variant) { response.writeHead(404, {'cache-control': 'no-store'}); response.end(); }
@@ -109,24 +122,45 @@ try {
     await page.goto(base);
     await page.addScriptTag({content: loader});
     await page.evaluate(() => window.createAlbum());
-    await page.waitForFunction(() => {
+    const waitForAlbum = () => page.waitForFunction(() => {
       if (document.querySelector('.attachment-preview-upgrade')) return false;
       const images = [...document.querySelectorAll('main img')];
       return images.length === 9 && images.every(image => image.dataset.previewQuality === 'display' && image.naturalWidth > 0 && new URL(image.src).searchParams.get('preview') === 'display');
     }, null, {timeout: 20000});
+    await waitForAlbum();
     assert.equal(state.preparing, 8, 'Cold tiny failures must skip immediately to clear previews while display GET/HEAD failures recover');
     assert.equal(state.originals, 0, 'A temporary preparation response downloaded a full original');
     assert.ok(state.maximum <= 4, `Clear-preview preparation concurrency exceeded four (${state.maximum})`);
     const decoded = await page.evaluate(() => window.decodedUpgrades);
-    assert.equal(decoded.length, 9, 'Every cold photo crossfades a clear preview');
-    assert.ok(decoded.every(Boolean), 'A partial/undecoded image was made visible');
+    assert.equal(decoded.length, 9, 'Every cold photo must promote a decoded display frame');
+    assert.ok(decoded.every(frame=>frame.decoded && frame.visible && frame.fading===frame.ready),
+      'Only a loaded thumbnail may crossfade. A missing thumbnail needs an immediately visible frame.');
+    assert.deepEqual(decoded.filter(frame=>frame.index>=8 && !frame.fading).map(frame=>frame.index).sort(),[8,9]);
     const visiblePhotos=[];
     for(const index of [0,7,8]) visiblePhotos.push(await assertVisiblePhoto(process.cwd(),page.locator('main img').nth(index),resolve(output,`${viewport.width}-photo-${index+1}.png`)));
     const allOpaque=await page.locator('main img').evaluateAll(images=>images.every(image=>getComputedStyle(image).opacity==='1' && !image.closest('.is-loading')));
     assert.ok(allOpaque,'All final photos must remain opaque after decode/crossfade');
-    const result = {viewport, loaded: 9, decodedCrossfades: decoded.length, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals, allOpaque, visiblePhotos};
+    const result = {viewport, loaded: 9, decodedCrossfades: decoded.filter(frame=>frame.fading).length, temporary503: state.preparing, maximumDisplayRequests: state.maximum, originalDownloads: state.originals, allOpaque, visiblePhotos};
     report.scenarios.push(result);
     await page.screenshot({path: resolve(output, `${viewport.width}-preview-recovery.png`)});
+    // Exercise all nine crossfades deterministically as well. Hold only this
+    // second album's clear responses until every real thumbnail is painted.
+    let releaseDisplays;
+    state.thumbsReady = new Promise(resolve=>{releaseDisplays=resolve;});
+    await page.evaluate(()=>window.createAlbum(21));
+    try {
+      await page.waitForFunction(()=>document.querySelectorAll('main img').length===9 &&
+        [...document.querySelectorAll('main img')].every(img=>img.complete && img.naturalWidth>0 &&
+          img.dataset.previewQuality==='thumb' && getComputedStyle(img).opacity==='1'),null,{timeout:5000});
+    } finally { releaseDisplays(); }
+    await waitForAlbum();
+    const transitions=await page.evaluate(()=>window.decodedUpgrades);
+    assert.equal(transitions.length,9);
+    assert.ok(transitions.every(frame=>frame.decoded && frame.visible && frame.ready && frame.fading),
+      'Every available thumbnail must crossfade a decoded clear preview');
+    assert.equal(state.originals,0);
+    assert.ok(state.maximum<=4);
+    report.scenarios.push({viewport,readyThumbnails:9,decodedCrossfades:transitions.length,maximumDisplayRequests:state.maximum});
     const beforeLegacy=Date.now();
     await page.evaluate(()=>window.createLegacy());
     await page.waitForFunction(()=>{

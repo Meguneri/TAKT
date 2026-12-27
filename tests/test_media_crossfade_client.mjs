@@ -16,6 +16,18 @@ const figure=document.querySelector('figure'),button=figure.querySelector('butto
 window.previewNotifications=0;
 const baseImage=attachmentPreviewImage({url:'/api/attachments/1',content_type:'image/png'},'display',()=>{window.previewNotifications++;figure.classList.remove('is-loading');});
 baseImage.crossOrigin='anonymous';button.append(baseImage);
+const firstDisplay=new MutationObserver(records=>{
+  for(const record of records)for(const img of record.addedNodes){
+    if(img.dataset?.previewQuality!=='display')continue;
+    const fading=img.classList.contains('attachment-preview-upgrade');
+    const visible=fading?baseImage:img;
+    window.firstDisplay={fading,decoded:img.complete&&img.naturalWidth>0,
+      visible:visible.isConnected&&visible.complete&&visible.naturalWidth>0&&getComputedStyle(visible).opacity==='1'};
+    firstDisplay.disconnect();
+    return;
+  }
+});
+firstDisplay.observe(button,{childList:true});
 window.sampledFrames=[];let seen=false;
 const sample=()=>{const visible=[...button.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth&&getComputedStyle(img).opacity>.02);if(visible)seen=true;if(seen)window.sampledFrames.push(visible);requestAnimationFrame(sample);};requestAnimationFrame(sample);`;
 for(const thumbFailed of [false,true]) test(`decoded display frame stays visible and completes loading with ${thumbFailed?'failed':'available'} thumbnail`, {timeout:process.env.TAKT_SLOW_CI === '1' ? 180000 : 45000},async()=>{
@@ -38,6 +50,8 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
       const output=`output/ui-audit/crossfade-${Date.now()}-${width}`;mkdirSync(output,{recursive:true});
       await page.screenshot({path:output+'/frame.png'});writeFileSync(output+'/report.json',JSON.stringify({width,frames:frames.length,gaps:frames.filter(v=>!v).length,displayRequests}));
       assert.ok(frames.length>20);assert.equal(frames.filter(v=>!v).length,0,`Displayed photo vanished at ${width}px`);
+      assert.deepEqual(await page.evaluate(()=>window.firstDisplay),{fading:!thumbFailed,decoded:true,visible:true},
+        'A failed thumbnail needs an immediately visible preview, a ready thumbnail must stay visible under the crossfade');
       assert.deepEqual(await page.evaluate(()=>({loading:document.querySelector('figure').classList.contains('is-loading'),notifications:window.previewNotifications})),{loading:false,notifications:1});
       // The server rejects another display request. Recreate a virtualized
       // row and inspect the same JS turn, before an image load could finish.
