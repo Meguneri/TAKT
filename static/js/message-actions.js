@@ -45,7 +45,7 @@ window.TaktMessageActions = ({
     const chatId = Number(message?.chat_id || getChatId());
     if (!messageId || !chatId || message?.deleted || restricted(chatId)) return;
     const mutation = { url: `/api/messages/${messageId}/pin`, method: pinned ? 'PUT' : 'DELETE' };
-    closeFloatingMenus();
+    closeFloatingMenus({ beforeDialog: !pinned });
     if (!pinned) {
       const confirmed = await requestAppConfirmation({
         title: tr('Открепить сообщение?', 'Unpin message?'),
@@ -69,7 +69,7 @@ window.TaktMessageActions = ({
     const generation = getSessionGeneration();
     if (!selectedMessage?.mine || restricted(getChatId())) return;
     const id = Number(selectedMessage.id); const chatId = Number(getChatId());
-    closeFloatingMenus();
+    closeFloatingMenus({ beforeDialog: true });
     const confirmed = await requestAppConfirmation({
       title: tr('Удалить сообщение?', 'Delete message?'),
       message: tr('Сообщение исчезнет у всех участников. Это действие нельзя отменить.', 'The message will disappear for everyone. This action cannot be undone.'),

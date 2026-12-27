@@ -11,6 +11,35 @@ const messageMedia = readFileSync(new URL('../static/js/message-media.js', impor
 const mediaPickerSource = readFileSync(new URL('../static/js/media-picker.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
+test('a native confirmation closes its source menu immediately while ordinary closes still animate',async()=>{
+  const window={addEventListener(){}};
+  const context=vm.createContext({window,document:{addEventListener(){},createElement:()=>({dataset:{}})},clearTimeout});
+  for(const file of ['conversation-menus','message-actions']){
+    vm.runInContext(readFileSync(new URL('../static/js/'+file+'.js',import.meta.url),'utf8'),context);
+  }
+  const menu={hidden:false,append(){},querySelector(){return this;},querySelectorAll(){return [];},addEventListener(){}};
+  let animated=0,confirmations=0;
+  const {closeFloatingMenus}=window.TaktConversationMenus({
+    app:{querySelectorAll:()=>[],addEventListener(){}},
+    messageMenu:menu,messageArea:{querySelectorAll:()=>[],addEventListener(){}},
+    hidePopover(node){if(node===menu)animated++;},
+  });
+  const message={id:23,chat_id:1,mine:true};
+  const {deleteSelectedMessage,updatePinnedMessage}=window.TaktMessageActions({
+    getState:()=>({chats:[{id:1}]}),getChatId:()=>1,getSessionGeneration:()=>1,
+    getMenuMessage:()=>message,tr:text=>text,closeFloatingMenus,
+    requestAppConfirmation(){confirmations++;assert.equal(menu.hidden,true);return false;},
+  });
+  await deleteSelectedMessage();
+  menu.hidden=false;
+  await updatePinnedMessage(message,false);
+  assert.equal(confirmations,2);
+  assert.equal(animated,0);
+  menu.hidden=false;
+  closeFloatingMenus();
+  assert.equal(animated,1);
+});
+
 test('opening a hidden menu skips a forced animation lookup and reopening interrupts a pending close',()=>{
   const window={};
   vm.runInNewContext(readFileSync(new URL('../static/js/popovers.js',import.meta.url),'utf8'),{window});

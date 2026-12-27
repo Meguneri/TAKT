@@ -541,16 +541,20 @@ window.TaktConversationMenus = ({
     }
   };
 
-  const closeMessageMenu = () => {
+  const closeMessageMenu = (options) => {
     keyboardAnchor = null;
     cancelLeave();
     anchorBubble = anchorPoint = null;
-    hidePopover(messageMenu);
+    // A native modal immediately makes the rest of the document inert.
+    // Remove its source menu before that style pass instead of animating
+    // the whole list of reactions underneath the confirmation.
+    if (options?.beforeDialog && messageMenu) messageMenu.hidden = true;
+    else hidePopover(messageMenu);
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
   };
 
-  const closeFloatingMenus = () => {
-    closeMessageMenu(); hidePopover(headerMenu); closeChatCardMenu();
+  const closeFloatingMenus = (options) => {
+    closeMessageMenu(options); hidePopover(headerMenu); closeChatCardMenu();
   };
 
 
