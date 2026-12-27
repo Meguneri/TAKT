@@ -7,12 +7,15 @@ import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const source = read('static/js/pinterest-space.js');
 const functions = source.slice(source.indexOf('  const pinterestPinUrl ='), source.indexOf('  const openPinterestShare ='));
-const policy = vm.runInNewContext(`${functions}; ({pinterestPinUrl, pinterestDraftText})`, {URL});
+const policy = vm.runInNewContext(`${functions}; ({pinterestPinUrl, pinterestDraftText, destinationKey})`, {URL});
 
 test('Pinterest handoff only accepts canonical pin links, stripping tracking', () => {
   assert.equal(policy.pinterestPinUrl('https://ru.pinterest.com/pin/123?utm=abc'), 'https://www.pinterest.com/pin/123/');
   assert.equal(policy.pinterestPinUrl('https://www.pinterest.com/pin/123/?secret=hidden#tracking'), 'https://www.pinterest.com/pin/123/');
-  for (const url of ['https://www.pinterest.com/login/', 'https://pinterest.com.evil.test/pin/123/', 'tauri://localhost/', 'javascript:alert(1)', 'https://user:pass@www.pinterest.com/pin/123/', 'https://www.pinterest.com/pin/abc/', 'http://www.pinterest.com/pin/123/']) assert.equal(policy.pinterestPinUrl(url), '');
+  for (const url of ['https://www.pinterest.com/login/', 'https://pinterest.com.evil.test/pin/123/', 'tauri://localhost/', 'javascript:alert(1)',
+    'https://user:pass@www.pinterest.com/pin/123/', 'https://www.pinterest.com/pin/abc/', 'http://www.pinterest.com/pin/123/',
+    'https://www.pinterest.com:8080/pin/123/', 'https://www.pinterest.com/pin/123//', 'https://other.pinterest.com/pin/123/',
+    'https://www.pinterest.com/pin//pin/123/']) assert.equal(policy.pinterestPinUrl(url), '');
 });
 test('Pinterest appends to the existing draft without trimming its text', () => {
   for (const body of ['', 'existing', ' existing  ', 'existing\n']) {
@@ -28,13 +31,24 @@ test('Pinterest appends to the existing draft without trimming its text', () => 
   assert.ok(!/clearReply\(|composerAttachments\s*=/.test(handoff));
 });
 test('External Pinterest child has no native capabilities or messenger transport', () => {
+  const config = JSON.parse(read('src-tauri/tauri.conf.json'));
+  for (const overrides of [{}, JSON.parse(read('src-tauri/tauri.macos.conf.json')), JSON.parse(read('src-tauri/tauri.android.conf.json'))]) {
+    const windows = overrides.app?.windows || config.app.windows;
+    assert.deepEqual(windows.map(win => win.label), ['main']);
+  }
   for (const file of readdirSync(new URL('../src-tauri/capabilities/', import.meta.url)).filter(v => v.endsWith('.json'))) {
     const cap = JSON.parse(read(`src-tauri/capabilities/${file}`));
-    assert.ok(!(cap.webviews || []).some(v => v === '*' || v === 'pinterest-site'));
-    assert.ok(!(cap.windows || []).some(v => v === '*' || v === 'pinterest'));
+    if (cap.platforms && !cap.platforms.includes('macOS')) continue;
+    // Tauri 2 matches a window OR a webview. A window grant also covers
+    // pinterest-site inside main, even if a webview label is specified.
+    assert.deepEqual(cap.windows || [], [], file);
+    assert.deepEqual(cap.webviews, ['main'], file);
   }
   const native = read('src-tauri/src/pinterest.rs');
-  assert.match(native, /data_store_identifier\(STORE\)/);
+  assert.match(native, /data_store_identifier\(owner\.store_id\(\)\)/);
+  assert.match(native, /if \*active != Some\(owner\)/);
+  assert.match(native, /SITE_SERIAL\.load\(Ordering::SeqCst\) != serial/);
+  assert.doesNotMatch(native, /emit_to\("main", "pinterest-share"/);
   assert.match(native, /if let Some\(site\) = app.get_webview\(SITE\)/, 'Reopening must reuse the embedded site');
   assert.match(native, /app.get_window\("main"\).*add_child/);
   assert.match(native, /origin.y \+ rect.y \* sy/, 'Use the actual main WKWebView origin, not a guessed titlebar inset');
@@ -93,13 +107,14 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   const calls = [];
   let modal = false;
   let releaseShow;
-  const context = {embedded:true, pinInput:{}, packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestUserId:7,
+  const context = {embedded:true, pinInput:{}, packagedMac:true, pinterestReady:true, pinterestActive:true, pinterestOwner:{userId:7,generation:3},
     syncNavigationSemantics() {}, ownsPinterestSession: () => true, shell: {classList:{remove(){}}},
     serverState:{current_user:{id:7}}, currentView:'chats', pinterestSurfaceKey:'', pinterestSurfaceQueue:Promise.resolve(),
     pinterestRect:()=>({x:88,y:58,width:800,height:700}), document:{querySelector:()=>modal ? {} : null},
     profilePopover:{hidden:true}, pinterestStatus:{textContent:''}, pinterestSpace:{hidden:false},
     pinterestEntry:{classList:{remove(){}}}, app:{querySelector:()=>({classList:{remove(){}}}), querySelectorAll:()=>[]},
     window:{__TAURI__:{core:{invoke:async (_command, args)=>{
+      assert.deepEqual([args.userId,args.generation], [7,3]);
       calls.push(args.action);
       if (args.action === 'show' && !releaseShow) await new Promise(resolve=>{releaseShow=resolve;});
     }}}}};
@@ -121,13 +136,79 @@ test('Leaving Pinterest after a temporary modal hide still closes native auth wi
   await context.pinterestSurfaceQueue;
   assert.deepEqual(calls,['show','leave','show'], 'Quick reopening must not discard closing the previous auth windows');
   assert.match(read('src-tauri/src/pinterest_windows.rs'), /Visibility::Suspended => window.hide\(\)/);
-  assert.match(read('src-tauri/src/pinterest_windows.rs'), /Visibility::Left => window.close\(\)/);
+  assert.match(read('src-tauri/src/pinterest_windows.rs'), /Visibility::Left => \{[^}]*window\.destroy\(\)/);
   assert.match(read('src-tauri/src/pinterest.rs'), /pinterest_windows::current\(\) == Visibility::Left/);
 });
 test('Pinterest photos use the official site without a proxy or lossy rewrite', () => {
   const native = read('src-tauri/src/pinterest.rs');
   assert.match(native, /WebviewUrl::External/);
   assert.ok(!/image_proxy|thumbnail|jpeg_quality|blur\(|img\.src|srcset/.test(native));
+});
+
+test('a pending native pin cannot cross a switch or re-login, and reentry preserves the chosen draft', async t => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(), headless: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', route => route.abort());
+  await page.setContent(read('templates/messenger.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<link\b[^>]*>/g, ''));
+  await page.addScriptTag({content:source});
+  await page.evaluate(() => {
+    const app = document.querySelector('#messenger-app'), messageInput = app.querySelector('[data-message-input]');
+    const action = name => app.querySelector('[data-action="pinterest-' + name + '"]');
+    const make = (tag, className, text = '') => Object.assign(document.createElement(tag), {className, textContent:text});
+    const chat = {id:3, kind:'direct', peer_user_id:44, title:'Test recipient'};
+    const state = {current_user:{id:7}, chats:[chat]};
+    window.calls = []; window.drafts = []; window.avatars = [];
+    window.__TAURI__ = {event:{listen:async () => {}}, core:{invoke:async (command, options) => {
+      const {userId,generation,action} = options;
+      calls.push([userId,generation,action || command]);
+      if (action === 'share') return new Promise(resolve => { window.reply = resolve; });
+    }}};
+    let generation = 0;
+    const space = TaktPinterestSpace({
+      app, messageInput, packagedMac:true, pinterestEntry:action('open'), profilePopover:app.querySelector('[data-profile-popover]'),
+      getState:() => state, getSessionGeneration:() => generation, getChatId:() => chat.id, navigateToChat:async () => ({chat}),
+      syncNavigationSemantics(){}, make, makeAvatar(...args) { avatars.push(args[3]); return make('span','avatar'); },
+      openAppDialog:d => d.showModal(), messageTextLength:value => value.length, messageTextLimit:12000, tr:text => text,
+      scheduleDraftSave:() => drafts.push([state.current_user.id, generation, messageInput.value]), showToast(){},
+    });
+    space.bindPinterestSpace();
+    window.press = name => space.handlePinterestAction('pinterest-' + name, action(name));
+    window.login = userId => {
+      space.resetPinterestSession();
+      state.current_user.id = userId; generation++;
+      messageInput.value = ' Existing draft  ';
+      press('open'); press('embed');
+    };
+    window.add = () => space.addPinterestToDraft(3);
+    window.complete = () => { reply('https://ru.pinterest.com/pin/123/?private=drop#tracking'); window.reply = null; };
+  });
+  const login = async (id, generation) => {
+    await page.evaluate(id => login(id), id);
+    await page.waitForFunction(n => calls.some(([,g,action]) => g === n && action === 'show'), generation);
+  };
+  const dialog = page.locator('[data-pinterest-share-dialog]');
+  await login(7, 1);
+  for (const generation of [2, 3]) {
+    await page.evaluate(() => press('share'));
+    await login(8, generation);
+    await page.evaluate(() => complete());
+    assert.equal(await dialog.isVisible(), false);
+  }
+  await page.evaluate(() => { press('share'); complete(); });
+  await dialog.waitFor({state:'visible'});
+  await login(7, 4);
+  assert.equal(await dialog.isVisible(), false);
+  assert.equal(await page.locator('[data-pinterest-chat-id]').count(), 0);
+  await page.evaluate(() => { press('share'); complete(); });
+  await dialog.waitFor({state:'visible'});
+  await page.evaluate(() => add());
+  assert.deepEqual(await page.evaluate(() => drafts), [[7, 4, ' Existing draft  \nhttps://www.pinterest.com/pin/123/']]);
+  assert.deepEqual(await page.evaluate(() => avatars), [44, 44]);
+  assert.deepEqual(await page.evaluate(() => calls.filter(([, , action]) => action === 'reset')),
+    [[7, 1, 'reset'], [8, 2, 'reset'], [8, 3, 'reset']]);
+  assert.equal(await dialog.isVisible(), false);
 });
 
 test('macOS auth popups isolate script handlers without replacing WebKit session or opener', () => {
@@ -144,15 +225,36 @@ test('macOS auth popups isolate script handlers without replacing WebKit session
 
 test('Actual draft handoff preserves text and only schedules draft persistence', async () => {
   const handoff = source.slice(source.indexOf('  const addPinterestToDraft ='), source.indexOf('  const toolbarActions ='));
-  for (const mode of ['success', 'changed-account', 'too-long', 'blocked']) {
+  for (const mode of ['success', 'changed-account', 'too-long', 'blocked', 'new-block', 'deleted', 'restricted',
+    'failed', 'superseded', 'rejoined', 'different-floor', 'old-button', 'removed', 'different-peer', 'different-chat']) {
     const input = {value: mode === 'too-long' ? 'x'.repeat(12000) : 'Already typed  ', focus() {}, dispatchEvent() {}};
     const calls = [];
-    const state = {current_user: {id: 7}, chats: [{id: 3, kind: 'direct', blocked_me: mode === 'blocked'}]};
+    const group = ['restricted', 'rejoined', 'different-floor', 'old-button', 'removed'].includes(mode);
+    const chat = group ? {id: 3, kind: 'group', events_after: 9, history_after: 8}
+      : {id: 3, kind: 'direct', peer_user_id: 4, blocked_me: mode === 'blocked'};
+    const state = {current_user: {id: 7}, chats: [chat]};
+    const destinations = new Map([[3, policy.destinationKey(chat)]]);
+    if (mode === 'old-button') chat.events_after++;
     const context = {URL, Event, messageInput: input, getState: () => state, getChatId: () => 3, ownsPinterestSession: (share) => share.userId === state.current_user.id,
-      pendingShare: { url: 'https://www.pinterest.com/pin/123/', userId: 7 },
+      pendingShare: { url: 'https://www.pinterest.com/pin/123/', userId: 7, destinations }, destinationKey: policy.destinationKey,
       closePinterestShare() {calls.push('close');}, pinterestDraftText: policy.pinterestDraftText,
       pinterestShareList: {querySelectorAll() {return []; }}, pinterestShareDialog: {close() {calls.push('close'); }},
-      async navigateToChat() {calls.push('navigate'); if (mode === 'changed-account') state.current_user.id = 8;},
+      async navigateToChat() {
+        calls.push('navigate');
+        const result = {chat: {...chat}};
+        if (mode === 'changed-account') state.current_user.id = 8;
+        if (mode === 'failed') return null;
+        if (mode === 'superseded') return;
+        if (mode === 'new-block') chat.blocked_me = true;
+        if (mode === 'deleted') result.chat.peer_deleted = true;
+        if (mode === 'restricted') result.chat.current_role = 'restricted';
+        if (mode === 'rejoined') result.chat.events_after++;
+        if (mode === 'different-floor') chat.history_after++;
+        if (mode === 'removed') state.chats = [];
+        if (mode === 'different-peer') chat.peer_user_id++;
+        if (mode === 'different-chat') result.chat.id++;
+        return result;
+      },
       messageTextLength: value => Array.from(value).length, messageTextLimit: 12000,
       scheduleDraftSave() {calls.push('draft');}, showToast() {}, tr: value => value};
     const original = input.value;
@@ -163,8 +265,9 @@ test('Actual draft handoff preserves text and only schedules draft persistence',
       assert.equal(input.value, `${original}\nhttps://www.pinterest.com/pin/123/`);
       assert.deepEqual(calls, ['navigate', 'draft', 'close']);
     } else {
-      assert.equal(input.value, original);
-      assert.ok(!calls.includes('draft'));
+      assert.equal(input.value, original, mode);
+      assert.ok(!calls.includes('draft'), mode);
+      if (mode === 'old-button' || mode === 'blocked') assert.deepEqual(calls, [], mode);
     }
   }
 });
@@ -193,6 +296,7 @@ test('Pinterest launcher opens no webview until requested and can exit during na
   click('browser');
   assert.deepEqual(calls,[['open_external_url','https://www.pinterest.com/']]);
   click('embed');
+  await new Promise(resolve => setImmediate(resolve));
   click('close');
   assert.equal(space.isPinterestActive(),false);
   release();

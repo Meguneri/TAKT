@@ -123,10 +123,11 @@ for (const nextUserId of [1, 2]) {
     const first = context.load(); requests[0].resolve({messages: [{id: 40}], next_before: 40}); await first;
     const pending = context.load(true);
     const entry = {hidden: false, dataset: {sharedChatId: '7'}};
-    let closedMedia = 0;
+    let closedMedia = 0, closedPinterest = 0;
     Object.assign(context, {startupViewGeneration: 0, recordingOwnerEpoch: 0, recorder: null, cancelVoiceRecording() {}, realtimeCursor: 91,
       catchupNotification: {body: 'private old account'}, catchupNotificationTimer: 1,
       remoteTypingByChat: new Map(), resetReadActivity() {},
+      resetPinterestSession() { closedPinterest++; },
       typingIndicatorLabel: {textContent: ''}, chatPanel: {classList: {remove() {}}},
       peerProfileUser: {id: 3}, peerProfileDialog: {open: true, close() {this.open = false;}, querySelector: () => entry},
       mediaViewer: {open: true}, getViewerSource: () => ({closest: () => true}), closeMediaViewer() {closedMedia++;},
@@ -140,6 +141,7 @@ for (const nextUserId of [1, 2]) {
     context.reset(); context.serverState.current_user.id = nextUserId;
     assert.equal(requests[1].options.signal.aborted, true);
     assert.equal(context.sharedDialog.open, false); assert.equal(context.peerProfileDialog.open, false);
+    assert.equal(closedPinterest, 1);
     assert.equal(closedMedia, 1); assert.equal(entry.hidden, true); assert.equal(entry.dataset.sharedChatId, '');
     assert.deepEqual(results.items, []); assert.equal(context.sharedBefore, null);
     requests[1].resolve({messages: [{id: 30}], next_before: null}); await pending;

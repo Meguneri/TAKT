@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "android-request-body",
   "description": "Stream authenticated request bodies from the bundled UI on every supported native platform.",
-  "windows": ["main"],
+  "webviews": ["main"],
   "local": true,
   "platforms": ["android", "macOS", "windows"],
   "permissions": ["allow-native-request-start", "allow-native-request-chunk", "allow-native-request-capabilities", "allow-native-request-binary-chunk", "allow-native-request-cancel"]

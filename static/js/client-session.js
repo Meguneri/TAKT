@@ -97,11 +97,12 @@ window.TaktClientSession = ({
   const identity = window.TaktIdentity = {
     supportsKey: value => value?.passkey_origin === location.origin && !!window.PublicKeyCredential?.parseRequestOptionsFromJSON && !!window.PublicKeyCredential?.parseCreationOptionsFromJSON,
     google: async (mode, signal) => {
+      const cancelled = tr('Вход через Google отменён. Попробуйте ещё раз.', 'Google sign-in cancelled. Please try again.');
+      if (signal?.aborted) throw new Error(cancelled);
       const bridge = window.__TAURI__?.core;
       const tab = bridge?.invoke ? null : window.open('about:blank', '_blank');
       if (!bridge?.invoke && !tab) throw new Error(tr('Разрешите открытие новой вкладки для Google', 'Allow a new tab for Google'));
       let timeout, closed, receive, channel;
-      const cancelled = tr('Вход через Google отменён. Попробуйте ещё раз.', 'Google sign-in cancelled. Please try again.');
       let finish;
       const completion = new Promise(resolve => { finish = resolve; });
       const cancel = () => finish(null);
@@ -121,7 +122,7 @@ window.TaktClientSession = ({
         }
         const data = await requestJson('/api/auth/google/start', {method:'POST', body:JSON.stringify({mode, return_to}), signal});
         const url = new URL(data.url);
-        if (url.origin !== 'https://accounts.google.com' || signal?.aborted) throw new Error(cancelled);
+        if (url.origin !== 'https://accounts.google.com' || url.username || url.password || signal?.aborted) throw new Error(cancelled);
         timeout = setTimeout(cancel, 180000);
         if (tab) {
           const origin = new URL(url.searchParams.get('redirect_uri')).origin;

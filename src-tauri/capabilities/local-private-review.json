@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "local-private-review",
   "description": "Local review builds only. The remote origin cannot access private rooms.",
-  "windows": ["main"],
+  "webviews": ["main"],
   "local": true,
   "platforms": ["android", "macOS", "windows"],
   "permissions": ["allow-private-review-available", "allow-private-review-command"]

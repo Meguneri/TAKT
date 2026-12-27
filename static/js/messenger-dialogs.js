@@ -41,9 +41,10 @@ window.TaktMessengerDialogs = (runtime) => {
     attachmentPreviewUrl, cachedMediaPreview, rememberMediaPreview, loadImageSource, downloadViewerMedia,
   });
 
-  const { isPinterestActive, closePinterestSpace, addPinterestToDraft, handlePinterestAction, bindPinterestSpace } = window.TaktPinterestSpace({
+  const { isPinterestActive, closePinterestSpace, resetPinterestSession, addPinterestToDraft, handlePinterestAction, bindPinterestSpace } = window.TaktPinterestSpace({
     app, packagedMac, pinterestEntry, profilePopover, messageInput, messageTextLimit,
-    getState, getChatId: getActiveChatId, getSessionGeneration,
+    getState: () => session.cachedStartupPending || session.outboxSessionPaused || session.accountSwitchPending ? null : getState(),
+    getChatId: getActiveChatId, getSessionGeneration,
     syncNavigationSemantics, navigateToChat, make, makeAvatar, openAppDialog, messageTextLength, scheduleDraftSave, tr, showToast,
   });
 
@@ -152,6 +153,7 @@ window.TaktMessengerDialogs = (runtime) => {
   });
 
   const resetSharedContext = () => {
+    resetPinterestSession();
     clearSearchFocus();
     setSourceResultsContext(null);
     globalThis.TaktTextFormatting?.reset();

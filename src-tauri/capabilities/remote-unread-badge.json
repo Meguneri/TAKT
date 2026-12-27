@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/remote-schema.json",
   "identifier": "remote-unread-badge",
   "description": "The production Takt page may update badges, deliver notifications, and open validated HTTP(S) links in the system browser.",
-  "windows": ["main"],
+  "webviews": ["main"],
   "remote": {
     "urls": ["https://151.243.181.177/*"]
   },

@@ -66,10 +66,84 @@ test('the Google callback is available only to the installed Takt main window', 
     .filter(name=>name.endsWith('.json')).map(name=>JSON.parse(read('src-tauri/capabilities/'+name)));
   const grants=caps.filter(cap=>cap.permissions.includes('allow-begin-google-return'));
   assert.equal(grants.length,1);
-  assert.deepEqual(grants[0].windows,['main']);
+  assert.deepEqual(grants[0].webviews,['main']);
+  assert.equal(grants[0].windows,undefined);
   assert.deepEqual(grants[0].platforms,['android','macOS','windows']);
   assert.equal(grants[0].local,true);
   assert.equal(grants[0].remote,undefined);
+});
+
+test('native Google linking drops callbacks after switching account or reopening security', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', route => route.abort());
+  await page.setContent('<main></main>');
+  for (const file of ['client-session', 'account-security']) await page.addScriptTag({content:read('static/js/' + file + '.js')});
+  await page.evaluate(() => {
+    window.userId = 7; window.starts = []; window.opened = []; window.linked = [];
+    window.provider = 'https://accounts.google.com/o/oauth2/v2/auth';
+    window.__TAURI__ = {core:{Channel:class {}, invoke:async (command, args) => {
+      if (command === 'begin_google_return') {
+        window.channel = args.onReturn;
+        return 'http://127.0.0.1:43217/takt/' + 'f'.repeat(48);
+      }
+      if (command !== 'open_external_url') throw Error(command);
+      opened.push({url:args.url, channel});
+      if (opened.length > 3) channel.onmessage('cancel');
+    }}};
+    const tr = text => text;
+    TaktClientSession({tr, requestJson:async (path, opts) => {
+      if (path !== '/api/auth/google/start') throw Error(path);
+      starts.push(JSON.parse(opts.body));
+      return {url:provider, ticket:'ticket-' + starts.length};
+    }});
+    window.security = TaktAccountUI({root:document.querySelector('main'), user:() => ({id:userId}), tr,
+      openDialog:d => d.showModal(), request:async (path, options) => {
+        if (path === '/api/account/security') return {password_auth:true, google_available:true};
+        if (path !== '/api/account/identity') throw Error(path);
+        linked.push([userId, JSON.parse(options.body)]); return {};
+      }});
+    window.closeSecurity = async () => {
+      const closed = new Promise(resolve => document.querySelector('dialog').addEventListener('close', resolve, {once:true}));
+      security.reset(); await closed;
+    };
+  });
+  const choose = async n => {
+    await page.evaluate(() => security.open());
+    await page.getByRole('button', {name:/Google.*Подключить/}).click();
+    await page.getByRole('button', {name:'Выбрать аккаунт Google'}).click();
+    await page.waitForFunction(n => opened.length === n, n);
+  };
+  const password = page.locator('[name=current_password]');
+  await choose(1);
+  await page.evaluate(() => { userId = 8; opened[0].channel.onmessage('a'.repeat(32)); });
+  assert.equal(await password.count(), 0);
+  await page.evaluate(() => closeSecurity());
+  await choose(2);
+  await page.evaluate(() => closeSecurity());
+  await choose(3);
+  await page.evaluate(() => opened[1].channel.onmessage('b'.repeat(32)));
+  assert.equal(await password.count(), 0);
+  assert.deepEqual(await page.evaluate(() => linked), []);
+  await page.evaluate(() => opened[2].channel.onmessage('c'.repeat(32)));
+  await password.fill('synthetic');
+  await page.getByRole('button', {name:'Подключить', exact:true}).click();
+  assert.deepEqual(await page.evaluate(() => linked), [[8, {action:'google-link', current_password:'synthetic', ticket:'ticket-3', proof:'c'.repeat(32)}]]);
+  assert.ok(await page.evaluate(() => starts.every(s => s.mode === 'link' && s.return_to.startsWith('http://127.0.0.1:43217/takt/'))
+    && opened.every(o => o.url === provider)));
+  await page.evaluate(async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await TaktIdentity.google('link', controller.signal).catch(() => {});
+    if (starts.length !== 3) throw Error('An aborted request started OAuth');
+    for (const url of ['https://user:pass@accounts.google.com/', 'https://accounts.google.com:8443/', 'https://accounts.google.com.invalid/']) {
+      window.provider = url;
+      await TaktIdentity.google('link').catch(() => {});
+    }
+  });
+  assert.equal(await page.evaluate(() => opened.length), 3);
 });
 
 test('Google uses the bundled full-colour sign-in artwork on both entry points',()=>{

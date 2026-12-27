@@ -23,7 +23,11 @@ pub fn transition(app: &tauri::AppHandle, visibility: Visibility) -> Result<(), 
         let result = match visibility {
             Visibility::Visible => window.show(),
             Visibility::Suspended => window.hide(),
-            Visibility::Left => window.close(),
+            Visibility::Left => {
+                // An OAuth page must not keep a window alive via beforeunload.
+                let _ = window.hide();
+                window.destroy()
+            },
         };
         if let Err(error) = result { failure.get_or_insert_with(|| error.to_string()); }
     }

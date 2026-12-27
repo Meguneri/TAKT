@@ -9,7 +9,8 @@ test('bundled mutation transport is authorized on Android, macOS and Windows onl
   for (const permission of ['allow-native-request-start', 'allow-native-request-chunk', 'allow-native-request-cancel']) assert.ok(capability.permissions.includes(permission));
   assert.equal(capability.local, true);
   assert.equal(capability.remote, undefined);
-  assert.deepEqual(capability.windows, ['main']);
+  assert.deepEqual(capability.webviews, ['main']);
+  assert.equal(capability.windows, undefined);
 });
 class Progress extends Event { constructor(type, values) { super(type); Object.assign(this, values); } }
 function harness({platform = 'Android', binary = false, hold = false, brokenReads = false, stalledReads = false, earlyResponse = false, nativeRealtimeStatus = 200, nativeRealtimeFailure = false, requestClass = Request} = {}) {
