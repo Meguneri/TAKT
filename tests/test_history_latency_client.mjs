@@ -221,3 +221,50 @@ test('reading offset stays in scroll coordinates while the mobile panel scales a
   scale=1;
   assert.ok(Math.abs(row.getBoundingClientRect().top-50)<.001);
 });
+
+test('unchanged pins leave the bar and focused list intact and removing the final pin clears both', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../static/js/pinned-messages.js',import.meta.url),'utf8'), {window});
+  let pins = [], writes = 0;
+  const tracked = value => new Proxy(value, {
+    set(target,key,next) { ++writes; target[key] = next; return true; },
+    deleteProperty(target,key) { ++writes; return delete target[key]; },
+  });
+  const button = {getAttribute() { return this.label; }, setAttribute(name,value) { ++writes; this.label = value; }};
+  const bar = tracked({hidden:true, dataset:tracked({}), querySelector:()=>button});
+  const copy = tracked({textContent:''}), count = tracked({textContent:''});
+  const list = {
+    children:[], get childElementCount() { return this.children.length; },
+    replaceChildren(...items) { ++writes; this.children = items; },
+  };
+  const dialog = {open:false, close() { this.open = false; }};
+  const elements = {'[data-pinned-message-copy]':copy,'[data-pinned-message-count]':count,'[data-pinned-list-items]':list};
+  const {syncPinnedMessages:sync,renderPinnedList} = window.TaktPinnedMessages({
+    app:{querySelector:name=>elements[name]}, pinnedMessageBar:bar, pinnedListDialog:dialog,
+    pinnedMessageIds:new Set(), getPinnedMessages:()=>pins, setPinnedMessages:next=>{pins=next;},
+    make:(tag,css,textContent)=>({textContent,dataset:{},append(first,last){this.firstElementChild=first;this.lastElementChild=last;}}),
+    compactMessagePreviewText:m=>m.body, formatTime:v=>v, tr:v=>v,
+  });
+  sync([]);
+  assert.equal(writes,0);
+  const first = {id:8,body:'Plans'}, second = {id:6,body:'Draft'};
+  sync([first,second]);
+  dialog.open=true;
+  renderPinnedList();
+  assert.equal(count.textContent,'· 2');
+  const focused = list.children[1];
+  writes=0;
+  sync([{...first},{...second,read:true}]);
+  assert.equal(writes,0);
+  assert.equal(list.children[1],focused);
+  assert.equal(pins[1].read,true);
+  sync([{...first,body:'Revised'},second]);
+  assert.equal(copy.textContent,'Revised');
+  assert.equal(list.children[0].firstElementChild.textContent,'Revised');
+  sync([{...first,deleted:true}]);
+  assert.equal(dialog.open,false);
+  assert.equal(list.childElementCount,0);
+  assert.equal(bar.hidden,true);
+  assert.equal(bar.dataset.messageId,undefined);
+  assert.equal(copy.textContent+count.textContent,'');
+});
