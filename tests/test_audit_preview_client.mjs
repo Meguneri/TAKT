@@ -119,4 +119,26 @@ test('cold previews count tiles, require the visible primary frame and check the
   await page.evaluate(()=>window.main.closest('figure').classList.add('is-unavailable'));
   assert.equal(await ready({messageId:'2'}),false);
   assert.equal(await ready({messageId:'1'}),1);
+  // The editor moved the viewport to the latest photo. A history gesture
+  // must detach from the live edge before online refreshes this exact row.
+  await page.evaluate(()=>{
+    const area = document.querySelector('.message-area');
+    area.scrollTop = area.scrollHeight;
+    const retry = document.createElement('button');
+    retry.className = 'media-load-retry';
+    retry.style.cssText = 'position:absolute;inset:20px';
+    window.main.after(retry);
+    let follow = true;
+    area.addEventListener('wheel', event => { if (event.deltaY < 0) follow = false; });
+    window.addEventListener('online', () => {
+      if (follow) area.scrollTop = area.scrollHeight;
+      retry.remove();
+      window.main.closest('figure').classList.remove('is-unavailable');
+    });
+  });
+  assert.equal(await ready({messageId:'1'}),false);
+  const revealForReconnect = runInNewContext(predicates + '\nrevealForReconnect');
+  await revealForReconnect(page,'2');
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  assert.equal(await ready({messageId:'2'}),1,'the specific recovered photo should stay in view');
 });

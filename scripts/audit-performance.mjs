@@ -162,12 +162,24 @@ const visiblePreviewsReady = async ({display = false, all, index, messageId, sta
     void sample();
   });
 };
+// Programmatic scrolling alone doesn't detach from the live edge. An online
+// refresh or a decoded preview can otherwise take us back to the last photo.
+const readEarlierPhotos = page => page.locator('.message-area').evaluate(area =>
+  area.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true})));
+const revealForReconnect = async (page, id) => {
+  await readEarlierPhotos(page);
+  const retry = page.locator(`.message-area [data-message-id="${id}"] .attachment-image.is-unavailable .media-load-retry`);
+  await retry.scrollIntoViewIfNeeded({timeout:5000});
+  const inView = await retry.evaluate(button => {
+    const area = button.closest('.message-area').getBoundingClientRect(), r = button.getBoundingClientRect();
+    return Math.min(innerHeight, area.bottom, r.bottom) > Math.max(0, area.top, r.top)
+      && Math.min(innerWidth, area.right, r.right) > Math.max(0, area.left, r.left);
+  });
+  if (!inView) throw new Error('Retry button outside the conversation before reconnect');
+};
 const revealPreviews = async (page, timeout) => {
   const photos = page.locator('.message-area .attachment-image');
-  // scrollIntoView alone sends no reading intent. The chat can still be
-  // following the last message while decoded previews change row sizes.
-  await page.locator('.message-area').evaluate(area =>
-    area.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true})));
+  await readEarlierPhotos(page);
   for (let index = 3; index >= 0; --index) {
     await photos.nth(index).scrollIntoViewIfNeeded({timeout});
     await page.evaluate(visiblePreviewsReady, {display:true, index, timeout});
@@ -926,7 +938,7 @@ try {
     assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     // Focusing the composer may scroll to the tail; recover an image which is
     // actually visible at the time the network returns.
-    await anotherFailed.scrollIntoViewIfNeeded();
+    await revealForReconnect(recoveryPage,failedId);
     const reconnectedAt=Date.now();
     await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
     await recoveryPage.evaluate(visiblePreviewsReady,{messageId:failedId,timeout:5000});
