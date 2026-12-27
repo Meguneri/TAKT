@@ -350,9 +350,9 @@
       <form method="dialog" class="dialog-shell search-shell">
         <header class="dialog-header">
           <div><h2 id="search-title">Поиск чатов и сообщений</h2></div>
-          <button type="submit" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+          <button type="submit" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
         </header>
-        <label class="search-field"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><input type="search" placeholder="Например: отчёт сентябрь" aria-label="Поиск по вашей истории" autocomplete="off" maxlength="200" aria-describedby="search-keys" aria-keyshortcuts="ArrowDown ArrowUp" data-global-search></label>
+        <label class="search-field"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg></span><input type="search" placeholder="Например: отчёт сентябрь" aria-label="Поиск по вашей истории" autocomplete="off" maxlength="200" aria-describedby="search-keys" aria-keyshortcuts="ArrowDown ArrowUp" data-global-search></label>
         <span class="visually-hidden" id="search-keys">Стрелки вверх и вниз выбирают результат. Enter открывает его. Esc закрывает поиск.</span>
         <div class="search-scope" role="group" aria-label="Область поиска">
           <button type="button" data-search-scope="current" aria-pressed="false">Этот чат</button>
@@ -378,11 +378,11 @@
           <button type="button" data-search-kind="links" aria-pressed="false">Ссылки</button>
         </div>
         <section class="search-results" aria-label="Результаты поиска" data-search-results>
-          <div class="search-empty"><span><svg class="ui-icon"><use href="#icon-search"/></svg></span><p>Поиск всегда показывает исходные сообщения.</p></div>
+          <div class="search-empty"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg></span><p>Поиск всегда показывает исходные сообщения.</p></div>
         </section>
         <p class="shared-status" data-search-status role="status"></p>
         <button type="button" class="shared-more" data-search-more hidden>Показать ещё</button>
-        <p class="dialog-privacy"><svg class="ui-icon"><use href="#icon-shield"/></svg> Поиск доступен только внутри ваших чатов</p>
+        <p class="dialog-privacy"><svg class="ui-icon" aria-hidden="true"><use href="#icon-shield"/></svg> Поиск доступен только внутри ваших чатов</p>
       </form>
     </dialog>
 
@@ -434,7 +434,7 @@
       <form class="dialog-shell new-chat-shell" data-new-chat-form>
         <header class="dialog-header">
           <div><p class="eyebrow">Новая переписка</p><h2 id="new-chat-title">С кем поговорить?</h2></div>
-          <button type="button" data-action="close-new-chat" aria-label="Закрыть"><svg class="ui-icon"><use href="#icon-close"/></svg></button>
+          <button type="button" data-action="close-new-chat" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
         </header>
         <div class="chat-kind-switch" role="radiogroup" aria-label="Тип чата">
           <label><input type="radio" name="kind" value="direct" checked><span>Личный чат</span></label>

@@ -182,6 +182,7 @@ test('background refresh keeps loaded history, updates overlapping messages and 
 
 function node() {
   return { children: [], dataset: {}, textContent: '',
+    setAttribute(key, value) { this[key] = value; },
     classList: { add() {}, remove() {} },
     append(...items) { this.children.push(...items); }, replaceChildren() { this.children = []; },
     get childElementCount() { return this.children.length; } };
@@ -470,6 +471,7 @@ test('local chat search matches folded names and logins without sending a query 
   context.searchingChats = true;
   await context.api.renderSearch('СЧЕТ');
   assert.deepEqual(results.children.map(button => button.dataset.searchConversation), [8]);
+  assert.equal(results.children[0].children[0]['aria-hidden'], 'true');
   await context.api.renderSearch('елена @LENAPROJECT');
   assert.deepEqual(results.children.map(button => button.dataset.searchConversation), [9]);
   await context.api.renderSearch('нет такого чата');

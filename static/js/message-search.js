@@ -190,7 +190,9 @@ window.TaktMessageSearch = ({
       const label = chat.peer_username ? '@' + chat.peer_username : chat.kind === 'group'
         ? tr('Группа', 'Group') : tr('Чат', 'Chat');
       copy.append(heading, make('span', '', label));
-      button.append(makeAvatar('avatar avatar-blue', chat.avatar, chat.title), copy);
+      const avatar = makeAvatar('avatar avatar-blue', chat.avatar, chat.title);
+      avatar.setAttribute('aria-hidden', 'true');
+      button.append(avatar, copy);
       searchResults.append(button);
     }
     const count = searchResults.childElementCount;
@@ -235,6 +237,7 @@ window.TaktMessageSearch = ({
           const card = make('button', 'search-source');
           card.type = 'button'; card.dataset.searchMessageId = result.id; card.dataset.searchChatId = result.chat_id;
           const avatar = makeAvatar('avatar avatar-blue', result.avatar, result.sender);
+          avatar.setAttribute('aria-hidden', 'true');
           const copy = make('div', 'search-source-copy');
           const preview = compactMediaPreview(result, 'search-media-preview');
           const excerpt = searchExcerptParts(result, query);

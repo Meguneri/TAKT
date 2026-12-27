@@ -45,7 +45,9 @@ window.TaktPeoplePicker = ({
       const results = data.users.map((user) => {
         const button = make('button', 'person-result');
         button.type = 'button'; button.dataset.personUsername = user.username;
-        button.append(makeAvatar('avatar avatar-blue', user.avatar, user.display_name));
+        const avatar = makeAvatar('avatar avatar-blue', user.avatar, user.display_name);
+        avatar.setAttribute('aria-hidden', 'true');
+        button.append(avatar);
         const copy = make('span'); copy.append(make('strong', '', user.display_name), make('small', '', `@${user.username}`));
         button.append(copy);
         return button;

@@ -79,3 +79,31 @@ test('Space still toggles playback in the open video viewer', () => {
   const event = {key: ' ', target: node('video'), defaultPrevented: false, preventDefault() {this.defaultPrevented = true;}};
   handler(event); assert.equal(event.defaultPrevented, true); assert.equal(toggles, 1);
 });
+
+test('global search works on either keyboard layout, preserving link and IME handling', () => {
+  const window = {addEventListener() {}};
+  const listeners = [];
+  const document = {addEventListener(name, callback) { if (name === 'keydown') listeners.push(callback); }};
+  vm.runInNewContext(keyboardModule, {window, document});
+  const searches = [];
+  let signedIn = true;
+  window.TaktMessengerKeyboard({
+    hasSession: () => signedIn, isMessageSearchShortcut: () => false,
+    topAppDialog: () => null, mediaViewer: {},
+    openSearch: id => searches.push(id),
+  }).bindDocumentKeys();
+  const press = (key, options = {}) => {
+    const event = {key, ctrlKey:true, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...options};
+    for (const listener of listeners) listener(event);
+  };
+  press('А', {shiftKey:true});
+  press('F', {ctrlKey:false, metaKey:true, shiftKey:true});
+  press('л');
+  press('k', {defaultPrevented:true});
+  press('K', {shiftKey:true});
+  press('F', {shiftKey:true, isComposing:true});
+  press('k', {altKey:true});
+  signedIn = false;
+  press('F', {shiftKey:true});
+  assert.deepEqual(searches, [null, null, null]);
+});
