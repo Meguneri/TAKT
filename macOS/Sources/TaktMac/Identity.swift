@@ -125,20 +125,40 @@ import TaktCore
         ticket = .none
         pending.resume(with:result)
     }
-    private static let page = """
-    <!doctype html><html lang="ru"><meta charset="utf-8"><title>Такт</title>
-    <p>Завершаем вход в Такт…</p><script>
-    const code=location.hash.slice(1)
-    history.replaceState(null,"",location.pathname)
-    if (/^([a-zA-Z0-9_-]{32}|cancel)$/.test(code)) {
-      fetch(location.pathname+"/"+code,{method:"POST",credentials:"omit"}).then(r=>{
-        if(!r.ok)throw Error()
-        document.querySelector("p").textContent=ui("Вернитесь в Такт. Вкладку можно закрыть.")
-        window.close()
-      }).catch(()=>document.querySelector("p").textContent=ui("Откройте Такт и повторите вход."))
+    private static var page:String {
+        // Only the app has the localization bundle. Keep translated strings
+        // in text nodes, never interpolate them into the browser script.
+        func escaped(_ text:String) -> String {
+            text.replacingOccurrences(of:"&",with:"&amp;")
+                .replacingOccurrences(of:"<",with:"&lt;")
+                .replacingOccurrences(of:">",with:"&gt;")
+        }
+        let title = ui("Такт")
+        let waiting = ui("Завершаем вход в Такт…")
+        let finished = ui("Вернитесь в Такт. Вкладку можно закрыть.")
+        let retry = ui("Откройте Такт и повторите вход.")
+        return """
+        <!doctype html><html lang="\(InterfaceLanguage.current)"><meta charset="utf-8"><title>\(escaped(title))</title>
+        <p id="waiting">\(escaped(waiting))</p>
+        <p id="finished" hidden>\(escaped(finished))</p>
+        <p id="retry" hidden>\(escaped(retry))</p>
+        <script>
+        const code=location.hash.slice(1)
+        history.replaceState(null,"",location.pathname)
+        function show(id) {
+          document.getElementById("waiting").hidden=true
+          document.getElementById(id).hidden=false
+        }
+        if (/^([a-zA-Z0-9_-]{32}|cancel)$/.test(code)) {
+          fetch(location.pathname+"/"+code,{method:"POST",credentials:"omit"}).then(r=>{
+            if(!r.ok)throw Error()
+            show("finished")
+            window.close()
+          }).catch(()=>show("retry"))
+        } else show("retry")
+        </script></html>
+        """
     }
-    </script></html>
-    """
 }
 
 private extension Data {
