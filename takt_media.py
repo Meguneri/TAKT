@@ -574,6 +574,60 @@ def attachment_preview(source: Path, content_type: str, variant: str) -> Path | 
         return None
 
 
+_VOICE_DEMUXERS = {
+    'audio/webm': (b'\x1a\x45\xdf\xa3', 'matroska'),
+    'audio/ogg': (b'OggS', 'ogg'),
+}
+
+
+def _convert_voice(source: Path, target: Path, demuxer: str) -> None:
+    """Produce one local audio-only AAC rendition in the existing bounded cache."""
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise ValueError('Audio converter unavailable')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = target.with_name(f'voice-{uuid.uuid4().hex}.next.mp4')
+    maximum = 32 * 1024 * 1024
+    command = [ffmpeg, '-v', 'error', '-nostdin', '-xerror', '-threads', '1', '-filter_threads', '1',
+               '-protocol_whitelist', 'file', '-f', demuxer, '-i', str(source.resolve()),
+               '-vn', '-dn', '-sn', '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1',
+               '-c:a', 'aac', '-profile:a', 'aac_low', '-ar', '48000', '-ac', '1', '-b:a', '80k',
+               '-threads', '1', '-fs', str(maximum + 65536), '-movflags', '+faststart', str(staging)]
+    try:
+        _run_video_decoder(command, timeout=45)
+        if not staging.is_file() or not 0 < staging.stat().st_size <= maximum:
+            raise ValueError('Invalid audio output')
+        os.replace(staging, target)
+        _prune(target.parent.parent, force=True)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def voice_playback(source: Path, content_type: str) -> tuple[str, Path | None]:
+    # Check the actual container before reserving any conversion capacity.
+    entry = _VOICE_DEMUXERS.get(content_type.split(';')[0].strip().lower())
+    if not entry:
+        return 'unsupported', None
+    signature, demuxer = entry
+    try:
+        with source.open('rb') as stream:
+            if stream.read(len(signature)) != signature:
+                return 'unsupported', None
+        target = preview_directory(source) / 'voice-aac.mp4'
+    except OSError:
+        return 'failed', None
+    if target.is_file():
+        return 'ready', target
+    if not shutil.which('ffmpeg'):
+        return 'failed', None
+    key = str(target)
+    job = _schedule_job(key, _convert_voice, source, target, demuxer, playback=True, limit=4)
+    if job is not None:
+        return 'preparing', None
+    with _lock:
+        return ('failed' if _failures.get(key, 0) > time.monotonic() else 'queued'), None
+
+
 def _video_playback_future(source: Path, content_type: str, compat: bool = False, full: bool = False):
     directory = preview_directory(source)
     target = directory / ('playback-full.mp4' if full else 'playback-compat.mp4' if compat else 'playback.mp4')

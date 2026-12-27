@@ -14,6 +14,7 @@ from takt_media import (
     store_uploaded_preview,
     video_playback_options,
     video_playback_status,
+    voice_playback,
     warm_attachment_previews,
     warm_video_playback,
 )
@@ -335,6 +336,26 @@ def register_attachment_routes(
             qualities[0].update({key: qualities[0].get(key) or row[key] for key in ('width', 'height')})
             response = jsonify({"qualities": qualities})
             response.headers["Cache-Control"] = "no-store"
+            response.headers["Vary"] = "Cookie"
+            return response
+        if playback_variant == "audio" and not force_download:
+            state, result = voice_playback(path, str(row["content_type"]))
+            if state == "unsupported":
+                return jsonify({"error": "Для этого файла нет совместимого аудиоформата"}), 415
+            if request.args.get("playback_status") == "1":
+                response = jsonify({"state": state, "retry_after": 60 if state == "failed" else 1})
+                response.headers["Cache-Control"] = "no-store"
+            elif result is None:
+                failed = state == "failed"
+                response = jsonify({"error": "Аудио недоступно" if failed else "Аудио готовится",
+                                    "code": "PLAYBACK_FAILED" if failed else "PLAYBACK_PREPARING"})
+                response.status_code = 503
+                response.headers["Retry-After"] = "60" if failed else "1"
+                response.headers["Cache-Control"] = "no-store"
+            else:
+                response = make_response(send_file(result, mimetype="audio/mp4", conditional=True))
+                response.headers["Cache-Control"] = "private, max-age=86400"
+                response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Vary"] = "Cookie"
             return response
         if playback_variant in {"1", "compat", "full"} and not force_download:
