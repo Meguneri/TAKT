@@ -5,7 +5,7 @@ window.TaktClientLifecycle = ({
   app, session, navigation, realtime, presenceSurfaceActive, notePresenceActivity, heartbeatPresence, suspendPresence,
   suspendForegroundSync, resumeForegroundSync, stopInlinePlayback, persistDraft, focusComposer, schedulePoll,
   refreshOpenNotificationStatus, setNativeAppForeground, syncNativeVisibleConversation, stopTyping, nativeFcmBridge,
-  navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics, syncBrandVisibility, recoverBrowserPush,
+  navigateToChat, openPendingNotification, cancelConnectionProbe, checkConnection, flushOperationalMetrics, syncBrandVisibility, recoverBrowserPush,
   syncVisibleChatCardStatuses, refreshHeaderStatus, outboxChannel, outboxTabId, restoreOutbox, openChat, scheduleOutboxFlush,
   hasCall, cleanupCall, captureLocalComposer, releaseClientDatabases, resetConversationDatabase, resetOutboxDatabase,
   resetComposerStorage, captureConversationViewport, resumeStartupSession, restartRealtime, loadState, syncAppBadge, poll,
@@ -107,9 +107,14 @@ window.TaktClientLifecycle = ({
       void loadState(false).catch(() => {});
     });
     window.addEventListener('takt-open-chat', (event) => {
-      if (!session.serverState) return;
+      if (!session.serverState || session.cachedStartupPending || session.outboxSessionPaused || session.accountSwitchPending) return;
       if (event.detail?.userId && Number(event.detail.userId) !== Number(session.serverState.current_user?.id)) return;
-      const pendingChatId = Number(nativeFcmBridge()?.consumePendingChatId?.() || 0);
+      const bridge = nativeFcmBridge();
+      if (bridge?.consumeNotificationTarget) {
+        void openPendingNotification();
+        return;
+      }
+      const pendingChatId = Number(bridge?.consumePendingChatId?.() || 0);
       const chatId = Number(event.detail?.chatId || pendingChatId);
       if (chatId && session.serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
     });

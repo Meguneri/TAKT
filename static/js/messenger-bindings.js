@@ -65,7 +65,7 @@ window.TaktMessengerBindings = (runtime) => {
   const {
     setTheme, setMessageColor, setThemePickerOpen, refreshCacheSettingsHint, clearCache, openAccountSecurity,
     exportData, switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, setAuthMode, bindAuthForm,
-    bindThemePicker, resumeStartupSession, loadState, currentTheme, startSession, wallpaperSource, wallpaperOriginal,
+    bindThemePicker, resumeStartupSession, openPendingNotification, loadState, currentTheme, startSession, wallpaperSource, wallpaperOriginal,
   } = runtime.account;
 
   const enterPage = window.TaktSettingsPages({
@@ -204,7 +204,7 @@ window.TaktMessengerBindings = (runtime) => {
     app, session, navigation, realtime, presenceSurfaceActive, notePresenceActivity, heartbeatPresence, suspendPresence,
     suspendForegroundSync, resumeForegroundSync, stopInlinePlayback, persistDraft, focusComposer, schedulePoll,
     refreshOpenNotificationStatus, setNativeAppForeground: (value) => { ui.nativeAppForeground = value; },
-    syncNativeVisibleConversation, stopTyping, nativeFcmBridge, navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics, recoverBrowserPush,
+    syncNativeVisibleConversation, stopTyping, nativeFcmBridge, navigateToChat, openPendingNotification, cancelConnectionProbe, checkConnection, flushOperationalMetrics, recoverBrowserPush,
     syncBrandVisibility: () => { syncBrandVisibility(); syncConnectionBrandAnimation(); }, syncVisibleChatCardStatuses, refreshHeaderStatus,
     outboxChannel, outboxTabId, restoreOutbox, openChat, scheduleOutboxFlush, hasCall: () => Boolean(callState.currentCall), cleanupCall,
     captureLocalComposer, releaseClientDatabases, resetConversationDatabase, resetOutboxDatabase, resetComposerStorage,

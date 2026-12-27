@@ -2,6 +2,7 @@ package chat.meguneri.takt
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import com.google.firebase.FirebaseApp
@@ -133,8 +134,9 @@ class NativePushBridge(private val context: Context) {
       val currentToken = preferences.getString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, null) ?: token
       PushTokenRefreshJob.cancel(context)
       if (preferences.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0) != user) {
+        TaktFirebaseMessagingService.clearPortraits()
         NotificationReadState.clearAccountNotifications(context)
-        preferences.edit().remove(KEY_PENDING_CHAT_ID).apply()
+        preferences.edit().clearPendingChat().apply()
       }
       preferences.edit()
         .putLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, user)
@@ -151,12 +153,13 @@ class NativePushBridge(private val context: Context) {
   @JavascriptInterface
   fun clearRegistration(): Boolean {
     synchronized(NotificationReadState) {
+      TaktFirebaseMessagingService.clearPortraits()
       PushTokenRefreshJob.cancel(context)
       TaktFirebaseMessagingService.preferences(context).edit()
         .remove(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID)
         .remove(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID)
         .remove(TaktFirebaseMessagingService.KEY_VISIBLE_CHAT_ID)
-        .remove(KEY_PENDING_CHAT_ID)
+        .clearPendingChat()
         .remove(TaktFirebaseMessagingService.KEY_DEVICE_ID)
         .remove(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY)
         .apply()
@@ -168,31 +171,60 @@ class NativePushBridge(private val context: Context) {
   @JavascriptInterface
   fun consumePendingChatId(): String {
     synchronized(NotificationReadState) {
-    val preferences = TaktFirebaseMessagingService.preferences(context)
-    val chatId = preferences.getString(KEY_PENDING_CHAT_ID, "").orEmpty()
-    if (chatId.isNotEmpty()) preferences.edit().remove(KEY_PENDING_CHAT_ID).apply()
-    return chatId
+      val preferences = TaktFirebaseMessagingService.preferences(context)
+      val chatId = preferences.getString(KEY_PENDING_CHAT_ID, "").orEmpty()
+      if (chatId.isNotEmpty()) preferences.edit().clearPendingChat().apply()
+      return chatId
+    }
+  }
+
+  private fun SharedPreferences.Editor.clearPendingChat() =
+    remove(KEY_PENDING_CHAT_ID).remove(KEY_PENDING_MESSAGE_ID).remove(KEY_PENDING_USER_ID)
+
+  // Consume all three IDs atomically. Warm events and cold startup may race.
+  @JavascriptInterface
+  fun consumeNotificationTarget(userId: String): String {
+    val user = ReadNotificationPolicy.id(userId) ?: return ""
+    synchronized(NotificationReadState) {
+      val saved = TaktFirebaseMessagingService.preferences(context)
+      val chat = ReadNotificationPolicy.id(saved.getString(KEY_PENDING_CHAT_ID, null)) ?: return ""
+      val message = saved.getLong(KEY_PENDING_MESSAGE_ID, 0L)
+      val recipient = saved.getLong(KEY_PENDING_USER_ID, 0L)
+      saved.edit().clearPendingChat().apply()
+      if (recipient != user || !NotificationAccountPolicy.accepts(
+          saved.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0L), recipient,
+          !saved.getString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, null).isNullOrBlank())) return ""
+      return JSONObject().apply {
+        put("userId", user)
+        put("chatId", chat)
+        if (message > 0L) put("messageId", message)
+      }.toString()
     }
   }
 
   fun captureIntent(intent: Intent?) {
+    if (intent == null) return
     synchronized(NotificationReadState) {
-    val saved = TaktFirebaseMessagingService.preferences(context)
-    val recipient = intent?.getLongExtra(EXTRA_USER_ID, 0)?.takeIf { it > 0 }
-    if (!NotificationAccountPolicy.accepts(saved.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0),
-        recipient, !saved.getString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, null).isNullOrEmpty())) return
-    val call = intent?.getStringExtra(CallAlerts.EXTRA_CALL_ID)
-    if (call != null) {
-      if (!CallAlerts.capture(context, recipient!!, call)) return
-      saved.edit().remove(KEY_PENDING_CHAT_ID).apply()
-      intent?.removeExtra(CallAlerts.EXTRA_CALL_ID)
-      evaluate("window.dispatchEvent(new CustomEvent('takt-open-call', { detail: { userId: $recipient } }))")
-      return
-    }
-    val chatId = intent?.getStringExtra(EXTRA_CHAT_ID).orEmpty()
-    if (!chatId.matches(Regex("[1-9][0-9]{0,18}"))) return
-    TaktFirebaseMessagingService.preferences(context).edit().putString(KEY_PENDING_CHAT_ID, chatId).apply()
-    dispatchPendingChat(chatId, recipient!!)
+      val saved = TaktFirebaseMessagingService.preferences(context)
+      val recipient = intent.getLongExtra(EXTRA_USER_ID, 0).takeIf { it > 0 } ?: return
+      if (!NotificationAccountPolicy.accepts(saved.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0),
+          recipient, !saved.getString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, null).isNullOrEmpty())) return
+      val call = intent.getStringExtra(CallAlerts.EXTRA_CALL_ID)
+      if (call != null) {
+        if (!CallAlerts.capture(context, recipient, call)) return
+        saved.edit().clearPendingChat().apply()
+        intent.removeExtra(CallAlerts.EXTRA_CALL_ID)
+        evaluate("window.dispatchEvent(new CustomEvent('takt-open-call', { detail: { userId: $recipient } }))")
+        return
+      }
+      val chatId = ReadNotificationPolicy.id(intent.getStringExtra(EXTRA_CHAT_ID)) ?: return
+      val message = intent.getLongExtra(EXTRA_MESSAGE_ID, 0L)
+      if (message !in 0L..9007199254740991L) return
+      saved.edit().putString(KEY_PENDING_CHAT_ID, chatId.toString()).putLong(KEY_PENDING_MESSAGE_ID, message)
+        .putLong(KEY_PENDING_USER_ID, recipient).apply()
+      intent.removeExtra(EXTRA_CHAT_ID)
+      intent.removeExtra(EXTRA_MESSAGE_ID)
+      dispatchPendingChat(chatId.toString(), recipient)
     }
   }
 
@@ -214,8 +246,11 @@ class NativePushBridge(private val context: Context) {
 
   companion object {
     const val EXTRA_CHAT_ID = "takt_chat_id"
+    const val EXTRA_MESSAGE_ID = "takt_message_id"
     const val EXTRA_USER_ID = "takt_user_id"
     private const val KEY_PENDING_CHAT_ID = "pending_chat_id"
+    private const val KEY_PENDING_MESSAGE_ID = "pending_message_id"
+    private const val KEY_PENDING_USER_ID = "pending_notification_user_id"
 
     fun clearVisibleConversation(context: Context) {
       TaktFirebaseMessagingService.preferences(context).edit()

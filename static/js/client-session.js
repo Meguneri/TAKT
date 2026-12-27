@@ -11,7 +11,7 @@ window.TaktClientSession = ({
   loadState, setMediaFavoritesAccount, startRealtime, loadFavoriteMedia, scheduleConversationWarm, heartbeatPresence,
   nativeNotificationsSupported, nativeFcmSupported, nativeNotificationPromptNeeded, syncPushSubscription, runNotificationOperation,
   showToast, focusComposer, scheduleOutboxFlush, requestJson, resetStateSynchronization, prepareDeviceKey,
-  showComposerSaveError, navigateToChat, nativeFcmBridge,
+  showComposerSaveError, navigateToChat, navigateToNotification, nativeFcmBridge,
 }) => {
   const showAuth = () => {
     if (!session.accountSwitchPending) window.TaktPushRegistration?.setAccount?.(0, session.serverState?.current_user?.id);
@@ -235,6 +235,48 @@ window.TaktClientSession = ({
     return true;
   };
 
+  let notificationSequence = 0;
+  const openPendingNotification = async () => {
+    const userId = Number(session.serverState?.current_user?.id);
+    const active = () => !authDialog?.open && !session.cachedStartupPending && !session.outboxSessionPaused
+      && !session.accountSwitchPending && Number(session.serverState?.current_user?.id) === userId;
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !active()) return;
+    let target;
+    try {
+      const raw = nativeFcmBridge?.()?.consumeNotificationTarget?.(String(userId));
+      if (!raw) return;
+      target = JSON.parse(raw);
+    } catch { return; }
+    if (target?.userId !== userId) return;
+    const { chatId, messageId } = target;
+    if (!Number.isSafeInteger(chatId) || chatId <= 0
+        || (messageId !== undefined && (!Number.isSafeInteger(messageId) || messageId <= 0))) return;
+    const sequence = ++notificationSequence;
+    const generation = session.startupViewGeneration;
+    const epoch = navigation.historyNavigationEpoch;
+    const current = () => sequence === notificationSequence && generation === session.startupViewGeneration
+      && epoch === navigation.historyNavigationEpoch && active();
+    const member = () => session.serverState?.chats?.some(chat => Number(chat.id) === chatId);
+    try {
+      if (!member()) await loadState(false);
+      if (!current() || !member()) return;
+      if (!messageId) return await navigateToChat(chatId);
+      // openChat can paint an offline snapshot first. Confirm the target and
+      // current membership without marking anything read before revealing it.
+      const bound = messageId === 1 ? 'before=2' : 'after=' + (messageId - 1);
+      const check = await requestJson('/api/chats/' + chatId + '/messages?peek=1&limit=1&' + bound, {cache:'no-store'});
+      if (!current() || !member()) return;
+      const message = check?.messages?.[0];
+      if (Number(check?.chat?.id) !== chatId || Number(message?.id) !== messageId || message.deleted_at || message.deleted) {
+        showToast(tr('Сообщение больше недоступно', 'Message is no longer available'));
+        return;
+      }
+      await navigateToNotification(chatId, messageId);
+    } catch {
+      if (current()) showToast(tr('Не удалось открыть сообщение', 'Could not open the message'));
+    }
+  };
+
   const bootAuthenticated = async () => {
     if (!session.serverState) beginInitialBoot();
     const state = await loadState(true);
@@ -284,6 +326,7 @@ window.TaktClientSession = ({
     syncComposerState();
     session.outboxSessionPaused = false;
     scheduleOutboxFlush();
+    void openPendingNotification();
   };
 
   const bindAuthForm = () => {
@@ -426,7 +469,10 @@ window.TaktClientSession = ({
         history.replaceState(null, '', '/');
         await navigateToChat(linkedChat);
       }
-      const nativeLinkedChat = Number(nativeFcmBridge()?.consumePendingChatId?.() || 0);
+      const bridge = nativeFcmBridge();
+      if (bridge?.consumeNotificationTarget || session.cachedStartupPending || session.outboxSessionPaused
+          || session.accountSwitchPending) return;
+      const nativeLinkedChat = Number(bridge?.consumePendingChatId?.() || 0);
       if (nativeLinkedChat && session.serverState?.chats.some((chat) => Number(chat.id) === nativeLinkedChat)) {
         await navigateToChat(nativeLinkedChat);
       }
@@ -434,6 +480,6 @@ window.TaktClientSession = ({
   };
 
   return { showAuth, hideAuth, handleStartupFailure, setAuthMode, bootAuthenticated,
-    bindAuthForm, resumeStartupSession, startSession };
+    bindAuthForm, resumeStartupSession, openPendingNotification, startSession };
 };
 })();

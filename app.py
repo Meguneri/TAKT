@@ -1105,7 +1105,9 @@ def generated_notification_avatar(user_id: int, name: str) -> bytes:
     colors = ((91, 76, 171), (44, 112, 170), (132, 65, 150), (42, 133, 117), (170, 76, 111))
     image = Image.new("RGB", (128, 128), colors[int(user_id) % len(colors)])
     draw = ImageDraw.Draw(image)
-    label = avatar_for(name)[:2]
+    # Match the chat's initials rule: skip decorative symbols within each
+    # word so a leading emoji does not turn into a missing-glyph box.
+    label = avatar_for(re.sub(r"[^\w\s]|_", "", name))[:2]
     try:
         font = ImageFont.truetype("DejaVuSans-Bold.ttf", 48)
     except OSError:
@@ -3156,11 +3158,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         ).fetchone()
         if stored:
             path = Path(str(current_app.config["UPLOAD_FOLDER"])) / "profile-avatars" / str(stored["storage_key"])
-            if path.is_file():
+            try:
                 response = make_response(send_file(path, mimetype=str(stored["content_type"]), conditional=True))
-            else:
-                stored = None
-        if not stored:
+            except OSError:
+                # A known portrait temporarily unavailable on disk must not
+                # become a successful, day-long cache entry for the fallback.
+                response = jsonify({"error": "Фото временно недоступно"})
+                response.status_code = 503
+                response.headers["Cache-Control"] = "no-store"
+                return response
+        else:
             response = make_response(generated_notification_avatar(profile_user_id, str(user["display_name"])))
             response.headers["Content-Type"] = "image/png"
         response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=3600"

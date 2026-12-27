@@ -1,5 +1,6 @@
 package chat.meguneri.takt
 
+import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -9,6 +10,36 @@ import java.util.concurrent.TimeoutException
 object NotificationAvatarPolicy {
   const val MAX_BYTES = 4 * 1024 * 1024
   const val ICON_SIZE = 192
+  private val portrait = Regex("/api/notification-avatars/([1-9][0-9]{0,18})\\?token=[A-Za-z0-9_.-]{16,512}")
+
+  // In a group the conversation, recipient and actual sender are three
+  // different identities. Check ownership before even a cache hit.
+  fun cacheKey(data: Map<String, String>): String? {
+    val owner = portrait.matchEntire(data["avatar_url"].orEmpty())?.groupValues?.get(1) ?: return null
+    if (owner != data["sender_id"] || ReadNotificationPolicy.id(owner) == null) return null
+    val recipient = ReadNotificationPolicy.id(data["user_id"]) ?: return null
+    return "$recipient:$owner"
+  }
+
+  // A short transient outage can clear within onMessageReceived. No permanent
+  // errors, malformed portraits or failed second attempts enter a retry loop.
+  fun <T> loadPortrait(stillCurrent: () -> Boolean, fetch: () -> T?): T? {
+    val start = System.nanoTime()
+    if (!stillCurrent()) return null
+    try {
+      return fetch()
+    } catch (_: IOException) {
+      if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) > 1200 || !stillCurrent()) return null
+    }
+    try {
+      Thread.sleep(300)
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      return null
+    }
+    if (!stillCurrent()) return null
+    return try { fetch() } catch (_: IOException) { null }
+  }
 
   fun initial(name: String): String {
     var offset = 0

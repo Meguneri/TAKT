@@ -21,14 +21,14 @@ test('verified startup skips a stalled optional snapshot read and subscribes bef
     loadFavoriteMedia: async () => {}, renderNoActiveChat() {}, scheduleConversationWarm() {},
     startRealtime: () => calls.push('realtime'), heartbeatPresence() {},
     nativeNotificationsSupported: () => false, window: {}, completeInitialBoot() { calls.push('ready'); },
-    focusComposer() {}, scheduleOutboxFlush() {},
+    focusComposer() {}, scheduleOutboxFlush() {}, openPendingNotification: () => calls.push('notifications'),
   });
   vm.runInContext(workflowStateBindings + workflowSection(clientSessionSource, "  const bootAuthenticated =", "  const bindAuthForm =") + 'globalThis.boot=bootAuthenticated;', context);
   const boot = context.boot();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['cache', 'realtime']);
   releaseOutbox(); releaseDrafts(); await boot;
-  assert.deepEqual(calls, ['cache', 'realtime', 'ready'], 'Composer readiness must still wait for the durable outbox and drafts');
+  assert.deepEqual(calls, ['cache', 'realtime', 'ready', 'notifications'], 'Cold notification taps must wait for authenticated startup and local drafts');
 });
 
 for (const change of ['session revocation', 'account switch', 'account switch with a failed local read']) {
@@ -50,6 +50,7 @@ for (const change of ['session revocation', 'account switch', 'account switch wi
       nativeNotificationsSupported: () => false, window: {},
       realtime: { realtimeRunning: true, realtimeAbort: { abort: () => calls.push('abort') } },
       completeInitialBoot: () => calls.push('ready'), focusComposer: () => calls.push('focus'),
+      openPendingNotification: () => calls.push('notifications'),
       syncComposerState: () => calls.push('composer'), scheduleOutboxFlush: () => calls.push('flush'),
     });
     vm.runInContext(workflowStateBindings + workflowSection(clientSessionSource, "  const bootAuthenticated =", "  const bindAuthForm =") + 'globalThis.boot=bootAuthenticated;', context);

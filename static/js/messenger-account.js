@@ -78,7 +78,7 @@ window.TaktMessengerAccount = (runtime) => {
   } = runtime.data;
   const {
     clearConversationViewCache, renderNoActiveChat, syncAttentionIndicator, openChat, scheduleConversationWarm,
-    switchView, navigateToChat, refreshHeaderStatus,
+    switchView, navigateToChat, navigateToSource, refreshHeaderStatus,
   } = runtime.conversations;
   const {
     cancelVoiceRecording, disputeAnalysis, syncCurrentUserUI, resetSharedContext, showIncomingCall,
@@ -86,7 +86,7 @@ window.TaktMessengerAccount = (runtime) => {
   } = runtime.dialogs;
 
   const { showAuth, hideAuth, setAuthMode, bootAuthenticated,
-    bindAuthForm, resumeStartupSession, startSession } = window.TaktClientSession({
+    bindAuthForm, resumeStartupSession, openPendingNotification, startSession } = window.TaktClientSession({
     session, navigation, realtime, app, tr, authDialog, authForm, authError, demoAuth, bootScreen, openAppDialog,
     beginInitialBoot, completeInitialBoot, composerSizing, cancelStartupJson, startupCache,
     invalidateStateRequests: () => invalidateStateRequests(), clearConversationViewCache: () => clearConversationViewCache(),
@@ -103,6 +103,9 @@ window.TaktMessengerAccount = (runtime) => {
     runNotificationOperation, showToast, focusComposer, scheduleOutboxFlush, requestJson, resetStateSynchronization: () => resetStateSynchronization(),
     prepareDeviceKey, showComposerSaveError: (error) => showComposerSaveError(error),
     switchView: (view) => switchView(view), navigateToChat: (chatId) => navigateToChat(chatId), nativeFcmBridge,
+    navigateToNotification: (chatId, messageId) => navigateToSource('notification', chatId, messageId, () => {
+      if (runtime.dialogs.isPinterestActive()) runtime.dialogs.closePinterestSpace();
+    }),
   });
 
   const { loadState, resetStateSynchronization, invalidateStateRequests,
@@ -216,7 +219,7 @@ window.TaktMessengerAccount = (runtime) => {
   return {
     wallpaperSource: () => aestryonTheme?.source(),
     wallpaperOriginal: () => aestryonTheme?.original(),
-    syncThemeControls, setAuthMode, resumeStartupSession, showAuth, loadState, getCommittedEventCursor,
+    syncThemeControls, setAuthMode, resumeStartupSession, openPendingNotification, showAuth, loadState, getCommittedEventCursor,
     getStateRequestSequence, bootAuthenticated, setTheme, setMessageColor, setThemePickerOpen,
     refreshCacheSettingsHint, clearCache, openAccountSecurity, exportData, switchAccount, cancelAccountSwitch,
     logout, renewSession, demoLogin, bindAuthForm, bindThemePicker, currentTheme, startSession,

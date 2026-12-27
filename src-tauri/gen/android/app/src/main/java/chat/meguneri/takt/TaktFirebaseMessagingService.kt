@@ -25,6 +25,7 @@ import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import android.util.LruCache
@@ -79,7 +80,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     preferences(this).edit().putBoolean(KEY_FULL_SYNC_REQUIRED, true).apply()
   }
 
-  private fun showReactionNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
+  private fun showReactionNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data),
                                        refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
                                        channelId: String = NotificationTone.channelId(this),
                                        avatarUpdates: Executor = avatarPool) {
@@ -87,14 +88,16 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val user = ReadNotificationPolicy.id(data["user_id"]) ?: return
     val chat = ReadNotificationPolicy.id(data["chat_id"]) ?: return
     val event = ReadNotificationPolicy.id(data["notification_id"]) ?: return
+    val messageId = ReadNotificationPolicy.id(data["message_id"])
     if (!refresh && NotificationDeliveryState.alreadyDelivered(this, user, chat, event, "reaction:")) return
     createNotificationChannel(this)
     val intent = Intent(this, MainActivity::class.java).apply {
       action = Intent.ACTION_VIEW
-      this.data = android.net.Uri.parse("takt://notification/$user/$chat")
+      this.data = android.net.Uri.parse("takt://notification/$user/$chat/reaction/$event")
       flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       putExtra(NativePushBridge.EXTRA_CHAT_ID, chat.toString())
       putExtra(NativePushBridge.EXTRA_USER_ID, user)
+      messageId?.let { putExtra(NativePushBridge.EXTRA_MESSAGE_ID, it) }
     }
     val pending = PendingIntent.getActivity(this, chat.hashCode(), intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -118,20 +121,24 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val tag = "takt-reaction-$user-$chat"
     NotificationManagerCompat.from(this).notify(tag, 0, builder.build())
     if (!refresh) NotificationDeliveryState.record(this, user, chat, event, "reaction:")
-    if (!refresh && avatar == null && !data["avatar_url"].isNullOrBlank()) avatarUpdates.execute {
+    val portraitKey = NotificationAvatarPolicy.cacheKey(data)
+    if (!refresh && avatar == null && portraitKey != null) avatarUpdates.execute {
       try {
-        val loaded = notificationAvatar(data["avatar_url"]) ?: return@execute
+        val loaded = notificationAvatar(data["avatar_url"]) { acceptsAccount(data) } ?: return@execute
         synchronized(NotificationReadState) {
+          if (!acceptsAccount(data)) return@synchronized
           val current = getSystemService(NotificationManager::class.java).activeNotifications
             .firstOrNull { it.tag == tag && it.id == 0 } ?: return@synchronized
-          if (current.notification.extras.getLong("takt_reaction_event") == event)
+          if (current.notification.extras.getLong("takt_reaction_event") == event) {
+            avatarCache.put(portraitKey, Pair(android.os.SystemClock.elapsedRealtime(), loaded))
             showReactionNotification(data, loaded, true, postedAt, channelId)
+          }
         }
       } catch (_: Exception) { /* Optional portrait never delays delivery. */ }
     }
   }
 
-  private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data["avatar_url"]),
+  private fun showNotification(data: Map<String, String>, avatar: Bitmap? = cachedNotificationAvatar(data),
                                refresh: Boolean = false, postedAt: Long = System.currentTimeMillis(),
                                channelId: String = NotificationTone.channelId(this),
                                avatarUpdates: Executor = avatarPool) {
@@ -160,12 +167,6 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       putExtra(NativePushBridge.EXTRA_USER_ID, userId)
     }
     val requestCode = (chatId?.toLongOrNull() ?: messageId ?: System.currentTimeMillis()).hashCode()
-    val pendingIntent = PendingIntent.getActivity(
-      this,
-      requestCode,
-      intent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
     val title = data["title"].orEmpty().ifBlank { "Такт" }.take(120)
     val senderName = data["sender_name"].orEmpty().ifBlank { title }.take(120)
     val group = data["chat_kind"] == "group"
@@ -184,6 +185,16 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     val history = ConversationNotifications.history(this, userId, chatId?.toLongOrNull() ?: 0L, incoming)
       .ifEmpty { listOf(incoming) }
     val latestMessage = history.last().extras.getLong(NotificationReadState.MESSAGE, messageId ?: 0L)
+    // Keep the long-lived shortcut chat-only. The tap belongs to the newest
+    // displayed message, even if FCM delivered an older item out of order.
+    val tap = Intent(intent).apply {
+      if (chatId != null && latestMessage > 0L) {
+        this.data = android.net.Uri.parse("takt://notification/$userId/$chatId/message/$latestMessage")
+        putExtra(NativePushBridge.EXTRA_MESSAGE_ID, latestMessage)
+      }
+    }
+    val pendingIntent = PendingIntent.getActivity(this, requestCode, tap,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val metadata = android.os.Bundle().apply {
       putLong(NotificationReadState.USER, userId)
       putLong(NotificationReadState.CHAT, chatId?.toLongOrNull() ?: 0L)
@@ -193,6 +204,18 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       .setGroupConversation(group)
     if (group) messageStyle.setConversationTitle(data["chat_title"].orEmpty().ifBlank { title }.take(120))
     history.forEach(messageStyle::addMessage)
+    val notificationTag = NotificationConversationPolicy.tag(userId, chatId?.toLongOrNull() ?: 0L)
+    if (notificationTag != null && messageId != null && latestMessage > messageId) {
+      // A delayed group message may belong to a different person. Append it
+      // to history without replacing the newest sender, icon or tap target.
+      val current = getSystemService(NotificationManager::class.java).activeNotifications
+        .firstOrNull { it.tag == notificationTag && it.id == 0 }?.notification ?: return
+      if (current.extras.getLong(NotificationReadState.MESSAGE, 0L) != latestMessage) return
+      val updated = NotificationCompat.Builder(this, current).setStyle(messageStyle).setOnlyAlertOnce(true).build()
+      NotificationManagerCompat.from(this).notify(notificationTag, 0, updated)
+      if (!refresh) NotificationDeliveryState.record(this, userId, chatId?.toLongOrNull() ?: 0L, messageId)
+      return
+    }
     val shortcut = chatId?.let {
       val shortcutId = "takt-user-$userId-chat-$it"
       ShortcutInfoCompat.Builder(this, shortcutId)
@@ -239,16 +262,17 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     // while the small monochrome Takt icon remains the application badge.
     builder.setLargeIcon(portrait)
     val notification = builder.build()
-    val notificationTag = NotificationConversationPolicy.tag(userId, chatId?.toLongOrNull() ?: 0L)
     val notificationId = if (notificationTag != null) 0 else messageId?.hashCode() ?: requestCode
     NotificationManagerCompat.from(this).notify(notificationTag, notificationId, notification)
     if (!refresh) NotificationDeliveryState.record(this, userId, chatId?.toLongOrNull() ?: 0L, messageId ?: 0L)
-    if (!refresh && avatar == null && !data["avatar_url"].isNullOrBlank()) {
+    val portraitKey = NotificationAvatarPolicy.cacheKey(data)
+    if (!refresh && avatar == null && portraitKey != null) {
       // Portrait I/O must not delay delivery or hold the read-watermark lock.
       avatarUpdates.execute {
         try {
-          val avatar = notificationAvatar(data["avatar_url"]) ?: return@execute
+          val avatar = notificationAvatar(data["avatar_url"]) { acceptsAccount(data) } ?: return@execute
           synchronized(NotificationReadState) {
+            if (!acceptsAccount(data)) return@synchronized
             val current = getSystemService(NotificationManager::class.java).activeNotifications
               .firstOrNull { it.id == notificationId && it.tag == notificationTag } ?: return@synchronized
             val extras = current.notification.extras
@@ -256,6 +280,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
                 extras.getLong(NotificationReadState.USER, 0), extras.getLong(NotificationReadState.CHAT, 0),
                 extras.getLong(NotificationReadState.MESSAGE, 0), current.notification.`when`)) return@synchronized
             // showNotification rechecks the read watermark before a silent update.
+            avatarCache.put(portraitKey, Pair(android.os.SystemClock.elapsedRealtime(), avatar))
             showNotification(data, avatar, true, postedAt, channelId)
           }
         } catch (_: Exception) {
@@ -300,21 +325,26 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     return ThumbnailUtils.extractThumbnail(decoded, size, size)
   }
 
-  private fun cachedNotificationAvatar(value: String?): Bitmap? {
-    val cached = avatarCache.get(value.orEmpty().substringBefore('?')) ?: return null
+  private fun cachedNotificationAvatar(data: Map<String, String>): Bitmap? {
+    val cached = avatarCache.get(NotificationAvatarPolicy.cacheKey(data) ?: return null) ?: return null
     return cached.second.takeIf { android.os.SystemClock.elapsedRealtime() - cached.first < 60_000 }
   }
 
-  private fun notificationAvatar(value: String?): Bitmap? {
+  private fun notificationAvatar(value: String?, stillCurrent: () -> Boolean): Bitmap? {
     val path = value.orEmpty()
     if (!path.matches(Regex("/api/notification-avatars/[1-9][0-9]{0,18}\\?token=[A-Za-z0-9_.-]{16,512}"))) return null
+    return NotificationAvatarPolicy.loadPortrait(stillCurrent) { fetchPortrait(path) }
+  }
+
+  private fun fetchPortrait(path: String): Bitmap? {
     var connection: HttpsURLConnection? = null
     return try {
       connection = URL(PRODUCTION_ORIGIN + path).openConnection() as HttpsURLConnection
       connection.instanceFollowRedirects = false
-      connection.connectTimeout = 3_000
-      connection.readTimeout = 4_000
+      connection.connectTimeout = 2_000
+      connection.readTimeout = 2_000
       connection.setRequestProperty("Accept", "image/*")
+      if (connection.responseCode in setOf(408, 500, 502, 503, 504)) throw IOException("Transient portrait error")
       if (connection.responseCode != 200 || connection.contentLength > NotificationAvatarPolicy.MAX_BYTES) return null
       val output = ByteArrayOutputStream()
       connection.inputStream.use { input ->
@@ -328,11 +358,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
           output.write(buffer, 0, read)
         }
       }
-      decodePortrait(output.toByteArray())?.also {
-        avatarCache.put(path.substringBefore('?'), Pair(android.os.SystemClock.elapsedRealtime(), it))
-      }
-    } catch (_: Exception) {
-      null
+      decodePortrait(output.toByteArray())
     } finally {
       connection?.disconnect()
     }
@@ -340,6 +366,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
 
   companion object {
     private val avatarCache = LruCache<String, Pair<Long, Bitmap>>(32)
+    internal fun clearPortraits() = avatarCache.evictAll()
     private val avatarPool = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
       ArrayBlockingQueue<Runnable>(32), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     const val KEY_FCM_TOKEN = "fcm_token"
