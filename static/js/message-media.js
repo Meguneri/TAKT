@@ -358,9 +358,15 @@ window.TaktMessageMedia = ({
       figure.classList.remove('is-loading', 'is-unavailable');
       const retire = async () => {
         const ready = button.querySelector('img:not(.attachment-preview-retained):not(.attachment-preview-upgrade)');
-        if (!ready || (ready.dataset.previewQuality === 'thumb' && ready.dataset.fullMediaVisible !== 'true')) return;
+        if (!ready) return;
+        // The chat summary and its first live row may share the very same
+        // poster. Release that duplicate after decode even on a slow network.
+        // A sharper local frame must survive until a real display frame loads.
+        if (ready.dataset.previewQuality === 'thumb' && ready.dataset.fullMediaVisible !== 'true'
+            && (frame.dataset.previewQuality !== 'thumb' || !ready.currentSrc
+                || ready.currentSrc !== frame.currentSrc)) return;
         try { await ready.decode?.(); } catch { return; }
-        if (frame.parentElement !== button || !ready.naturalWidth) return;
+        if (frame.parentElement !== button || ready.parentElement !== button || !ready.naturalWidth) return;
         image.removeEventListener('load', retire);
         button.removeEventListener('takt-preview-ready', retire);
         frame.style.opacity = '0';

@@ -82,9 +82,26 @@ test('sending and confirming media keeps a decoded frame until its replacement i
         const normalized=row('12','long','',false,title.slice(0,240));
         window.retain(long,normalized,{id:12,client_id:'long',sender_id:1});long.replaceWith(normalized);
         const normalizedNameSafe=Boolean(normalized.querySelector('.attachment-preview-retained'));
-        return{held,continuous,retired,isolated,spoilerSafe:!spoiler.querySelector('.attachment-preview-retained'),normalizedNameSafe};
+        // A summary may already contain the exact low-resolution poster later
+        // decoded by the full row. Only that poster can replace itself early.
+        const transferThumb=async(id,samePoster)=>{
+          const summary=row(id,'',incoming.src),replacement=row(id,'',incoming.src);
+          const prior=summary.querySelector('img'),thumb=replacement.querySelector('img');
+          thumb.dataset.previewQuality='thumb';
+          prior.dataset.previewQuality=samePoster?'thumb':'display';
+          document.querySelector('main').append(summary);
+          await Promise.all([prior.decode(),thumb.decode()]);
+          window.retain(summary,replacement,{id,client_id:'',sender_id:1});
+          summary.replaceWith(replacement);
+          return replacement;
+        };
+        const duplicate=await transferThumb('14',true),sharp=await transferThumb('15',false);
+        await new Promise(done=>setTimeout(done,480));
+        const onePoster=duplicate.querySelectorAll('img').length===1 && duplicate.querySelector('img').naturalWidth>0;
+        const preservedSharp=Boolean(sharp.querySelector('.attachment-preview-retained'));
+        return{held,continuous,retired,isolated,spoilerSafe:!spoiler.querySelector('.attachment-preview-retained'),normalizedNameSafe,onePoster,preservedSharp};
       });
-      assert.deepEqual(result,{held:true,continuous:true,retired:true,isolated:true,spoilerSafe:true,normalizedNameSafe:true},String(width));
+      assert.deepEqual(result,{held:true,continuous:true,retired:true,isolated:true,spoilerSafe:true,normalizedNameSafe:true,onePoster:true,preservedSharp:true},String(width));
       await page.close();
     }
   }finally{await browser.close();}
