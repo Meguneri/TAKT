@@ -270,14 +270,30 @@ try {
     await page.waitForTimeout(180);
     // A partial back drag reveals the list progressively; reversing through
     // the start point cancels this gesture rather than turning it into reply.
-    await touch('touchStart'); await touch('touchMove', 34, 2);
-    await page.waitForFunction(()=>document.querySelector('.messenger-app.is-chat-back-swiping')&&Number(document.querySelector('.messenger-app').style.getPropertyValue('--chat-back-progress'))>0,null,{timeout:3000});
-    const partialProgress=await page.locator('.messenger-app').evaluate(node=>Number(node.style.getPropertyValue('--chat-back-progress')));
-    const partialOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
-    await touch('touchMove', 62, 2);
-    await page.waitForFunction(previous=>Number(document.querySelector('.messenger-app').style.getPropertyValue('--chat-back-progress'))>previous,partialProgress,{timeout:3000});
-    const furtherOpacity = await page.locator('.list-panel').evaluate(node=>Number(getComputedStyle(node).opacity));
-    assert.ok(furtherOpacity > partialOpacity, 'The list must follow drag progress, without a fixed-opacity jump');
+    const hit = await page.evaluate(({x, y}) =>
+      document.elementFromPoint(x, y)?.closest('.message-area .message-row')?.dataset.messageId, point);
+    assert.equal(hit, point.id, 'Cancelling reply moved the swipe target off the message');
+    const dragBack = async dx => {
+      await touch('touchMove', dx, 2);
+      // Progress belongs to the list. Sample it with the rendered chat offset
+      // in the same frame because follow-up moves are coalesced for painting.
+      const sample = await page.waitForFunction(expected => {
+        const app = document.querySelector('.messenger-app.is-chat-back-swiping');
+        if (!app) return false;
+        const list = app.querySelector('.list-panel');
+        const progress = Number(list.style.getPropertyValue('--chat-back-progress'));
+        const transform = getComputedStyle(app.querySelector('.chat-panel')).transform;
+        if (!(Math.abs(progress * innerWidth - expected) < 1) || transform === 'none'
+          || Math.abs(new DOMMatrixReadOnly(transform).m41 - expected) >= 1) return false;
+        return { progress, opacity: Number(getComputedStyle(list).opacity) };
+      }, dx, { timeout: 3000 });
+      return sample.jsonValue();
+    };
+    await touch('touchStart');
+    const partial = await dragBack(34);
+    const further = await dragBack(62);
+    assert.ok(further.progress > partial.progress, 'The list must track the second drag movement');
+    assert.ok(further.opacity > partial.opacity, 'The list must follow drag progress, without a fixed-opacity jump');
     await touch('touchMove', -60, 2); await touch('touchEnd');
     assert.equal(await page.locator('[data-replying]').evaluate(el=>el.hidden),true,'A reversed back gesture must not turn into reply');
     assert.equal(await page.locator('.messenger-app.chat-open').count(),1,'A cancelled drag closed the chat');
