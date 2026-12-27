@@ -377,7 +377,8 @@ struct GroupPanel:View {
         }
     }
     @MainActor private func refresh(_ revision:UUID) async {
-        guard client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
+        guard loaded != revision, failed != revision,
+              client.showingMembers(id,revision:revision), !Task.isCancelled else { return }
         data = .none
         moderation = .none
         do {
