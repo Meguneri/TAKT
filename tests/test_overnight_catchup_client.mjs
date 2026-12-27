@@ -371,3 +371,26 @@ test('position a clean cached conversation once its panel is active, before anim
     assert.equal(steps.filter(s => s === 'position').length, 1);
   }
 });
+
+test('a delayed open respects reading a restored chat, without breaking explicit return to latest', async () => {
+  for (const [label, manual, before, after, keep] of [
+    ['scroll while login revalidates', false, true, false, true],
+    ['login starts after scrolling', false, false, false, true],
+    ['scroll while reopening', true, true, false, true],
+    ['return to latest', true, false, false, false],
+    ['still following the tail', false, true, true, false],
+    ['the reader came back down', false, false, true, false],
+  ]) {
+    const {context, server} = catchupHarness(100);
+    const positions = [];
+    let deliver;
+    context.renderMessages = (_payload, preserve) => positions.push(preserve);
+    context.requestStartupJson = url => new Promise(resolve => { deliver = () => resolve(server.read(url)); });
+    context.conversationFollowsEnd = before;
+    const refreshing = context.api.openChat(7, false, true, manual);
+    context.conversationFollowsEnd = after;
+    deliver();
+    assert.ok(await refreshing, label);
+    assert.deepEqual(positions, [keep], label);
+  }
+});

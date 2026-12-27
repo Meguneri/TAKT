@@ -183,6 +183,7 @@ window.TaktConversationLifecycle = ({
       && (userInitiated || !manuallyUnreadChats.has(chatId));
     const previousChatId = navigation.activeChatId;
     const chatChanged = Number(navigation.renderedChatId) !== chatId;
+    const followedEndAtRequest = navigation.conversationFollowsEnd;
     const requestToken = ++navigation.chatRequestToken;
     let openMeasured = false;
     const measureOpen = (kind) => {
@@ -311,7 +312,13 @@ window.TaktConversationLifecycle = ({
       }
       navigation.activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
-      if (!recovery && (preserveScroll || displayedCachedConversation) && !focusMessageId) {
+      // A restored chat is interactive while sign-in revalidates history.
+      // Respect scrolling since the request. An explicit return to latest
+      // from an older position must still reach the end.
+      const reading = !chatChanged && navigation.conversationFollowsEnd === false
+        && (!userInitiated || followedEndAtRequest);
+      const keepPosition = preserveScroll || (!focusMessageId && (displayedCachedConversation || reading));
+      if (!recovery && keepPosition && !focusMessageId) {
         if (!stateChat) stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
         if (current && (current !== cachedBeforeRequest
@@ -326,7 +333,7 @@ window.TaktConversationLifecycle = ({
       rememberConversation(payload);
       if (chatChanged) pinnedHistorySettled = true;
       syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
-      renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
+      renderMessages(payload, keepPosition, chatChanged && !displayedCachedConversation);
       if (!recovery && !focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (chatChanged) void warmPeerProfilePreview(chatId);
