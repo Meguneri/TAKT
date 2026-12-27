@@ -483,3 +483,47 @@ test('D1 delivers every overdue or manually restored reminder alongside a new me
     assert.equal(sqlite.prepare("SELECT count(*) AS n FROM inbox_items WHERE message_id=4 AND status='later'").get().n,1);
   } finally { sqlite.close(); }
 });
+
+test('D1 bulk inbox dismissal applies only to the active message the user saw, with safe retries', async () => {
+  const {sqlite,db} = fixture();
+  try {
+    sqlite.exec("INSERT INTO inbox_items(id,user_id,chat_id,message_id,kind,status,note,remind_at,created_at) VALUES(7,1,1,1,'reply','active','note',NULL,'today')");
+    const ctx = vm.createContext({json,normalizeReminder:v=>v});
+    vm.runInContext(section('async function updateInbox(', 'const { updateMessage, updatePinnedMessage'),ctx);
+    const snapshot = {status:'done', expected_status:'active', expected_message_id:1};
+    const update = (patch={}, owner=1) => ctx.updateInbox({json:async()=>({...snapshot,...patch})},db,7,{id:owner});
+    const current = () => Array.from(sqlite.prepare('SELECT status,note,remind_at FROM inbox_items WHERE id=7').iterate(),row=>[row.status,row.note,row.remind_at])[0];
+    assert.equal((await update({},2)).status,404);
+    for (const invalid of [{status:'later'},{expected_status:'later'},{expected_status:null},
+      {expected_message_id:0},{expected_message_id:-1},{expected_message_id:1.5},
+      {expected_message_id:'1'},{expected_message_id:false},{expected_message_id:2**63}]) {
+      assert.equal((await update(invalid)).status,400);
+    }
+    assert.equal((await ctx.updateInbox({json:async()=>({status:'done',expected_message_id:1})},db,7,{id:1})).status,400);
+    for (const id of [null,2]) {
+      const changed = await update({expected_message_id:id});
+      assert.equal(changed.status,409);
+      assert.equal((await changed.json()).code,'INBOX_STATUS_CHANGED');
+    }
+    assert.deepEqual(current(),['active','note',null]);
+    sqlite.exec("UPDATE inbox_items SET status='later',note='moved',remind_at='2099-01-01'");
+    const moved = await update();
+    assert.equal(moved.status,409);
+    assert.equal((await moved.json()).status,'later');
+    assert.deepEqual(current(),['later','moved','2099-01-01']);
+    sqlite.exec("UPDATE inbox_items SET status='active',remind_at=NULL");
+    assert.equal((await update()).status,200);
+    assert.deepEqual(current(),['done','',null]);
+    sqlite.exec("UPDATE inbox_items SET note='retained'");
+    assert.equal((await update()).status,200);
+    assert.deepEqual(current(),['done','retained',null]);
+    sqlite.exec("UPDATE inbox_items SET status='active',message_id=NULL");
+    assert.equal((await update()).status,409);
+    assert.equal((await update({expected_message_id:null})).status,200);
+    sqlite.exec("UPDATE inbox_items SET status='active'");
+    assert.equal((await ctx.updateInbox({json:async()=>({status:'done',expected_status:'active'})},db,7,{id:1})).status,200);
+    sqlite.exec("UPDATE inbox_items SET status='later'");
+    assert.equal((await ctx.updateInbox({json:async()=>({status:'done'})},db,7,{id:1})).status,200);
+    assert.equal(sqlite.prepare("SELECT body FROM messages WHERE id=1").get().body,'private');
+  } finally { sqlite.close(); }
+});

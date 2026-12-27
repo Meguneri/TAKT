@@ -2341,7 +2341,27 @@ const { getAttachment, updateAttachmentDimensions } = createAttachmentReads({ js
 
 async function updateInbox(request, db, itemId, user) {
   const payload = await request.json().catch(() => ({}));
-  if (!['active', 'later', 'done'].includes(payload.status)) return json({ error: 'Неизвестный статус' }, 400);
+  if (!['active', 'later', 'done'].includes(payload?.status)) return json({ error: 'Неизвестный статус' }, 400);
+  const checkMessage = Object.hasOwn(payload, 'expected_message_id');
+  if (checkMessage || Object.hasOwn(payload, 'expected_status')) {
+    const expected = payload.expected_message_id;
+    if (payload.status !== 'done' || payload.expected_status !== 'active'
+        || (checkMessage && expected !== null && (!Number.isSafeInteger(expected) || expected <= 0))) {
+      return json({ error: 'Некорректное условие для входящих' }, 400);
+    }
+    // An active card can be snoozed or reused for a newer message on another
+    // device. Check both fields in the write, including an explicit null ID.
+    const result = await db.prepare(`UPDATE inbox_items SET status='done', note='', remind_at=NULL
+      WHERE id=? AND user_id=? AND status='active' AND (? OR message_id IS ?)`)
+      .bind(itemId, user.id, checkMessage ? 0 : 1, expected ?? null).run();
+    if (!result.meta.changes) {
+      const current = await db.prepare('SELECT status FROM inbox_items WHERE id=? AND user_id=?').bind(itemId,user.id).first();
+      if (!current) return json({ error: 'Элемент входящих не найден' }, 404);
+      if (current.status !== 'done') return json({ error: 'Статус напоминания изменился', code:'INBOX_STATUS_CHANGED',
+        id:itemId, status:current.status }, 409);
+    }
+    return json({ ok:true, id:itemId, status:'done', remind_at:null });
+  }
   const remindAt = payload.status === 'later' ? normalizeReminder(payload.remind_at) : null;
   if (payload.status === 'later' && !remindAt) return json({ error: 'Выберите корректное время напоминания' }, 400);
   const note = String(payload.note || '').trim().slice(0, 500);
