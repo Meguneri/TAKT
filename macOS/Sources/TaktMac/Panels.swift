@@ -69,7 +69,10 @@ struct PanelScreen:View {
         case .profile(let profile): ProfilePanel(profile:profile)
         case .members(let id): GroupPanel(id:id)
         case .feeds: FeedsPanel()
-        case .shared(let id): FindPanel(chat:id,shared:true)
+        case .shared(let id,let bookmark):
+            if bookmark.map({ client.canRestore($0) }) != false {
+                FindPanel(chat:id,shared:true,restore:bookmark)
+            }
         case .pins(let id): PinsPanel(chat:id)
         case .notifications(let id): NoticeForm(id:id)
         case .summary(let id): SummaryPanel(chat:id)
@@ -144,6 +147,7 @@ struct ResultLine:View {
     let row:Value
     var preview:SearchPreview?
     var origin:MediaOrigin?
+    var openMaterial:(() -> Void)? = nil
     private var excerpt:Text {
         guard let preview else { return Text(verbatim:row.synopsis) }
         let label:String
@@ -168,7 +172,8 @@ struct ResultLine:View {
         let chat = origin?.chat ?? row["chat_id"].int
         Button {
             if let origin, !origin.visible(owner:client.account.id,rooms:client.chats) { return }
-            client.enter(chat,message:row.id)
+            if let openMaterial { openMaterial() }
+            else { client.enter(chat,message:row.id) }
         } label: {
             HStack(alignment:.top,spacing:10) {
                 Portrait(row:row,size:33)
@@ -194,13 +199,18 @@ private struct FindPanel:View {
     let shared:Bool
     @State private var chat:Int
     @State private var query:String
-    init(chat:Int,shared:Bool = false,query:String = "") {
+    init(chat:Int,shared:Bool = false,query:String = "",restore:SharedReturn? = nil) {
         self.shared = shared
         _chat = State(initialValue:chat)
         _query = State(initialValue:query)
+        _kind = State(initialValue:restore?.kind ?? (shared ? "media" : "all"))
+        _restore = State(initialValue:restore)
     }
     @State private var sender = ""
-    @State private var kind = "all"
+    @State private var kind:String
+    @State private var restore:SharedReturn?
+    @State private var anchor:Int?
+    @State private var failed = false
     @State private var useDates = false
     @State private var from = Date.now.addingTimeInterval(-7*86400)
     @State private var until = Date.now
@@ -238,6 +248,7 @@ private struct FindPanel:View {
         VStack(spacing:11) {
             HStack {
                 TextField(shared ? ui("Среди загруженных") : ui("Сообщение или файл"),text:$query).focused($focus)
+                    .disabled(restore != nil)
                 if !shared { TextField("Автор",text:$sender).frame(maxWidth:156) }
             }
             Picker("Тип",selection:$kind) {
@@ -262,10 +273,14 @@ private struct FindPanel:View {
             let matches = matchingChats
             let results = filtered
             if busy && rows.isEmpty { ProgressView().controlSize(.small) }
+            else if failed && rows.isEmpty {
+                Button("Повторить") { Task { await load(next:false) } }
+            }
             else if results.isEmpty && matches.isEmpty && before == 0 {
                 EmptyList(!shared && chat == 0 && query.isEmpty && sender.isEmpty && kind == "all" ? ui("Введите текст или выберите фильтр") : ui("Здесь ничего нет"))
             }
-            ScrollView {
+            ScrollViewReader { proxy in
+              ScrollView {
                 LazyVStack(spacing:6) {
                     if !matches.isEmpty {
                         Text("Найденные диалоги").font(.caption).foregroundStyle(.secondary)
@@ -286,7 +301,8 @@ private struct FindPanel:View {
                     ForEach(results,id:\.row.id) { item in
                         let row = item.row
                         ListPanel {
-                            ResultLine(row:row,preview:shared && query.trimmed.isEmpty ? nil : item.preview,origin:item.origin)
+                            ResultLine(row:row,preview:shared && query.trimmed.isEmpty ? nil : item.preview,origin:item.origin,
+                                       openMaterial:shared ? { client.openMaterial(item,kind:kind,query:query,rows:rows) } : nil)
                             if shared && !row.attachments.isEmpty { MediaStrip(row:row,limit:380,sharedChat:chat) }
                             if shared && row["media"].present { StickerMessage(media:row["media"]) }
                             if shared && kind == "links" {
@@ -294,13 +310,18 @@ private struct FindPanel:View {
                                     if let url = LinkPolicy.external(item.string) { Link(item.string,destination:url).lineLimit(1) }
                                 }
                             }
-                        }
+                        }.id(row.id)
                     }
                     if before > 0 { Button("Загрузить ещё") { Task { await load(next:true) } }.disabled(busy) }
                 }
+              }.onChange(of:anchor.flatMap { id in results.contains(where:{ $0.row.id == id }) ? id : nil }) { _,target in
+                  guard let target else { return }
+                  proxy.scrollTo(target,anchor:.center)
+                  anchor = nil
+              }
             }
         }.task(id:version) {
-            if shared && kind == "all" { kind = "media"; return }
+            if let restore, kind != restore.kind { self.restore = nil }
             await load(next:false)
         }.task(id:FilteredMedia(count:rows.count,query:query,token:token)) {
             guard shared else { return }
@@ -318,7 +339,8 @@ private struct FindPanel:View {
         let request = UUID(), filter = version, owner = client.account.id, rooms = client.chats
         token = request
         busy = true
-        if !next { before = 0; rows = []; filteredShared = [] }
+        failed = false
+        if !next { before = 0; rows = []; filteredShared = []; anchor = nil }
         defer { if token == request { busy = false } }
         do {
             var params = ["kind":kind]
@@ -340,6 +362,26 @@ private struct FindPanel:View {
             }
             var cursor = before
             let route = shared ? "chats/\(chat)/shared" : "search"
+            if let bookmark = restore, !next {
+                let page = try await bookmark.reload { before in
+                    guard request == token, version == filter, client.canRestore(bookmark) else { throw CancellationError() }
+                    return try await client.api.send(route,query:["before":String(before),"kind":bookmark.kind,"limit":"50"])
+                }
+                guard request == token, version == filter, !Task.isCancelled, client.canRestore(bookmark) else { return }
+                guard let page else {
+                    client.panel = nil
+                    client.show(ui("Сообщение недоступно"))
+                    return
+                }
+                let restored = await SearchItem.prepare(page.rows,query:"",chat:chat,owner:owner,rooms:rooms)
+                guard request == token, version == filter, !Task.isCancelled, client.canRestore(bookmark) else { return }
+                rows = restored
+                before = page.before
+                query = bookmark.query
+                anchor = bookmark.message
+                restore = nil
+                return
+            }
             while request == token && version == filter && !Task.isCancelled {
                 if cursor > 0 { params["before"] = String(cursor) }
                 let result = try await client.api.send(route,query:params)
@@ -356,7 +398,14 @@ private struct FindPanel:View {
                     break
                 }
             }
-        } catch { if token == request && !Task.isCancelled { client.handle(error) } }
+        } catch {
+            guard token == request, !Task.isCancelled, !(error is CancellationError) else { return }
+            if restore != nil, let failure = error as? ServiceError, [403,404].contains(failure.status) {
+                client.panel = nil
+            }
+            failed = true
+            client.handle(error)
+        }
     }
 }
 

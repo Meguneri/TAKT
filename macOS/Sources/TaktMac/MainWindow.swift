@@ -485,6 +485,11 @@ private struct ConversationPane:View {
                 VStack(spacing:0) {
                     ConversationTop()
                     Divider()
+                    if let bookmark = client.materialsReturn, !client.loading, client.canRestore(bookmark) {
+                        Button("Назад к материалам",systemImage:"arrow.uturn.backward") {
+                            client.reopenMaterials(bookmark)
+                        }.buttonStyle(.bordered).padding(.vertical,5)
+                    }
                     MessageList(window:window).id(client.selected)
                     if !client.typing.isEmpty {
                         Text(verbatim:client.typing).font(.caption.bold()).foregroundStyle(client.palette.primary)

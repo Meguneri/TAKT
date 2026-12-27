@@ -30,7 +30,7 @@ enum Destination: Hashable, CaseIterable, Identifiable {
 
 enum Panel: Identifiable {
     case settings(SettingsPage), search(Int,query:String = ""), create(Bool), profile(Value), members(Int), feeds
-    case shared(Int), pins(Int), notifications(Int), summary(Int), later(Value), forward([Value])
+    case shared(Int,restore:SharedReturn? = nil), pins(Int), notifications(Int), summary(Int), later(Value), forward([Value])
     case emoji, report(Value), analysis([Value]), viewer([Value],Int,MediaOrigin), help, transcript(Value)
     case web(URL), sharedLink(String), stickers, reactions(Value), edit(Value), quote(Value)
     case reports(Bool), admin
@@ -63,10 +63,12 @@ enum Panel: Identifiable {
     @Published var destination: Destination = .chats
     @Published var panel: Panel? {
         didSet {
+            if materialsReturn != nil { materialsReturn = nil }
             if case .members? = panel { groupRevision = UUID() }
         }
     }
     @Published private(set) var groupRevision = UUID()
+    @Published private(set) var materialsReturn:SharedReturn?
     @Published var editingID = 0
     @Published var selectedMessages = Set<Int>()
     @Published var scrollTarget: Int?
@@ -111,6 +113,8 @@ enum Panel: Identifiable {
         phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
     }
     override func changed() {
+        if let bookmark = materialsReturn, !canRestore(bookmark,loading:loading) { materialsReturn = nil }
+        if case .shared(_,let bookmark?)? = panel, !canRestore(bookmark) { panel = nil }
         if let viewerOrigin, !viewerOrigin.visible(owner:account.id,rooms:chats) { panel = nil }
         settings.resumeAppearance(self)
         objectWillChange.send()
@@ -120,6 +124,7 @@ enum Panel: Identifiable {
         }
     }
     override func accessChanged(_ chatID:Int) {
+        if materialsReturn?.chat == chatID { materialsReturn = nil }
         recorder.cancel()
         selectedMessages = []
         editingID = 0
@@ -135,9 +140,9 @@ enum Panel: Identifiable {
     override var inspectedGroupID:Int {
         switch panel {
         case .viewer(_,_,let origin)?: return origin.chat
-        case .members(let id)?, .shared(let id)?, .search(let id,_)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
+        case .members(let id)?, .shared(let id,_)?, .search(let id,_)?, .pins(let id)?, .summary(let id)?, .notifications(let id)?:
             return id
-        default: return 0
+        default: return materialsReturn?.chat ?? 0
         }
     }
     override func groupChanged(_ id:Int,revoked:Bool) {
@@ -219,6 +224,25 @@ enum Panel: Identifiable {
         atTail = message == 0
         openChat(chatID,focus:message)
         composerFocus += 1
+    }
+    func openMaterial(_ item:SearchItem,kind:String,query:String,rows:[SearchItem]) {
+        guard currentRecipient, let bookmark = SharedReturn(item:item,kind:kind,query:query,rows:rows,
+            owner:account.id,generation:generation,rooms:chats) else { return }
+        switch panel {
+        case .shared(let id,_)? where id == bookmark.chat: break
+        case .profile?: break
+        default: return
+        }
+        enter(bookmark.chat,message:bookmark.message)
+        if canRestore(bookmark,loading:true) { materialsReturn = bookmark }
+    }
+    func canRestore(_ bookmark:SharedReturn,loading:Bool = false) -> Bool {
+        currentRecipient && bookmark.visible(owner:account.id,generation:generation,selected:selected,
+                                              rooms:chats,history:chat.messages,loading:loading)
+    }
+    func reopenMaterials(_ bookmark:SharedReturn) {
+        guard materialsReturn == bookmark, !loading, canRestore(bookmark) else { return }
+        panel = .shared(bookmark.chat,restore:bookmark)
     }
     func jump(_ id: Int) {
         guard id > 0 else { return }
