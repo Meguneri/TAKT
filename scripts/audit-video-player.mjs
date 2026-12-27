@@ -372,19 +372,33 @@ try {
     assert.equal(await page.locator('[data-media-viewer-stage]').evaluate(stage => stage.classList.contains('is-zoomed')), false);
     await page.evaluate(() => {
       window.auditDownloads = [];
+      window.auditPhotoCompletions = [];
       window.TaktNativeDownloads = { download: (url, fileName, onProgress) => new Promise(resolve => {
         window.auditDownloads.push({ url, fileName }); onProgress({ received: 5, total: 10 });
         window.auditFinishDownload = () => resolve({ status: 'saved' });
+        window.auditPhotoCompletions.push(window.auditFinishDownload);
       }) };
     });
     await page.locator('[data-viewer-download]').click();
     assert.equal(await page.locator('[data-viewer-download]').getAttribute('data-download-progress'), '50%');
     await page.locator('[data-action="viewer-next"]').click();
     assert.equal(await page.locator('[data-media-viewer-title]').textContent(), 'viewer-second.png');
-    assert.equal(await page.locator('[data-viewer-download]').isDisabled(), true, 'Gallery navigation cancelled the active download');
-    await page.evaluate(() => window.auditFinishDownload());
+    const photoDownload = page.locator('[data-viewer-download]');
+    assert.equal(await photoDownload.isEnabled(), true, 'A different photo must be available independently');
+    assert.equal(await photoDownload.getAttribute('data-download-progress'), null);
+    await photoDownload.click();
+    assert.equal(await page.evaluate(() => window.auditDownloads.length), 2);
+    await page.locator('[data-action="viewer-previous"]').click();
+    assert.equal(await photoDownload.isDisabled(), true, 'The original transfer must still be active');
+    assert.equal(await photoDownload.getAttribute('data-download-progress'), '50%');
+    await page.evaluate(() => window.auditPhotoCompletions[0]());
     await page.waitForFunction(() => !document.querySelector('[data-viewer-download]').disabled);
-    await assertDownloadToast(page, '.media-viewer-shell > footer');
+    await page.locator('[data-action="viewer-next"]').click();
+    assert.equal(await photoDownload.getAttribute('data-download-progress'), '50%', 'Finishing a different file must not clear progress');
+    await page.evaluate(() => window.auditPhotoCompletions[1]());
+    await page.waitForFunction(() => !document.querySelector('[data-viewer-download]').disabled);
+    assert.equal(await photoDownload.getAttribute('data-download-progress'), null);
+    assert.equal(await page.locator('[data-download-status]:visible').count(), 0, 'Photo downloads stay on their controls');
     result.images = { zoom: true, navigation: true, download: true };
 
     // At startup a paused element emits timeupdate before its first decoded frame.

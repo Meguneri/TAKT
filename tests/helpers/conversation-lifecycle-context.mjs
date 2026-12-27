@@ -11,6 +11,7 @@ export const conversationLifecycleSection = (start, end) => {
 
 export const lifecycleBindings = `
   var navigation = globalThis;
+  const syncMessageMap = (...args) => globalThis.onSyncMessageMap?.(...args);
   const getState = () => serverState;
   const closeDisputeAnalysis = () => { if (typeof disputeAnalysis !== 'undefined') disputeAnalysis?.close(); };
 `;

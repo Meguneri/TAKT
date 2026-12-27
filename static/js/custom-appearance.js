@@ -22,7 +22,36 @@
     return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
   };
   const readable = color => luminance(color) > .179 ? '#101018' : '#fffaff';
-  const properties = ['--wallpaper-surface','--wallpaper-accent','--wallpaper-ink','--text','--muted','--faint','--message-author','--message-author-mine','--native-chrome-bg','--personal-on-accent','--personal-composer-base'];
+  const ratio = (a, b) => {
+    const x = luminance(a), y = luminance(b);
+    return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+  };
+  const blend = (a, b, t) => '#' + [1,3,5].map(i => {
+    const start = parseInt(a.slice(i,i+2),16), end = parseInt(b.slice(i,i+2),16);
+    return Math.round(start + (end-start)*t).toString(16).padStart(2,'0');
+  }).join('');
+
+  // A custom palette can even be white on white. Resolve its four paints
+  // once when it is applied, without reading layout or walking the chat.
+  const dialogueColors = (theme, ink) => {
+    const base = ink === '#101018' ? '#ffffff' : '#090b10';
+    const card = color => {
+      let result = color;
+      for (let i=1; i<=20 && ratio(ink,result)<8.8; ++i) result = blend(color,base,i/20);
+      return result;
+    };
+    const quote = (bubble, target) => {
+      const toward = ratio(bubble,base) >= target ? base : ink;
+      let result = bubble;
+      for (let i=1; i<=100 && ratio(bubble,result)<target; ++i) result = blend(bubble,toward,i/100);
+      return result;
+    };
+    const incoming = card(theme.background);
+    const outgoing = card(blend(theme.background, theme.accent, .36));
+    return [incoming, outgoing, quote(incoming,1.55), quote(outgoing,1.78)];
+  };
+  const properties = ['--wallpaper-surface','--wallpaper-accent','--wallpaper-ink','--text','--muted','--faint','--message-author','--message-author-mine','--native-chrome-bg','--personal-on-accent','--personal-composer-base',
+    '--personal-incoming','--personal-outgoing','--personal-incoming-quote','--personal-outgoing-quote'];
   const apply = () => {
     const theme = selected();
     if (!theme) {
@@ -37,7 +66,7 @@
     const light = luminance(theme.background) >= .6;
     if (light) root.dataset.customLight = 'true';
     else delete root.dataset.customLight;
-    const contrast = (Math.max(luminance(theme.accent),luminance(theme.background))+.05)/(Math.min(luminance(theme.accent),luminance(theme.background))+.05);
+    const contrast = ratio(theme.accent,theme.background);
     const ink = contrast >= 4.5 ? theme.accent : foreground;
     const nativeMix = globalThis.CSS?.supports?.('color', 'color-mix(in srgb, black, white)');
     const labelColor = percent => {
@@ -48,7 +77,8 @@
       });
       return `rgb(${channels.join(',')})`;
     };
-    const values = [theme.background,theme.accent,ink,foreground,labelColor(light ? 78 : 72),labelColor(light ? 68 : 58),ink,ink,theme.background,readable(theme.accent),foreground === '#101018' ? '#fff' : '#090b10'];
+    const values = [theme.background,theme.accent,ink,foreground,labelColor(light ? 78 : 72),labelColor(light ? 68 : 58),ink,ink,theme.background,readable(theme.accent),foreground === '#101018' ? '#fff' : '#090b10',
+      ...dialogueColors(theme,foreground)];
     properties.forEach((name,i)=>{ if(root.style.getPropertyValue(name)!==values[i]) root.style.setProperty(name,values[i]); });
   };
   const refresh = () => { apply(); document.dispatchEvent(new Event('takt:custom-appearance')); };

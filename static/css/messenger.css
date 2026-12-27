@@ -6584,6 +6584,21 @@ html[data-theme-variant="aestryon"] {
   --takt-in: var(--primary); --takt-out: color-mix(in srgb,var(--primary) 70%,#fff);
 }
 
+html[data-theme][data-custom-theme] {
+  --card-in:var(--personal-incoming); --card-out:var(--personal-outgoing);
+  --takt-in:var(--wallpaper-ink); --takt-out:color-mix(in srgb,var(--wallpaper-accent) 38%,var(--text));
+}
+/* An explicit message colour uses the artwork shell's dark gradient.
+   Back it with a dark paint even if the custom wallpaper is almost white. */
+html[data-theme][data-custom-theme][data-message-color] .message-area .message-row.outgoing:not(.is-failed,.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
+  background-color:#171b25;
+}
+html[data-theme][data-custom-theme] .message-area .message-row.incoming:not(.is-failed,.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble,
+html[data-theme][data-custom-theme]:not([data-message-color]) .message-area .message-row.outgoing:not(.is-failed,.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
+  background:var(--reply-base);
+  color:var(--text);
+}
+
 /* The two slanted ends of the Takt mark face each other. Keep the user's
    wallpaper, selected outgoing colour, stickers and borderless media intact. */
 html[data-theme]:not([data-theme-variant],[data-custom-theme]) .message-area .message-row.incoming.is-dialogue:not(.is-failed,.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
@@ -6594,7 +6609,7 @@ html[data-theme]:not([data-theme-variant],[data-message-color],[data-custom-them
 }
 .message-area .message-row.is-dialogue:not(.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
   border-radius:5px 18px 18px;
-  padding:9px 13px 8px;
+  padding:8px 13px 7px;
 }
 .message-area .message-row.is-dialogue.outgoing:not(.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
   border-radius:18px 18px 18px 5px;
@@ -6607,7 +6622,7 @@ html[data-theme]:not([data-theme-variant],[data-message-color],[data-custom-them
   .message-area .message-row.is-dialogue.outgoing:not(.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {
     border-radius:18px 5px 18px 18px;
   }
-  .message-area .message-row.is-dialogue:not(.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {padding:8px 11px 7px}
+  .message-area .message-row.is-dialogue:not(.is-single-emoji,.is-hero-sticker,.has-media,.is-editing) .message-bubble {padding:7px 11px 6px}
 }
 .message-row {
   --reply-base:var(--card-in);
@@ -6634,6 +6649,17 @@ html[data-theme="dark"] .message-row {
 html[data-theme="dark"] .message-row.outgoing {
   --reply-fill:color-mix(in srgb,color-mix(in srgb,var(--reply-base) 80%,var(--card-out)) 22%,#040716);
   --reply-accent:color-mix(in srgb,var(--reply-edge) 73%,#fff);
+}
+html[data-theme][data-custom-theme][data-message-color] .message-row.outgoing {
+  --reply-accent:color-mix(in srgb,var(--reply-edge) 44%,#fff);
+}
+html[data-theme][data-custom-theme] .message-row.incoming,
+html[data-theme][data-custom-theme]:not([data-message-color]) .message-row.outgoing {
+  --dialogue-ink:var(--text); --reply-accent:var(--text); --message-receipt-read:var(--wallpaper-ink);
+  --reply-fill:var(--personal-incoming-quote);
+}
+html[data-theme][data-custom-theme]:not([data-message-color]) .message-row.outgoing {
+  --reply-fill:var(--personal-outgoing-quote);
 }
 html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap {
   position:relative;
@@ -6707,7 +6733,7 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
     .message-stage:has(> .message-map:not([hidden])) > .message-area {padding-inline-end:100px}
   }
   @container conversation (min-width:790px) {
-    html[data-theme="dark"]:not([data-theme-variant],[data-custom-theme],[data-wallpaper]) .message-map:not([hidden])::before {
+    html[data-theme="dark"]:not([data-theme-variant],[data-custom-theme],[data-personal-wallpaper]) .message-map:not([hidden])::before {
       content:""; position:absolute; z-index:-1; inset-inline-end:-8px; top:50%;
       width:min(34cqw,420px); aspect-ratio:1; transform:translateY(-50%) rotate(-4deg);
       background:url("../icons/favicon.svg") center/contain no-repeat; opacity:.05; pointer-events:none;

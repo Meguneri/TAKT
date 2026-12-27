@@ -9,6 +9,32 @@ const css = readFileSync(new URL('static/css/messenger.css', root), 'utf8');
 const template = readFileSync(new URL('templates/messenger.html', root), 'utf8');
 const colors = [...template.matchAll(/data-message-color-choice="([^"]+)"/g)].map(match => match[1]);
 const themes = ['dark','light','graphite','cosmos','aurora','kda-firestar','aestryon'];
+// Personal themes mount on the dark art shell even for pale surfaces. Use
+// the real palette picker logic, including its legibility fallback.
+async function customThemes(browser) {
+  const page=await browser.newPage();
+  await page.route('http://takt.test/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html></html>'}));
+  await page.goto('http://takt.test/');
+  const profiles={};
+  const pairs=[
+    ['#101318','#8edcff'], ['#371d25','#bc6569'], ['#101318','#171514'],
+    ['#f2edf9','#5f37b1'], ['#fafafa','#f1f4fc'], ['#969696','#d3542e'],
+    ['#000000','#ffffff'], ['#ffffff','#000000'], ['#777777','#767676'],
+  ];
+  for(const [background,accent] of pairs) {
+    const id=background+'-'+accent;
+    await page.evaluate(theme=>{
+      delete globalThis.TaktCustomAppearance;
+      localStorage.setItem('takt.custom-appearance.v1',JSON.stringify({theme:theme.id,themes:[theme]}));
+    },{background,accent,id,name:'Test'});
+    await page.addScriptTag({content:readFileSync(new URL('static/js/custom-appearance.js',root),'utf8')});
+    profiles[id]=await page.evaluate(()=>({style:document.documentElement.style.cssText,attrs:{...document.documentElement.dataset}}));
+    assert.equal(profiles[id].attrs.customTheme,id);
+  }
+  await page.close();
+  return profiles;
+}
+
 const luminance = rgb => rgb.map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4)
   .reduce((sum,n,i) => sum + n * [.2126,.7152,.0722][i], 0);
 function contrast(a,b) {
@@ -20,11 +46,12 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
   assert.ok(colors.length >= 14 && colors.includes('auto'));
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
+  const personal=await customThemes(browser);
   const page = await browser.newPage({viewport:{width:1280, height:760}, reducedMotion:'reduce'});
   await page.setContent(`<!doctype html><style>${css}
     * {transition:none!important; animation:none!important}
-    #sample {position:fixed;inset:0 auto auto 0;display:grid;grid-template-columns:repeat(6,24px);z-index:99999}
-    #sample i {display:block;width:24px;height:3px}
+    #sample {position:fixed;inset:0 auto auto 0;display:grid;grid-template-columns:repeat(7,24px);z-index:99999}
+    #sample i {display:block;width:24px;height:1px}
     </style><main class="messenger-app"><section class="message-area">
     <div class="message-row is-dialogue"><div class="message-bubble">
     <div class="message-quote-wrap"><button class="message-quote"><span class="message-quote-copy">
@@ -33,15 +60,21 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
     </div></div></section></main><div id="sample"></div>`);
   // Composite each CSS gradient and translucent paint on the theme's surface
   // in the actual browser. The source of the quoted text never changes.
-  const keys = await page.evaluate(({colors,themes}) => {
-    const el = document.documentElement, sample = document.querySelector('#sample');
+  const keys = await page.evaluate(({colors,themes,personal}) => {
+    const el = document.documentElement, sample = document.createDocumentFragment();
     const row = document.querySelector('.message-row');
     const pick = selector => getComputedStyle(document.querySelector(selector));
     const keys=[];
-    for (const theme of themes) {
+    for (const theme of [...themes,...Object.keys(personal)]) {
       el.dataset.theme = theme==='light'?'light':'dark';
       if (['light','dark'].includes(theme)) delete el.dataset.themeVariant;
       else el.dataset.themeVariant=theme;
+      if(personal[theme]) {
+        const {style,attrs}=personal[theme];
+        delete el.dataset.customLight;
+        el.style.cssText=style;
+        Object.assign(el.dataset,attrs);
+      }
       for (const color of colors) {
         if(color==='auto') delete el.dataset.messageColor;
         else el.dataset.messageColor=color;
@@ -50,10 +83,10 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
           const bubble=pick('.message-bubble'), quote=pick('.message-quote-wrap');
           const shade=quote.backgroundColor, source=pick('.message-quote-text').color;
           const heading=pick('.message-quote strong').color;
-          const base=pick('html').getPropertyValue('--surface-solid').trim();
+          const base=pick('html').getPropertyValue(personal[theme]?'--wallpaper-surface':'--surface-solid').trim();
           const parent=document.createElement('div');
           parent.style.cssText='display:contents';
-          for(const [index,paint] of [bubble.background,shade,source,heading,pick('.message-meta time').color,pick('.message-receipt').color].entries()) {
+          for(const [index,paint] of [bubble.background,shade,source,heading,pick('.message-meta time').color,pick('.message-receipt').color,bubble.color].entries()) {
             const tile=document.createElement('i');
             tile.style.background=paint;
             const layer=document.createElement('div');
@@ -65,8 +98,9 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
         }
       }
     }
+    document.querySelector('#sample').append(sample);
     return keys;
-  },{colors,themes});
+  },{colors,themes,personal});
   const pixels = await page.locator('#sample').screenshot({animations:'disabled'});
   const rows = await page.evaluate(async data => {
     const image = new Image();
@@ -76,14 +110,14 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
     canvas.width=image.width;canvas.height=image.height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(image,0,0);
-    return Array.from({length:image.height/3},(_,y) =>
-      [12,36,60,84,108,132].map(x=>Array.from(ctx.getImageData(x,3*y+1,1,1).data).slice(0,3)));
+    return Array.from({length:image.height},(_,y) =>
+      [12,36,60,84,108,132,156].map(x=>Array.from(ctx.getImageData(x,y,1,1).data).slice(0,3)));
   },pixels.toString('base64'));
   assert.equal(rows.length,keys.length);
   const measurements=keys.map(([theme,color,side],index)=>{
-    const [card,shade,source,heading,stamp,status]=rows[index];
+    const [card,shade,source,heading,stamp,status,body]=rows[index];
     return {theme,color,side,card,shade,source,heading,
-      time:contrast(stamp,card),read:side==='outgoing'?contrast(status,card):21,
+      body:contrast(body,card),time:contrast(stamp,card),read:side==='outgoing'?contrast(status,card):21,
       text:Math.min(contrast(source,shade),contrast(heading,shade)),panel:contrast(card,shade)};
   });
   const min = key => measurements.reduce((a,b)=>a[key]<b[key]?a:b);
@@ -93,7 +127,8 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
   assert.ok(min('panel').panel>=1.25,JSON.stringify(min('panel')));
   assert.ok(min('time').time>=4.5,JSON.stringify(min('time')));
   assert.ok(min('read').read>=3,JSON.stringify(min('read')));
-  for (const theme of themes) {
+  assert.ok(min('body').body>=4.5,JSON.stringify(min('body')));
+  for (const theme of [...themes,...Object.keys(personal)]) {
     const bySide = side=>measurements.filter(x=>x.theme===theme&&x.side===side).map(x=>String(x.shade));
     assert.equal(new Set(bySide('incoming')).size,1);
     assert.equal(new Set(bySide('outgoing')).size,colors.length);
