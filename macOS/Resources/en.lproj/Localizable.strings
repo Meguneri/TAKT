@@ -110,6 +110,7 @@
 "Выберите доступный чат и ссылку на пин" = "Choose an available chat and a Pin link";
 "Выберите непустой файл до %@ МБ" = "Choose a nonempty file up to %@ MB";
 "Выбирать автоматически" = "Choose automatically";
+"Выбранная камера отключена. Подключите её или выберите другую в настройках звонков." = "Your selected camera is disconnected. Connect it or choose a different one in call settings.";
 "Выбрано · %@" = "Selected · %@";
 "Выбрать" = "Select";
 "Выбрать архив" = "Choose archive";
