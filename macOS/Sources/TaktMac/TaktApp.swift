@@ -77,6 +77,7 @@ private final class SessionSlot: @unchecked Sendable {
         capabilities = try await candidate.send("session")
     }
     func requestSwitch() async {
+        guard client?.call.busy != true else { client?.show("Сначала завершите звонок"); return }
         guard !loading else { return }
         do {
             try await client?.waitForWrites()
@@ -200,6 +201,7 @@ private final class SessionSlot: @unchecked Sendable {
         Task {
             do {
                 try await client.waitForWrites()
+                if client.call.busy { client.call.end() }
                 sender.reply(toApplicationShouldTerminate:true)
             } catch {
                 client.show("Черновик пока не сохранён. Проверьте место на диске.")

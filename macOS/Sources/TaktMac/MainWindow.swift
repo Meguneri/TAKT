@@ -135,6 +135,7 @@ struct MainWindow:View {
                 .environmentObject(app).environmentObject(client)
                 .modifier(ConfirmAction(client:client,inside:true))
                 .overlay(alignment:.top) { MainNotice(client:client) }
+                .overlay(alignment:.topTrailing) { CallSurface(call:client.call).environmentObject(client) }
                 .tint(palette.primary)
         }
         .modifier(ConfirmAction(client:client,inside:false))
@@ -317,7 +318,7 @@ private struct SidebarRow:View {
     var line:String {
         if tab == .calls {
             let incoming = row["initiator_id"].int != client.account.id
-            let direction = row["status"].string == "missed" ? "Пропущенный" : (incoming ? "Входящий" : "Исходящий")
+            let direction = row["missed"].flag || row["status"].string == "missed" ? "Пропущенный" : (incoming ? "Входящий" : "Исходящий")
             return direction + (row["mode"].string == "video" ? " видеозвонок" : " звонок")
         }
         if tab == .inbox { return row["note"].string.nilIfEmpty ?? row.synopsis }

@@ -2,6 +2,36 @@ import XCTest
 @testable import TaktCore
 
 final class RuntimeTests: XCTestCase {
+    func testOneInitiatorAndRetryAfterLostAnswer() {
+        var caller = Negotiation(outgoing:true)
+        var peer = Negotiation(outgoing:false)
+        let ice = CallSignal.candidate("candidate:local",0,"0")
+        XCTAssertEqual(caller.receive(.offer("wrong")),.ignore)
+        XCTAssertEqual(peer.receive(.restart),.ignore)
+        XCTAssertEqual(caller.receive(.restart),.ignore)
+        XCTAssertEqual(peer.receive(ice),.ignore)
+        XCTAssertEqual(peer.receive(ice),.ignore)
+        caller.sentOffer("offer-1")
+        XCTAssertEqual(peer.receive(.offer("offer-1")),.respond("offer-1"))
+        peer.setOffer("offer-1")
+        peer.setAnswer("answer-1")
+        XCTAssertEqual(peer.readyForIce(),[ice])
+        XCTAssertEqual(peer.receive(.offer("offer-1")),.repeatAnswer("answer-1"))
+        XCTAssertEqual(caller.receive(.answer("answer-1")),.accept("answer-1"))
+        caller.setAnswer("answer-1")
+        XCTAssertEqual(caller.readyForIce(),[])
+        XCTAssertEqual(caller.receive(.restart),.reconnect)
+        caller.sentOffer("offer-2")
+        XCTAssertEqual(caller.receive(.answer("answer-1")),.ignore)
+        XCTAssertEqual(caller.receive(ice),.ignore)
+        XCTAssertEqual(caller.receive(.answer("answer-2")),.accept("answer-2"))
+        caller.setAnswer("answer-2")
+        XCTAssertEqual(caller.readyForIce(),[ice])
+        XCTAssertEqual(caller.receive(ice),.add(ice))
+        caller.advance(55)
+        caller.advance(48)
+        XCTAssertEqual(caller.cursor,55)
+    }
     func testCallSignalsAndExpiration() throws {
         let session:Value = ["id":.text(UUID().uuidString),"chat_id":4,"initiator_id":7,"mode":"audio",
                              "created_at":"2026-12-20T20:15:00+00:00","status":"ringing"]

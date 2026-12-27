@@ -121,3 +121,54 @@ public extension TaktAPI {
         return page["signals"].items.filter { $0.id > cursor && $0["sender_id"].int != ownerID }
     }
 }
+
+/// Per-call state. A restarted ICE offer belongs to the same call. A duplicate
+/// POST must not replace the peer or request camera consent a second time.
+public struct Negotiation:Sendable {
+    public enum Step:Equatable,Sendable {
+        case respond(String), repeatAnswer(String), accept(String), reconnect, add(CallSignal), ignore
+    }
+    public let outgoing:Bool
+    public private(set) var cursor = 0
+    public private(set) var lastOffer:String?
+    public private(set) var lastAnswer:String?
+    public private(set) var pendingOffer:String?
+    public private(set) var buffered:[CallSignal] = []
+    private var connected = false
+    private var answered = false
+    public init(outgoing:Bool) { self.outgoing = outgoing }
+    public mutating func sentOffer(_ sdp:String) { pendingOffer = sdp }
+    public mutating func setOffer(_ sdp:String) {
+        lastOffer = sdp
+        lastAnswer = nil
+    }
+    public mutating func setAnswer(_ sdp:String) {
+        lastAnswer = sdp
+        pendingOffer = nil
+        answered = true
+    }
+    public mutating func advance(_ id:Int) { cursor = max(cursor,id) }
+    public mutating func readyForIce() -> [CallSignal] {
+        connected = true
+        let batch = buffered
+        buffered = []
+        return batch
+    }
+    public mutating func receive(_ input:CallSignal) -> Step {
+        switch input {
+        case .offer(let sdp):
+            guard !outgoing else { return .ignore }
+            if sdp == lastOffer, let answer = lastAnswer { return .repeatAnswer(answer) }
+            return .respond(sdp)
+        case .answer(let sdp):
+            guard outgoing, pendingOffer != nil, lastAnswer != sdp else { return .ignore }
+            return .accept(sdp)
+        case .candidate:
+            if connected && pendingOffer == nil { return .add(input) }
+            if buffered.count < 128 && !buffered.contains(input) { buffered.append(input) }
+            return .ignore
+        case .restart:
+            return outgoing && answered ? .reconnect : .ignore
+        }
+    }
+}

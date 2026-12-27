@@ -113,6 +113,8 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
     @Published var soundName = "default" { didSet { store(soundName,"sound-name") } }
     @Published var rotation = false { didSet { store(rotation,"rotation") } }
     @Published var wallpaper = 0 { didSet { store(wallpaper,"wallpaper") } }
+    @Published var cameraID = "" { didSet { store(cameraID,"camera") } }
+    @Published var startMuted = false { didSet { store(startMuted,"start-muted") } }
     @Published var callWaves = true { didSet { store(callWaves,"waves") } }
     @Published var profile = "cosmos" { didSet { store(profile,"cover") } }
     @Published var dim = 0.45 { didSet { store(dim,"dim") } }
@@ -152,6 +154,8 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
         wallpaper = max(0,min(Self.wallpapers.count-1,read("wallpaper",0)))
         profile = read("cover","cosmos")
         callWaves = read("waves",true)
+        startMuted = read("start-muted",false)
+        cameraID = read("camera","")
         dim = read("dim",0.45)
         customID = read("custom","")
         if let data = prefs.data(forKey:p+"palettes"), let saved = try? JSONDecoder().decode([PersonalTheme].self,from:data) { customThemes = saved }
