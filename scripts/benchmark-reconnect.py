@@ -18,6 +18,7 @@ import time
 from flask import Response, session
 import gevent
 from gevent.event import Event
+from gevent.pool import Pool
 from gevent.pywsgi import WSGIServer
 
 
@@ -90,7 +91,7 @@ def prepare(module, clients):
     return [Pair(chat, headers(author), headers(reader), expected) for chat, author, reader, expected in pending]
 
 
-def run(clients, waves, directory, baseline):
+def run(clients, waves, directory, baseline, connections=256):
     module = isolated_app(directory)
     worker = module.app.extensions['realtime_worker']
     if not worker:
@@ -98,10 +99,25 @@ def run(clients, waves, directory, baseline):
     if baseline:
         module.app.extensions['realtime_worker'] = None
     pairs = prepare(module, clients)
-    httpd = WSGIServer(('127.0.0.1', 0), module.app, log=None, backlog=max(512, clients * 3))
+    # Match the single gevent worker's connection cap from Dockerfile. Leaving
+    # the pool unbounded would hide queueing behind simultaneous long polls.
+    httpd = WSGIServer(('127.0.0.1', 0), module.app, log=None, spawn=Pool(connections), backlog=max(512, clients * 3))
     httpd.start()
     elapsed = defaultdict(list)
     counters = Counter()
+    if not baseline:
+        batch = worker.batch
+
+        def observed_batch(operation, item, write, **kwargs):
+            def commit(items):
+                result = write(items)
+                counters[f'{operation}_transactions'] += 1
+                counters[f'{operation}_requests'] += len(items)
+                counters[f'{operation}_largest_batch'] = max(counters[f'{operation}_largest_batch'], len(items))
+                return result
+            return batch(operation, item, commit, **kwargs)
+
+        worker.batch = observed_batch
     start = time.monotonic()
 
     def request(headers, path, body=None):
@@ -151,16 +167,18 @@ def run(clients, waves, directory, baseline):
                     counters['receipt_retries'] += 1
 
         for _ in range(10):
-            payload = request(pair.reader, f'/api/events?receipt=client-v1&after={pair.cursor}&wait=3000')
+            payload = request(pair.reader, f'/api/events?receipt=client-v1&after={pair.cursor}&wait=20000')
             counters['event_pages'] += 1
             if payload['resync_required']:
                 assert payload['events'] == []
                 state = request(pair.reader, '/api/state')
+                assert state['receipt'] == 'client-v1' and state['current_user']['id'] == pair.chat * 2
                 assert state['event_cursor'] >= state['replay_floor'] >= payload['cursor']
                 cursor = None
                 while True:
                     query = f'&before={cursor}' if cursor else ''
                     page = request(pair.reader, f'/api/chats/{pair.chat}/messages?peek=1&limit=80{query}')
+                    assert page['chat']['id'] == pair.chat
                     counters['history_pages'] += 1
                     apply((m['id'], m['body']) for m in page['messages'])
                     if not page['next_before']:
@@ -187,6 +205,7 @@ def run(clients, waves, directory, baseline):
             assert all(job.ready() for job in jobs)
             assert all(pair.received == pair.expected for pair in pairs)
             assert not module.app.extensions['event_wakeups'].waiters
+            assert not worker.pending
         duration = time.monotonic() - start
     finally:
         httpd.stop()
@@ -195,8 +214,15 @@ def run(clients, waves, directory, baseline):
         total = sum(len(pair.expected) for pair in pairs)
         assert db.execute('SELECT COUNT(*) FROM messages').fetchone()[0] == total
         assert db.execute('SELECT COUNT(*) FROM messages WHERE delivered_at IS NULL OR read_at IS NOT NULL').fetchone()[0] == 0
-        assert db.execute("SELECT COUNT(*) FROM realtime_events WHERE kind='delivery'").fetchone()[0] == total
+        confirmation = [(row['user_id'], json.loads(row['payload'])['message_id']) for row in
+                        db.execute("SELECT user_id, payload FROM realtime_events WHERE kind='delivery'")]
+        assert len(confirmation) == total
+        assert set(confirmation) == {(2 * pair.chat - 1, mid) for pair in pairs for mid in pair.expected}
         assert db.execute('SELECT MAX(n) FROM (SELECT COUNT(*) n FROM realtime_events GROUP BY user_id)').fetchone()[0] < 2176
+        journal = db.execute('PRAGMA journal_mode').fetchone()[0]
+        synchronous = db.execute('PRAGMA synchronous').fetchone()[0]
+        assert synchronous >= 2 and journal not in ('off', 'memory')
+        assert db.execute('PRAGMA foreign_key_check').fetchone() is None
         assert db.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
 
     worker.close()
@@ -207,21 +233,23 @@ def run(clients, waves, directory, baseline):
                 for label, pct in [('p50', .5), ('p95', .95), ('p99', .99), ('max', 1)]}}
 
     return {'baseline': baseline, 'clients': clients, 'waves': waves, 'seconds': round(duration, 2), 'confirmed_once': total,
+            'connections': connections, 'journal_mode': journal, 'synchronous': synchronous,
             **counters, **{label: stats(samples) for label, samples in sorted(elapsed.items())}}
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--baseline', action='store_true', help='Disable idle reuse and grouped quota commits')
-    parser.add_argument('--clients', type=int, default=50)
+    parser.add_argument('--baseline', action='store_true', help='Disable connection reuse and grouped quota and receipt commits')
+    parser.add_argument('--clients', type=int, default=50, help='Number of simultaneous sender/reader pairs')
+    parser.add_argument('--connections', type=int, default=256, help='Maximum simultaneous WSGI connections')
     parser.add_argument('--waves', type=int, default=5)
     args = parser.parse_args()
-    if not 1 <= args.clients <= 1000 or not 1 <= args.waves <= 120:
-        parser.error('Expected 1–1000 clients and 1–120 waves')
+    if not 1 <= args.clients <= 1000 or not 1 <= args.waves <= 120 or not 1 <= args.connections <= 4096:
+        parser.error('Expected 1–1000 clients, 1–120 waves and 1–4096 connections')
     if not __debug__:
         parser.error('Use Python without -O to enable correctness checks')
     work = Path(tempfile.mkdtemp(prefix='takt-loopback-'))
-    result = run(args.clients, args.waves, work, args.baseline)
+    result = run(args.clients, args.waves, work, args.baseline, args.connections)
     # Only this run's synthetic SQLite files are disposable. Never recurse or
     # touch an existing directory, uploads, logs or a configured installation.
     for suffix in ('', '-wal', '-shm'):
