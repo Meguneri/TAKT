@@ -36,21 +36,105 @@ const server=spawn(python,[resolve(root,'scripts/run-audit-server.py')],{env,cwd
 closeSync(log);
 const base=`http://127.0.0.1:${port}/`;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// Follow the existing Playwright polling cadence. Preserve the raster state
+// before a retained poster or crossfade disappears, including on timeouts.
+const installPreviewDiagnostics = () => {
+  const samples = [];
+  window.auditPreviewFrames = ({started, limit}, final = false) => {
+    const elapsedMs = Date.now() - started;
+    if (!final && (samples.length >= 2 || elapsedMs < (samples.length ? limit : 1000))) return;
+    const area = document.querySelector('.message-area');
+    const bounds = area?.getBoundingClientRect();
+    const tiles = [...area?.querySelectorAll('.attachment-image') || []].map(tile => {
+      const rect = tile.getBoundingClientRect();
+      return {
+        visible: rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom,
+        loading: tile.classList.contains('is-loading'),
+        frames: [...tile.querySelectorAll('img')].map(image => ({
+          quality: ['thumb', 'display'].includes(image.dataset.previewQuality) ? image.dataset.previewQuality : 'other',
+          retained: image.classList.contains('attachment-preview-retained'),
+          upgrade: image.classList.contains('attachment-preview-upgrade'),
+          complete: image.complete, width: image.naturalWidth, opacity: Number(getComputedStyle(image).opacity),
+        })),
+      };
+    });
+    samples.push({elapsedMs, busy: area?.getAttribute('aria-busy') === 'true', tiles});
+    if (final) return samples;
+  };
+};
+// Record pending transfers too. Keep neither URLs, tokens nor response bodies.
+const watchPreviewTransfers = cdp => {
+  const records = new Map();
+  const request = ({requestId, request}) => {
+    const url = new URL(request.url);
+    const asset = /^\/api\/attachments\/(\d+)$/.exec(url.pathname);
+    if (url.origin !== new URL(base).origin || !asset) return;
+    const variant = url.searchParams.get('preview');
+    records.set(requestId, {fixture: Number(asset[1]), variant: ['display', 'thumb'].includes(variant) ? variant : 'other',
+      start: Date.now()});
+  };
+  const response = ({requestId, response}) => {
+    const record = records.get(requestId);
+    if (record) Object.assign(record, {status: response.status, headersMs: Date.now() - record.start});
+  };
+  const finish = ({requestId, encodedDataLength}) => {
+    const record = records.get(requestId);
+    if (record) Object.assign(record, {durationMs: Date.now() - record.start, bytes: encodedDataLength,
+      failed: encodedDataLength === undefined});
+  };
+  const events = [['requestWillBeSent', request], ['responseReceived', response],
+    ['loadingFinished', finish], ['loadingFailed', finish]];
+  for (const [name, fn] of events) cdp.on('Network.' + name, fn);
+  return started => {
+    for (const [name, fn] of events) cdp.off('Network.' + name, fn);
+    return [...records.values()].map(({start, ...rest}) => ({startMs: start - started, ...rest}));
+  };
+};
 // The first photo can start above the lazy-load margin. Time what is
 // visible on open, then reveal every other photo and require full previews.
-const visiblePreviewsReady = display => {
+const visiblePreviewsReady = async ({display = false, all, index, messageId, started, limit}) => {
+  if (started) window.auditPreviewFrames({started, limit});
   const area = document.querySelector('.message-area');
   if (!area || area.getAttribute('aria-busy') === 'true') return false;
-  const images = [...area.querySelectorAll('.attachment-image img')];
-  if (images.length !== 4) return false;
-  const bounds = area.getBoundingClientRect();
-  const visible = images.filter(image => {
-    const rect = image.closest('.attachment-image').getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
+  // Reconciliation may retain the provisional row's decoded poster while a
+  // new primary frame loads. Count photo tiles, never temporary image layers.
+  const tiles = [...area.querySelectorAll('.attachment-image')];
+  if (tiles.length !== 4) return false;
+  const clip = (tile, image = tile) => {
+    const a = area.getBoundingClientRect(), b = tile.getBoundingClientRect(), r = image.getBoundingClientRect();
+    const left = Math.max(0, a.left, b.left, r.left), top = Math.max(0, a.top, b.top, r.top);
+    const right = Math.min(innerWidth, a.right, b.right, r.right), bottom = Math.min(innerHeight, a.bottom, b.bottom, r.bottom);
+    return right > left && bottom > top && {x:(left + right) / 2, y:(top + bottom) / 2};
+  };
+  const selected = tiles.filter((tile, i) => {
+    if (messageId != null) return tile.closest('[data-message-id]')?.dataset.messageId === messageId;
+    if (index != null) return i === index;
+    return all || clip(tile);
   });
-  if (!visible.length || !visible.every(image => image.complete && image.naturalWidth > 0
-    && (!display || (image.dataset.previewQuality === 'display' && image.naturalWidth > 96)))) return false;
-  return visible.length;
+  if (!selected.length) return false;
+  const primary = 'img:not(.attachment-preview-upgrade):not(.attachment-preview-retained)';
+  const images = selected.map(tile => tile.querySelector(primary));
+  if (images.some(image => !image?.complete || !image.naturalWidth || !image.naturalHeight
+    || (display && (image.dataset.previewQuality !== 'display' || image.naturalWidth <= 96)))) return false;
+  try { await Promise.all(images.map(image => image.decode())); } catch { return false; }
+  for (const [i, tile] of selected.entries()) {
+    const image = images[i];
+    if (!image.isConnected || tile.querySelector(primary) !== image || tile.matches('.is-loading,.is-unavailable')) return false;
+    if (all && !clip(tile)) continue; // Recovery also requires every offscreen display to decode.
+    const point = clip(tile, image);
+    const style = getComputedStyle(image);
+    if (!point || style.visibility !== 'visible' || Number(style.opacity) < .99
+      || !image.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) return false;
+    const hit = document.elementFromPoint(point.x, point.y);
+    if (hit !== image && hit !== image.parentElement) return false;
+    // Retained frames ignore hit testing. The same decoded raster is harmless,
+    // but a different opaque poster must not mask a supposedly ready display.
+    for (const overlay of tile.querySelectorAll('.attachment-preview-retained,.attachment-preview-upgrade')) {
+      if (overlay.currentSrc !== image.currentSrc && clip(tile, overlay)
+        && getComputedStyle(overlay).visibility === 'visible' && Number(getComputedStyle(overlay).opacity) > .01) return false;
+    }
+  }
+  return selected.length;
 };
 const revealPreviews = async (page, timeout) => {
   const photos = page.locator('.message-area .attachment-image');
@@ -60,15 +144,7 @@ const revealPreviews = async (page, timeout) => {
     area.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true})));
   for (let index = 3; index >= 0; --index) {
     await photos.nth(index).scrollIntoViewIfNeeded({timeout});
-    await page.waitForFunction(i => {
-      // Cross-fades can temporarily mount two images in one tile.
-      const area = document.querySelector('.message-area');
-      const tile = area?.querySelectorAll('.attachment-image')[i];
-      const image = tile?.querySelector('img[data-preview-quality="display"]:not(.attachment-preview-upgrade):not(.attachment-preview-retained)');
-      if (!image?.complete || image.naturalWidth <= 96) return false;
-      const rect = tile.getBoundingClientRect(), bounds = area.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
-    }, index, {timeout});
+    await page.waitForFunction(visiblePreviewsReady, {display:true, index}, {timeout});
   }
   assert.equal(await photos.count(), 4);
 };
@@ -704,17 +780,31 @@ try {
   await context.request.post(base+'api/auth/demo');
   await context.addInitScript(()=>localStorage.setItem('takt.theme','dark'));
   const page=await context.newPage(),cdp=await context.newCDPSession(page);
+  await page.addInitScript(installPreviewDiagnostics);
+  const stopPreviewTransfers=watchPreviewTransfers(cdp);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:100000});
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
   const bootStarted=Date.now();await page.goto(base,{waitUntil:'domcontentloaded'});
   await page.waitForSelector('.view-card[data-chat-id="2"]',{timeout:60000});
   const chatListReadyMs=Date.now()-bootStarted;
-  const started=Date.now();await page.locator('.view-card[data-chat-id="2"]').click();
-  const visible=await page.waitForFunction(visiblePreviewsReady,false,{timeout:15000});
-  const media={name:`${name}-media`,chatListReadyMs,visiblePreviewsMs:Date.now()-started,visibleCount:await visible.jsonValue()};report.scenarios.push(media);
-  assert.ok(media.visiblePreviewsMs<3500,`Slow previews: ${media.visiblePreviewsMs}ms`);
-  await page.waitForFunction(visiblePreviewsReady,true,{timeout:15000});
+  const media={name:`${name}-media`,chatListReadyMs};
+  report.scenarios.push(media);
+  const started=Date.now(), probe={started,limit:3500};
+  try {
+    await page.locator('.view-card[data-chat-id="2"]').click();
+    const visible=await page.waitForFunction(visiblePreviewsReady,probe,{timeout:15000});
+    media.visiblePreviewsMs=Date.now()-started;
+    media.visibleCount=await visible.jsonValue();
+    assert.ok(media.visiblePreviewsMs<probe.limit,`Slow previews: ${media.visiblePreviewsMs}ms`);
+  } catch(error) {
+    media.previewSamples=await page.evaluate(probe=>window.auditPreviewFrames(probe,true),probe).catch(()=>[]);
+    throw error;
+  } finally {
+    const transfers=stopPreviewTransfers(started);
+    if (media.previewSamples) media.previewTransfers=transfers;
+  }
+  await page.waitForFunction(visiblePreviewsReady,{display:true},{timeout:15000});
   media.displayReadyMs=Date.now()-started;
   await revealPreviews(page,15000);
   media.allPreviewsMs=Date.now()-started;
@@ -734,7 +824,7 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const warmStarted=Date.now();
   await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
-  await page.waitForFunction(visiblePreviewsReady,true,{timeout:5000});
+  await page.waitForFunction(visiblePreviewsReady,{display:true},{timeout:5000});
   media.warmPreviewsMs=Date.now()-warmStarted;
   await revealPreviews(page,5000);
   media.warmAllPreviewsMs=Date.now()-warmStarted;
@@ -775,10 +865,7 @@ try {
     await recoveryPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
     await revealPreviews(recoveryPage,15000);
-    await recoveryPage.waitForFunction(()=>{
-      const images=[...document.querySelectorAll('.message-area .attachment-image img')];
-      return images.length===4&&images.every(image=>image.complete&&image.naturalWidth>96&&!image.closest('figure').classList.contains('is-loading'));
-    },null,{timeout:30000});
+    await recoveryPage.waitForFunction(visiblePreviewsReady,{display:true,all:true},{timeout:30000});
     assert.equal(originals,0,'A failed thumbnail fetched an original despite an available display preview');
     mode='all-failed';await recoveryPage.reload({waitUntil:'load'});
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
@@ -798,11 +885,7 @@ try {
     // While the network is down, more retry buttons can appear above it.
     mode='healthy';await loaded.locator('.media-load-retry').click();
     // A nearby photo may recover first. Compare the exact retried message.
-    await recoveryPage.waitForFunction(id=>{
-      const figure=document.querySelector(`.message-area [data-message-id="${id}"] .attachment-image`);
-      const image=figure?.querySelector('img');
-      return image?.complete && image.naturalWidth>0 && !figure.matches('.is-unavailable,.is-loading');
-    },retryId,{timeout:15000});
+    await recoveryPage.waitForFunction(visiblePreviewsReady,{messageId:retryId},{timeout:15000});
     const after=await loaded.boundingBox();
     assert.ok(Math.abs(before.height-after.height)<1,`Retry changed reserved media height for ${retryId} from ${before.height} to ${after.height}`);
     await loaded.locator('.message-media-open').click();
@@ -819,11 +902,7 @@ try {
     await anotherFailed.scrollIntoViewIfNeeded();
     const reconnectedAt=Date.now();
     await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
-    await recoveryPage.waitForFunction(id=>{
-      const figure=document.querySelector(`[data-message-id="${id}"] .attachment-image`);
-      const image=figure?.querySelector('img');
-      return image?.complete&&image.naturalWidth>0&&!figure.classList.contains('is-unavailable')&&!figure.classList.contains('is-loading');
-    },failedId,{timeout:5000});
+    await recoveryPage.waitForFunction(visiblePreviewsReady,{messageId:failedId},{timeout:5000});
     await recoveryPage.locator('.chat-header .avatar[data-avatar-state="visible"]').waitFor({timeout:5000});
     assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     report.scenarios.push({name:`${name}-image-reconnect`,recoveryMs:Date.now()-reconnectedAt,avatarRecovered:true,draftPreserved:true});
