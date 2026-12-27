@@ -407,7 +407,17 @@ try {
     assert.equal(await page.evaluate(()=>window.auditEditor.isConnected&&document.activeElement===window.auditEditor),true,'Windowing lost the active editor');
     assert.equal(await editor.evaluate(node=>node.value),'Несохранённое изменение для проверки прокрутки');
     assert.deepEqual(await editor.evaluate(input=>[input.selectionStart,input.selectionEnd]),[4,8]);
+    // Touch selection gets the first Escape. A still-open inline editor
+    // holds this chat in reading mode even after later navigation.
+    const formatMenu=page.locator('[data-text-format-context]');
+    if(await formatMenu.isVisible()) {
+      await page.keyboard.press('Escape');
+      await formatMenu.waitFor({state:'detached',timeout:1500});
+      assert.equal(await editor.count(),1,'Closing the selection menu must preserve the inline edit');
+    }
     await page.keyboard.press('Escape');
+    await editor.waitFor({state:'detached',timeout:1500});
+    await page.evaluate(()=>{delete window.auditEditor;});
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
     const deleteRow=await latestOutgoing();
     const deleteMessageId=await deleteRow.getAttribute('data-message-id');
@@ -553,7 +563,10 @@ try {
       const image=card.querySelector('img'),id=card.closest('.message-row').dataset.messageId;
       return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
     }),previousVideos,{timeout:30000});
-    await page.locator('.message-area .attachment-video .message-media-open').last().click();
+    const lastVideo=page.locator('.message-area .attachment-video .message-media-open').last();
+    const videoMessageId=await lastVideo.evaluate(node=>node.closest('.message-row').dataset.messageId);
+    assert.match(videoMessageId,/^\d+$/);
+    await lastVideo.click();
     const videoSelector='[data-media-viewer-video]';
     const video=page.locator(videoSelector).last();
     await page.waitForFunction(selector=>{
@@ -598,6 +611,16 @@ try {
     assert.ok(soak.after.usedSize<=soak.before.usedSize+8*1024*1024,`${name}: repeated navigation retained excessive JS heap ${JSON.stringify(soak)}`);
     result.soak=soak;
     await delay(500);
+    // Measure catch-up from the live edge. Holding an older reading
+    // position is intentional and covered independently by audit-reading-focus.
+    const toLatest=page.locator('[data-action="jump-to-bottom"]');
+    if(await toLatest.isVisible()) await toLatest.click();
+    await page.waitForFunction(id=>{
+      const area=document.querySelector('.message-area');
+      return area.querySelector(`.message-row[data-message-id="${id}"]`)
+        && area.scrollHeight-area.scrollTop-area.clientHeight<=2
+        && !area.querySelector('.conversation-window-spacer.is-bottom, [data-inline-message-editor]');
+    },videoMessageId,{timeout:1500});
     // Simulate a sleeping transport and messages sent while this device was away.
     // A slow state snapshot must not serialize the visible conversation behind it.
     let releaseEvents, releaseState;
