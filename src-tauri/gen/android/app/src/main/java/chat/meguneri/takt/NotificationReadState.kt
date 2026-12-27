@@ -11,9 +11,10 @@ object NotificationReadState {
   private fun key(user: Long, chat: Long) = "$user:$chat"
 
   @Synchronized fun clearAccountNotifications(context: Context) {
+    CallAlerts.clear(context)
     val manager = context.getSystemService(NotificationManager::class.java)
     for (item in manager.activeNotifications) {
-      // Keep call, installer and other application notifications intact.
+      // Drop account messages and calls. Installer notifications are unrelated.
       if (item.notification.extras.getLong(USER, 0) > 0) manager.cancel(item.tag, item.id)
     }
   }

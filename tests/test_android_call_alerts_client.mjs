@@ -6,6 +6,24 @@ import vm from 'node:vm';
 const moduleText = name => readFileSync(new URL('../static/js/' + name + '.js', import.meta.url), 'utf8');
 const noop = () => {};
 
+test('native call notifications use a private channel, bounded lifetime and an immutable open-only intent', () => {
+  const src = '../src-tauri/gen/android/app/src/main/';
+  const file = name => readFileSync(new URL(src + name, import.meta.url), 'utf8');
+  const android = name => file('java/chat/meguneri/takt/' + name + '.kt');
+  const service = android('TaktFirebaseMessagingService'), alerts = android('CallAlerts');
+  assert.match(service, /CallAlertPolicy\.RING[\s\S]*CallAlertPolicy\.CANCEL[\s\S]*CallAlerts\.receive\(this, data\)\s+return/);
+  assert.match(alerts, /NotificationCompat\.CATEGORY_CALL/);
+  assert.match(alerts, /NotificationCompat\.VISIBILITY_PRIVATE/);
+  assert.match(alerts, /setTimeoutAfter\(left\)/);
+  assert.match(alerts, /setExactAndAllowWhileIdle/);
+  assert.match(file('AndroidManifest.xml'), /android:name="\.CallAlertExpiry" android:exported="false"/);
+  assert.match(alerts, /PendingIntent\.FLAG_IMMUTABLE/);
+  assert.match(alerts, /instanceFollowRedirects = false/);
+  assert.match(alerts, /confirm\(alert, owner\)[\s\S]*device\(context, alert.user\) != owner/);
+  assert.doesNotMatch(alerts, /setFullScreenIntent|acceptIncomingCall|getUserMedia|\/api\/calls|sender_name|registration_key/);
+  assert.match(android('NotificationReadState'), /CallAlerts\.clear\(context\)/);
+});
+
 test('a call tap on a running app refreshes authenticated state only for the same recipient', () => {
   const handlers = new Map(), refreshes = [];
   const window = {setInterval:noop, addEventListener:(name, fn) => handlers.set(name, fn)};

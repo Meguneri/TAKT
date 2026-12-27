@@ -44,6 +44,10 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     super.onMessageReceived(message)
     val data = message.data
+    if (data["type"] == CallAlertPolicy.RING || data["type"] == CallAlertPolicy.CANCEL) {
+      CallAlerts.receive(this, data)
+      return
+    }
     val delivery = NotificationAvatarPolicy.Delivery(avatarPool)
     synchronized(NotificationReadState) {
       if (!acceptsAccount(data)) return
@@ -348,7 +352,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
     const val KEY_VISIBLE_CHAT_ID = "visible_chat_id"
     private const val PREFERENCES = "takt_native_push"
     private const val CHANNEL_MESSAGES = "takt_messages"
-    private const val PRODUCTION_ORIGIN = "https://151.243.181.177"
+    internal const val PRODUCTION_ORIGIN = "https://151.243.181.177"
     @Volatile var appForeground = false
 
     fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)

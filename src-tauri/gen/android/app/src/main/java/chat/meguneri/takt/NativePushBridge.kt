@@ -54,6 +54,21 @@ class NativePushBridge(private val context: Context) {
   fun supportsReadSync(): Boolean = true
 
   @JavascriptInterface
+  fun supportsCallAlerts(): Boolean = true
+
+  @JavascriptInterface
+  fun consumePendingCallId(userId: String): String {
+    val user = ReadNotificationPolicy.id(userId) ?: return ""
+    return CallAlerts.consume(context, user)
+  }
+
+  @JavascriptInterface
+  fun claimCallSound(userId: String, callId: String): Boolean {
+    val user = ReadNotificationPolicy.id(userId) ?: return false
+    return CallAlerts.claimInApp(context, user, callId)
+  }
+
+  @JavascriptInterface
   fun canPostNotifications(): Boolean = TaktFirebaseMessagingService.canPostNotifications(context)
 
   @JavascriptInterface
@@ -166,6 +181,14 @@ class NativePushBridge(private val context: Context) {
     val recipient = intent?.getLongExtra(EXTRA_USER_ID, 0)?.takeIf { it > 0 }
     if (!NotificationAccountPolicy.accepts(saved.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0),
         recipient, !saved.getString(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY, null).isNullOrEmpty())) return
+    val call = intent?.getStringExtra(CallAlerts.EXTRA_CALL_ID)
+    if (call != null) {
+      if (!CallAlerts.capture(context, recipient!!, call)) return
+      saved.edit().remove(KEY_PENDING_CHAT_ID).apply()
+      intent?.removeExtra(CallAlerts.EXTRA_CALL_ID)
+      evaluate("window.dispatchEvent(new CustomEvent('takt-open-call', { detail: { userId: $recipient } }))")
+      return
+    }
     val chatId = intent?.getStringExtra(EXTRA_CHAT_ID).orEmpty()
     if (!chatId.matches(Regex("[1-9][0-9]{0,18}"))) return
     TaktFirebaseMessagingService.preferences(context).edit().putString(KEY_PENDING_CHAT_ID, chatId).apply()
