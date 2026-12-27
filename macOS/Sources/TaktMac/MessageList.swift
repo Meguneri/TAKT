@@ -17,6 +17,7 @@ private struct Bounds:View {
 
 struct MessageList:View {
     @EnvironmentObject var client:MacClient
+    let window:CGSize
     @State private var highlight = 0
     @State private var visible = Set<Int>()
     @State private var hasLocation = false
@@ -28,7 +29,7 @@ struct MessageList:View {
     @State private var autoBefore = 0
     @State private var autoAfter = 0
     private var last:Int { client.chat.messages.last?.id ?? 0 }
-    private var pending:[Outgoing] { client.pending.items.filter { $0.visible(in:client.current) } }
+    private var pending:[Outgoing] { client.pending.items.filter { $0.owner == client.account.id && $0.visible(in:client.current) } }
 
     var body:some View {
         GeometryReader { area in
@@ -44,8 +45,12 @@ struct MessageList:View {
                                 entry(row,index,in:timeline,width:area.size.width).id(row.id).background(Bounds(id:row.id))
                             }
                             if let token = client.chat.newer { more(token,proxy) }
-                            if client.chat.newer == nil {
-                                ForEach(pending) { item in WaitingBubble(item:item) }
+                            if timeline.newer == nil {
+                                let queue = pending
+                                ForEach(Array(queue.enumerated()),id:\.element.id) { index,item in
+                                    WaitingBubble(item:item,first:MessageLayout.pendingPortrait(item,
+                                        previous:index > 0 ? queue[index-1] : nil,last:timeline.messages.last))
+                                }
                             }
                             Color.clear.frame(height:1).id(-1).background(Bounds(id:-1))
                         }.padding(.leading,17).padding(.trailing,38).padding(.vertical,14)
@@ -81,7 +86,9 @@ struct MessageList:View {
                         ProgressView().controlSize(.small).padding(8).background(.regularMaterial,in:Circle())
                             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(10)
                     }
-                    TimeMarks(rows:client.chat.messages,visible:visible,height:area.size.height).padding(.trailing,9)
+                    if MessageLayout.showsTimeMarks(window:window,conversationWidth:area.size.width) {
+                        TimeMarks(rows:client.chat.messages,visible:visible,height:area.size.height).padding(.trailing,9)
+                    }
                     if !client.atTail || client.chat.newer != nil {
                         Button {
                             if client.chat.newer != nil { client.enter(client.selected) }
@@ -107,14 +114,9 @@ struct MessageList:View {
         }
     }
     @ViewBuilder private func entry(_ row:Value,_ index:Int,in timeline:Conversation,width:CGFloat) -> some View {
-        let previous = timeline.previous(at:index) ?? Value.none
-        let date = row["created_at"].string.taktDate
-        let different = index == 0 || date.map {
-            !Calendar.current.isDate($0,inSameDayAs:previous["created_at"].string.taktDate ?? .distantPast)
-        } == true
-        let showPortrait = different || timeline.runStart(at:index)
+        let layout = MessageLayout(row:row,previous:timeline.previous(at:index))
         VStack(alignment:.leading,spacing:5) {
-            if different, let date {
+            if layout.startsDay, let date = layout.date {
                 Text(date.formatted(.dateTime.day().month(.wide).year())).font(.caption.weight(.medium))
                     .padding(.horizontal,13).padding(.vertical,5).background(.thinMaterial,in:Capsule())
                     .frame(maxWidth:.infinity).padding(.vertical,9)
@@ -123,8 +125,8 @@ struct MessageList:View {
                 Text(verbatim:row.synopsis).font(.callout).padding(9).background(.thinMaterial,in:Capsule())
                     .frame(maxWidth:.infinity).padding(.vertical,5)
             } else {
-                MessageRow(row:row,first:showPortrait,limit:min(740,max(242,width*0.76-28)),highlighted:highlight == row.id)
-                    .padding(.top,showPortrait ? 6 : 0)
+                MessageRow(row:row,first:layout.showsPortrait,limit:min(740,max(242,width*0.76-28)),highlighted:highlight == row.id)
+                    .padding(.top,layout.showsPortrait ? 6 : 0)
             }
         }
     }
@@ -226,10 +228,17 @@ private struct TimeMarks:View {
 private struct WaitingBubble:View {
     @EnvironmentObject var client:MacClient
     let item:Outgoing
+    let first:Bool
     var body:some View {
-        HStack(alignment:.top,spacing:10) {
-            Portrait(row:client.account,size:32)
+        HStack(alignment:.top,spacing:9) {
+            Group {
+                if first { Portrait(row:client.account,size:33) }
+                else { Color.clear }
+            }.frame(width:33,height:33).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:5) {
+                if client.current.isGroup && first {
+                    Text(verbatim:client.account.title).font(.system(size:11*client.zoom,weight:.bold)).lineLimit(1)
+                }
                 if !item.draft.body.isEmpty { Text(verbatim:RichText.preview(item.draft.body)) }
                 if !item.uploads.isEmpty { Text(verbatim:item.uploads.map(\.name).joined(separator:", ")).lineLimit(2) }
                 if item.forward > 0 { Text("Пересланное сообщение") }
@@ -249,7 +258,7 @@ private struct WaitingBubble:View {
                         }
                     }
                 }.font(.caption)
-            }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:13))
+            }.font(.system(size:14*client.zoom)).padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:13))
         }
     }
 }

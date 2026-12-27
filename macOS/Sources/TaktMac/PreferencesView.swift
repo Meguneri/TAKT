@@ -171,7 +171,7 @@ private struct AppearanceSettings:View {
             Text("Встретимся у маяка?").padding(.horizontal,11).padding(.vertical,7)
                 .background(p.incoming.color,in:RoundedRectangle(cornerRadius:12)).foregroundStyle(p.incoming.ink)
             VStack(alignment:.leading,spacing:6) {
-                Quote(sender:ui("Лена"),excerpt:ui("Встретимся у маяка?"),swatch:p.quote(true))
+                Quote(sender:ui("Лена"),excerpt:ui("Встретимся у маяка?"),swatch:p.quote(true),compact:true)
                 Text("Буду в шесть").foregroundStyle(p.outgoing.ink)
             }.padding(8).background(p.outgoing.color,in:RoundedRectangle(cornerRadius:13))
         }.font(.system(size:14*client.zoom)).padding(13)

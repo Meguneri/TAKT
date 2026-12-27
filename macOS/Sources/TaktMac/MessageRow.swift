@@ -5,6 +5,7 @@ private struct ChatText:View {
     @EnvironmentObject var client:MacClient
     let source:String
     let surface:Pigment
+    let inlineStamp:Value?
     @State private var revealed = false
     @State private var runs:[RichText.Run] = []
     private var formatted:Text {
@@ -44,7 +45,7 @@ private struct ChatText:View {
         }
         return result
     }
-    var body:some View {
+    private var paragraph:some View {
         formatted
             .font(.system(size:14*client.zoom)).lineSpacing(2.5).textSelection(.enabled)
             .lineLimit(nil).fixedSize(horizontal:false,vertical:true)
@@ -54,10 +55,21 @@ private struct ChatText:View {
                 else { client.follow(url) }
                 return .handled
             })
-            .onChange(of:source,initial:true) { _,next in
-                revealed = false
-                runs = RichText.runs(next)
-            }
+    }
+    var body:some View {
+        Group {
+            if let inlineStamp {
+                let text = paragraph
+                let stamp = Stamp(row:inlineStamp).foregroundStyle(surface.secondaryText.color)
+                ViewThatFits(in:.horizontal) {
+                    HStack(alignment:.lastTextBaseline,spacing:9) { text; stamp }.fixedSize()
+                    VStack(alignment:.leading,spacing:4) { text; stamp }
+                }
+            } else { paragraph }
+        }.onChange(of:source,initial:true) { _,next in
+            revealed = false
+            runs = RichText.runs(next)
+        }
     }
 }
 
@@ -90,24 +102,30 @@ private struct ExcerptThumbnail:View {
 }
 
 struct Quote:View {
+    @EnvironmentObject var client:MacClient
     let sender:String
     let excerpt:String
     let swatch:Pigment
     var preview:MessageExcerpt? = nil
     var expanded = false
     var forwarding = false
+    var compact = false
     var body:some View {
         HStack(spacing:9) {
             Image(systemName:forwarding ? "arrowshape.turn.up.right" : "arrowshape.turn.up.left")
                 .font(.caption2).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:3) {
-                Text(verbatim:sender).font(.caption.bold()).lineLimit(1)
+                if !compact {
+                    Text(verbatim:sender).font(.system(size:11*client.zoom,weight:.bold)).lineLimit(1)
+                }
                 if let host = preview?.host {
                     Label { Text(verbatim:host) } icon: { Image(systemName:"link") }
-                        .font(.caption.weight(.medium)).lineLimit(1)
+                        .font(.system(size:11*client.zoom,weight:.medium)).lineLimit(1)
                 }
-                Text(verbatim:excerpt).font(.callout).lineLimit(expanded ? nil : 2)
+                Text(verbatim:excerpt).font(.system(size:13*client.zoom,weight:compact ? .medium : .regular))
+                    .lineLimit(expanded ? nil : 2)
                     .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+                    .accessibilityLabel(Text(verbatim:compact ? "\(sender). \(excerpt)" : excerpt))
             }
             if preview?.concealed == true {
                 Image(systemName:"eye.slash").accessibilityHidden(true)
@@ -168,11 +186,12 @@ struct MessageRow:View {
     }
     private func bubble(_ surface:Pigment) -> some View {
         let reply = row["reply"], forwarded = row["forward"]
+        let inline = MessageLayout.inlineStamp(row,in:client.current)
         return VStack(alignment:.leading,spacing:6) {
-            if client.current.isGroup && first && !row.mine {
-                Button { client.panel = .profile(row.person) } label: {
-                    Text(verbatim:row["sender"].string).font(.caption.bold()).lineLimit(1)
-                }.buttonStyle(.plain)
+            if client.current.isGroup && first {
+                let name = Text(verbatim:row["sender"].string).font(.system(size:11*client.zoom,weight:.bold)).lineLimit(1)
+                if row.mine { name }
+                else { Button { client.panel = .profile(row.person) } label: { name }.buttonStyle(.plain) }
             }
             if row.deleted {
                 Text("Сообщение удалено").font(.callout.italic()).foregroundStyle(surface.secondaryText.color)
@@ -182,28 +201,30 @@ struct MessageRow:View {
                         if forwarded["chat_id"].int > 0 { client.enter(forwarded["chat_id"].int,message:forwarded.id) }
                     } label: {
                         Label(ui("От %@", forwarded["sender"].string),systemImage:"arrowshape.turn.up.right")
-                            .font(.caption.weight(.medium)).lineLimit(1)
+                            .font(.system(size:11*client.zoom,weight:.medium)).lineLimit(1)
                     }.buttonStyle(.plain).disabled(forwarded["chat_id"].int == 0)
                 }
                 if row["reply_to_id"].int > 0 {
                     let detail = MessageExcerpt(reply,fallback:ui("Сообщение удалено"))
+                    let sender = reply["sender"].string.nilIfEmpty ?? ui("Ответ")
                     Button { client.jump(reply.id) } label: {
-                        Quote(sender:reply.present ? reply["sender"].string : ui("Ответ"),
-                              excerpt:detail.text,swatch:client.palette.quote(row.mine),preview:detail)
+                        Quote(sender:sender,excerpt:detail.text,swatch:client.palette.quote(row.mine),
+                              preview:detail,compact:MessageLayout.compactQuote(detail,in:client.current))
                     }.buttonStyle(.plain).disabled(!reply.present)
+                        .help(Text(verbatim:sender))
                         .accessibilityHint(ui("Перейти к сообщению"))
                 }
                 if !row.attachments.isEmpty { MediaStrip(row:row,limit:min(420,limit-26)) }
                 if row["media"].present { StickerMessage(media:row["media"]) }
                 if !row["body"].string.isEmpty && !row["media"].present {
-                    ChatText(source:row["body"].string,surface:surface)
+                    ChatText(source:row["body"].string,surface:surface,inlineStamp:inline ? row : nil)
                     if row["body"].string.contains("https://") { LinkCards(source:row["body"].string) }
                 }
                 if !row["transcript"].string.isEmpty {
                     Button("Расшифровка",systemImage:"text.alignleft") { client.panel = .transcript(row) }.buttonStyle(.plain).font(.caption)
                 }
             }
-            Stamp(row:row).foregroundStyle(surface.secondaryText.color)
+            if !inline { Stamp(row:row).foregroundStyle(surface.secondaryText.color) }
         }.padding(.horizontal,12).padding(.vertical,8)
             .foregroundStyle(surface.ink)
             .background(surface.color,in:UnevenRoundedRectangle(topLeadingRadius:first ? 4 : 13,bottomLeadingRadius:13,bottomTrailingRadius:15,topTrailingRadius:15))
@@ -217,6 +238,7 @@ struct MessageRow:View {
 }
 
 private struct Stamp:View {
+    @EnvironmentObject var client:MacClient
     let row:Value
     var body:some View {
         HStack(spacing:4) {
@@ -227,7 +249,7 @@ private struct Stamp:View {
                 Image(systemName:read ? "envelope.open" : delivered ? "envelope.fill" : "envelope")
                     .accessibilityLabel(read ? ui("Прочитано") : delivered ? ui("Доставлено") : ui("Отправлено"))
             }
-        }.font(.system(size:10,weight:.medium).monospacedDigit())
+        }.font(.system(size:max(10,10*client.zoom),weight:.medium).monospacedDigit())
     }
 }
 

@@ -123,12 +123,14 @@ struct MainWindow:View {
     @EnvironmentObject var app:AppState
     var body:some View {
         let palette = client.palette
-        HStack(spacing:0) {
-            NavigationRail().frame(width:72)
-            Divider()
-            HSplitView {
-                Sidebar().frame(minWidth:236,idealWidth:306,maxWidth:460)
-                ConversationPane().frame(minWidth:486,maxWidth:.infinity,maxHeight:.infinity)
+        GeometryReader { window in
+            HStack(spacing:0) {
+                NavigationRail().frame(width:72)
+                Divider()
+                HSplitView {
+                    Sidebar().frame(minWidth:236,idealWidth:306,maxWidth:460)
+                    ConversationPane(window:window.size).frame(minWidth:486,maxWidth:.infinity,maxHeight:.infinity)
+                }
             }
         }.background(palette.canvas).foregroundStyle(palette.ink)
         .overlay(alignment:.topTrailing) { CallSurface(call:client.call) }
@@ -387,6 +389,7 @@ private struct SidebarRow:View {
 
 private struct ConversationPane:View {
     @EnvironmentObject var client:MacClient
+    let window:CGSize
     var body:some View {
         ZStack {
             TaktBackdrop()
@@ -394,7 +397,7 @@ private struct ConversationPane:View {
                 VStack(spacing:0) {
                     ConversationTop()
                     Divider()
-                    MessageList().id(client.selected)
+                    MessageList(window:window).id(client.selected)
                     if !client.typing.isEmpty {
                         Text(verbatim:client.typing).font(.caption.bold()).foregroundStyle(client.palette.primary)
                             .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)

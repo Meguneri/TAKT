@@ -64,11 +64,8 @@ public struct Conversation: Sendable, Equatable {
         return messages[index-1]
     }
     public func runStart(at index: Int) -> Bool {
-        guard let prior = previous(at:index) else { return true }
-        let current = messages[index]
-        guard prior["sender_id"] == current["sender_id"], prior.kind != "system", current.kind != "system",
-              !prior.deleted, !current.deleted else { return true }
-        return prior["created_at"].string.prefix(10) != current["created_at"].string.prefix(10)
+        guard messages.indices.contains(index) else { return true }
+        return MessageLayout(row:messages[index],previous:previous(at:index)).showsPortrait
     }
 }
 
