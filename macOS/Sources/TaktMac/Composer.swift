@@ -329,6 +329,27 @@ private struct DraftReply:View {
     }
 }
 
+struct DeliveryRecovery:View {
+    @EnvironmentObject var client:MacClient
+    @State private var working = false
+    var body:some View {
+        HStack {
+            Label("Черновик пока не сохранён. Проверьте место на диске.",systemImage:"exclamationmark.triangle")
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
+            Spacer()
+            Button("Повторить сохранение") {
+                let session = client
+                session.perform {
+                    guard !working, session.currentRecipient, session.deliveryWriteFailed else { return }
+                    working = true
+                    defer { working = false }
+                    try await session.saveForUserAction()
+                }
+            }.disabled(working)
+        }
+    }
+}
+
 struct Composer:View {
     @EnvironmentObject var client:MacClient
     @State private var height:CGFloat = 32
@@ -340,6 +361,7 @@ struct Composer:View {
     var body:some View {
         let palette = client.palette, draft = client.composer.text
         VStack(spacing:6) {
+            if client.deliveryWriteFailed { DeliveryRecovery() }
             if draft.replyingTo > 0 {
                 let original = client.chat.messages.first { $0.id == draft.replyingTo }
                 DraftReply(draft:draft,original:original ?? .none)
@@ -373,7 +395,8 @@ struct Composer:View {
                         Button { client.sendComposer() } label: {
                             Image(systemName:"paperplane.fill").frame(width:37,height:33)
                                 .foregroundStyle(palette.accent.ink).background(palette.primary,in:RoundedRectangle(cornerRadius:11))
-                        }.buttonStyle(.plain).disabled(words > 12000).help("Отправить").accessibilityLabel("Отправить")
+                        }.buttonStyle(.plain).disabled(words > 12000 || client.deliveryWriteFailed)
+                            .help("Отправить").accessibilityLabel("Отправить")
                     } else { Glyph("mic",ui("Записать голосовое")) { client.recorder.start(client) } }
                 }
             }

@@ -49,6 +49,7 @@ public struct Notice: Sendable {
     public internal(set) var loading = false
     public internal(set) var active = true
     public internal(set) var pending = DeliveryState(owner:0)
+    public internal(set) var deliveryWriteFailed = false
     public internal(set) var sending = Set<String>()
     public internal(set) var transfer: [String: Int] = [:]
     public internal(set) var latestSecurity: Value = .none
@@ -149,6 +150,7 @@ public struct Notice: Sendable {
         selected = 0
         chat = Conversation(0)
         pending = DeliveryState(owner:0)
+        deliveryWriteFailed = false
         typing = ""
         notice = ""
         sending.removeAll()

@@ -153,6 +153,7 @@ struct ProfileSettings:View {
             }.disabled(busy || !(2...60).contains(name.trimmed.unicodeScalars.count) || bio.unicodeScalars.count > 160)
         }.onAppear { name = client.account.title; bio = client.account["bio"].string }
         Divider()
+        if client.deliveryWriteFailed { DeliveryRecovery() }
         SettingAction(ui("Сменить аккаунт"),"person.2") { Task { await app.requestSwitch() } }.disabled(client.call.busy)
         SettingAction(ui("Выйти"),"rectangle.portrait.and.arrow.right") { app.signOut() }.disabled(client.call.busy)
             .sheet(item:$photo) { CropPhoto(photo:$0).environmentObject(client) }

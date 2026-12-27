@@ -6,16 +6,53 @@ extension Workspace {
     @discardableResult
     func saveDelivery() -> Task<Void,Error> {
         revision += 1
-        let value = pending, previous = saveJob
-        let task = Task.detached(priority:.utility) { [disk] in
+        let value = pending, previous = saveJob, ticket = revision, token = generation
+        let task = Task<Void,Error>.detached(priority:.utility) { [weak self,disk] in
             _ = try? await previous?.value
-            let bytes = try JSONEncoder().encode(value)
-            try await disk.write(bytes,to:"delivery")
+            do {
+                let bytes = try JSONEncoder().encode(value)
+                try await disk.write(bytes,to:"delivery")
+                await self?.writeFinished(ticket,token:token,owner:value.owner,failed:false)
+            } catch {
+                await self?.writeFinished(ticket,token:token,owner:value.owner,failed:true)
+                throw error
+            }
         }
         saveJob = task
         return task
     }
+    private func writeFinished(_ ticket:Int,token:Int,owner:Int,failed:Bool) {
+        guard ticket == revision, token == generation, phase != .ended, owner == account.id,
+              owner > 0, deliveryWriteFailed != failed else { return }
+        deliveryWriteFailed = failed
+        changed()
+    }
     public func waitForWrites() async throws { try await saveJob?.value }
+
+    /// Explicit save/leave actions may retry the latest failed disk write once.
+    /// Never restart the sender or alter queue errors and network retry dates.
+    public func saveForUserAction() async throws {
+        let owner = account.id, token = generation
+        var retried = false
+        while owner > 0, owner == pending.owner, owner == account.id, token == generation, phase != .ended {
+            let ticket = revision
+            let result = await saveJob?.result
+            guard token == generation, owner == account.id, owner == pending.owner, phase != .ended else { break }
+            // A new edit can arrive while the disk is writing. Wait for its
+            // newer snapshot instead of retrying the previous one.
+            guard ticket == revision else { continue }
+            if case .failure? = result {
+                guard !retried else {
+                    throw ServiceError(ui("Черновик пока не сохранён. Проверьте место на диске."),code:"DELIVERY_NOT_SAVED")
+                }
+                retried = true
+                saveDelivery()
+                continue
+            }
+            return
+        }
+        throw CancellationError()
+    }
     public func updateDraft(_ value: Draft, files: [LocalUpload]? = nil, announce: Bool = false) {
         let key = selected
         guard key > 0, current.writable, account.id > 0 else { return }
@@ -95,6 +132,10 @@ extension Workspace {
         flush()
     }
     public func sendComposer() {
+        guard !deliveryWriteFailed else {
+            show(ui("Черновик пока не сохранён. Проверьте место на диске."))
+            return
+        }
         let initial = composer
         do {
             let item = Outgoing(owner:account.id,chat:selected,draft:initial.text,uploads:initial.files)

@@ -78,15 +78,17 @@ private final class SessionSlot: @unchecked Sendable {
         capabilities = try await candidate.send("session")
     }
     func requestSwitch() async {
-        guard client?.call.busy != true else { client?.show(ui("Сначала завершите звонок")); return }
-        guard !loading else { return }
+        guard let active = client, active.currentRecipient, !loading else { return }
+        guard !active.call.busy else { active.show(ui("Сначала завершите звонок")); return }
+        do { try await active.saveForUserAction() }
+        catch { if active.currentRecipient { active.handle(error) }; return }
+        guard active.currentRecipient, !loading else { return }
+        guard !active.call.busy else { active.show(ui("Сначала завершите звонок")); return }
+        active.panel = nil
+        active.recorder.cancel()
+        active.visibility(false)
+        launchNotice = ""
         do {
-            try await client?.waitForWrites()
-            guard client?.call.busy != true else { client?.show(ui("Сначала завершите звонок")); return }
-            client?.panel = nil
-            client?.recorder.cancel()
-            client?.visibility(false)
-            launchNotice = ""
             try await loginScreen()
         } catch { launchNotice = error.localizedDescription }
     }
@@ -131,6 +133,13 @@ private final class SessionSlot: @unchecked Sendable {
             return
         }
         let old = client, previous = currentSlot
+        // The old session can still receive acknowledgements during sign-in.
+        // Keep its Keychain slot until the last local snapshot is durable.
+        if let old {
+            do { try await old.saveForUserAction() }
+            catch { next.finish(revoked:false); throw error }
+            guard token == attempt, old === client else { next.finish(revoked:false); return }
+        }
         previous?.retire()
         do { try slot.install() }
         catch {
@@ -172,7 +181,9 @@ private final class SessionSlot: @unchecked Sendable {
         guard let active = client else { return }
         active.confirm(ui("Выйти из Такта?"),detail:ui("Для повторного входа потребуется пароль или другой способ входа."),button:ui("Выйти")) {
             active.perform {
-                try await active.waitForWrites()
+                guard active.currentRecipient else { return }
+                try await active.saveForUserAction()
+                guard active.currentRecipient else { return }
                 try await active.api.send("auth/logout",.post,[:])
                 active.finish(revoked:false)
             }
@@ -220,7 +231,11 @@ private final class SessionSlot: @unchecked Sendable {
         guard let client = state?.client else { return .terminateNow }
         Task {
             do {
-                try await client.waitForWrites()
+                try await client.saveForUserAction()
+                guard state?.client === client else {
+                    sender.reply(toApplicationShouldTerminate:false)
+                    return
+                }
                 if client.call.busy { client.call.end() }
                 sender.reply(toApplicationShouldTerminate:true)
             } catch {
