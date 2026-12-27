@@ -10,7 +10,12 @@ object NotificationReadState {
   private fun preferences(context: Context) = context.getSharedPreferences("takt_notification_reads", Context.MODE_PRIVATE)
   private fun key(user: Long, chat: Long) = "$user:$chat"
 
-  @Synchronized fun clearAccountNotifications(context: Context) {
+  @Synchronized fun clearAccountNotifications(context: Context, departing: Long) {
+    val registered = TaktFirebaseMessagingService.preferences(context)
+      .getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0L)
+    if (!NotificationAccountPolicy.canClear(registered, departing)) return
+    TaktFirebaseMessagingService.clearPortraits()
+    ConversationNotifications.clearShortcuts(context, departing)
     CallAlerts.clear(context)
     val manager = context.getSystemService(NotificationManager::class.java)
     for (item in manager.activeNotifications) {

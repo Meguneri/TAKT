@@ -4,9 +4,24 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 
 /** History lives only in the existing OS notification, never in a second plaintext disk cache. */
 object ConversationNotifications {
+  fun clearShortcuts(context: Context, user: Long) {
+    if (user <= 0) return
+    try {
+      // Android 11+ can keep a conversation portrait after the shortcut
+      // falls out of the dynamic list. Never touch launcher or other IDs.
+      val flags = ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED
+      val published = ShortcutManagerCompat.getShortcuts(context, flags)
+      val ids = NotificationConversationPolicy.shortcutIds(user, published.map { it.id })
+      if (ids.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, ids)
+    } catch (_: RuntimeException) {
+      // A locked user or unavailable launcher must not prevent logout.
+    }
+  }
+
   fun history(context: Context, user: Long, chat: Long, incoming: NotificationCompat.MessagingStyle.Message): List<NotificationCompat.MessagingStyle.Message> {
     val tag = NotificationConversationPolicy.tag(user, chat) ?: return listOf(incoming)
     val manager = context.getSystemService(NotificationManager::class.java)

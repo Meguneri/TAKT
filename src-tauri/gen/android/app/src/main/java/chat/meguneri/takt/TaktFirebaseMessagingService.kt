@@ -216,8 +216,7 @@ class TaktFirebaseMessagingService : FirebaseMessagingService() {
       if (!refresh) NotificationDeliveryState.record(this, userId, chatId?.toLongOrNull() ?: 0L, messageId)
       return
     }
-    val shortcut = chatId?.let {
-      val shortcutId = "takt-user-$userId-chat-$it"
+    val shortcut = notificationTag?.let { shortcutId ->
       ShortcutInfoCompat.Builder(this, shortcutId)
         .setActivity(ComponentName(this, MainActivity::class.java))
         .setShortLabel(title.take(40))

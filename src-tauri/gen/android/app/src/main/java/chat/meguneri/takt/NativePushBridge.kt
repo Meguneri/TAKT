@@ -133,9 +133,9 @@ class NativePushBridge(private val context: Context) {
       val preferences = TaktFirebaseMessagingService.preferences(context)
       val currentToken = preferences.getString(TaktFirebaseMessagingService.KEY_FCM_TOKEN, null) ?: token
       PushTokenRefreshJob.cancel(context)
-      if (preferences.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0) != user) {
-        TaktFirebaseMessagingService.clearPortraits()
-        NotificationReadState.clearAccountNotifications(context)
+      val previous = preferences.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0)
+      if (previous != user) {
+        NotificationReadState.clearAccountNotifications(context, previous)
         preferences.edit().clearPendingChat().apply()
       }
       preferences.edit()
@@ -153,9 +153,10 @@ class NativePushBridge(private val context: Context) {
   @JavascriptInterface
   fun clearRegistration(): Boolean {
     synchronized(NotificationReadState) {
-      TaktFirebaseMessagingService.clearPortraits()
+      val preferences = TaktFirebaseMessagingService.preferences(context)
+      val previous = preferences.getLong(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID, 0)
       PushTokenRefreshJob.cancel(context)
-      TaktFirebaseMessagingService.preferences(context).edit()
+      preferences.edit()
         .remove(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID)
         .remove(TaktFirebaseMessagingService.KEY_VISIBLE_USER_ID)
         .remove(TaktFirebaseMessagingService.KEY_VISIBLE_CHAT_ID)
@@ -163,7 +164,7 @@ class NativePushBridge(private val context: Context) {
         .remove(TaktFirebaseMessagingService.KEY_DEVICE_ID)
         .remove(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY)
         .apply()
-      NotificationReadState.clearAccountNotifications(context)
+      NotificationReadState.clearAccountNotifications(context, previous)
     }
     return true
   }

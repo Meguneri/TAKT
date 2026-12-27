@@ -63,7 +63,7 @@ class PushTokenRefreshJob : JobService() {
             edit.remove(TaktFirebaseMessagingService.KEY_DEVICE_ID)
               .remove(TaktFirebaseMessagingService.KEY_REGISTRATION_KEY)
               .remove(TaktFirebaseMessagingService.KEY_REGISTERED_USER_ID)
-            NotificationReadState.clearAccountNotifications(this)
+            NotificationReadState.clearAccountNotifications(this, registration.user)
           }
           edit.commit()
         }
