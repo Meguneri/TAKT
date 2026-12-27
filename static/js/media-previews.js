@@ -3,7 +3,7 @@
 
 window.TaktMediaPreviews = ({
   messageArea, motionPreference, make, iconMarkup, previewableAttachmentKind, loadImageSource,
-  attachmentPreviewUrl, attachmentPlaybackUrl, recordUiMetric, waitForClientOperation, isCurrentOutboxItem,
+  attachmentPreviewUrl, attachmentPlaybackUrl, recordUiMetric, recordPreviewRetry, waitForClientOperation, isCurrentOutboxItem,
 }) => {
   const loadFullMediaImage = (image) => {
     const fullUrl = image?.dataset.fullMediaUrl;
@@ -104,7 +104,7 @@ window.TaktMediaPreviews = ({
       // retry after two seconds. Preserve this bound instead of downloading a
       // large original immediately when a nine-photo album fills that queue.
       if (attempt < retryLimit) window.setTimeout(() => {
-        if (current() && !originalVisible()) operation(attempt + 1);
+        if (current() && !originalVisible()) { recordPreviewRetry?.(); operation(attempt + 1); }
       }, 2000 * (attempt + 1));
       else exhausted?.(true);
     };

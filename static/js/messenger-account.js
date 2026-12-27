@@ -142,6 +142,7 @@ window.TaktMessengerAccount = (runtime) => {
   });
 
   const { openAccountSecurity, resetAccountSecurity } = window.TaktAccountSecurityWorkflow({
+    localTiming: runtime.shell.localTiming,
     app, session, realtime, settingsDialog, messageInput, tr, requestJson, requestPasswordChange, openAppDialog, requestAppConfirmation, showToast,
     waitForComposerWrites, startupCache, deleteStartupSnapshot, waitForClientOperation, openConversationDatabase,
     openOutboxDatabase, openComposerDatabase, resetInlineEditDrafts, clearConversationViewport, activeUploadRequests,

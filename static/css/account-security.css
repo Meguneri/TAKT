@@ -256,6 +256,14 @@ html[data-theme="dark"] :is(.auth-dialog .auth-shell,.native-update-shell) butto
 }
 .support-form img { width: 100%; max-height: 180px; object-fit: contain; border-radius: 12px; }
 .support-form .account-security-copy { font-size: .91rem; }
+form.support-form .support-timing {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: .94rem;
+  line-height: 1.4; color: var(--text); cursor: pointer;
+}
+form.support-form .support-timing input[type=checkbox] {
+  width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary);
+}
+.support-form .support-timing-preview { white-space: pre-line; font-variant-numeric: tabular-nums; }
 
 /* Keep the pressed row in place while its first page is being prepared. */
 dialog[data-settings-dialog] .settings-shell > button[aria-busy="true"] {

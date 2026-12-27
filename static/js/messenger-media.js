@@ -6,7 +6,7 @@ window.TaktMessengerMedia = ({
   packagedDesktop, packagedAndroid, packagedMac, nativeShellDetected, motionPreference, mobileLayoutPreference,
   getLocale, getState, getUserId, getActiveChatId, getMenuMessage, getMessages, canReachServer,
   canSaveMessage, syncSavedAction, saveMessage,
-  showToast, requestJson, waitForClientOperation, recordUiMetric, persistMediaDimensions, deletePersistedMediaDimensions,
+  showToast, requestJson, waitForClientOperation, recordUiMetric, recordPreviewRetry, persistMediaDimensions, deletePersistedMediaDimensions,
   enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover, messageAuthorKey,
   playMotion, motionValue, easingValue, openAppDialog, syncCosmosAnimation, releaseConversationEnd,
 }) => {
@@ -35,7 +35,7 @@ window.TaktMessengerMedia = ({
     getMediaPreviewBytes, getMediaPreviewEpoch, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
   } = window.TaktMediaPreviews({
     messageArea, motionPreference, make, iconMarkup, previewableAttachmentKind,
-    loadImageSource, attachmentPreviewUrl, attachmentPlaybackUrl, recordUiMetric,
+    loadImageSource, attachmentPreviewUrl, attachmentPlaybackUrl, recordUiMetric, recordPreviewRetry,
     waitForClientOperation,
     isCurrentOutboxItem: (item) => Number(getActiveChatId()) === Number(item.chatId)
       && Number(getUserId()) === Number(item.userId),

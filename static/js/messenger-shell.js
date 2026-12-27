@@ -90,7 +90,7 @@ window.TaktMessengerShell = (runtime) => {
     syncSavedAction: (...args) => runtime.dialogs.syncSavedAction(...args),
     saveMessage: (message, source) => runtime.dialogs.saveMessage(message, source),
     showToast: (...args) => showToast(...args), requestJson: (...args) => requestJson(...args),
-    waitForClientOperation: (...args) => waitForClientOperation(...args), recordUiMetric: (...args) => recordUiMetric(...args),
+    waitForClientOperation: (...args) => waitForClientOperation(...args), recordUiMetric: (...args) => recordUiMetric(...args), recordPreviewRetry: () => localTiming.retryPreview(),
     persistMediaDimensions: (...args) => runtime.data.persistMediaDimensions(...args),
     deletePersistedMediaDimensions: (...args) => runtime.data.deletePersistedMediaDimensions(...args),
     enqueueOutboxItem: (...args) => runtime.data.enqueueOutboxItem(...args), dismissMobileKeyboard: () => runtime.data.dismissMobileKeyboard(),
@@ -152,15 +152,15 @@ window.TaktMessengerShell = (runtime) => {
     setAuthMode: (mode) => runtime.account.setAuthMode(mode), showAuth: () => runtime.account.showAuth(), wait: (delay) => wait(delay),
   });
 
-  const { flushOperationalMetrics, recordOperationalMetric, recordUiMetric, uploadErrorDimension } = window.TaktClientMetrics({
-    requestJson, getUserId, packagedAndroid, packagedMac, packagedDesktop, nativeShellDetected,
+  const { localTiming, flushOperationalMetrics, recordOperationalMetric, recordUiMetric, uploadErrorDimension } = window.TaktClientMetrics({
+    requestJson, getUserId, getSessionGeneration: runtime.context.getSessionGeneration, packagedAndroid, packagedMac, packagedDesktop, nativeShellDetected,
     clientRelease, mobileLayoutPreference,
   });
 
   return {
     showToast, syncNativeUpdateUI, renderConnectionState, getConnectionState, syncSoundControl, mediaPicker,
     renderMediaPicker, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, deliveryReceipts, retryAfterSeconds,
-    canReachServer, playSound, getDevicePublicKey, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
+    canReachServer, playSound, getDevicePublicKey, localTiming, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
     releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd,
     normalizedImageFile, prepareVideoThumbnail, retainMessageMedia, hasHotsEmoji, stopTyping, openStandaloneMedia,
     compactMessagePreviewText, appendHotsText, quoteNeedsExpansion, compactMediaPreview, mediaDimensionCache,

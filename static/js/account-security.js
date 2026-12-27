@@ -1,7 +1,7 @@
 /* Account controls share the VPS API on desktop, Android and the web. */
 (() => {
   'use strict';
-  window.TaktAccountUI = ({root, request: rawRequest, user, setCsrf, openDialog, confirm, beforeDelete, afterDelete, deleteFailed, tr}) => {
+  window.TaktAccountUI = ({root, localTiming, request: rawRequest, user, setCsrf, openDialog, confirm, beforeDelete, afterDelete, deleteFailed, tr}) => {
     const request = async (url, options = {}) => {
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 20000);
       try { return await rawRequest(url, {...options, signal: controller.signal}); }
@@ -99,10 +99,35 @@
       ]) kind.append(new Option(label, value));
       const subject = control('subject', tr('Логин пользователя','Username'), 'input');
       subject.maxLength = 33; subject.placeholder = '@username'; subject.autocomplete = 'off';
+      // Freeze the local minute when opening the form. Writing a report
+      // must not replace the event with the time taken to describe it.
+      const timing = localTiming?.report();
+      const include = make('input'); include.type = 'checkbox'; include.autocomplete = 'off';
+      const optIn = make('label','support-timing');
+      optIn.append(include, make('span','', tr('Приложить замеры задержек','Attach local timings')));
+      const preview = make('p', 'account-security-copy support-timing-preview');
+      preview.setAttribute('aria-live', 'polite');
+      let timingText = '';
+      if (timing) {
+        const { seconds, source, slow, longest, sends, maxSend, previews } = timing;
+        const lines = [tr('Замеры за последние ' + seconds + ' с', 'Timings for the last ' + seconds + ' s')];
+        if (source) lines.push((source === 'long-animation-frame'
+          ? tr('Кадры от 50 мс', 'Frames of 50 ms or longer') : tr('Задачи от 50 мс','Tasks of 50 ms or longer')) +
+          ' — ' + slow + (slow ? tr(', до ' + longest + ' мс', ', up to ' + longest + ' ms') : ''));
+        if (sends) lines.push(tr('Появление в чате — до ' + maxSend + ' мс. Замеров — ' + sends,
+          'Adding to chat — up to ' + maxSend + ' ms. Samples — ' + sends));
+        lines.push(tr('Повторные загрузки превью — ', 'Preview retries — ') + previews);
+        timingText = lines.join('\n');
+      }
       const change = () => {
+        optIn.hidden = kind.value !== 'bug' || !timing;
+        if (optIn.hidden) include.checked = false;
+        preview.hidden = !include.checked;
+        preview.textContent = include.checked ? timingText : '';
         subject.required = kind.value === 'account';
         subject.parentElement.hidden = !subject.required;
       };
+      include.addEventListener('change', change);
       kind.addEventListener('change', change); change();
       const details = control('details', tr('Что произошло?','What happened?'), 'textarea');
       details.required = true; details.maxLength = 2000; details.rows = 4;
@@ -154,13 +179,20 @@
         'Администратор увидит ваш логин, текст, выбранный снимок и данные приложения',
         'The administrator will see your username, text, selected screenshot and app details') + ' (' + device + '). ' +
         tr('Скройте пароли и личные данные.','Hide passwords and personal information.'));
-      form.append(file, image, attach, remove, disclosure, send);
+      form.append(file, image, attach, remove, optIn, preview, disclosure, send);
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (send.disabled || !current(token) || !form.reportValidity()) return;
         if (!details.value.trim()) { details.focus(); return; }
         const body = new FormData();
-        body.set('kind',kind.value); body.set('details',details.value.trim());
+        const extra = kind.value === 'bug' && include.checked && timingText ? '\n\n' + timingText : '';
+        const text = details.value.trim() + extra;
+        if (text.length > details.maxLength) {
+          notice(tr('Вместе с замерами больше 2000 символов. Сократите описание или уберите замеры.',
+            'The report with timings exceeds 2,000 characters. Shorten the text or uncheck timings.'), true);
+          details.focus(); return;
+        }
+        body.set('kind',kind.value); body.set('details',text);
         body.set('platform',platform); body.set('version',version);
         if (subject.required) body.set('subject',subject.value.trim());
         if (shot) body.set('screenshot',shot,'screen.jpg');

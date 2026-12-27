@@ -15,7 +15,7 @@ window.TaktMessengerData = (runtime) => {
   const {
     showToast, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, deliveryReceipts, retryAfterSeconds,
     canReachServer, playSound, getDevicePublicKey, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
-    releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd,
+    releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, localTiming, animateMessage, scrollConversationToEnd,
     normalizedImageFile, prepareVideoThumbnail, retainMessageMedia, hasHotsEmoji, stopTyping, openStandaloneMedia,
     compactMessagePreviewText, appendHotsText, quoteNeedsExpansion, compactMediaPreview, mediaDimensionCache,
     mediaDimensionCacheLimit, resetMediaCaches, nativeUpdateState, presenceSurfaceActive, cancelStartupJson,
@@ -42,7 +42,7 @@ window.TaktMessengerData = (runtime) => {
     openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,
     getUploadCredentials: () => ({ csrfToken: session.csrfToken, devicePublicKey: getDevicePublicKey() }),
     recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
-    releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
+    releaseObservedMedia, captureSendMotion, localTiming, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
     messageSignature: (...args) => runtime.conversations.messageSignature(...args), isMessageGroupStartAfterRow: (...args) => runtime.conversations.isMessageGroupStartAfterRow(...args),
     syncMessageRowState: (...args) => runtime.conversations.syncMessageRowState(...args), messageRow: (...args) => runtime.conversations.messageRow(...args),
     appendConversationDateDivider: (...args) => runtime.conversations.appendConversationDateDivider(...args),

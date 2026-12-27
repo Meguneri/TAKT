@@ -6,7 +6,7 @@ window.TaktComposerSend = ({
   localComposerDrafts, draftSyncChains, outboxMemory, outboxChannel, outboxTabId, composerKey, captureLocalComposer,
   androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
   writeComposerRecord, writeComposerJournal, listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
-  renderOutboxItem, captureSendMotion, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
+  renderOutboxItem, captureSendMotion, localTiming, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
   clearReply, closeFloatingMenus, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
   messageTextLength, messageTextLimit, waitForClientOperation, openChat, getState, getChatId, getCompressUploads,
   prepareAttachmentForUpload, renderComposerAttachments, clearComposerAttachments, syncHotsComposerPreview,
@@ -75,7 +75,7 @@ window.TaktComposerSend = ({
     };
     return Promise.all(items.map((item) => durableOutboxCopy(item, copyBlob)));
   };
-  const finishComposerTransfer = async (snapshot, beforeRender = null) => {
+  const finishComposerTransfer = async (snapshot, beforeRender = null, onVisible = null) => {
     const items = snapshot.pendingItems;
     if (!items?.length || lostPostingAccess(snapshot)) return;
     const existing = new Set((await listOutboxItems(snapshot.userId)).map((item) => item.clientId));
@@ -125,7 +125,10 @@ window.TaktComposerSend = ({
       && queuedAdditions.length && captureSendMotion?.();
     beforeRender?.();
     if (Number(getState()?.current_user?.id) === snapshot.userId) {
-      queuedAdditions.filter((item) => item.type !== 'operation').forEach((item) => renderOutboxItem(item, true));
+      for (const item of queuedAdditions) {
+        if (item.type === 'operation') continue;
+        if (renderOutboxItem(item, true) && onVisible) { onVisible(); onVisible = null; }
+      }
       if (settleSend) settleSend();
       outboxChannel?.postMessage({ type: 'changed', userId: snapshot.userId, source: outboxTabId });
     }
@@ -148,6 +151,7 @@ window.TaktComposerSend = ({
       messageInput.focus({ preventScroll: true });
       return;
     }
+    const onVisible = localTiming?.beginSend();
     composerSendLocks.add(snapshot.key); syncComposerState(); closeFloatingMenus(); stopTyping(chatId);
     let transferred = false;
     const preparation = { key: snapshot.key, chatId, index: 0, completed: 0, total: snapshot.attachments.length, phase: 'preparing', cancelled: false };
@@ -192,7 +196,7 @@ window.TaktComposerSend = ({
           app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
           if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
         }
-      });
+      }, onVisible);
     } catch (error) {
       if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
       else if (snapshot.key === composerKey(getChatId())) {

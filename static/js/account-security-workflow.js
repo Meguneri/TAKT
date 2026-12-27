@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktAccountSecurityWorkflow = ({
-  app, session, realtime, settingsDialog, messageInput, tr, requestJson, requestPasswordChange, openAppDialog, requestAppConfirmation, showToast,
+  localTiming, app, session, realtime, settingsDialog, messageInput, tr, requestJson, requestPasswordChange, openAppDialog, requestAppConfirmation, showToast,
   waitForComposerWrites, startupCache, deleteStartupSnapshot, waitForClientOperation, openConversationDatabase,
   openOutboxDatabase, openComposerDatabase, resetInlineEditDrafts, clearConversationViewport, activeUploadRequests,
   cancelStartupJson, hasCall, endCurrentCall, cancelVoiceRecording, restartRealtime, scheduleOutboxFlush,
@@ -46,7 +46,7 @@ window.TaktAccountSecurityWorkflow = ({
 
   let accountSecurityUI = null;
   const initializeAccountSecurity = () => accountSecurityUI || (accountSecurityUI = window.TaktAccountUI?.({
-    root: app, user: () => session.serverState?.current_user, tr,
+    root: app, user: () => session.serverState?.current_user, tr, localTiming,
     request: (url, options) => url === '/api/account/password' ? requestPasswordChange(options) : requestJson(url, options),
     setCsrf: (token) => { session.csrfToken = token; window.TaktNativeAppState?.persistSession?.(); },
     openDialog: openAppDialog, confirm: requestAppConfirmation,

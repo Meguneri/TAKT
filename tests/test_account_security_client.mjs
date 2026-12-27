@@ -211,3 +211,60 @@ test('Google linking asks for the Takt password only at confirmation and lets th
     await page.close();
   }
 });
+
+test('support shows the exact optional local diagnostics for bugs and never adds them to another report', async () => {
+  const browser = await chromium.launch({executablePath: resolveAuditBrowser(),headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:320,height:640}});
+    await page.setContent('<main></main>');
+    await page.addStyleTag({path:'static/css/account-security.css'});
+    await page.addScriptTag({content:component});
+    await page.evaluate(() => {
+      window.reports = [];
+      window.stats = {seconds:58, source:'long-animation-frame', slow:5, longest:136, sends:2, maxSend:87, previews:3,
+        name:'PERSONAL',url:'https://private.invalid/'};
+      window.ui = TaktAccountUI({
+        root:document.querySelector('main'), user:()=>({id:1,username:'not-in-diagnostics'}),
+        localTiming:{report:()=>window.stats}, tr:ru=>ru, openDialog:dialog=>dialog.showModal(),
+        request:async(path,options)=>{
+          if (path !== '/api/support') throw new Error('Unexpected request');
+          reports.push(Object.fromEntries(options.body));
+          return {id:reports.length};
+        },
+      });
+      ui.open('feedback');
+    });
+    const preview=page.locator('.support-timing-preview');
+    const include=page.locator('.support-timing input');
+    const entries=page.locator('.support-form textarea');
+    const submit=page.locator('.support-form button[type=submit]');
+    assert.equal(await preview.isVisible(),false);
+    assert.equal(await include.isChecked(),false);
+    await entries.fill('Тест');
+    await include.check();
+    await page.evaluate(()=>{stats.longest=400;});
+    const snapshot=await preview.innerText();
+    assert.match(snapshot,/58 с/); assert.match(snapshot,/136 мс/); assert.match(snapshot,/87 мс/);
+    assert.doesNotMatch(snapshot,/PERSONAL|private\.invalid|not-in-diagnostics|400/);
+    assert.equal(await page.evaluate(()=>reports.length),0);
+    await entries.fill('x'.repeat(2000));
+    await submit.click();
+    assert.equal(await page.evaluate(()=>reports.length),0);
+    assert.equal((await entries.inputValue()).length,2000);
+    assert.match(await page.locator('.account-security-status').innerText(),/2000/);
+    await entries.fill('Набор текста');
+    await submit.click();
+    assert.equal(await page.evaluate(()=>reports[0].details),'Набор текста\n\n'+snapshot);
+    await page.evaluate(()=>ui.open('feedback'));
+    assert.equal(await include.isChecked(),false);
+    await entries.fill('Обычный отчёт');
+    await include.check();
+    await page.locator('select[name=kind]').selectOption('complaint');
+    assert.equal(await include.isVisible(),false);
+    assert.equal(await preview.textContent(),'');
+    await submit.click();
+    assert.equal(await page.evaluate(()=>reports[1].details),'Обычный отчёт');
+    await page.evaluate(()=>{ window.stats=null; ui.open('feedback'); });
+    assert.equal(await include.isVisible(),false);
+  } finally { await browser.close(); }
+});

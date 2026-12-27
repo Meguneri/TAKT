@@ -151,6 +151,7 @@ window.TaktOutboxMessages = ({
       // The composer has already collapsed. Keep the end anchored while the
       // row animates instead of racing native smooth scroll with resize events.
       if (animate) { animateMessage(nextRow); scrollConversationToEnd(false); }
+      return true;
     }
   };
 
