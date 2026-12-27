@@ -75,6 +75,9 @@ window.TaktMessageActions = ({
       message: tr('Сообщение исчезнет у всех участников. Это действие нельзя отменить.', 'The message will disappear for everyone. This action cannot be undone.'),
       acceptLabel: tr('Удалить', 'Delete'), cancelLabel: tr('Отмена', 'Cancel'), tone: 'danger',
     });
+    // Closing a modal restores focus and recomputes the document's inert
+    // state. Let that task finish before relaying out a long conversation.
+    if (confirmed && globalThis.scheduler?.yield) await globalThis.scheduler.yield();
     if (!confirmed || generation !== getSessionGeneration() || Number(getChatId()) !== chatId) return;
     const currentMessage = messagesById.get(String(id));
     if (!currentMessage?.mine || currentMessage.deleted || restricted(chatId)) return;

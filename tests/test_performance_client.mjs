@@ -43,6 +43,34 @@ test('opening a hidden menu skips a forced animation lookup and reopening interr
   assert.equal(reads,before);
 });
 
+test('confirmed deletion yields after modal dismissal and revalidates the active account before removing a row',async()=>{
+  const source=readFileSync(new URL('../static/js/message-actions.js',import.meta.url),'utf8');
+  const window={},calls=[];
+  let resume,generation=1;
+  const scheduler={yield:()=>new Promise(resolve=>{resume=resolve;calls.push('yield');})};
+  vm.runInNewContext(source,{window,scheduler});
+  const mine={id:23,mine:true};
+  const {deleteSelectedMessage}=window.TaktMessageActions({
+    getState:()=>({chats:[{id:1}]}),getChatId:()=>1,getSessionGeneration:()=>generation,
+    getMenuMessage:()=>mine,messagesById:new Map([['23',mine]]),tr:text=>text,
+    closeFloatingMenus(){},requestAppConfirmation:()=>true,
+    removeConversationMessage:()=>calls.push('remove'),enqueueOutboxOperation:()=>calls.push('queue'),
+  });
+  const stale=deleteSelectedMessage();
+  await Promise.resolve();
+  assert.deepEqual(calls,['yield']);
+  generation++;
+  resume();
+  await stale;
+  assert.deepEqual(calls,['yield']);
+  const current=deleteSelectedMessage();
+  await Promise.resolve();
+  assert.deepEqual(calls,['yield','yield']);
+  resume();
+  await current;
+  assert.deepEqual(calls,['yield','yield','remove','queue']);
+});
+
 test('snapshot retention avoids cloning every conversation below its limit and still prunes the oldest', async()=>{
   for(const count of [2,7]) {
     const deleted=[],puts=[];let fullReads=0;

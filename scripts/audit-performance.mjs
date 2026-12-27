@@ -320,12 +320,23 @@ try {
     const started=await page.evaluate(()=>performance.now());
     if(process.env.TAKT_AUDIT_PROFILE){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
     result.history=[];
+    const earlierPages=new Set();
+    const recordEarlierPage=response=>{
+      const url=new URL(response.url());
+      if(response.ok() && url.pathname==='/api/chats/1/messages' && url.searchParams.has('before')) {
+        earlierPages.add(url.searchParams.get('before'));
+      }
+    };
+    page.on('response',recordEarlierPage);
     for(let index=0;index<12;index++) {
       await page.locator('.message-area').evaluate(area=>{area.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true}));area.scrollTop=60;});
       await delay(450);
       const count=await page.locator('.message-row:not(.is-window-retained)').count();
       assert.ok(count<=72,`Unbounded DOM: ${count}`);result.history.push(count);
     }
+    page.off('response',recordEarlierPage);
+    result.earlierPages=earlierPages.size;
+    assert.ok(result.earlierPages>0,`${name}: scroll never reached an earlier server page`);
     assert.equal(await page.evaluate(()=>window.auditAudio.isConnected&&!window.auditAudio.paused&&window.auditAudio.currentTime>0),true,'Windowing interrupted voice playback');
     assert.equal(await page.evaluate(()=>window.auditAudio.closest('.message-row').classList.contains('is-window-retained')),true);
     await page.evaluate(()=>window.auditAudio.pause());
