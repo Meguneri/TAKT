@@ -51,3 +51,17 @@ def test_apply_preserves_configuration_and_skips_unknown_files(tmp_path):
  m.apply_plan(records,data,releases)
  assert not (releases/'0000000').exists()
  assert next((tmp_path/'release-configs').iterdir()).read_text()=='secret configuration'
+
+
+def test_split_backup_parent_is_never_an_old_backup_candidate(tmp_path):
+    data, releases = fixture(tmp_path)
+    folder = data / "backups"
+    for index in range(5):
+        path = folder / f"{index}.takt-backup.zip"
+        path.write_bytes(b"synthetic")
+        os.utime(path, (index, index))
+    parts = folder / "split.takt-backup.parts"
+    parts.mkdir()
+    os.link(folder / "0.takt-backup.zip", parts / "parent.zip")
+    candidates = m.plan(data, releases, releases / "current", now=100 * m.DAY)
+    assert [Path(item["path"]).name for item in candidates] == ["1.takt-backup.zip"]

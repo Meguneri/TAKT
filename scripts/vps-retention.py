@@ -34,7 +34,7 @@ def plan(data, releases, current, protected=(), now=None):
     keep = retained_backups(files, now)
     # Without three complete archives, never prune recovery points.
     if len(keep) >= 3:
-        candidates += [(p, 'old-backup') for p in files if p not in keep]
+        candidates += [(p, 'old-backup') for p in files if p not in keep and p.stat().st_nlink == 1]
     packages = {}
     downloads = data / 'downloads'
     for p in downloads.iterdir():

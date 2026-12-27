@@ -41,10 +41,27 @@ def sha256_file(path: Path) -> str:
         return _sha256_stream(stream)
 
 
-def verify_sqlite_file(path: Path) -> dict[str, int | str]:
+def _require_standalone(database: Path) -> None:
+    # Never attach a prior database's journal or WAL to a newly restored file.
+    # Do not remove sidecars, even empty ones. They may belong to another writer.
+    if any(os.path.lexists(str(database) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+        raise MaintenanceError("SQLite sidecars are present. Stop all writers and check the database before recovery.")
+
+
+def _readonly_database(path: Path, *, standalone: bool) -> sqlite3.Connection:
+    uri = path.resolve().as_uri() + "?mode=ro"
+    if standalone:
+        _require_standalone(path)
+        # Only a private snapshot or a confirmed offline restore target can use
+        # immutable mode. It prevents opening an idle WAL database from creating SHM.
+        uri += "&immutable=1"
+    return sqlite3.connect(uri, uri=True, timeout=30)
+
+
+def verify_sqlite_file(path: Path, *, standalone: bool = False) -> dict[str, int | str]:
     if not path.is_file():
         raise MaintenanceError(f"SQLite database is missing: {path}")
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = _readonly_database(path, standalone=standalone)
     try:
         integrity = str(connection.execute("PRAGMA integrity_check").fetchone()[0])
         if integrity != "ok":
@@ -69,7 +86,7 @@ def create_sqlite_snapshot(connection: sqlite3.Connection, destination: Path) ->
             snapshot.commit()
         finally:
             snapshot.close()
-        result = verify_sqlite_file(temporary)
+        result = verify_sqlite_file(temporary, standalone=True)
         os.chmod(temporary, 0o600)
         os.replace(temporary, destination)
         return result
@@ -98,7 +115,7 @@ def _upload_files(upload_folder: Path) -> Iterable[tuple[Path, PurePosixPath]]:
 
 
 def _database_blob_references(database: Path) -> set[str]:
-    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    connection = _readonly_database(database, standalone=True)
     try:
         tables = {str(row[0]) for row in connection.execute(
             "SELECT name FROM sqlite_schema WHERE type = 'table'"
@@ -120,7 +137,9 @@ def _zip_entry_digest(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> str:
         return _sha256_stream(stream)
 
 
-def create_backup(database: Path, uploads: Path, destination: Path) -> dict[str, object]:
+def create_backup(
+    database: Path, uploads: Path, destination: Path, *, _offline_source: bool = False,
+) -> dict[str, object]:
     database, uploads, destination = database.resolve(), uploads.resolve(), destination.resolve()
     if not database.is_file():
         raise MaintenanceError(f"SQLite database is missing: {database}")
@@ -129,7 +148,7 @@ def create_backup(database: Path, uploads: Path, destination: Path) -> dict[str,
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="takt-backup-") as temporary_dir:
         snapshot_path = Path(temporary_dir) / DATABASE_ARCHIVE_PATH
-        source = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=30)
+        source = _readonly_database(database, standalone=_offline_source)
         try:
             database_info = create_sqlite_snapshot(source, snapshot_path)
         finally:
@@ -259,7 +278,7 @@ def verify_backup(archive_path: Path) -> dict[str, object]:
             database_copy = Path(temporary_dir) / DATABASE_ARCHIVE_PATH
             with archive.open(database_path, "r") as source, database_copy.open("wb") as destination:
                 shutil.copyfileobj(source, destination, length=1024 * 1024)
-            database_info = verify_sqlite_file(database_copy)
+            database_info = verify_sqlite_file(database_copy, standalone=True)
             archived_uploads = {path for path, _, _ in normalized_uploads}
             missing = sorted(_database_blob_references(database_copy) - archived_uploads)
             if missing:
@@ -303,13 +322,15 @@ def restore_backup(
 ) -> dict[str, object]:
     if not confirm_app_stopped:
         raise MaintenanceError("Restore requires confirmation that the application is stopped")
+    # resolve() would otherwise erase evidence of a symlink at either target.
+    if database.is_symlink() or uploads.is_symlink():
+        raise MaintenanceError("Restore targets must not be symbolic links")
     archive, database, uploads = archive.resolve(), database.resolve(), uploads.resolve()
     if database == archive or uploads == archive or uploads in archive.parents:
         raise MaintenanceError("Restore archive must be outside the target database and uploads folder")
     if uploads.parent == uploads or database.parent == database or uploads in database.parents:
         raise MaintenanceError("Restore target paths are too broad or overlap")
-    if database.is_symlink() or uploads.is_symlink():
-        raise MaintenanceError("Restore targets must not be symbolic links")
+    _require_standalone(database)
     if uploads.exists() and not uploads.is_dir():
         raise MaintenanceError("Restore uploads target must be a directory")
     verification = verify_backup(archive)
@@ -331,12 +352,14 @@ def restore_backup(
     database_moved = uploads_moved = database_installed = uploads_installed = False
     try:
         _extract_verified_backup(archive, staged_database, staged_uploads)
-        verify_sqlite_file(staged_database)
+        verify_sqlite_file(staged_database, standalone=True)
         if database.exists():
             backup_dir = database.parent / "backups"
             backup_dir.mkdir(parents=True, exist_ok=True)
             pre_restore_backup = backup_dir / f"pre-restore-{token}.takt-backup.zip"
-            create_backup(database, uploads, pre_restore_backup)
+            create_backup(database, uploads, pre_restore_backup, _offline_source=True)
+        _require_standalone(database)
+        if database.exists():
             os.replace(database, old_database)
             database_moved = True
         if uploads.exists():
@@ -347,7 +370,7 @@ def restore_backup(
         os.replace(staged_uploads, uploads)
         uploads_installed = True
         os.chmod(database, 0o600)
-        verify_sqlite_file(database)
+        verify_sqlite_file(database, standalone=True)
     except Exception:
         if database_installed:
             database.unlink(missing_ok=True)

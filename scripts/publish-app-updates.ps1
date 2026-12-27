@@ -72,8 +72,18 @@ $records = foreach ($path in $files) {
         throw 'APK exceeds the installed Android updater limit (150 MiB). Nothing was uploaded.'
     }
     $hash = Get-Sha256 $item.FullName
-    [PSCustomObject]@{ Path = $item.FullName; Name = $item.Name; Hash = $hash; Remote = "/tmp/takt-$deploymentId-$($item.Name)" }
+    [PSCustomObject]@{ Path = $item.FullName; Name = $item.Name; Size = $item.Length; Hash = $hash; Remote = "/tmp/takt-$deploymentId-$($item.Name)" }
 }
+
+# During compressed transport the .xz and unpacked APK coexist in /tmp.
+[long]$packageBytes = 0
+[long]$transferBytes = 0
+foreach ($record in $records) {
+    $packageBytes += $record.Size
+    $transferBytes += $record.Size
+    if ($record.Name.EndsWith('.apk')) { $transferBytes += $record.Size }
+}
+& (Join-Path $PSScriptRoot 'measure-vps-storage.ps1') -Ssh $ssh -KeyPath $KeyPath -Target $Target -Mode apps -TransferBytes $transferBytes -PackageBytes $packageBytes
 
 function Send-CompressedApk($record) {
     $python = Join-Path $repoRoot '.venv\Scripts\python.exe'

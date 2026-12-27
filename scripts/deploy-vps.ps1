@@ -10,6 +10,8 @@ param(
 
     [switch]$SkipRetention,
 
+    [switch]$ApplyRetention,
+
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string]$OverlayFrom,
 
@@ -17,6 +19,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SkipRetention -and $ApplyRetention) { throw 'Choose only one retention policy' }
+if (-not $ApplyRetention) { $SkipRetention = $true }
 
 $gitSshRoot = 'C:\Program Files\Git\usr\bin'
 $addPath = Join-Path $gitSshRoot 'ssh-add.exe'
@@ -76,10 +80,6 @@ current="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.projec
 project="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$container")"
 test -n "$current"
 test -n "$project"
-env_source="$current"
-if [ ! -f "$env_source/.env" ]; then
-  env_source="$(find /opt/takt /srv /root -maxdepth 6 \( -type f -o -type l \) -name .env -printf '%T@ %h\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2-)"
-fi
 test -f "$current/docker-compose.vps.yml"
 printf 'TAKT_DEPLOY_STEP current-release-found path=%s\n' "$current"
 
@@ -100,26 +100,11 @@ else
   printf '%s\n' "$expected_commit" > "$release/.takt-release-commit"
 fi
 test -f "$release/docker-compose.vps.yml"
-if [ -n "$env_source" ] && [ -f "$env_source/.env" ]; then
-  install -m 600 "$env_source/.env" "$release/.env"
-  env_strategy=existing-file
-else
-  umask 077
-  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" |
-    while IFS= read -r item; do
-      case "$item" in
-        TAKT_SECRET_KEY=*|GIPHY_API_KEY=*|TAKT_ALERT_WEBHOOK_URL=*|TAKT_ALERT_WEBHOOK_TOKEN=*|TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH=*|TAKT_VAPID_PUBLIC_KEY=*|TAKT_VAPID_PRIVATE_KEY=*|TAKT_VAPID_SUBJECT=*|TAKT_FCM_SERVICE_ACCOUNT_B64=*|TAKT_AUTH_ORIGIN=*|TAKT_GOOGLE_CLIENT_ID=*|TAKT_GOOGLE_CLIENT_SECRET=*|TAKT_BREACH_CHECK=*)
-          printf '%s\n' "$item"
-          ;;
-      esac
-    done > "$release/.env"
-  grep -q '^TAKT_SECRET_KEY=.' "$release/.env"
-  for optional_name in GIPHY_API_KEY TAKT_ALERT_WEBHOOK_URL TAKT_ALERT_WEBHOOK_TOKEN TAKT_PRIVATE_DOWNLOAD_TOKEN_HASH TAKT_VAPID_PUBLIC_KEY TAKT_VAPID_PRIVATE_KEY TAKT_VAPID_SUBJECT TAKT_FCM_SERVICE_ACCOUNT_B64; do
-    grep -q "^${optional_name}=" "$release/.env" || printf '%s=\n' "$optional_name" >> "$release/.env"
-  done
-  env_strategy=running-container
-fi
-printf 'TAKT_DEPLOY_STEP source-ready env=%s\n' "$env_strategy"
+check_configuration() {
+  printf '%s' '__ENV_HELPER__' | base64 -d | python3 -I - "$1" "$current" "$release" "$project"
+}
+check_configuration stage
+printf 'TAKT_DEPLOY_STEP source-ready\n'
 
 # Check space available to the application user (not ext4's root reserve).
 # Refuse before creating another backup or replacing a healthy container.
@@ -150,6 +135,7 @@ cd "$release"
 docker compose -p "$project" -f docker-compose.vps.yml config -q
 docker compose -p "$project" -f docker-compose.vps.yml build
 check_space before-switch
+check_configuration check
 docker compose -p "$project" -f docker-compose.vps.yml up -d --no-build
 
 health=starting
@@ -200,6 +186,8 @@ $shortCommit = $Commit.Substring(0, 7)
 $localArchive = Join-Path $env:TEMP "takt-source-$shortCommit-$deploymentId.tar.gz"
 $remoteArchive = "/tmp/takt-source-$shortCommit-$deploymentId.tar.gz"
 
+$envHelper = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'vps_env.py')))
+$remoteScript = $remoteScript.Replace('__ENV_HELPER__', $envHelper)
 $remoteScript = $remoteScript.Replace('__COMMIT__', $Commit)
 $remoteScript = $remoteScript.Replace('__SHORT_COMMIT__', $shortCommit)
 $remoteScript = $remoteScript.Replace('__REMOTE_ARCHIVE__', $remoteArchive)
@@ -224,6 +212,19 @@ try {
         & git -C $repoRoot archive --format=tar.gz "--output=$localArchive" $Commit -- @serverSourcePaths
     }
     if ($LASTEXITCODE -ne 0) { throw 'Could not package the deployment commit' }
+
+    [long]$expandedBytes = 0
+    $entries = @(& git -C $repoRoot ls-tree -r -l $Commit -- @serverSourcePaths)
+    if ($LASTEXITCODE -ne 0 -or -not $entries.Count) { throw 'Could not measure the deployment commit' }
+    foreach ($entry in $entries) {
+        if ($entry -notmatch '^100[0-7]{3} blob [0-9a-f]+ +([0-9]+)\t') { throw 'Unexpected deployment file type' }
+        $expandedBytes += [long]$Matches[1] + 4096
+    }
+    $schemaLine = @(& git -C $repoRoot show "${Commit}:app.py" | Where-Object { $_ -match '^DATABASE_SCHEMA_VERSION = [0-9]+$' })
+    if ($LASTEXITCODE -ne 0 -or $schemaLine.Count -ne 1) { throw 'Could not determine the target database schema' }
+    $targetSchema = [int]($schemaLine[0].Split('=')[1].Trim())
+    $archiveBytes = (Get-Item -LiteralPath $localArchive).Length
+    & (Join-Path $PSScriptRoot 'measure-vps-storage.ps1') -Ssh $sshPath -KeyPath $keyPath -Target $Target -Mode server -TransferBytes $archiveBytes -SourceBytes $expandedBytes -TargetSchema $targetSchema
 
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'

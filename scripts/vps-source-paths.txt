@@ -26,6 +26,7 @@ takt_push_queue.py
 takt_account.py
 takt_identity.py
 takt_breach.py
+takt_calls.py
 takt_password_sources.py
 password-screen
 takt_admin.py
@@ -39,5 +40,9 @@ templates
 scripts/takt-data.py
 scripts/export-operational-metrics.py
 scripts/vps-retention.py
+scripts/takt_backup.py
+scripts/backup_rotation.py
+scripts/vps_storage.py
+scripts/vps_env.py
 scripts/repair-image-attachments.py
 scripts/vps-source-paths.txt
