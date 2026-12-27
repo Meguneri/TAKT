@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import re
 import zipfile
 
 import pytest
@@ -79,6 +80,9 @@ def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,mon
     def check(bundle,identifier):
         if fail and bundle==current and (bundle/"version").read_text()=="fresh":
             raise SystemExit("simulated signature failure")
+        version = (bundle/"version").read_text()
+        return native.Verified({"CFBundleVersion":"1" if version=="old" else "2",
+                                "CFBundleShortVersionString":"0.8.210"},"",version)
     monkeypatch.setattr(native,"verify",check)
     monkeypatch.setattr(native,"is_running",lambda:False)
     if fail:
@@ -91,5 +95,134 @@ def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,mon
         assert (current/"version").read_text()=="fresh"
         old = next(tmp_path.glob("previous-*/App.app"))
         assert (old/"version").read_text()=="old"
-        native.swap(old,current,tmp_path,"id")
+        with pytest.raises(SystemExit,match="новее"):
+            native.swap(old,current,tmp_path,"id")
+        assert (current/"version").read_text()=="fresh"
+        native.swap(old,current,tmp_path,"id",rollback=True)
         assert (current/"version").read_text()=="old"
+
+
+def test_signer_uses_apple_chain_and_team_instead_of_display_name(monkeypatch,tmp_path):
+    identifier = native.BUNDLE_ID
+    prefix = f"Identifier={identifier}\nCDHash={'d'*40}\n"
+    commands = []
+    monkeypatch.setattr(native,"run",lambda *argv:commands.append(argv))
+    def sign(lines):
+        monkeypatch.setattr(native,"output",lambda *a,**kw:prefix+lines)
+        return native.signing_info(tmp_path,identifier)
+    assert sign("Signature=adhoc\nTeamIdentifier=not set") == ("","d"*40)
+    assert not commands
+    assert sign("Authority=Developer ID Application: Test\nTeamIdentifier=ABCDEFGHI2") == ("ABCDEFGHI2","d"*40)
+    command = commands.pop()
+    requirement = command[command.index("-R")+1]
+    assert "anchor apple generic" in requirement and "1.2.840.113635.100.6.1.13" in requirement
+    assert 'subject.OU] = "ABCDEFGHI2"' in requirement and f'identifier "{identifier}"' in requirement
+    for invalid in ("Signature=adhoc\nTeamIdentifier=ABCDEFGHI2","Authority=Developer ID Application",
+                    'TeamIdentifier=ABCDEFGHI2"\n','TeamIdentifier=ABCDEFGHI2\nTeamIdentifier=ABCDEFGHI2',
+                    "Identifier=other\nSignature=adhoc"):
+        with pytest.raises(SystemExit):
+            sign(invalid)
+    assert not commands
+
+
+@pytest.mark.parametrize("rollback",[True,False])
+@pytest.mark.parametrize("team,key",[("","old"),("OTHERTEAM2","old"),("APPLETEAM1","new"),("APPLETEAM1","")])
+def test_signer_or_update_key_cannot_be_replaced_even_by_rollback(tmp_path,monkeypatch,rollback,team,key):
+    current = tmp_path / "App.app"
+    candidate = tmp_path / "candidate.app"
+    current.mkdir()
+    candidate.mkdir()
+    meta = {"CFBundleVersion":"10","CFBundleShortVersionString":"0.8.210","SUPublicEDKey":"old"}
+    other = {**meta,"SUPublicEDKey":key}
+    if not key:
+        other.pop("SUPublicEDKey")
+    def verified(bundle,identifier):
+        if bundle==current:
+            return native.Verified(meta,"APPLETEAM1","current")
+        return native.Verified(other,team,"candidate")
+    monkeypatch.setattr(native,"verify",verified)
+    monkeypatch.setattr(native,"is_running",lambda:False)
+    with pytest.raises(SystemExit):
+        native.swap(candidate,current,tmp_path,"id",rollback=rollback)
+    assert current.is_dir() and candidate.is_dir() and not list(tmp_path.glob("previous-*"))
+
+
+def test_update_requires_non_decreasing_versions_and_preserves_key():
+    old = {"CFBundleVersion":"42","CFBundleShortVersionString":"0.8.210","SUPublicEDKey":"key"}
+    signed = native.Verified(old,"APPLETEAM1","current")
+    native.compatible(signed,{**old,"CFBundleVersion":"43"},signed.team)
+    older = {**old,"CFBundleVersion":"44","CFBundleShortVersionString":"0.8.209"}
+    with pytest.raises(SystemExit):
+        native.compatible(signed,older,signed.team)
+    native.compatible(signed,older,signed.team,rollback=True)
+
+
+def test_private_build_folder_refuses_link_and_shared_writes(tmp_path):
+    cache = tmp_path / "cache"
+    native.private_folder(cache)
+    link = tmp_path / "link"
+    link.symlink_to(cache)
+    with pytest.raises(SystemExit):
+        native.private_folder(link)
+    cache.chmod(0o770)
+    with pytest.raises(SystemExit):
+        native.private_folder(cache)
+
+
+def test_mac_dictionary_covers_native_labels_only():
+    languages = {}
+    for lang in ["ru","en"]:
+        path = ROOT / "macOS" / "Resources" / f"{lang}.lproj" / "Localizable.strings"
+        entries = path.read_text(encoding="utf8").splitlines()
+        labels = {}
+        for line in entries:
+            key,sep,value = line.removesuffix(";").partition(" = ")
+            key = json.loads(key)
+            assert sep and key not in labels
+            labels[key] = json.loads(value)
+        languages[lang] = labels
+    assert set(languages["ru"]) == set(languages["en"])
+    for file in (ROOT/"macOS/Sources").glob("Takt*/*.swift"):
+        for line in file.read_text(encoding="utf8").splitlines():
+            if line.lstrip().startswith("//"):
+                continue
+            for label in re.findall(r'"((?:[^"\\\n]|\\.)*[а-яА-ЯёЁ](?:[^"\\\n]|\\.)*)"',line):
+                assert json.loads('"'+label+'"') in languages["en"], (file.name,label)
+    assert languages["en"]["Закрыть хранилище"]=="Lock vault"
+    assert languages["en"]["Заблокировать"]=="Block"
+
+
+def test_checked_native_build_can_be_installed_once_without_rebuilding(tmp_path,monkeypatch):
+    store = tmp_path / ".takt-native"
+    folder = store / "candidate-abc"
+    folder.mkdir(parents=True)
+    current = tmp_path / native.NAME
+    build = folder / current.name
+    build.mkdir()
+    meta = {"version":"0.8.210","revision":10,"commit":"a"*40}
+    props = native.info(meta,native.options([]))
+    identifier = props["CFBundleIdentifier"]
+    signed = native.Verified(props,"","1"*40)
+    monkeypatch.setattr(native,"verify",lambda *a:signed)
+    monkeypatch.setattr(native,"is_running",lambda:False)
+    with pytest.raises(SystemExit):
+        native.install_built(store,current,meta,identifier)
+    native.record_build(folder,build,meta,identifier)
+    with pytest.raises(SystemExit):
+        native.install_built(store,current,{**meta,"commit":"b"*40},identifier)
+    monkeypatch.setattr(native,"verify",lambda *a:signed._replace(code_hash="2"*40))
+    with pytest.raises(SystemExit):
+        native.install_built(store,current,meta,identifier)
+    checks = iter([signed,signed._replace(code_hash="2"*40)])
+    monkeypatch.setattr(native,"verify",lambda *a:next(checks))
+    with pytest.raises(SystemExit):
+        native.install_built(store,current,meta,identifier)
+    assert build.is_dir() and not current.exists()
+    monkeypatch.setattr(native,"verify",lambda *a:signed)
+    native.install_built(store,current,meta,identifier)
+    assert current.is_dir() and not build.exists()
+    with pytest.raises(SystemExit):
+        native.install_built(store,current,meta,identifier)
+    for flags in [["--build-only"],["--identity","other"],["--rollback"],["--build-number","1"]]:
+        with pytest.raises(SystemExit):
+            native.options(["--install-built",*flags])

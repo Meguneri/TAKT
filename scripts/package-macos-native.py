@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 from urllib.parse import urlsplit
 import zipfile
 
@@ -73,6 +74,8 @@ def validate(names):
                 "src-tauri/src/private_transport.rs", RUST + "/Cargo.lock", "crypto/takt-mls/src/lib.rs",
                 "static/images/cosmos-real-sky-fast.jpg", "src-tauri/icons/icon.icns",
                 "static/packs/takt/catalog.json","static/packs/hots/catalog.json","static/packs/emoji.json"}
+    required.update(f"macOS/Resources/{language}.lproj/{table}.strings"
+                    for language in ("ru","en") for table in ("InfoPlist","Localizable"))
     check(required.issubset(names), "В комплекте отсутствуют необходимые файлы")
     destinations = [resource(n).casefold() for n in names if resource(n)]
     check(len(destinations) == len(set(destinations)), "Совпадают имена ресурсов")
@@ -158,6 +161,7 @@ def info(meta,args):
         "CFBundleExecutable":BINARY, "CFBundleIconFile":"Takt.icns", "CFBundlePackageType":"APPL",
         "CFBundleIdentifier":BUNDLE_ID + suffix, "CFBundleDisplayName":"Такт Native" + (" Review" if suffix else ""),
         "CFBundleName":"Такт Native" + (" Review" if suffix else ""), "CFBundleDevelopmentRegion":"ru",
+        "CFBundleLocalizations":["ru","en"],
         "CFBundleInfoDictionaryVersion":"6.0", "CFBundleVersion":str(version),
         "CFBundleShortVersionString":meta["version"], "TaktSource":meta["commit"],
         "NSPrincipalClass":"NSApplication", "LSMinimumSystemVersion":"14.0", "NSHighResolutionCapable":True,
@@ -201,13 +205,66 @@ def codesign(path,identity,entitlements=None):
     run(*args,path)
 
 
+class Verified(NamedTuple):
+    properties: dict
+    team: str
+    code_hash: str
+
+
+def signing_info(bundle,identifier):
+    details = output("codesign","-dv","--verbose=4",bundle,stderr=subprocess.STDOUT)
+    fields = {}
+    for line in details.splitlines():
+        key,sep,value = line.partition("=")
+        if sep and key in ("Identifier","TeamIdentifier","CDHash","Signature"):
+            check(key not in fields, "Неоднозначные сведения о подписи приложения")
+            fields[key] = value.strip()
+    check(fields.get("Identifier") == identifier,"Подпись относится к другому приложению")
+    code_hash = fields.get("CDHash","")
+    check(re.fullmatch(r"[0-9a-fA-F]{40,64}",code_hash),"Не удалось сверить подпись приложения")
+    team = fields.get("TeamIdentifier","")
+    if fields.get("Signature") == "adhoc":
+        check(team in ("","not set"),"Некорректная локальная подпись")
+        return "",code_hash
+    check(re.fullmatch(r"[A-Z0-9]{10}",team),"Не удалось подтвердить команду разработчика")
+    # Validate the signing chain and certificate extensions, not the visible
+    # certificate name. A renewed Developer ID for the same team is valid.
+    requirement = ('=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+                   'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+                   f'and certificate leaf[subject.OU] = "{team}" and identifier "{identifier}"')
+    run("codesign","--verify","--strict","-R",requirement,bundle)
+    return team,code_hash
+
+
 def verify(bundle,identifier):
     check(not bundle.is_symlink() and bundle.is_dir(), "Проверьте папку приложения")
+    run("codesign","--verify","--strict","--deep",bundle)
+    team,code_hash = signing_info(bundle,identifier)
     props = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
     check(props["CFBundleIdentifier"] == identifier and props["CFBundleExecutable"] == BINARY,
           "Найдено другое приложение, замена отменена")
-    run("codesign","--verify","--strict","--deep",bundle)
-    return props
+    check(re.fullmatch(r"[1-9][0-9]{0,8}",props["CFBundleVersion"]) and
+          re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",props["CFBundleShortVersionString"]),
+          "Проверьте версию установленного приложения")
+    if "SUFeedURL" in props or "SUPublicEDKey" in props:
+        check(team,"Для автоматических обновлений требуется Developer ID")
+        updater(props.get("SUFeedURL"),props.get("SUPublicEDKey"),team,identifier.endswith(".review"))
+    return Verified(props,team,code_hash)
+
+
+def compatible(installed,properties,team,rollback=False):
+    old = installed.properties
+    if installed.team:
+        check(team == installed.team, "Нужна подпись Developer ID той же команды Apple")
+    if "SUPublicEDKey" in old:
+        check(old["SUPublicEDKey"] == properties.get("SUPublicEDKey"),
+              "Смена или отключение ключа обновлений не разрешены")
+    if not rollback:
+        def version(data):
+            return tuple(map(int,data["CFBundleShortVersionString"].split(".")))
+        check(int(old["CFBundleVersion"]) <= int(properties["CFBundleVersion"])
+              and version(old) <= version(properties),
+              "Версия на Mac новее. Для возврата используйте --rollback.")
 
 
 def assemble(folder,src,build,meta,properties,args):
@@ -258,7 +315,11 @@ def assemble(folder,src,build,meta,properties,args):
     entitlements_path = folder / "native.entitlements"
     entitlements_path.write_bytes(plistlib.dumps(entitlements))
     codesign(bundle,args.identity,entitlements_path)
-    verify(bundle,properties["CFBundleIdentifier"])
+    signed = verify(bundle,properties["CFBundleIdentifier"])
+    check(signed.properties == properties,"Сведения о сборке изменились")
+    check(bool(signed.team) == (args.identity != "-"),"Неожиданный способ подписи приложения")
+    if args.profile:
+        check(signed.team == team,"Подпись и профиль принадлежат разным командам Apple")
     return bundle
 
 
@@ -272,19 +333,22 @@ def is_running():
     return result.returncode == 0
 
 
-def swap(source,current,store,identifier):
+def swap(source,current,store,identifier,rollback=False,expected=None):
     # current and store must lie on the same volume. Restore even when
     # post-install verification fails. Preserve the candidate for diagnosis.
-    verify(source,identifier)
+    candidate = verify(source,identifier)
+    check(expected is None or candidate == expected,"Проверенная сборка изменилась")
     check(not is_running(),"Закройте Такт Native через ⌘Q и повторите команду. Сборка сохранена.")
     previous = None
     if current.exists() or current.is_symlink():
-        verify(current,identifier)
+        check(not source.samefile(current),"Сборка уже установлена")
+        installed = verify(current,identifier)
+        compatible(installed,candidate.properties,candidate.team,rollback)
         previous = Path(tempfile.mkdtemp(prefix="previous-",dir=store)) / current.name
         os.rename(current,previous)
     try:
         os.rename(source,current)
-        verify(current,identifier)
+        check(verify(current,identifier) == candidate, "Подпись приложения изменилась при переносе")
     except BaseException:
         if current.exists() and not source.exists():
             os.rename(current,source)
@@ -296,6 +360,46 @@ def swap(source,current,store,identifier):
     print("Готово",current)
 
 
+def private_folder(folder):
+    folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+    check(not folder.is_symlink() and folder.is_dir() and folder.stat().st_uid == os.getuid()
+          and not folder.stat().st_mode & 0o022,
+          "Папка сборки должна принадлежать вам, без ссылки и записи для других пользователей")
+
+
+def record_build(folder,bundle,meta,identifier):
+    signed = verify(bundle,identifier)
+    receipt = {"source":meta["commit"],"code":signed.code_hash,"team":signed.team}
+    with (folder / "checked.json").open("x",encoding="utf-8") as handle:
+        json.dump(receipt,handle)
+
+
+def install_built(store,current,meta,identifier):
+    # Reuse only the user's checked local build from this kit and this channel.
+    # Receipts select a code hash, never a path supplied by the receipt.
+    candidates = []
+    for folder in store.glob("candidate-*"):
+        receipt = folder / "checked.json"
+        bundle = folder / current.name
+        if folder.is_symlink() or not folder.is_dir() or receipt.is_symlink() or not receipt.is_file():
+            continue
+        if not bundle.is_dir() or bundle.is_symlink():
+            continue
+        check(receipt.stat().st_size <= 2048,"Проверьте запись об испытанной сборке")
+        record = json.loads(receipt.read_text(encoding="utf-8"))
+        if record["source"] == meta["commit"]:
+            candidates.append((receipt.stat().st_mtime_ns,bundle,record))
+    check(candidates,"Для этой версии сначала выполните --build-only")
+    _,bundle,record = max(candidates,key=lambda item:item[0])
+    signed = verify(bundle,identifier)
+    check(signed.properties.get("TaktSource") == meta["commit"]
+          and signed.properties["CFBundleShortVersionString"] == meta["version"]
+          and signed.code_hash == record["code"] and signed.team == record["team"],
+          "Подпись или источник проверенного приложения изменились")
+    swap(bundle,current,store,identifier,expected=signed)
+
+
+
 def install(source,meta,args,props):
     check(platform.system() == "Darwin" and platform.machine() in ("arm64","x86_64"),
           "Запустите на Mac с macOS 14 или новее")
@@ -303,39 +407,36 @@ def install(source,meta,args,props):
     name = application_name(args)
     apps = Path.home() / "Applications"
     store = apps / (".takt-native-review" if args.private_review else ".takt-native")
-    store.mkdir(parents=True,exist_ok=True,mode=0o700)
-    check(not store.is_symlink(),"Неожиданная ссылка вместо папки установки")
+    private_folder(store)
     current = apps / name
-    lock = (store / "install.lock").open("ab")
-    with lock:
+    descriptor = os.open(store / "install.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor,"wb") as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("Другая сборка уже выполняется")
         identifier = props["CFBundleIdentifier"]
+        if args.install_built:
+            install_built(store,current,meta,identifier)
+            return
         if args.rollback:
             candidates = [p / name for p in store.glob("previous-*")
                           if not p.is_symlink() and (p / name).is_dir()]
             check(candidates,"Предыдущих версий пока нет")
-            swap(max(candidates,key=lambda p:p.parent.stat().st_mtime_ns),current,store,identifier)
+            swap(max(candidates,key=lambda p:p.parent.stat().st_mtime_ns),current,store,identifier,rollback=True)
             return
-        if current.exists() and not args.build_only:
+        if (current.exists() or current.is_symlink()) and not args.build_only:
             installed = verify(current,identifier)
-            check(int(installed["CFBundleVersion"]) <= int(props["CFBundleVersion"]),
-                  "Версия на Mac новее. Для возврата используйте --rollback.")
-            # A signed distribution channel must not accidentally switch back
-            # to an unsigned local build with another Keychain identity.
-            signing = subprocess.check_output(["codesign","-dv","--verbose=4",str(current)],stderr=subprocess.STDOUT)
-            if b"Authority=Developer ID Application" in signing:
-                check(args.identity != "-", "Повторите обновление с прежней подписью Developer ID")
-            if "SUPublicEDKey" in installed:
-                check(installed["SUPublicEDKey"] == props.get("SUPublicEDKey"), "Изменение ключа обновлений не разрешено")
+            # Check intended channel before the expensive build. swap() also
+            # verifies the actual team and channel after signing and on rollback.
+            compatible(installed,props,installed.team if args.identity != "-" else "")
         sdk = output("xcrun","--sdk","macosx","--show-sdk-version")
         check(int(sdk.split(".")[0]) >= 14,"Нужен SDK macOS 14 или новее")
         swift = output("xcrun","--find","swift")
         print(output(swift,"--version"),"· SDK",sdk,flush=True)
         cache = Path.home() / "Library/Caches/Takt-native" / (platform.machine()+("-review" if args.private_review else ""))
-        cache.mkdir(mode=0o700,parents=True,exist_ok=True)
+        private_folder(cache.parent)
+        private_folder(cache)
         disk = shutil.disk_usage(cache).free / (1024**3)
         print(f"Свободно {disk:.2f} ГиБ. Состояние установленных приложений не меняется до проверки.",flush=True)
         check(disk >= (3.5 if args.private_review else 1.25), "Недостаточно места для подготовки сборки")
@@ -365,7 +466,9 @@ def install(source,meta,args,props):
         candidate = Path(tempfile.mkdtemp(prefix="candidate-",dir=store))
         bundle = assemble(candidate,src,build,meta,props,args)
         if args.build_only:
+            record_build(candidate,bundle,meta,identifier)
             print("Проверенная сборка",bundle)
+            print("Для установки повторите команду с --install-built вместо --build-only")
         else:
             swap(bundle,current,store,identifier)
 
@@ -375,6 +478,7 @@ def options(argv):
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument("--inspect",action="store_true",help="Проверить содержимое без сборки")
     commands.add_argument("--build-only",action="store_true",help="Собрать и проверить без замены приложения")
+    commands.add_argument("--install-built",action="store_true",help="Установить проверенный результат --build-only из этого комплекта")
     commands.add_argument("--rollback",action="store_true",help="Вернуть последнюю сохранённую сборку")
     commands.add_argument("--extract-to",type=Path,metavar="DIR",help="Только распаковать исходники в новую папку")
     parser.add_argument("--private-review",action="store_true",help="Изолированная сборка с тестовой поддержкой OpenMLS")
@@ -386,6 +490,9 @@ def options(argv):
     parser.add_argument("--build-number",type=int,metavar="N")
     parser.add_argument("--jobs",type=int,choices=range(1,9),default=3)
     args = parser.parse_args(argv)
+    if args.install_built or args.rollback:
+        check(not any([args.identity != "-",args.feed,args.public_key,args.profile,args.domain,args.build_number]),
+              "Для готовой сборки параметры подписания и версии не применяются")
     check(bool(args.profile) == bool(args.domain),"Для ключей входа укажите домен и профиль вместе")
     check(args.build_number is None or 0 < args.build_number <= 999999999,"Проверьте номер сборки")
     return args
