@@ -1,4 +1,30 @@
 import assert from 'node:assert/strict';
+import {settleAuditLayout} from './audit-layout-settled.mjs';
+
+const readingPosition = page => page.locator('.message-area').evaluate(area => {
+  const clip = area.getBoundingClientRect();
+  for (const row of area.querySelectorAll('.message-row[data-message-id]:not(.is-window-retained)')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > clip.top + 1 && rect.top < clip.bottom) {
+      return {id:row.dataset.messageId, offset:rect.top - clip.top,
+        remaining:area.scrollHeight - area.scrollTop - area.clientHeight, height:area.clientHeight};
+    }
+  }
+  return null;
+});
+
+const samePosition = (a,b) => Boolean(a && b && a.id === b.id && Math.abs(a.offset - b.offset) <= 1);
+
+// Retaining both endpoints is insufficient if the resize observer has
+// already dragged the reader back to the selected text at the live end.
+export async function clearSelectionAtReadingPosition(page) {
+  const before = await readingPosition(page);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await settleAuditLayout(code => page.evaluate(code));
+  const after = await readingPosition(page);
+  const stable = samePosition(before,after) && before.remaining > before.height && after.remaining > after.height;
+  return {before, after, stable};
+}
 
 // A real pointer drag and a selection across four messages exercise different
 // paths. Keep both separate from the subsequent virtual-window movement.
@@ -35,14 +61,21 @@ export async function exerciseChatInteractions({page,area,row,mobile,phase,delay
   };
   await area.evaluate(e => e.scrollTop = 600);
   await delay(250);
+  await settleAuditLayout(code => page.evaluate(code));
+  const beforeSwitch = await readingPosition(page);
   await phase('switch', () => openCard(3));
   await phase('return', () => openCard(1));
+  await settleAuditLayout(code => page.evaluate(code));
+  result.switchPosition = {before:beforeSwitch, after:await readingPosition(page)};
+  assert.ok(samePosition(beforeSwitch,result.switchPosition.after), 'Switching chats changed the reading position');
   const end = async () => {
     for (let i=0; i<5; i++) {
       await area.evaluate(e => e.scrollTop = e.scrollHeight);
       await delay(180);
     }
     assert.ok(await area.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight <= 2));
+    assert.ok(await area.evaluate(e => [...e.querySelectorAll('.message-media-open img')]
+      .some(img => img.complete && img.naturalWidth > 0)), 'Photo unavailable after returning to the latest message');
   };
   await phase('end', end);
   await phase('mouseSelection', () => dragVisibleText(page, area));
@@ -68,7 +101,18 @@ export async function exerciseChatInteractions({page,area,row,mobile,phase,delay
     }));
   });
   await phase('deselect', async () => {
-    await page.evaluate(() => { getSelection().removeAllRanges(); delete window.probe.selected; });
+    result.selectionPosition = await clearSelectionAtReadingPosition(page);
+    if (!result.selectionPosition.stable) result.errors.push('Selection scrolling lost the reading position');
+    await page.evaluate(() => { delete window.probe.selected; });
+    if (result.selectionPosition.stable) {
+      const jump = page.locator('[data-conversation-jump-bottom]');
+      assert.ok(await jump.isVisible(), 'Return button disappeared while reading older messages');
+      await jump.click();
+      await page.waitForFunction(() => {
+        const area = document.querySelector('.message-area');
+        return area.scrollHeight - area.scrollTop - area.clientHeight <= 2;
+      });
+    }
     await end();
   });
   const outgoing = page.locator(row + '.outgoing').filter({has:page.locator('.message-body')}).last();

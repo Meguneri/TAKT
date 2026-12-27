@@ -169,7 +169,17 @@ window.TaktConversationViewport = ({
   };
 
   const syncConversationScrollIntent = (remaining, focusedCursor) => {
-    if (followsEnd()) return;
+    if (followsEnd()) {
+      // Extending a native selection can scroll the transcript without
+      // sending a wheel or touch gesture. Do not let the next resize of
+      // the virtual window drag the selection straight back to the end.
+      if (remaining > 72 && !hasActiveEndMotion(Number(getActiveChatId()))) {
+        const selection = window.getSelection?.();
+        if (selection && !selection.isCollapsed && messageArea.contains(selection.anchorNode)
+            && messageArea.contains(selection.focusNode)) releaseConversationEnd();
+      }
+      return;
+    }
     if (remaining > 2) conversationHasLeftEnd = true;
     if (conversationHasLeftEnd && !focusedCursor && remaining <= 2) setFollowsEnd(true);
   };

@@ -266,7 +266,10 @@ window.TaktConversationWindow = ({
     if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
     state.bufferLimit = capacity;
     state.prependCount = increment;
-    state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, visible + increment));
+    // A page arriving at the top should keep the rows we just painted
+    // below the anchor. Dropping that edge rebuilds it on the next scroll.
+    const keep = spacing && oldest ? capacity : visible;
+    state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, keep + increment));
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
     renderMessages(conversationCache.get(chatId), true, false, limit);

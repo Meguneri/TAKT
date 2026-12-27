@@ -8,6 +8,7 @@ import {createServer} from 'node:net';
 import {resolveAuditPython} from './audit-python.mjs';
 import {observeSpoilerClick,settleAuditLayout} from './audit-layout-settled.mjs';
 import {capturePreviewValidation} from './audit-preview-cache.mjs';
+import {clearSelectionAtReadingPosition} from './audit-chat-interactions.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
@@ -380,8 +381,11 @@ try {
     result.selectionWindowRows=await page.locator('.message-row:not(.is-window-retained)').count();
     assert.ok(result.selectionWindowRows<=72+result.selectedRowSpan,
       `Selection retained unrelated invisible history: ${result.selectionWindowRows} rows for a ${result.selectedRowSpan}-row selection`);
-    await page.evaluate(()=>getSelection().removeAllRanges());
+    result.selectionPosition=await clearSelectionAtReadingPosition(page);
+    assert.ok(result.selectionPosition.stable,'Scrolling with a selection or clearing it lost the reading position');
     for(let index=0;index<3;index++){await page.locator('.message-area').evaluate(area=>area.scrollTop=area.scrollHeight);await delay(180);}
+    assert.ok(await page.locator('.message-area').evaluate(area=>area.scrollHeight-area.scrollTop-area.clientHeight<=2),
+      'An explicit return to the latest message after clearing selection did not reach the end');
     // The preceding viewport leaves a burst of incoming messages in this chat.
     // Mount the nearest editable row instead of assuming it is still at the tail.
     const latestOutgoing=async()=>{

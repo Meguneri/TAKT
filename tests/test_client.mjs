@@ -261,7 +261,7 @@ test('chat card actions stay a compact menu and remain inside the viewport at te
   assert.equal(menu.style.top, '100px');
 });
 
-function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) {
+function viewportHarness({ reducedMotion = false, resizeObserver = true, getSelection } = {}) {
   const frames = new Map();
   const listeners = new Map();
   const saved = new Map();
@@ -281,6 +281,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
     scrollTo(options) { this.lastScroll = options; this.scrollTop = options.top; },
     getBoundingClientRect: () => ({ top: 80 }),
     get children() { return rows; },
+    contains: node => rows.includes(node),
     querySelector: (selector) => selector === '.earlier-messages' ? { control: true, dataset: {} } : rows[0],
     querySelectorAll: () => rows,
     addEventListener: (name, callback) => listeners.set(name, callback),
@@ -296,6 +297,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true } = {}) 
       removeItem: key => saved.delete(key),
     },
     window: {
+      getSelection,
       requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
       cancelAnimationFrame: (id) => frames.delete(id),
       setTimeout,
@@ -1560,6 +1562,68 @@ for (const gesture of ['touch', 'scrollbar', 'keyboard']) {
     assert.equal(h.followsEnd(), false);
   });
 }
+
+test('selection scrolling survives resize and deselection until an explicit return to the end', () => {
+  let selection;
+  const h = viewportHarness({ getSelection: () => selection });
+  h.scrollConversationToEnd();
+  selection = {anchorNode:h.row, focusNode:h.row, isCollapsed:false};
+  h.area.scrollTop = 750;
+  h.emit('scroll');
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 750);
+  assert.equal(h.followsEnd(), false);
+  selection = null;
+  h.area.scrollHeight += 320;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 750);
+  assert.equal(h.followsEnd(), false);
+  h.area.scrollTop = h.area.scrollHeight;
+  h.emit('scroll');
+  h.flush();
+  assert.equal(h.followsEnd(), true);
+  h.area.scrollHeight += 80;
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1800);
+});
+
+test('a small image resize and a requested smooth return keep following even with text selected', () => {
+  const h = viewportHarness({ getSelection: () => ({anchorNode:h.row, focusNode:h.row, isCollapsed:false}) });
+  h.scrollConversationToEnd();
+  h.flush();
+  h.area.scrollHeight += 32;
+  h.emit('scroll');
+  h.resize();
+  h.flush();
+  assert.equal(h.area.scrollTop, 1432);
+  h.area.scrollHeight += 360;
+  h.scrollConversationToEnd(true);
+  h.area.scrollTop = 1500;
+  h.emit('scroll');
+  assert.equal(h.followsEnd(), true);
+});
+
+test('a collapsed caret, an outside selection or a detached old chat does not stop end tracking', () => {
+  let selection;
+  const h = viewportHarness({ getSelection: () => selection });
+  h.scrollConversationToEnd();
+  h.flush();
+  for (selection of [
+    {anchorNode:h.row, focusNode:h.row, isCollapsed:true},
+    {anchorNode:h.row, focusNode:{}, isCollapsed:false},
+    {anchorNode:{}, focusNode:{}, isCollapsed:false},
+  ]) {
+    h.area.scrollHeight += 100;
+    h.emit('scroll');
+    h.resize();
+    h.flush();
+    assert.equal(h.followsEnd(), true);
+    assert.equal(h.area.scrollHeight - h.area.clientHeight, h.area.scrollTop);
+  }
+});
 
 test('returning manually to the bottom resumes following', () => {
   const h = viewportHarness();

@@ -659,6 +659,8 @@ test('a costly measured history keeps a full viewport while limiting the next pr
     assert.ok(h.state.end>=viewport+1 && h.state.end<=viewport+3);
     h.flush();
     assert.equal(h.state.prependCount,4);
+    assert.ok(h.state.prependLimit>=h.state.end-h.state.start+h.state.prependCount,
+      'a page prepend must keep the mounted lower edge of the top window');
     assert.ok(h.state.prependLimit>=h.state.prependCount+viewport+1);
     assert.ok(h.state.prependLimit<18+viewport);
     h.area.scrollTop=50000-height;
