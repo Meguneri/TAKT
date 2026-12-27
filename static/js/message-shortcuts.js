@@ -6,6 +6,7 @@ window.TaktMessageShortcuts = ({
   hasSelectedTextWithin, clearMobileMessageSelection, toggleReaction, openMessageMenu,
 }) => {
   let pendingMobileMessageTap = null;
+  let keyboardTapRow = null;
   let pressedMobileMessage = null;
   const clearMobileMessagePress = () => {
     pressedMobileMessage?.classList.remove('is-tap-pressed');
@@ -72,7 +73,9 @@ window.TaktMessageShortcuts = ({
       }
       cancelPendingMobileMessageTap();
       pressMobileMessage(tappedMessage);
-      const tap = { row: tappedMessage, x: event.clientX, y: event.clientY, at: Date.now(), chatId: getChatId(), timer: 0 };
+      const tap = { row: tappedMessage, x: event.clientX, y: event.clientY, at: Date.now(), chatId: getChatId(),
+        closingKeyboard: keyboardTapRow === tappedMessage, timer: 0 };
+      keyboardTapRow = null;
       tap.timer = window.setTimeout(() => {
         if (pendingMobileMessageTap !== tap) return;
         pendingMobileMessageTap = null;
@@ -92,7 +95,17 @@ window.TaktMessageShortcuts = ({
     window.addEventListener('blur', cancelDesktopMenu);
     window.addEventListener('pagehide', cancelDesktopMenu);
     messageArea.addEventListener('scroll', cancelDesktopMenu, { passive: true });
-    messageArea.addEventListener('scroll', cancelPendingMobileMessageTap, { passive: true });
+    // Blurring the composer can scroll the area while the double-tap timer
+    // runs. Remember the row before blur. A real swipe still cancels the tap
+    // in conversation-gestures, as do wheel input and a new target.
+    messageArea.addEventListener('pointerdown', event => {
+      keyboardTapRow = mobileLayoutPreference.matches && document.documentElement.hasAttribute('data-composer-keyboard')
+        ? event.target.closest('.message-row[data-message-id]') : null;
+    }, { passive: true });
+    messageArea.addEventListener('scroll', () => {
+      if (!pendingMobileMessageTap?.closingKeyboard) cancelPendingMobileMessageTap();
+    }, { passive: true });
+    messageArea.addEventListener('wheel', cancelPendingMobileMessageTap, { passive: true });
     document.addEventListener('pointerup', clearMobileMessagePress, { passive: true });
     window.addEventListener('blur', cancelPendingMobileMessageTap);
     window.addEventListener('pagehide', cancelPendingMobileMessageTap);

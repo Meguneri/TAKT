@@ -105,3 +105,46 @@ test('mobile double tap hearts immediately and cancels the single-tap menu', () 
   context.tap({ ...touch(), target: { closest: () => null } });
   assert.equal(calls.filter((item) => item.emoji).length, 1, 'chat cards and empty space do not enter the tap gesture');
 });
+
+test('keyboard reflow preserves a single tap while real scrolling still cancels the menu', () => {
+  const timers = new Set(), listeners = {}, shown = [];
+  const row = { matches: () => false, classList: { add() {}, remove() {} } };
+  const target = { closest: selector => selector === '.message-bubble-stack' ? target
+    : selector === '.message-row[data-message-id]' ? row : null };
+  const events = { addEventListener() {} };
+  let keyboard = true;
+  const document = { ...events, documentElement: { hasAttribute: name => keyboard && name === 'data-composer-keyboard' } };
+  const window = { ...events, setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn) };
+  vm.runInNewContext(source, {document,window});
+  const shortcuts = window.TaktMessageShortcuts({
+    messageArea: {
+      contains: node => node === row,
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    },
+    app: events, mobileLayoutPreference: {matches:true}, getChatId: () => 1,
+    hasSelectedTextWithin: () => false, allowsMobileMessageTap: () => true, openMessageMenu: node => shown.push(node),
+  });
+  shortcuts.bindMessageShortcuts();
+  const emit = type => listeners[type].forEach(fn => fn({target}));
+  const tap = () => {
+    emit('pointerdown');
+    keyboard = false;
+    shortcuts.handleMessageTap({target,clientX:42,clientY:32,preventDefault() {},stopPropagation() {}});
+    emit('scroll');
+  };
+  tap();
+  assert.equal(timers.size, 1);
+  for (const timer of timers) timer();
+  timers.clear();
+  assert.deepEqual(shown, [row]);
+  tap();
+  assert.equal(timers.size, 0);
+  keyboard = true;
+  tap();
+  emit('wheel');
+  assert.equal(timers.size, 0);
+  keyboard = true;
+  tap();
+  shortcuts.cancelPendingMobileMessageTap(); // A swipe exceeded the movement threshold.
+  assert.equal(timers.size, 0);
+});

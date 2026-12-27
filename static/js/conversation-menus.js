@@ -153,17 +153,39 @@ window.TaktConversationMenus = ({
   const choices = [...(picker?.querySelectorAll('[data-message-reaction]') || [])];
   const more = actions?.querySelector('[data-menu-more]');
   const back = actions?.querySelector('[data-menu-back]');
-  let anchorBubble, anchorPoint, placementFrame, leaveTimer;
+  let anchorBubble, anchorPoint, placementFrame, leaveTimer, flyoutTarget;
+  let resetPickerScroll = false, resetActionScroll = false;
   const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
   const isMobileMenu = () => stack.classList.contains('is-mobile');
   const reactionsOpen = () => picker.classList.contains('is-expanded');
-  const setExpanded = expanded => {
+  const cancelLeave = () => {
     clearTimeout(leaveTimer);
+    flyoutTarget = null;
+  };
+  const setExpanded = expanded => {
+    cancelLeave();
+    if (!expanded && isMobileMenu() && reactionsOpen()) {
+      choices.forEach((button, index) => { button.hidden = index > 0; });
+    }
     picker.classList.toggle('is-expanded', expanded);
     reactionMenu.setAttribute('aria-expanded', String(expanded));
     toggleReactions.setAttribute('aria-expanded', String(expanded));
     toggleReactions.setAttribute('aria-label', expanded ? tr('Свернуть реакции', 'Collapse reactions') : tr('Все реакции', 'All reactions'));
-    picker.scrollTop = 0;
+    resetPickerScroll = true;
+  };
+
+  const setMenuMode = mobile => {
+    if (mobile === isMobileMenu()) return false;
+    stack.classList.toggle('is-mobile', mobile);
+    actions.classList.remove('is-expanded');
+    if (mobile) stack.style.setProperty('--reaction-columns', 2);
+    picker.style.removeProperty('left');
+    picker.style.removeProperty('top');
+    picker.setAttribute('role', mobile ? 'group' : 'menu');
+    // Hide the extra rows before showing the stack. Fit the first row to the
+    // measured width in placePhoneMenu once the viewport bounds are known.
+    choices.forEach((button, index) => { button.hidden = mobile && index > 0; });
+    return true;
   };
 
   // Keep the entire phone menu on one side of the selected message. Once
@@ -172,14 +194,15 @@ window.TaktConversationMenus = ({
     const {top, bottom, left, right} = bounds;
     const gap = 8;
     const columns = Math.max(2, Math.floor((width - 12) / 44));
-    stack.style.setProperty('--reaction-columns', columns);
     const expanded = reactionsOpen();
-    choices.forEach((button, index) => {
-      const hidden = !expanded && index >= columns - 1;
-      if (button.hidden !== hidden) button.hidden = hidden;
-    });
+    const fitChoices = () => {
+      stack.style.setProperty('--reaction-columns', columns);
+      choices.forEach((button, index) => {
+        const hidden = !expanded && index >= columns - 1;
+        if (button.hidden !== hidden) button.hidden = hidden;
+      });
+    };
     const edge = anchorBubble.closest('.outgoing') ? bubble.right - width : bubble.left;
-    stack.style.left = clamp(edge, left, right - width) - bounds.x + 'px';
     const above = bubble.top - gap - top;
     const below = bottom - bubble.bottom - gap;
     const room = Math.max(above, below);
@@ -187,7 +210,12 @@ window.TaktConversationMenus = ({
     // entire viewport, in which case anchor the stack near the touch point.
     const beside = room >= 160;
     const limit = beside ? Math.min(room, bottom - top) : bottom - top;
-    picker.style.maxHeight = Math.max(52, limit - 100) + 'px';
+    // A collapsed strip always measures one row. On initial opening, finish
+    // reading all panel heights before writing the column count and position.
+    if (expanded) {
+      fitChoices();
+      picker.style.maxHeight = Math.max(52, limit - 100) + 'px';
+    }
     const strip = picker.offsetHeight + gap;
     let origin;
     if (keepOrigin) {
@@ -202,6 +230,8 @@ window.TaktConversationMenus = ({
     }
     if (!beside && !keepOrigin) origin = Math.min(origin, bottom - strip - actions.scrollHeight - 2);
     origin = clamp(origin, top, bottom - strip - 52);
+    if (!expanded) fitChoices();
+    stack.style.left = clamp(edge, left, right - width) - bounds.x + 'px';
     stack.style.top = origin - bounds.y + 'px';
     const end = beside && origin < bubble.top ? Math.min(bottom, bubble.top - gap) : bottom;
     actions.style.maxHeight = Math.max(0, end - origin - strip) + 'px';
@@ -241,19 +271,19 @@ window.TaktConversationMenus = ({
     };
     const available = Math.max(0, bounds.right - bounds.left);
     const mobile = mobileLayoutPreference.matches || available < 530;
-    if (mobile !== isMobileMenu()) {
-      stack.classList.toggle('is-mobile', mobile);
-      actions.classList.remove('is-expanded');
+    if (setMenuMode(mobile)) {
       setExpanded(false);
-      picker.style.removeProperty('left');
-      picker.style.removeProperty('top');
-      picker.setAttribute('role', mobile ? 'group' : 'menu');
-      if (!mobile) choices.forEach(button => { button.hidden = false; });
       keepOrigin = false;
     }
-    stack.style.maxWidth = available + 'px';
-    if (mobile) placePhoneMenu(bubble, bounds, stack.offsetWidth, keepOrigin);
-    else placeDesktopMenu(bubble, bounds, stack.offsetWidth);
+    stack.style.maxWidth = available < frame.width ? available + 'px' : '';
+    const width = stack.offsetWidth;
+    // Setting scrollTop can force layout. Batch both resets with the first
+    // width measurement and preserve user scroll on viewport-only changes.
+    if (resetPickerScroll) picker.scrollTop = 0;
+    if (resetActionScroll) actions.scrollTop = 0;
+    resetPickerScroll = resetActionScroll = false;
+    if (mobile) placePhoneMenu(bubble, bounds, width, keepOrigin);
+    else placeDesktopMenu(bubble, bounds, width);
   };
   const queuePlacement = () => {
     if (!anchorBubble || placementFrame) return;
@@ -261,7 +291,7 @@ window.TaktConversationMenus = ({
   };
   const setMenuPage = (extra, focus) => {
     actions.classList.toggle('is-expanded', extra);
-    actions.scrollTop = 0;
+    resetActionScroll = true;
     setExpanded(false);
     placeMessageMenu(Boolean(focus));
     focus?.focus({preventScroll:true});
@@ -295,13 +325,31 @@ window.TaktConversationMenus = ({
     reactionMenu.addEventListener('pointerenter', event => {
       if (event.pointerType === 'mouse' && !isMobileMenu()) togglePicker(true, false);
     });
-    // Give the pointer time to cross the seam, including diagonal movement.
-    const cancelLeave = () => clearTimeout(leaveTimer);
+    const armLeave = () => {
+      clearTimeout(leaveTimer);
+      leaveTimer = setTimeout(() => togglePicker(false, false), 230);
+    };
     const scheduleLeave = event => {
       if (event.pointerType !== 'mouse' || isMobileMenu() || !reactionsOpen()) return;
       cancelLeave();
-      leaveTimer = setTimeout(() => togglePicker(false, false), 230);
+      if (event.currentTarget === reactionMenu) {
+        const {left, right, top, bottom} = picker.getBoundingClientRect();
+        flyoutTarget = {left, right, top:Math.min(top, event.clientY) - 8, bottom:Math.max(bottom, event.clientY) + 8,
+          distance:Math.max(0, left - event.clientX, event.clientX - right)};
+      }
+      armLeave();
     };
+    // A slow diagonal to a distant emoji can cross several other action rows.
+    // Extend the grace period only while the pointer approaches the flyout.
+    messageMenu.addEventListener('pointermove', event => {
+      if (!flyoutTarget || event.pointerType !== 'mouse') return;
+      const {left, right, top, bottom, distance} = flyoutTarget;
+      const next = Math.max(0, left - event.clientX, event.clientX - right);
+      if (next < distance && event.clientY >= top && event.clientY <= bottom) {
+        flyoutTarget.distance = next;
+        armLeave();
+      }
+    });
     picker.addEventListener('pointerenter', cancelLeave);
     picker.addEventListener('pointerleave', scheduleLeave);
     reactionMenu.addEventListener('pointerleave', scheduleLeave);
@@ -484,6 +532,7 @@ window.TaktConversationMenus = ({
     }
     anchorBubble = row.querySelector('.message-bubble') || row;
     anchorPoint = coordinates;
+    setMenuMode(mobileLayoutPreference.matches);
     showPopover(messageMenu);
     setMenuPage(false);
     if (!coordinates && target.matches?.('.message-menu-trigger:focus-visible')) {
@@ -494,7 +543,7 @@ window.TaktConversationMenus = ({
 
   const closeMessageMenu = () => {
     keyboardAnchor = null;
-    clearTimeout(leaveTimer);
+    cancelLeave();
     anchorBubble = anchorPoint = null;
     hidePopover(messageMenu);
     messageArea.querySelectorAll('.message-row.has-open-menu').forEach((item) => item.classList.remove('has-open-menu'));
