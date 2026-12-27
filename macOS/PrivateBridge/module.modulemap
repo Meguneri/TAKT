@@ -1,0 +1,5 @@
+module TaktPrivate [system] {
+    header "TaktPrivate.h"
+    link "takt_private_mac"
+    export *
+}

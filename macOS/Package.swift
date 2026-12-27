@@ -1,14 +1,19 @@
 // swift-tools-version: 5.9
 import PackageDescription
+import Foundation
+
+let withPrivateRooms = ProcessInfo.processInfo.environment["TAKT_PRIVATE_REVIEW"] == "1"
+let roomSettings: [SwiftSetting] = withPrivateRooms ? [.define("PRIVATE_REVIEW")] : []
 
 var products: [Product] = [
     .library(name:"TaktCore",targets:["TaktCore"]),
     .executable(name:"TaktContract",targets:["TaktContract"])
 ]
 var targets: [Target] = [
-    .target(name:"TaktCore"),
+    .systemLibrary(name:"TaktPrivate",path:"PrivateBridge"),
+    .target(name:"TaktCore",dependencies:withPrivateRooms ? ["TaktPrivate"] : [],swiftSettings:roomSettings),
     .testTarget(name:"TaktCoreTests",dependencies:["TaktCore"]),
-    .executableTarget(name:"TaktContract",dependencies:["TaktCore"],path:"Checks")
+    .executableTarget(name:"TaktContract",dependencies:["TaktCore"],path:"Checks",swiftSettings:roomSettings)
 ]
 
 #if os(macOS)
@@ -21,6 +26,7 @@ targets += [
         url:"https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-for-Swift-Package-Manager.zip",
         checksum:"a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628"),
     .executableTarget(name:"TaktMac",dependencies:["TaktCore","WebRTC","Sparkle"],
+        swiftSettings:roomSettings,
         linkerSettings:[.linkedFramework("Security"),.linkedFramework("AVFoundation"),
                         .linkedFramework("VideoToolbox"),.linkedFramework("CoreMedia"),
                         .linkedFramework("AudioToolbox"),.linkedLibrary("c++")])

@@ -14,6 +14,9 @@ actor MemoryStorage: LocalStorage {
     static func main() async {
         #if DEBUG
         do {
+            #if PRIVATE_REVIEW
+            if Array(CommandLine.arguments.dropFirst()) == ["--private"] { try await checkPrivate(); return }
+            #endif
             guard CommandLine.arguments.count == 2, let port = UInt16(CommandLine.arguments[1]) else {
                 throw ServiceError("Only the isolated test server is supported")
             }

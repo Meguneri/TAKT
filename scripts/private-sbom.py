@@ -17,6 +17,7 @@ PROFILES = {
     'windows': ('takt-private', 'x86_64-pc-windows-gnullvm'),
     'android': ('takt-private', 'aarch64-linux-android'),
     'macos': ('takt-private', 'aarch64-apple-darwin'),
+    'swiftui': ('takt-private-mac', 'aarch64-apple-darwin'),
     'wasm': ('takt-mls', 'wasm32-unknown-unknown'),
 }
 
@@ -56,7 +57,7 @@ def build(profile):
             ref += '?vcs_url=' + quote('git+' + url.split('?')[0] + '@' + commit, safe='')
             comp['externalReferences'] = [{'type':'vcs','url': 'https://github.com/openmls/openmls/commit/' + commit}]
             comp['purl'] = ref
-        elif src or name not in ('takt-private', 'takt-mls'):
+        elif src or name not in ('takt-private', 'takt-mls', 'takt-private-mac'):
             raise ValueError('Unrecognized dependency source')
         else:
             ref = 'takt:' + name + ':' + version
@@ -67,6 +68,11 @@ def build(profile):
                     continue
                 digest.update(file.relative_to(source).as_posix().encode() + b'\0')
                 digest.update(hashlib.sha256(file.read_bytes()).digest())
+            if name == 'takt-private-mac':
+                for path in ('src-tauri/src/private_transport.rs', 'macOS/PrivateBridge/TaktPrivate.h',
+                             'macOS/PrivateBridge/module.modulemap'):
+                    digest.update(path.encode() + b'\0')
+                    digest.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
             comp['properties'] = [{'name':'takt:production-source-sha256', 'value':digest.hexdigest()}]
         if p.get('license'):
             comp['licenses'] = [{'license': {'name': p['license']}}]

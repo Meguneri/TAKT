@@ -173,7 +173,7 @@ public actor TaktAPI {
         var r = URLRequest(url:url)
         r.httpMethod = method.rawValue
         r.setValue("Takt-macOS/1",forHTTPHeaderField:"User-Agent")
-        r.setValue("feeds-v1",forHTTPHeaderField:"X-Takt-Features")
+        r.setValue("feeds-v1,group-policy-v1",forHTTPHeaderField:"X-Takt-Features")
         r.setValue(login.deviceID,forHTTPHeaderField:"X-Takt-Device-Id")
         r.setValue("Takt macOS",forHTTPHeaderField:"X-Takt-Device-Label")
         if !login.cookie.isEmpty { r.setValue("session=" + login.cookie, forHTTPHeaderField:"Cookie") }
