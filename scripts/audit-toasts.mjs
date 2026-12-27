@@ -62,7 +62,16 @@ try {
     await auditClientScript(page, 'messenger-shell', source => {
       const end = source.lastIndexOf('  return {');
       assert.ok(end > 0);
-      return source.slice(0, end) + 'window.auditShowToast = showToast;\n' + source.slice(end);
+      return source.slice(0, end) + `
+        window.auditShowToast = showToast;
+        let auditSource;
+        window.auditToggleSaved = () => {
+          const {canSaveMessage, saveMessage} = runtime.dialogs;
+          auditSource ??= conversationCache.get(Number(getActiveChatId())).messages.find(
+            m => m.body && !m.attachment && canSaveMessage(m));
+          return saveMessage(auditSource);
+        };
+      ` + source.slice(end);
     });
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
@@ -123,8 +132,13 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value),'Черновик под уведомлением');
-    await page.evaluate(() => window.auditShowToast('Сохранено в «Избранное»', { tone: 'saved' }));
+    // Adding a copy has a star effect. Removing it is the real contextual
+    // confirmation. Use an earlier text row clear of the bottom toast slot.
+    assert.equal(await page.evaluate(() => window.auditToggleSaved()),true);
+    assert.equal(await toast.count(),0,'Saving must not duplicate the star with a toast');
+    assert.equal(await page.evaluate(() => window.auditToggleSaved()),false);
     await toast.waitFor();
+    assert.match(await toast.innerText(),/Удалено из «Избранного»/);
     await page.waitForTimeout(300);
     const position = await toast.evaluate(el => {
       const r = el.getBoundingClientRect();
@@ -165,8 +179,25 @@ try {
     }, initialHeight, { timeout: 2500 });
     await toast.locator('[data-toast-dismiss]').click();
     await page.locator('.mobile-settings-button[data-action="settings"]').evaluate(el=>el.click());
+    await page.locator('[data-settings-dialog][open] [data-settings-page="data"]:visible').click();
     await page.locator('[data-action="clear-cache"]').click();
-    await toast.waitFor();
+    // The storage page reports cache clearing inline. Exercise a genuine
+    // modal toast through Copy diagnostics without writing the real clipboard.
+    await page.locator('[data-cache-result]').filter({hasText:'Кэш очищен'}).waitFor();
+    assert.equal(await toast.count(),0,'The visible cache result must not create a duplicate notice');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator,'clipboard',{value:{async writeText(text) {
+        window.auditCopied = Boolean(JSON.parse(text).web);
+      }}});
+    });
+    const copyDiagnostics = async () => {
+      await page.evaluate(() => {window.auditCopied=false;});
+      await page.locator('[data-settings-dialog][open] [data-action="copy-diagnostics"]').click();
+      await toast.waitFor();
+      assert.equal(await page.evaluate(() => window.auditCopied),true);
+      assert.match(await toast.innerText(),/Техническая информация скопирована/);
+    };
+    await copyDiagnostics();
     assert.equal(await toast.evaluate(el=>el.closest('dialog')?.open),true,'Modal status must remain inside the active dialog');
     const modalShape=await toast.evaluate(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,popover:el.hasAttribute('popover'),dialogToast:el.classList.contains('is-dialog-toast')};});
     assert.ok(modalShape.width<=320 && modalShape.height<=72 && !modalShape.popover && modalShape.dialogToast,JSON.stringify(modalShape));
@@ -176,7 +207,7 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator('[data-toast]:popover-open').count(),0);
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.locator('[data-action="clear-cache"]').click();await toast.waitFor();
+    await copyDiagnostics();
     assert.equal(await toast.evaluate(el=>el.getAnimations().filter(a=>a.playState==='running').length),0);
     report.scenarios.push({name,shape,modalShape,downloadFollowsComposer:true,draftPreserved:true,attachmentPreview:true,spoilerPreserved:true,independentRemove:true,modalDismiss:true,reducedMotion:true});
     await context.close();

@@ -16,7 +16,7 @@ function fixture(request, onSaved) {
   ]};
   const navigation = {activeChatId: 5};
   const session = {serverState: state, startupViewGeneration: 1};
-  const calls = [], conversationDirty = new Set();
+  const calls = [], notices = [], conversationDirty = new Set();
   const element = () => ({dataset: {}, append() {}, replaceChildren() {}, querySelectorAll: () => [],
     close: () => calls.push('close')});
   const api = window.TaktMessageForwarding({
@@ -28,10 +28,24 @@ function fixture(request, onSaved) {
       return request?.(url, options.method) ?? {message: {chat_id: 4, id: 65}};
     },
     openAppDialog: () => calls.push('open'), loadState: async render => calls.push(['load', render]),
-    navigateToChat: async id => calls.push(['navigate', id]), showToast: text => calls.push(text),
+    navigateToChat: async id => calls.push(['navigate', id]),
+    showToast: (text,options) => { calls.push(text); notices.push({text,options}); },
   });
-  return {...api, state, session, navigation, conversationDirty, calls};
+  return {...api, state, session, navigation, conversationDirty, calls, notices};
 }
+
+test('saving shows only the star and removing a copy anchors its notice to the source', async () => {
+  const stars = [];
+  const h = fixture(undefined, m => stars.push(m.id));
+  assert.equal(await h.saveMessage(message), true);
+  assert.deepEqual(stars,[message.id]);
+  assert.equal(h.notices.length,0);
+  assert.equal(await h.saveMessage(message), false);
+  assert.deepEqual(stars,[message.id]);
+  assert.equal(h.notices.length,1);
+  assert.equal(h.notices[0].text,'Удалено из «Избранного»');
+  assert.equal(h.notices[0].options.avoidMessageId,message.id);
+});
 
 test('only a confirmed save in the same chat can launch its star, once per request', async () => {
   let complete;
