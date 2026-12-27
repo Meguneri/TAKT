@@ -224,11 +224,12 @@ try {
           slowFrames:window.probe.slowFrames.filter(f=>f.start>=t),
           gaps:frames.slice(1).map((f,i)=>f-frames[i]),elapsed:performance.now()-t};
       },start);
-      const data={name,elapsed:rounded(elapsed),maxTask:max(tasks.map(t=>t[1])),longTasks:tasks.length,
+      const data={name,at:rounded(start-result.profileOrigin),elapsed:rounded(elapsed),maxTask:max(tasks.map(t=>t[1])),longTasks:tasks.length,
         overBudget:tasks.filter(t=>t[1]>=(mobile?250:120)).length,frameP95:rounded(percentile(gaps,.95)),maxFrame:max(gaps),tasks,slowFrames};
       result.phases.push(data);save();
       console.log(theme,name,'max task',data.maxTask,'frame P95',data.frameP95);
     };
+    result.profileOrigin=await page.evaluate(()=>performance.now());
     if(process.env.TAKT_AUDIT_PROFILE){
       await cdp.send('Profiler.enable');await cdp.send('Profiler.setSamplingInterval',{interval:2000});await cdp.send('Profiler.start');
     }
@@ -259,6 +260,10 @@ try {
     };
     await phase('scroll',async()=>{for(let i=0;i<12;i++)await scroll();});
     if(new Set(result.history.map(h=>h.id)).size<3)result.errors.push('history did not advance');
+    if(process.env.TAKT_BENCH_INTERACTIONS==='1'){
+      const {exerciseChatInteractions}=await import('./audit-chat-interactions.mjs');
+      await exerciseChatInteractions({page,area,row,mobile,phase,delay,cdp,result});
+    }
     const input=page.locator('[data-message-input]');
     await phase('typing',async()=>{
       await input.pressSequentially('Проверка ввода длинного сообщения в чате',{delay:25});
