@@ -18,7 +18,7 @@ enum Keys {
     }
     private static func check(_ status: OSStatus) throws {
         guard status == errSecSuccess else {
-            throw ServiceError("Не удалось открыть Связку ключей. Код \(status).")
+            throw ServiceError(ui("Не удалось открыть Связку ключей. Код %@.", status))
         }
     }
     static func data(_ account: String) throws -> Data? {
@@ -29,7 +29,7 @@ enum Keys {
         let status = SecItemCopyMatching(query as CFDictionary,&found)
         if status == errSecItemNotFound { return nil }
         try check(status)
-        guard let value = found as? Data else { throw ServiceError("Нет доступа к сохранённым ключам") }
+        guard let value = found as? Data else { throw ServiceError(ui("Нет доступа к сохранённым ключам")) }
         return value
     }
     static func put(_ value: Data, _ account: String) throws {
@@ -49,13 +49,13 @@ enum Keys {
         try data("active-session").map { try JSONDecoder().decode(DeviceSession.self,from:$0) }
     }
     static func saveSession(_ session: DeviceSession) throws {
-        guard !session.cookie.isEmpty && session.owner > 0 else { throw ServiceError("Сеанс нельзя сохранить") }
+        guard !session.cookie.isEmpty && session.owner > 0 else { throw ServiceError(ui("Сеанс нельзя сохранить")) }
         try put(try JSONEncoder().encode(session),"active-session")
     }
     static func storageKey(_ user: Int, existing: Bool) throws -> SymmetricKey {
         let id = "account-key-\(user)"
         if let bytes = try data(id), bytes.count == 32 { return SymmetricKey(data:bytes) }
-        guard !existing else { throw ServiceError("Связка ключей недоступна. Существующие черновики оставлены без изменений.") }
+        guard !existing else { throw ServiceError(ui("Связка ключей недоступна. Существующие черновики оставлены без изменений.")) }
         let key = SymmetricKey(size:.bits256)
         try put(key.withUnsafeBytes { Data($0) },id)
         return key
@@ -68,7 +68,7 @@ actor Vault: LocalStorage {
     private let key: SymmetricKey
     private var closed = false
     init(owner: Int) throws {
-        guard owner > 0 else { throw ServiceError("Нужно войти в Такт") }
+        guard owner > 0 else { throw ServiceError(ui("Нужно войти в Такт")) }
         self.owner = owner
         let files = FileManager.default
         let base = try files.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
@@ -80,7 +80,7 @@ actor Vault: LocalStorage {
     }
     private func url(_ name: String) throws -> URL {
         guard !closed, !name.isEmpty, name.count <= 150, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
-        else { throw ServiceError("Неизвестное локальное хранилище") }
+        else { throw ServiceError(ui("Неизвестное локальное хранилище")) }
         return root.appendingPathComponent(name + ".sealed")
     }
     private func label(_ name: String) -> Data { Data("takt-v1/\(owner)/\(name)".utf8) }
@@ -97,7 +97,7 @@ actor Vault: LocalStorage {
             return
         }
         let box = try AES.GCM.seal(data,using:key,authenticating:label(name))
-        guard let bytes = box.combined else { throw ServiceError("Не удалось защитить данные") }
+        guard let bytes = box.combined else { throw ServiceError(ui("Не удалось защитить данные")) }
         try bytes.write(to:path, options:.atomic)
     }
     func close() { closed = true }

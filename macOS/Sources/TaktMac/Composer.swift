@@ -17,7 +17,7 @@ import TaktCore
     private var chat = 0
 
     func start(_ client:MacClient) {
-        guard !recording && !processing && !client.call.busy else { client.show("Микрофон занят"); return }
+        guard !recording && !processing && !client.call.busy else { client.show(ui("Микрофон занят")); return }
         chat = client.selected
         sequence += 1
         let current = sequence
@@ -25,7 +25,7 @@ import TaktCore
         client.perform { [self] in
             defer { if current == sequence { processing = false } }
             guard await AVCaptureDevice.requestAccess(for:.audio) else {
-                throw ServiceError("Разрешите Такту доступ к микрофону в Системных настройках.")
+                throw ServiceError(ui("Разрешите Такту доступ к микрофону в Системных настройках."))
             }
             guard current == sequence, chat == client.selected, !client.call.busy else { return }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("memo-\(String.newID).m4a")
@@ -33,7 +33,7 @@ import TaktCore
                                          AVEncoderBitRateKey:64000,AVEncoderAudioQualityKey:AVAudioQuality.high.rawValue]
             let audio = try AVAudioRecorder(url:file,settings:settings)
             audio.isMeteringEnabled = true
-            guard audio.prepareToRecord(), audio.record(forDuration:1800) else { throw ServiceError("Не удалось начать запись") }
+            guard audio.prepareToRecord(), audio.record(forDuration:1800) else { throw ServiceError(ui("Не удалось начать запись")) }
             recorder = audio
             recording = true
             began = Date()
@@ -73,9 +73,9 @@ import TaktCore
             let data = try await Visuals.data(audio.url)
             let text = client.settings.transcribe ? await recognize(audio.url,language:client.settings.language) : ""
             guard current == sequence && chat == client.selected else { return }
-            let file = LocalUpload(name:"Голосовое.m4a",mime:"audio/mp4",voice:true,transcript:text)
+            let file = LocalUpload(name:ui("Голосовое.m4a"),mime:"audio/mp4",voice:true,transcript:text)
             try await client.stage(file,bytes:data,for:chat)
-            if client.settings.transcribe && text.isEmpty { client.show("Запись готова. Распознавание на устройстве недоступно.") }
+            if client.settings.transcribe && text.isEmpty { client.show(ui("Запись готова. Распознавание на устройстве недоступно.")) }
         }
     }
     private func recognize(_ url:URL,language:String) async -> String {
@@ -115,7 +115,7 @@ import TaktCore
         let destination = selected, channel = current
         let quality = settings.photoQuality
         let compress = settings.photoCompression && !asFile
-        guard !urls.isEmpty && urls.count + composer.files.count <= 20 else { show("До 20 файлов в одном сообщении"); return }
+        guard !urls.isEmpty && urls.count + composer.files.count <= 20 else { show(ui("До 20 файлов в одном сообщении")); return }
         perform { [self] in
             for url in urls {
                 let data = try await Visuals.data(url,maximum:100*1024*1024)
@@ -131,7 +131,7 @@ import TaktCore
     func paste(_ data:Data,mime:String) {
         let channel = selected
         let ext = UTType(mimeType:mime)?.preferredFilenameExtension ?? "png"
-        perform { [self] in try await stage(LocalUpload(name:"Снимок.\(ext)",mime:mime),bytes:data,for:channel) }
+        perform { [self] in try await stage(LocalUpload(name:ui("Снимок.%@", ext),mime:mime),bytes:data,for:channel) }
     }
     func addText(_ text:String) {
         var draft = composer.text
@@ -250,7 +250,7 @@ private struct Editor:NSViewRepresentable {
         editor.textContainer?.containerSize = NSSize(width:box.contentSize.width,height:CGFloat.greatestFiniteMagnitude)
         editor.textContainerInset = NSSize(width:1,height:6)
         editor.drawsBackground = false
-        editor.setAccessibilityLabel("Сообщение")
+        editor.setAccessibilityLabel(ui("Сообщение"))
         box.documentView = editor
         return box
     }
@@ -320,11 +320,11 @@ struct Composer:View {
                 let original = client.chat.messages.first { $0.id == draft.replyingTo }
                 HStack {
                     Button { client.jump(draft.replyingTo) } label: {
-                        Quote(sender:original?["sender"].string ?? "Ответ",
-                              excerpt:draft.excerpt.nilIfEmpty ?? original?.synopsis ?? "Перейти к сообщению",swatch:palette.quote(true))
+                        Quote(sender:original?["sender"].string ?? ui("Ответ"),
+                              excerpt:draft.excerpt.nilIfEmpty ?? original?.synopsis ?? ui("Перейти к сообщению"),swatch:palette.quote(true))
                     }.buttonStyle(.plain)
                     Spacer()
-                    Glyph("xmark","Отменить ответ") { client.updateDraft(Draft(draft.body)) }
+                    Glyph("xmark",ui("Отменить ответ")) { client.updateDraft(Draft(draft.body)) }
                 }
             }
             if !client.composer.files.isEmpty { DraftFiles() }
@@ -350,13 +350,13 @@ struct Composer:View {
                         }
                     } label: { Image(systemName:"textformat").frame(width:28,height:32) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Форматирование")
-                    Glyph("face.smiling","Эмодзи, GIF и стикеры") { client.panel = .emoji }
+                    Glyph("face.smiling",ui("Эмодзи, GIF и стикеры")) { client.panel = .emoji }
                     if ready {
                         Button { client.sendComposer() } label: {
                             Image(systemName:"paperplane.fill").frame(width:37,height:33)
                                 .foregroundStyle(palette.accent.ink).background(palette.primary,in:RoundedRectangle(cornerRadius:11))
                         }.buttonStyle(.plain).disabled(words > 12000).help("Отправить").accessibilityLabel("Отправить")
-                    } else { Glyph("mic","Записать голосовое") { client.recorder.start(client) } }
+                    } else { Glyph("mic",ui("Записать голосовое")) { client.recorder.start(client) } }
                 }
             }
         }.padding(9).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
@@ -370,9 +370,9 @@ struct Composer:View {
     }
     private struct Format { let token:String; let name:String }
     private static let formats = [
-        Format(token:"**",name:"Жирный"),Format(token:"*",name:"Курсив"),Format(token:"__",name:"Подчёркнутый"),
-        Format(token:"~~",name:"Зачёркнутый"),Format(token:"||",name:"Спойлер"),Format(token:"> ",name:"Цитата"),
-        Format(token:"\u{60}",name:"Код"),Format(token:"\u{60}\u{60}\u{60}",name:"Блок кода")
+        Format(token:"**",name:ui("Жирный")),Format(token:"*",name:ui("Курсив")),Format(token:"__",name:ui("Подчёркнутый")),
+        Format(token:"~~",name:ui("Зачёркнутый")),Format(token:"||",name:ui("Спойлер")),Format(token:"> ",name:ui("Цитата")),
+        Format(token:"\u{60}",name:ui("Код")),Format(token:"\u{60}\u{60}\u{60}",name:ui("Блок кода"))
     ]
 }
 
@@ -381,7 +381,7 @@ private struct Recording:View {
     @ObservedObject var controller:VoiceMemo
     var body:some View {
         HStack {
-            Glyph("trash","Отменить") { controller.cancel() }
+            Glyph("trash",ui("Отменить")) { controller.cancel() }
             if controller.recording {
                 Circle().fill(.red).frame(width:9,height:9)
                 Text(controller.began,style:.timer).monospacedDigit().frame(width:65)
@@ -407,11 +407,11 @@ private struct DraftFiles:View {
                         UploadPicture(file:file)
                         Text(verbatim:file.name).lineLimit(1).frame(maxWidth:138)
                         Menu {
-                            Button(file.spoiler ? "Снять спойлер" : "Скрыть под спойлером") { client.spoiler(file.id) }
+                            Button(file.spoiler ? ui("Снять спойлер") : ui("Скрыть под спойлером")) { client.spoiler(file.id) }
                             Button("Левее") { client.reorder(file.id,delta:-1) }.disabled(index == 0)
                             Button("Правее") { client.reorder(file.id,delta:1) }.disabled(index == client.composer.files.count-1)
                         } label: { Image(systemName:"ellipsis") }.menuStyle(.borderlessButton).fixedSize()
-                        Glyph("xmark","Убрать файл") { client.perform { try await client.unstage(file) } }
+                        Glyph("xmark",ui("Убрать файл")) { client.perform { try await client.unstage(file) } }
                     }.font(.caption).padding(6).background(client.palette.primary.opacity(0.11),in:RoundedRectangle(cornerRadius:12))
                 }
             }

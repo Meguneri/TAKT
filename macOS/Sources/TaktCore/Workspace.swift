@@ -121,9 +121,9 @@ public struct Notice: Sendable {
             show(failure.detail)
         } else if error is URLError {
             if phase == .ready { phase = .offline }
-            show("Нет связи. Такт повторит подключение.")
+            show(ui("Нет связи. Такт повторит подключение."))
         } else {
-            show("Не удалось завершить действие. Попробуйте ещё раз.")
+            show(ui("Не удалось завершить действие. Попробуйте ещё раз."))
         }
     }
     func cancelJobs() {
@@ -169,7 +169,7 @@ public struct Notice: Sendable {
             let remote = try await api.state()
             let saved = try await disk.read("delivery")
             let queue = try saved.map { try JSONDecoder().decode(DeliveryState.self,from:$0) } ?? DeliveryState(owner:user.id)
-            guard queue.owner == user.id, remote["current_user"].id == user.id else { throw ServiceError("Не совпадает владелец данных") }
+            guard queue.owner == user.id, remote["current_user"].id == user.id else { throw ServiceError(ui("Не совпадает владелец данных")) }
             guard token == epoch else { return }
             session = info
             account = user
@@ -299,7 +299,7 @@ public struct Notice: Sendable {
             return
         }
         var page = replacing ? Conversation(id) : chat
-        guard page.apply(data,at:position) else { throw ServiceError("Не удалось обновить историю") }
+        guard page.apply(data,at:position) else { throw ServiceError(ui("Не удалось обновить историю")) }
         chat = page
         acceptDelivery(data["messages"].items.filter {
             !$0.mine && !$0.deleted && !$0["delivered_at"].present && !$0["read_at"].present

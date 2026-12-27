@@ -24,7 +24,7 @@ public struct ReviewedQuotes:Equatable,Sendable {
             lines.allSatisfy { $0.participant != "?" && !$0.text.trimmed.isEmpty && $0.text.unicodeScalars.count <= 3000 }
     }
     public func packet() throws -> Value {
-        guard confirmed && valid else { throw ServiceError("Проверьте текст и подтвердите отправку") }
+        guard confirmed && valid else { throw ServiceError(ui("Проверьте текст и подтвердите отправку")) }
         return ["version":1,"confirmed":true,"question":.text(question),
                 "quotes":.list(lines.enumerated().map { index,line in
                     ["number":.integer(index+1),"participant":.text(line.participant),"text":.text(line.text)]
@@ -48,7 +48,7 @@ public extension TaktAPI {
         try await send(inbox ? "inbox/\(row.id)" : "messages/\(row.id)/later",inbox ? .patch : .post,payload)
     }
     func join(_ token:String) async throws -> Value {
-        guard let url = URL(string:"takt://invite/"+token), LinkPolicy.invite(url) == token else { throw ServiceError("Некорректная ссылка") }
+        guard let url = URL(string:"takt://invite/"+token), LinkPolicy.invite(url) == token else { throw ServiceError(ui("Некорректная ссылка")) }
         let reply = try await send("invites/"+token+"/join",.post,[:])
         return reply["pending"].flag ? ["pending":true] : reply["chat"]
     }
@@ -60,11 +60,11 @@ public extension Workspace {
         guard phase == .ready || phase == .offline, !targets.isEmpty, !rows.isEmpty,
               targets.isSubset(of:active), account.id > 0,
               rows.allSatisfy({ $0.id > 0 && !$0.deleted }), Set(rows.map(\.id)).count == rows.count
-        else { throw ServiceError("Проверьте получателей и выбранные сообщения") }
+        else { throw ServiceError(ui("Проверьте получателей и выбранные сообщения")) }
         var next = pending
         for chat in targets.sorted() {
             for row in rows {
-                guard let target = chats.first(where:{ $0.id == chat && $0.writable }) else { throw ServiceError("Нет прав на пересылку") }
+                guard let target = chats.first(where:{ $0.id == chat && $0.writable }) else { throw ServiceError(ui("Нет прав на пересылку")) }
                 try next.enqueue(Outgoing(owner:account.id,chat:chat,forward:row.id).bound(to:target))
             }
         }

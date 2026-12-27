@@ -44,13 +44,13 @@ struct LinkCards:View {
             let data = try? await client.api.send(cover+"/metadata")
             if Task.isCancelled { return }
             title = data?["title"].string.nilIfEmpty ?? "YouTube"
-            subtitle = "Смотреть видео"
+            subtitle = ui("Смотреть видео")
         case .spotify(let key):
             let endpoint = "link-preview/spotify/track/"+key
             let data = try? await client.api.send(endpoint)
             if Task.isCancelled { return }
             title = data?["title"].string.nilIfEmpty ?? "Spotify"
-            subtitle = data?["artist"].string.nilIfEmpty ?? "Открыть в браузере"
+            subtitle = data?["artist"].string.nilIfEmpty ?? ui("Открыть в браузере")
             cover = endpoint+"/cover"
         }
         item = link
@@ -110,19 +110,19 @@ struct LinkCards:View {
         case .pinterest: ok = LinkPolicy.pinterest(url)
         case .youtube: ok = frame.isMainFrame ? url == source : ["www.youtube.com","www.youtube-nocookie.com"].contains(host)
         }
-        if !ok && frame.isMainFrame { issue = "Переход на другой сайт ограничен" }
+        if !ok && frame.isMainFrame { issue = ui("Переход на другой сайт ограничен") }
         decisionHandler(ok ? .allow : .cancel)
     }
     func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) { loading = true; issue = "" }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) { loading = false }
     func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) {
         loading = false
-        if (error as NSError).code != NSURLErrorCancelled { issue = "Не удалось загрузить страницу" }
+        if (error as NSError).code != NSURLErrorCancelled { issue = ui("Не удалось загрузить страницу") }
     }
     func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) {
         self.webView(webView,didFail:navigation,withError:error)
     }
-    func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { loading = false; issue = "Страница остановлена. Обновите её." }
+    func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { loading = false; issue = ui("Страница остановлена. Обновите её.") }
 }
 private struct EmbeddedPage:NSViewRepresentable {
     let page:ExternalPage
@@ -148,20 +148,20 @@ struct ProviderView:View {
         VStack(spacing:10) {
             HStack {
                 if page.site == .pinterest {
-                    Glyph("chevron.left","Назад") { page.view.goBack() }
-                    Glyph("chevron.right","Вперёд") { page.view.goForward() }
+                    Glyph("chevron.left",ui("Назад")) { page.view.goBack() }
+                    Glyph("chevron.right",ui("Вперёд")) { page.view.goForward() }
                 }
                 Text(page.site == .pinterest ? "Pinterest" : "YouTube").font(.headline)
                 if page.loading { ProgressView().controlSize(.mini) }
                 Spacer()
                 if !page.issue.isEmpty { Text(page.issue).font(.caption) }
-                Glyph("arrow.clockwise","Обновить") { page.view.reload() }
-                Glyph("safari","Открыть в браузере") {
+                Glyph("arrow.clockwise",ui("Обновить")) { page.view.reload() }
+                Glyph("safari",ui("Открыть в браузере")) {
                     if page.site == .youtube, let key = page.source.path.split(separator:"/").last, let link = URL(string:"https://youtu.be/\(key)") {
                         client.follow(link)
                     } else { client.follow(page.view.url ?? page.source) }
                 }
-                Glyph("xmark","Закрыть") { client.panel = nil }.keyboardShortcut(.cancelAction)
+                Glyph("xmark",ui("Закрыть")) { client.panel = nil }.keyboardShortcut(.cancelAction)
             }
             EmbeddedPage(page:page).clipShape(RoundedRectangle(cornerRadius:14))
             if page.site == .pinterest {

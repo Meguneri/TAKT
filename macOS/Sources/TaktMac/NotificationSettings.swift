@@ -8,9 +8,9 @@ struct NotificationSettings: View {
     @State private var preview:NSSound?
     @State private var problem = ""
     private let choices = [
-        ("default","Системный"),("classic-v1","Классика"),("crystal-v1","Кристалл"),("dew-v1","Роса"),
-        ("drop-v1","Капля"),("dusk-v1","Сумерки"),("north-v1","Север"),("orbit-v1","Орбита"),
-        ("pulse-v1","Пульс"),("spark-v1","Искра"),("velvet-v1","Бархат")
+        ("default",ui("Системный")),("classic-v1",ui("Классика")),("crystal-v1",ui("Кристалл")),("dew-v1",ui("Роса")),
+        ("drop-v1",ui("Капля")),("dusk-v1",ui("Сумерки")),("north-v1",ui("Север")),("orbit-v1",ui("Орбита")),
+        ("pulse-v1",ui("Пульс")),("spark-v1",ui("Искра")),("velvet-v1",ui("Бархат"))
     ]
     var body:some View {
         Toggle("Уведомления на этом Mac",isOn:$settings.notifications)
@@ -21,7 +21,7 @@ struct NotificationSettings: View {
             Button("Разрешить уведомления macOS") { allow() }
         }
         if settings.notifications && status == .denied {
-            SettingAction("Открыть системные настройки","bell.slash","macOS блокирует уведомления Такта") {
+            SettingAction(ui("Открыть системные настройки"),"bell.slash",ui("macOS блокирует уведомления Такта")) {
                 if let target = URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
                     NSWorkspace.shared.open(target)
                 }
@@ -123,7 +123,7 @@ struct NoticeForm:View {
         do {
             let result = try await client.api.notifySettings(chat:id)
             let item = result["settings"]
-            guard item.present && (id == 0 || result["chat"].id == id) else { throw ServiceError("Настройки недоступны") }
+            guard item.present && (id == 0 || result["chat"].id == id) else { throw ServiceError(ui("Настройки недоступны")) }
             enabled = item["quiet_enabled"].flag
             start = parse(item["quiet_start"].string)
             end = parse(item["quiet_end"].string)
@@ -141,7 +141,7 @@ struct NoticeForm:View {
             do {
                 _ = try await client.api.saveNotifications(data,chat:id,mode:mode)
                 try await client.refresh()
-                problem = "Настройки сохранены"
+                problem = ui("Настройки сохранены")
                 if id > 0 { client.panel = nil }
             } catch { problem = error.localizedDescription }
         }

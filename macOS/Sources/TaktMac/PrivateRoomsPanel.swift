@@ -19,7 +19,7 @@ import TaktCore
         do {
             try data.write(to:target,options:.atomic)
             try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:target.path)
-        } catch { throw ServiceError("Не удалось сохранить копию на диске") }
+        } catch { throw ServiceError(ui("Не удалось сохранить копию на диске")) }
     }
     func pick() -> URL? {
         let dialog = NSOpenPanel()
@@ -35,7 +35,7 @@ import TaktCore
         clipboard.setData(Data(),forType:hidden)
         clipboard.setString(text,forType:.string)
         let stamp = clipboard.changeCount
-        tell("Скопировано. Через минуту очистим эту запись в буфере обмена.")
+        tell(ui("Скопировано. Через минуту очистим эту запись в буфере обмена."))
         Task {
             try? await Task.sleep(nanoseconds:60_000_000_000)
             if clipboard.changeCount == stamp { clipboard.clearContents() }
@@ -45,12 +45,12 @@ import TaktCore
         let box = NSAlert()
         box.messageText = title
         box.informativeText = detail
-        box.addButton(withTitle:"Отмена")
+        box.addButton(withTitle:ui("Отмена"))
         box.addButton(withTitle:action)
         return box.runModal() == .alertSecondButtonReturn && screen != .locked
     }
     func transferFile(_ op:String,_ fields:Value) {
-        guard alert("Сохранить файл","Копия будет доступна за пределами приватного хранилища.","Сохранить") else { return }
+        guard alert(ui("Сохранить файл"),ui("Копия будет доступна за пределами приватного хранилища."),ui("Сохранить")) else { return }
         run { [self] in
             let result = try await request(op,fields)
             try save(PrivateClient.decode(result["data"].string,maximum:4*1024*1024),result["name"].string)
@@ -72,13 +72,13 @@ import TaktCore
         VStack(alignment:.leading,spacing:10) {
             HStack {
                 if ![.locked,.index].contains(rooms.screen) {
-                    Glyph("chevron.left","Назад") { rooms.go(destination) }.disabled(rooms.pending)
+                    Glyph("chevron.left",ui("Назад")) { rooms.go(destination) }.disabled(rooms.pending)
                 }
                 Label("Тестовая сборка",systemImage:"testtube.2").font(.caption.bold())
                 Spacer()
                 if rooms.pending { ProgressView().controlSize(.small) }
                 if rooms.screen != .locked {
-                    Button("Заблокировать",systemImage:"lock.fill") { rooms.lock() }
+                    Button("Закрыть хранилище",systemImage:"lock.fill") { rooms.lock() }
                 }
             }
             if !rooms.prompt.isEmpty {
@@ -113,7 +113,7 @@ import TaktCore
     @State private var passphrase = ""
     @State private var confirm = ""
     private func submit() {
-        guard !first || passphrase == confirm else { rooms.tell("Фразы не совпадают"); return }
+        guard !first || passphrase == confirm else { rooms.tell(ui("Фразы не совпадают")); return }
         let pass = passphrase, owner = client.account.id, mode = first
         passphrase = ""; confirm = ""
         rooms.run {
@@ -124,7 +124,7 @@ import TaktCore
         ScrollView {
             VStack(alignment:.leading,spacing:15) {
                 Image(systemName:"lock.shield").font(.system(size:30))
-                Text(first ? "Создать хранилище" : "Войти в приватные чаты").font(.title2.bold())
+                Text(first ? ui("Создать хранилище") : ui("Войти в приватные чаты")).font(.title2.bold())
                 Text("Отдельная переписка со сквозным шифрованием. Независимая проверка ещё не завершена. Используйте только тестовые данные.")
                 Text("Хранилище закроется при уходе из Такта или через 5 минут бездействия. Забытые фразы доступа восстановить нельзя.")
                     .foregroundStyle(.secondary)
@@ -134,8 +134,8 @@ import TaktCore
                     Text("Не используйте пароль от Такта.").font(.footnote)
                 }
                 HStack {
-                    Button(first ? "Создать" : "Открыть",action:submit).buttonStyle(.borderedProminent)
-                    Button(first ? "У меня уже есть хранилище" : "Первый запуск") {
+                    Button(first ? ui("Создать") : ui("Открыть"),action:submit).buttonStyle(.borderedProminent)
+                    Button(first ? ui("У меня уже есть хранилище") : ui("Первый запуск")) {
                         first.toggle(); passphrase = ""; confirm = ""; rooms.tell("")
                     }.buttonStyle(.plain)
                 }
@@ -147,11 +147,11 @@ import TaktCore
 @MainActor private struct RoomsIndex:View {
     @EnvironmentObject var rooms:MacRooms
     func info(_ row:Value) -> String {
-        if row["removed"].flag { return "Доступ отозван" }
-        if row["waiting"].flag { return "Идёт подключение" }
-        if !row["verified"].flag { return "Сверьте код" }
-        if row["pending"].int > 0 { return "В очереди · \(row["pending"].int)" }
-        return "Сообщений · \(row["count"].int)"
+        if row["removed"].flag { return ui("Доступ отозван") }
+        if row["waiting"].flag { return ui("Идёт подключение") }
+        if !row["verified"].flag { return ui("Сверьте код") }
+        if row["pending"].int > 0 { return ui("В очереди · %@", row["pending"].int) }
+        return ui("Сообщений · %@", row["count"].int)
     }
     var body:some View {
         HStack {

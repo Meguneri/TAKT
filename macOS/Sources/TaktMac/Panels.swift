@@ -5,33 +5,33 @@ import AppKit
 extension Panel {
     var title:String {
         switch self {
-        case .settings: return "Настройки"
-        case .search(let id): return id > 0 ? "Поиск в диалоге" : "Поиск в Такте"
-        case .create(let group): return group ? "Новая группа" : "Новый диалог"
-        case .profile: return "Профиль"
-        case .members: return "Участники"
-        case .feeds: return "Каталог лент"
-        case .shared: return "Материалы"
-        case .pins: return "Закреплённые сообщения"
-        case .notifications: return "Уведомления"
-        case .summary: return "Сводка"
-        case .later: return "Напомнить позже"
-        case .forward: return "Переслать"
-        case .emoji,.stickers: return "Эмодзи и стикеры"
-        case .report: return "Пожаловаться"
-        case .analysis: return "Разобрать ситуацию с ИИ"
-        case .viewer: return "Просмотр"
-        case .help: return "Поддержка"
-        case .transcript: return "Расшифровка"
-        case .web: return "Медиа"
-        case .sharedLink: return "Приглашение в группу"
-        case .reactions: return "Реакции"
-        case .edit: return "Изменить сообщение"
-        case .quote: return "Цитата"
-        case .reports(let team): return team ? "Модерация" : "Мои жалобы"
-        case .admin: return "Администрирование"
+        case .settings: return ui("Настройки")
+        case .search(let id): return id > 0 ? ui("Поиск в диалоге") : ui("Поиск в Такте")
+        case .create(let group): return group ? ui("Новая группа") : ui("Новый диалог")
+        case .profile: return ui("Профиль")
+        case .members: return ui("Участники")
+        case .feeds: return ui("Каталог лент")
+        case .shared: return ui("Материалы")
+        case .pins: return ui("Закреплённые сообщения")
+        case .notifications: return ui("Уведомления")
+        case .summary: return ui("Сводка")
+        case .later: return ui("Напомнить позже")
+        case .forward: return ui("Переслать")
+        case .emoji,.stickers: return ui("Эмодзи и стикеры")
+        case .report: return ui("Пожаловаться")
+        case .analysis: return ui("Разобрать ситуацию с ИИ")
+        case .viewer: return ui("Просмотр")
+        case .help: return ui("Поддержка")
+        case .transcript: return ui("Расшифровка")
+        case .web: return ui("Медиа")
+        case .sharedLink: return ui("Приглашение в группу")
+        case .reactions: return ui("Реакции")
+        case .edit: return ui("Изменить сообщение")
+        case .quote: return ui("Цитата")
+        case .reports(let team): return team ? ui("Модерация") : ui("Мои жалобы")
+        case .admin: return ui("Администрирование")
         #if PRIVATE_REVIEW
-        case .privateRooms: return "Приватные чаты"
+        case .privateRooms: return ui("Приватные чаты")
         #endif
         }
     }
@@ -51,7 +51,7 @@ struct PanelScreen:View {
                     HStack {
                         Text(panel.title).font(.system(size:20,weight:.bold,design:.rounded))
                         Spacer()
-                        Glyph("xmark","Закрыть") { client.panel = nil }.keyboardShortcut(.cancelAction)
+                        Glyph("xmark",ui("Закрыть")) { client.panel = nil }.keyboardShortcut(.cancelAction)
                     }
                     Divider()
                     content
@@ -161,12 +161,12 @@ private struct FindPanel:View {
             row.synopsis.localizedCaseInsensitiveContains(query) || row.attachments.contains { $0.safeName.localizedCaseInsensitiveContains(query) }
         }
     }
-    private static let names = ["all":"Все","media":"Медиа","photos":"Фото","videos":"Видео","gifs":"GIF","stickers":"Стикеры",
-                                "files":"Файлы","audio":"Аудио","links":"Ссылки"]
+    private static var names: [String: String] { ["all":ui("Все"),"media":ui("Медиа"),"photos":ui("Фото"),"videos":ui("Видео"),"gifs":"GIF","stickers":ui("Стикеры"),
+                                "files":ui("Файлы"),"audio":ui("Аудио"),"links":ui("Ссылки")] }
     var body:some View {
         VStack(spacing:11) {
             HStack {
-                TextField(shared ? "Среди загруженных" : "Сообщение или файл",text:$query).focused($focus)
+                TextField(shared ? ui("Среди загруженных") : ui("Сообщение или файл"),text:$query).focused($focus)
                 if !shared { TextField("Автор",text:$sender).frame(maxWidth:156) }
             }
             Picker("Тип",selection:$kind) {
@@ -184,7 +184,7 @@ private struct FindPanel:View {
             }
             if busy && rows.isEmpty { ProgressView().controlSize(.small) }
             else if filtered.isEmpty && before == 0 {
-                EmptyList(!shared && chat == 0 && query.isEmpty && sender.isEmpty && kind == "all" ? "Введите текст или выберите фильтр" : "Здесь ничего нет")
+                EmptyList(!shared && chat == 0 && query.isEmpty && sender.isEmpty && kind == "all" ? ui("Введите текст или выберите фильтр") : ui("Здесь ничего нет"))
             }
             ScrollView {
                 LazyVStack(spacing:6) {
@@ -251,14 +251,14 @@ private struct PinsPanel:View {
     @State private var busy = true
     var body:some View {
         if busy { ProgressView().controlSize(.small) }
-        else if pins.isEmpty { EmptyList("Нет закреплённых сообщений") }
+        else if pins.isEmpty { EmptyList(ui("Нет закреплённых сообщений")) }
         ScrollView {
             LazyVStack {
                 ForEach(pins,id:\.id) { row in
                     HStack {
                         ResultLine(row:row)
                         if !row.deleted, let channel = client.chats.first(where:{ $0.id == chat && $0.writable }) {
-                            Glyph("pin.slash","Открепить") {
+                            Glyph("pin.slash",ui("Открепить")) {
                                 client.perform {
                                     pins = try await client.api.setPinned(row.id,on:false,admission:channel.admission)
                                     try await client.reloadVisible(row)
@@ -281,11 +281,11 @@ private struct SummaryPanel:View {
     @EnvironmentObject var client:MacClient
     let chat:Int
     @State private var result:Value = .none
-    private let labels = ["decisions":"Решения","actions":"Следующие шаги","files":"Материалы"]
+    private var labels: [String: String] { ["decisions":ui("Решения"),"actions":ui("Следующие шаги"),"files":ui("Материалы")] }
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:11) {
-                Text("По последним сообщениям · \(result["source_count"].int)").foregroundStyle(.secondary)
+                Text(ui("По последним сообщениям · %@", result["source_count"].int)).foregroundStyle(.secondary)
                 ForEach(["decisions","actions","files"],id:\.self) { section in
                     if !result[section].items.isEmpty {
                         ListPanel {

@@ -12,7 +12,7 @@ private struct ProfilePhoto:Identifiable {
         let scope = url.startAccessingSecurityScopedResource()
         defer { if scope { url.stopAccessingSecurityScopedResource() } }
         guard (try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0) <= 4*1024*1024 else {
-            throw ServiceError("Файл больше 4 МБ")
+            throw ServiceError(ui("Файл больше 4 МБ"))
         }
         let bytes = try Data(contentsOf:url,options:.mappedIfSafe)
         guard bytes.count <= 4*1024*1024,
@@ -22,14 +22,14 @@ private struct ProfilePhoto:Identifiable {
               let p = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
               let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int,
               (1...12288).contains(w), (1...12288).contains(h), w*h <= 32_000_000 else {
-            throw ServiceError("Выберите JPG, PNG, WebP или GIF до 4 МБ")
+            throw ServiceError(ui("Выберите JPG, PNG, WebP или GIF до 4 МБ"))
         }
         let gif = kind == UTType.gif.identifier
         let options:[CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
             kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:2048]
         let decoded = gif ? CGImageSourceCreateImageAtIndex(source,0,nil)
             : CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary)
-        guard let decoded else { throw ServiceError("Не удалось прочитать фотографию") }
+        guard let decoded else { throw ServiceError(ui("Не удалось прочитать фотографию")) }
         image = decoded
         animation = gif ? bytes : nil
     }
@@ -48,13 +48,13 @@ private struct ProfilePhoto:Identifiable {
         guard let crop = image.cropping(to:rect),
               let surface = CGContext(data:nil,width:side,height:side,bitsPerComponent:8,bytesPerRow:0,
                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw ServiceError("Не удалось кадрировать фотографию")
+            throw ServiceError(ui("Не удалось кадрировать фотографию"))
         }
         surface.interpolationQuality = .high
         surface.draw(crop,in:CGRect(x:0,y:0,width:side,height:side))
         guard let output = surface.makeImage(),
               let data = NSBitmapImageRep(cgImage:output).representation(using:.png,properties:[:]) else {
-            throw ServiceError("Не удалось подготовить фотографию")
+            throw ServiceError(ui("Не удалось подготовить фотографию"))
         }
         return ([:], Upload(name:"avatar.png",mime:"image/png",data:data))
     }
@@ -124,7 +124,7 @@ struct ProfileSettings:View {
                     }
                     if client.account["avatar"].string.hasPrefix("/api/users/") {
                         Button("Убрать",role:.destructive) {
-                            client.confirm("Убрать фото?",detail:"Вместо него будет отображаться буква имени.",button:"Убрать") {
+                            client.confirm(ui("Убрать фото?"),detail:ui("Вместо него будет отображаться буква имени."),button:ui("Убрать")) {
                                 client.perform {
                                     try await client.api.send("profile/avatar",.delete)
                                     try await client.refresh()
@@ -148,13 +148,13 @@ struct ProfileSettings:View {
                     defer { busy = false }
                     try await client.api.send("profile",.patch,["display_name":.text(name.trimmed),"bio":.text(bio.trimmed)])
                     try await client.refresh()
-                    client.show("Профиль обновлён")
+                    client.show(ui("Профиль обновлён"))
                 }
             }.disabled(busy || !(2...60).contains(name.trimmed.unicodeScalars.count) || bio.unicodeScalars.count > 160)
         }.onAppear { name = client.account.title; bio = client.account["bio"].string }
         Divider()
-        SettingAction("Сменить аккаунт","person.2") { Task { await app.requestSwitch() } }.disabled(client.call.busy)
-        SettingAction("Выйти","rectangle.portrait.and.arrow.right") { app.signOut() }.disabled(client.call.busy)
+        SettingAction(ui("Сменить аккаунт"),"person.2") { Task { await app.requestSwitch() } }.disabled(client.call.busy)
+        SettingAction(ui("Выйти"),"rectangle.portrait.and.arrow.right") { app.signOut() }.disabled(client.call.busy)
             .sheet(item:$photo) { CropPhoto(photo:$0).environmentObject(client) }
     }
 }
@@ -188,7 +188,7 @@ struct SessionSettings: View {
                 Spacer()
                 if !current && canRevoke && !sid.isEmpty && sid != "others" {
                     Button("Завершить",role:.destructive) {
-                        client.confirm("Завершить сеанс?",detail:row["label"].string,button:"Завершить") { revoke(sid) }
+                        client.confirm(ui("Завершить сеанс?"),detail:row["label"].string,button:ui("Завершить")) { revoke(sid) }
                     }.disabled(working)
                 }
             }
@@ -196,7 +196,7 @@ struct SessionSettings: View {
         }
         if canRevoke && sessions.contains(where:{ !$0["current"].flag }) {
             Button("Завершить остальные сеансы",role:.destructive) {
-                client.confirm("Выйти на других устройствах?",detail:"Текущий сеанс останется открытым.",button:"Выйти") {
+                client.confirm(ui("Выйти на других устройствах?"),detail:ui("Текущий сеанс останется открытым."),button:ui("Выйти")) {
                     revoke("others")
                 }
             }.disabled(working)
@@ -236,7 +236,7 @@ struct TrashPanel: View {
             Spacer()
             Button("Обновить") { Task { await refresh() } }
         }.task { await refresh() }
-        if ready && items.isEmpty { EmptyList("Корзина пуста") }
+        if ready && items.isEmpty { EmptyList(ui("Корзина пуста")) }
         ForEach(items,id:\.id) { row in
             HStack {
                 Portrait(row:row,size:34)
@@ -249,7 +249,7 @@ struct TrashPanel: View {
                 Spacer()
                 Button("Вернуть") { change(row,restore:true) }
                 Button("Удалить",role:.destructive) {
-                    client.confirm("Удалить чат из корзины?",detail:"\(row.title)\nЭто действие нельзя отменить.",button:"Удалить") {
+                    client.confirm(ui("Удалить чат из корзины?"),detail:ui("%@\nЭто действие нельзя отменить.", row.title),button:ui("Удалить")) {
                         change(row,restore:false)
                     }
                 }

@@ -32,7 +32,7 @@ import TaktCore
         }
     }
     private func save() {
-        guard restoring || pass == repeated else { rooms.tell("Фразы не совпадают"); return }
+        guard restoring || pass == repeated else { rooms.tell(ui("Фразы не совпадают")); return }
         let key = Value.text(pass)
         pass = ""; repeated = ""
         if restoring {
@@ -53,7 +53,7 @@ import TaktCore
     }
     private var protect:some View {
         VStack(alignment:.leading,spacing:15) {
-            Text(restoring ? "Открыть архив" : "Зашифрованная копия").font(.title2.bold())
+            Text(restoring ? ui("Открыть архив") : ui("Зашифрованная копия")).font(.title2.bold())
             Text("В архиве только история. Ключи и права доступа останутся на устройствах. Открытая копия появится отдельно, только для чтения.")
             SecureField("Фраза архива от 12 символов",text:$pass)
             if !restoring {
@@ -61,7 +61,7 @@ import TaktCore
                 Toggle("Включить вложения",isOn:$withFiles)
                 Text("Запишите фразу отдельно. Её нельзя восстановить.").foregroundStyle(.secondary)
             }
-            Button(restoring ? "Выбрать архив" : "Создать копию",action:save)
+            Button(restoring ? ui("Выбрать архив") : ui("Создать копию"),action:save)
                 .buttonStyle(.borderedProminent).disabled(pass.count < 12)
             Spacer()
         }.textFieldStyle(.roundedBorder)
@@ -72,7 +72,7 @@ import TaktCore
             Text("Здесь до 300 загруженных текстов текущего чата. Исходные сообщения останутся на сервере, а их копии будут доступны только в локальном архиве.").font(.callout)
             TextField("Название архива",text:$title)
                 .onAppear { title = String(client.current.title.prefix(60)); source = available; chatID = client.selected }
-            if source.isEmpty { EmptyList("Откройте диалог с текстовыми сообщениями и вернитесь сюда.") }
+            if source.isEmpty { EmptyList(ui("Откройте диалог с текстовыми сообщениями и вернитесь сюда.")) }
             else {
                 List(source,id:\.id) { item in
                     Toggle(isOn:Binding(get:{ selected.contains(item.id) },set:{ active in
@@ -81,22 +81,22 @@ import TaktCore
                 }.scrollContentBackground(.hidden)
             }
             Toggle("Сохранить выбранное в приватном архиве",isOn:$consent)
-            Button("Скопировать (\(selected.count))") {
+            Button(ui("Скопировать (%@)", selected.count)) {
                 let snapshot = source.filter { selected.contains($0.id) }
                 guard client.selected == chatID, snapshot == available.filter({ selected.contains($0.id) }) else {
                     selected.removeAll()
                     consent = false
                     source = available
                     chatID = client.selected
-                    rooms.tell("Диалог изменился. Проверьте содержание и выберите сообщения заново.")
+                    rooms.tell(ui("Диалог изменился. Проверьте содержание и выберите сообщения заново."))
                     return
                 }
                 let rows:[Value] = snapshot.map { item in
-                    let name = item["sender"].string.nilIfEmpty ?? "Участник"
+                    let name = item["sender"].string.nilIfEmpty ?? ui("Участник")
                     let date = item["created_at"].string.taktDate ?? .now
                     return ["name":.text(String(name.prefix(60))),"text":item["body"],"time":.integer(Int(date.timeIntervalSince1970))]
                 }
-                guard consent && rows.count == selected.count else { rooms.tell("Состав диалога изменился. Проверьте выбор."); return }
+                guard consent && rows.count == selected.count else { rooms.tell(ui("Состав диалога изменился. Проверьте выбор.")); return }
                 rooms.run {
                     let id = try await rooms.request("import",["title":.text(title),"rows":.list(rows),"consent":true])
                     try await rooms.readArchive(id)
@@ -124,14 +124,14 @@ import TaktCore
                     }.font(.caption)
                     Text(verbatim:row["text"].string).textSelection(.enabled)
                     if row["file"].present {
-                        Button("Сохранить \(row["file"].string)") {
+                        Button(ui("Сохранить %@", row["file"].string)) {
                             rooms.transferFile("archive_file",["id":history["id"],"index":row["index"]])
                         }
                     }
                 }.padding(.vertical,4)
             }.scrollContentBackground(.hidden)
             Button("Удалить локальную копию",role:.destructive) {
-                guard rooms.alert("Удалить архив на этом Mac","Сообщения в исходных чатах и другие копии сохранятся.","Удалить") else { return }
+                guard rooms.alert(ui("Удалить архив на этом Mac"),ui("Сообщения в исходных чатах и другие копии сохранятся."),ui("Удалить")) else { return }
                 rooms.run {
                     try await rooms.request("delete_archive",["id":history["id"]])
                     try await rooms.navigate(.index)

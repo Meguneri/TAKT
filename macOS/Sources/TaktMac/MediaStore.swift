@@ -26,9 +26,9 @@ enum Visuals {
     static func data(_ url:URL, maximum:Int = 64 * 1024 * 1024) async throws -> Data {
         let params = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
         guard params.isRegularFile == true, params.isSymbolicLink != true, let n = params.fileSize, n > 0, n <= maximum
-        else { throw ServiceError("Выберите непустой файл до \(maximum/1024/1024) МБ") }
+        else { throw ServiceError(ui("Выберите непустой файл до %@ МБ", maximum/1024/1024)) }
         let bytes = try Data(contentsOf:url)
-        guard bytes.count <= maximum else { throw ServiceError("Файл изменился при чтении") }
+        guard bytes.count <= maximum else { throw ServiceError(ui("Файл изменился при чтении")) }
         return bytes
     }
     static func key(_ value:String) -> String {
@@ -95,7 +95,7 @@ actor MediaStore {
     func picture(_ file:Value,variant:String = "thumb") async throws -> NSImage {
         let key = "a-\(file.id)-\(variant)"
         if let image = images.object(forKey:key as NSString) { return image }
-        guard file.id > 0, ["thumb","display","full","timeline","original"].contains(variant) else { throw ServiceError("Файл недоступен") }
+        guard file.id > 0, ["thumb","display","full","timeline","original"].contains(variant) else { throw ServiceError(ui("Файл недоступен")) }
         let query = variant == "original" ? [:] : ["preview":variant]
         let data:Data
         do {
@@ -103,18 +103,18 @@ actor MediaStore {
         } catch let issue as ServiceError where [404,415,422,503].contains(issue.status) && variant != "original" && file.imageFile {
             return try await picture(file,variant:"original")
         }
-        guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError("Формат изображения не поддерживается") }
+        guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }
         return picture
     }
     func playback(_ file:Value,quality:String) async throws -> Data {
-        guard file.id > 0 else { throw ServiceError("Запись недоступна") }
-        guard let option = MediaVariant(rawValue:quality) else { throw ServiceError("Недоступное качество") }
+        guard file.id > 0 else { throw ServiceError(ui("Запись недоступна")) }
+        guard let option = MediaVariant(rawValue:quality) else { throw ServiceError(ui("Недоступное качество")) }
         return try await get("play-\(file.id)-\(option.rawValue)",path:"attachments/\(file.id)",query:[:],playback:(file,option))
     }
     func wallpaper(_ slot:Int) async throws -> (Value,NSImage) {
         let result = try await api.send("appearance/aestryon",query:["layout":"desktop","slot":String(slot)])
         guard let content = Data(base64Encoded:result["image"].string), let image = Visuals.image(content,limit:4096)
-        else { throw ServiceError("Не удалось загрузить иллюстрацию") }
+        else { throw ServiceError(ui("Не удалось загрузить иллюстрацию")) }
         try? await vault.write(content,to:"media-wallpaper")
         return (result.updated(["image":.none]),image)
     }
@@ -127,7 +127,7 @@ extension Value {
     var safeName:String {
         let candidate = first("name","title","original_name").split(whereSeparator:{ $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
         let safe = candidate.filter { !$0.isNewline && !$0.isBidiControl && !$0.isASCIIControl }
-        return safe.hasPrefix(".") || safe.isEmpty ? "Файл-\(id)" : String(safe.prefix(180))
+        return safe.hasPrefix(".") || safe.isEmpty ? ui("Файл-%@", id) : String(safe.prefix(180))
     }
     var prettySize:String { ByteCountFormatter.string(fromByteCount:Int64(self["size"].int),countStyle:.file) }
 }
@@ -146,7 +146,7 @@ private extension Character {
         panel.nameFieldStringValue = name
         if panel.runModal() == .OK, let url = panel.url {
             do { try data.write(to:url,options:.atomic) }
-            catch { show("Не удалось сохранить файл") }
+            catch { show(ui("Не удалось сохранить файл")) }
         }
     }
     func download(_ media:Value,path:String? = nil) {
@@ -164,21 +164,21 @@ private extension Character {
                 }
             }
             if path == nil && media["size"].int > 0 && media["size"].int != bytes.count {
-                throw ServiceError("Размер файла изменился. Скачайте его повторно.")
+                throw ServiceError(ui("Размер файла изменился. Скачайте его повторно."))
             }
             try await Task.detached(priority:.utility) {
                 try bytes.write(to:url,options:.atomic)
                 var target = url, values = URLResourceValues()
                 values.quarantineProperties = [kLSQuarantineTypeKey as String:kLSQuarantineTypeOtherDownload as String,
-                                               kLSQuarantineAgentNameKey as String:"Такт"]
+                                               kLSQuarantineAgentNameKey as String:ui("Такт")]
                 try target.setResourceValues(values)
             }.value
         }
     }
     func follow(_ url:URL) {
         if let key = LinkPolicy.invite(url) { panel = .sharedLink(key); return }
-        guard let link = LinkPolicy.external(url.absoluteString) else { show("Не удалось открыть ссылку"); return }
-        confirm("Открыть ссылку в браузере?",detail:String(link.absoluteString.prefix(800)),button:"Открыть") {
+        guard let link = LinkPolicy.external(url.absoluteString) else { show(ui("Не удалось открыть ссылку")); return }
+        confirm(ui("Открыть ссылку в браузере?"),detail:String(link.absoluteString.prefix(800)),button:ui("Открыть")) {
             NSWorkspace.shared.open(link)
         }
     }

@@ -82,7 +82,7 @@ public struct Outgoing: Codable, Equatable, Identifiable, Sendable {
               Set(uploads.map(\.id)).count == uploads.count, draft.body.unicodeScalars.count <= 12000,
               [!uploads.isEmpty,media.present,forward > 0].filter({$0}).count <= 1,
               !draft.body.trimmed.isEmpty || !uploads.isEmpty || media.present || forward > 0 else {
-            throw ServiceError("Проверьте текст сообщения и вложения")
+            throw ServiceError(ui("Проверьте текст сообщения и вложения"))
         }
     }
     public mutating func failed(_ failure: Error, now: Date = Date()) {
@@ -94,7 +94,7 @@ public struct Outgoing: Codable, Equatable, Identifiable, Sendable {
             let delay = max(detail?.retryAfter ?? 0, min(120,1 << min(7,attempts)))
             nextAttempt = now.addingTimeInterval(Double(delay))
         } else {
-            error = detail?.detail ?? "Не удалось отправить. Проверьте вложение."
+            error = detail?.detail ?? ui("Не удалось отправить. Проверьте вложение.")
             nextAttempt = nil
         }
     }
@@ -104,7 +104,7 @@ public extension TaktAPI {
     func state() async throws -> Value {
         let value = try await send("state")
         guard value["current_user"].id == ownerID, value["current_user"].id > 0 else {
-            throw ServiceError("Требуется повторный вход",status:401,code:"SESSION_REVOKED")
+            throw ServiceError(ui("Требуется повторный вход"),status:401,code:"SESSION_REVOKED")
         }
         return value
     }
@@ -128,10 +128,10 @@ public extension TaktAPI {
 
     func confirmDelivery(_ ids: [Int]) async throws {
         guard !ids.isEmpty, ids.count <= 100, ids.allSatisfy({ $0 > 0 }) else {
-            throw ServiceError("Некорректное подтверждение доставки")
+            throw ServiceError(ui("Некорректное подтверждение доставки"))
         }
         let result = try await send("delivery",.post,["message_ids":.list(ids.map(Value.integer))])
-        guard result["ok"].flag else { throw ServiceError("Сервер не подтвердил доставку") }
+        guard result["ok"].flag else { throw ServiceError(ui("Сервер не подтвердил доставку")) }
     }
 
     nonisolated static func scope(_ admission:Int?) -> [String:String] {
@@ -143,10 +143,10 @@ public extension TaktAPI {
     }
 
     func sendMessage(_ item: Outgoing,
-                     load: @Sendable (LocalUpload) async throws -> Data = { _ in throw ServiceError("Нет файла") },
+                     load: @Sendable (LocalUpload) async throws -> Data = { _ in throw ServiceError(ui("Нет файла")) },
                      progress: @Sendable (Int, Int) async -> Void = { _,_ in }) async throws -> Value {
         try item.validate()
-        guard ownerID == item.owner else { throw ServiceError("Сообщение принадлежит другому пользователю") }
+        guard ownerID == item.owner else { throw ServiceError(ui("Сообщение принадлежит другому пользователю")) }
         let path = "chats/\(item.chat)"
         let query = Self.scope(item.admission)
         var result: Value = .none
@@ -174,7 +174,7 @@ public extension TaktAPI {
         let message = result["message"]
         guard message.id > 0, message["chat_id"].int == item.chat,
               message["sender_id"].int == item.owner, message["client_id"].string == item.id else {
-            throw ServiceError("Не получено подтверждение отправки",status:502)
+            throw ServiceError(ui("Не получено подтверждение отправки"),status:502)
         }
         return message
     }

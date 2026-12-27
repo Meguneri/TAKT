@@ -143,9 +143,9 @@ public struct DeliveryState: Codable, Equatable, Sendable {
     }
     public mutating func enqueue(_ item: Outgoing, clearing revision: String? = nil) throws {
         try item.validate()
-        guard owner == item.owner else { throw ServiceError("Не совпадает аккаунт отправителя") }
+        guard owner == item.owner else { throw ServiceError(ui("Не совпадает аккаунт отправителя")) }
         if let old = items.first(where: { $0.id == item.id }) {
-            guard old == item else { throw ServiceError("Этот идентификатор уже используется") }
+            guard old == item else { throw ServiceError(ui("Этот идентификатор уже используется")) }
             return
         }
         items.append(item)

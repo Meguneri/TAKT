@@ -120,14 +120,14 @@ public actor TaktAPI {
             segment != "." && segment != ".." && !segment.isEmpty &&
             segment.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95,126].contains($0) }
         }), var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            throw ServiceError("Некорректный путь запроса")
+            throw ServiceError(ui("Некорректный путь запроса"))
         }
         c.path = "/api/" + relative
         if !query.isEmpty {
             c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
             c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
         }
-        guard let url = c.url else { throw ServiceError("Некорректный адрес") }
+        guard let url = c.url else { throw ServiceError(ui("Некорректный адрес")) }
         return url
     }
 
@@ -135,9 +135,9 @@ public actor TaktAPI {
         var data = Data()
         func line(_ s: String) { data.append(contentsOf: (s + "\r\n").utf8) }
         func safe(_ s: String) -> Bool { !s.isEmpty && s.utf8.allSatisfy { (32...126).contains($0) && $0 != 34 && $0 != 92 } }
-        guard safe(boundary) else { throw ServiceError("Ошибка формы") }
+        guard safe(boundary) else { throw ServiceError(ui("Ошибка формы")) }
         for (key, value) in fields.fields.sorted(by: { $0.key < $1.key }) where value.present {
-            guard safe(key) else { throw ServiceError("Ошибка формы") }
+            guard safe(key) else { throw ServiceError(ui("Ошибка формы")) }
             line("--" + boundary)
             line("Content-Disposition: form-data; name=\"\(key)\"")
             line("")
@@ -148,7 +148,7 @@ public actor TaktAPI {
             }
         }
         for file in files {
-            guard safe(file.field), safe(file.mime), !file.data.isEmpty else { throw ServiceError("Пустой или некорректный файл") }
+            guard safe(file.field), safe(file.mime), !file.data.isEmpty else { throw ServiceError(ui("Пустой или некорректный файл")) }
             let name = String(file.name.map { "\"\\/\r\n\0".contains($0) ? "_" : $0 }.prefix(220))
             line("--" + boundary)
             line("Content-Disposition: form-data; name=\"\(file.field)\"; filename=\"\(name.nilIfEmpty ?? "file")\"")
@@ -165,10 +165,10 @@ public actor TaktAPI {
         let url = try Self.url(base:base,path:path,query:query)
         let anonymous = url.path.hasPrefix("/api/auth/") || ["/api/session","/api/version"].contains(url.path)
         guard !closed else { throw CancellationError() }
-        if !confirmed && !anonymous { throw ServiceError("Проверьте сеанс перед отправкой",code:"SESSION_PENDING") }
+        if !confirmed && !anonymous { throw ServiceError(ui("Проверьте сеанс перед отправкой"),code:"SESSION_PENDING") }
         if confirmed && url.path.hasPrefix("/api/auth/") &&
             !["/api/auth/logout","/api/auth/google/start","/api/auth/passkey/start"].contains(url.path) {
-            throw ServiceError("Для входа нужен отдельный сеанс")
+            throw ServiceError(ui("Для входа нужен отдельный сеанс"))
         }
         var r = URLRequest(url:url)
         r.httpMethod = method.rawValue
@@ -203,7 +203,7 @@ public actor TaktAPI {
         guard (200..<300).contains(response.statusCode) else {
             let problem = (try? Value.parse(data)) ?? .none
             if response.statusCode == 401 && !r.url!.path.hasPrefix("/api/auth/") { confirmed = false }
-            throw ServiceError(problem["error"].string.nilIfEmpty ?? "Ошибка HTTP \(response.statusCode)",
+            throw ServiceError(problem["error"].string.nilIfEmpty ?? ui("Ошибка HTTP %@", response.statusCode),
                                status:response.statusCode,code:problem["code"].string,
                                retryAfter:Int(response.value(forHTTPHeaderField:"Retry-After") ?? "") ?? problem["retry_after"].int)
         }
@@ -237,7 +237,7 @@ public actor TaktAPI {
             if path == "session" {
                 guard result["user"].id > 0, login.owner == 0 || login.owner == result["user"].id,
                       !result["csrf_token"].string.isEmpty else {
-                    throw ServiceError("Сеанс принадлежит другой учётной записи",status:401,code:"SESSION_REVOKED")
+                    throw ServiceError(ui("Сеанс принадлежит другой учётной записи"),status:401,code:"SESSION_REVOKED")
                 }
                 fresh.owner = result["user"].id
                 fresh.deviceID = result["session_id"].string.nilIfEmpty ?? login.deviceID

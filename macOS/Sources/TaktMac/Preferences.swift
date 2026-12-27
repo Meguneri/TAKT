@@ -86,15 +86,15 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
 }
 
 @MainActor final class Preferences: ObservableObject {
-    nonisolated static let themes = [("dark","Тёмная"),("graphite","Графит"),("cosmos","Космос"),("light","Светлая"),
-                                      ("kda-firestar","KDA FIRESTAR"),("aurora","Северное сияние"),("aestryon","Aestryon")]
-    nonisolated static let colors: [(String, Int, String)] = [
-        ("auto",0x957deb,"Авто"),("blue",0x4f86cf,"Синий"),("violet",0x8a6bc0,"Фиолетовый"),
-        ("teal",0x32918b,"Бирюзовый"),("green",0x5d946d,"Зелёный"),("coral",0xc16f66,"Коралловый"),
-        ("graphite",0x77818e,"Графит"),("rose",0xb86b94,"Розовый"),("amber",0xb48b4e,"Янтарный"),
-        ("cyan",0x398da8,"Голубой"),("indigo",0x6b79c6,"Индиго"),("mint",0x4f9c87,"Мятный"),
-        ("raspberry",0xb75c7b,"Малиновый"),("plum",0x9d6dba,"Сливовый")
-    ]
+    nonisolated static var themes: [(String, String)] { [("dark",ui("Тёмная")),("graphite",ui("Графит")),("cosmos",ui("Космос")),("light",ui("Светлая")),
+                                      ("kda-firestar","KDA FIRESTAR"),("aurora",ui("Северное сияние")),("aestryon","Aestryon")] }
+    nonisolated static var colors: [(String, Int, String)] { [
+        ("auto",0x957deb,ui("Авто")),("blue",0x4f86cf,ui("Синий")),("violet",0x8a6bc0,ui("Фиолетовый")),
+        ("teal",0x32918b,ui("Бирюзовый")),("green",0x5d946d,ui("Зелёный")),("coral",0xc16f66,ui("Коралловый")),
+        ("graphite",0x77818e,ui("Графит")),("rose",0xb86b94,ui("Розовый")),("amber",0xb48b4e,ui("Янтарный")),
+        ("cyan",0x398da8,ui("Голубой")),("indigo",0x6b79c6,ui("Индиго")),("mint",0x4f9c87,ui("Мятный")),
+        ("raspberry",0xb75c7b,ui("Малиновый")),("plum",0x9d6dba,ui("Сливовый"))
+    ] }
     nonisolated static let wallpapers = ["kda-desktop-ahri.webp","kda-desktop-akali.jpg","kda-desktop-evelynn.webp",
         "kda-desktop-kaisa.jpg","kda-desktop-ahri-baddest.webp","kda-desktop-akali-metro.webp",
         "kda-desktop-kda-allout.jpg","kda-desktop-evelynn-allout.webp","kda-desktop-kda-rooftop.webp"]
@@ -106,7 +106,7 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
     @Published var color = "auto" { didSet { store(color,"color") } }
     @Published var local = false { didSet { store(local,"device-only") } }
     @Published var zoom = 1.0 { didSet { store(zoom,"zoom") } }
-    @Published var language = "ru" { didSet { store(language,"language") } }
+    var language: String { InterfaceLanguage.current }
     @Published var notifications = true { didSet { store(notifications,"notifications") } }
     @Published var privateBanners = false { didSet { store(privateBanners,"private-banners") } }
     @Published var sound = true { didSet { store(sound,"sound") } }
@@ -147,7 +147,6 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
         color = read("color","auto")
         local = read("device-only",false)
         zoom = min(2,max(0.85,read("zoom",1.0)))
-        language = read("language","ru")
         photoCompression = read("photo-compression",true)
         photoQuality = PhotoQuality(rawValue:read("photo-quality","balanced")) ?? .balanced
         notifications = read("notifications",true)
@@ -202,9 +201,9 @@ struct PersonalTheme: Codable, Identifiable, Equatable {
                     syncing = false
                     matchRemote(current)
                     syncing = true
-                    client.show("Оформление изменилось на другом устройстве. Показаны последние настройки.")
+                    client.show(ui("Оформление изменилось на другом устройстве. Показаны последние настройки."))
                 } catch {
-                    client.show("Не удалось синхронизировать оформление. Локальный выбор сохранён.")
+                    client.show(ui("Не удалось синхронизировать оформление. Локальный выбор сохранён."))
                     throw error
                 }
             }

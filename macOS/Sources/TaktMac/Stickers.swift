@@ -58,17 +58,17 @@ private actor Artwork {
     func render(_ item:Value,animated:Bool) async throws -> NSImage? {
         guard item["provider"].string == "giphy" else { return PackLibrary.picture(item) }
         let address = animated ? item["url"].string : item.first("preview_url","url")
-        guard let url = Catalog.giphy(address) else { throw ServiceError("Недоступный GIF") }
+        guard let url = Catalog.giphy(address) else { throw ServiceError(ui("Недоступный GIF")) }
         let key = address as NSString
         if let image = memory.object(forKey:key) { return image }
         let (stream,reply) = try await session.bytes(from:url)
         guard (reply as? HTTPURLResponse)?.statusCode == 200, reply.url == url, reply.expectedContentLength <= 16777216,
               ["image/gif","image/webp","image/png","image/jpeg"].contains(reply.mimeType ?? "") else {
-            throw ServiceError("Неподдерживаемый формат")
+            throw ServiceError(ui("Неподдерживаемый формат"))
         }
         var data = Data()
         for try await byte in stream {
-            if data.count >= 16777216 { throw ServiceError("Слишком большой файл") }
+            if data.count >= 16777216 { throw ServiceError(ui("Слишком большой файл")) }
             data.append(byte)
         }
         guard let source = CGImageSourceCreateWithData(data as CFData,nil),
@@ -204,7 +204,7 @@ struct EmojiPanel:View {
     @State private var error = ""
     @State private var loading = false
     @State private var hovered = ""
-    private let groups = ["emoji":"Эмодзи","special":"Такт","hots":"Герои","sticker":"Стикеры","gif":"GIF","giphy":"GIPHY","favorite":"Избранное"]
+    private var groups: [String: String] { ["emoji":ui("Эмодзи"),"special":ui("Такт"),"hots":ui("Герои"),"sticker":ui("Стикеры"),"gif":"GIF","giphy":"GIPHY","favorite":ui("Избранное")] }
     private var external:Bool { ["gif","giphy"].contains(source) }
     private var selected:[Value] {
         let options:[Value]
@@ -244,7 +244,7 @@ struct EmojiPanel:View {
                                 .overlay(alignment:.topTrailing) { if favorite { Image(systemName:"star.fill").foregroundStyle(.yellow).font(.caption2) } }
                         }.buttonStyle(.plain).onHover { hovered = $0 ? item.mediaKey : "" }
                             .contextMenu {
-                                Button(favorite ? "Убрать из избранного" : "В избранное",systemImage:"star") { client.favorite(item) }
+                                Button(favorite ? ui("Убрать из избранного") : ui("В избранное"),systemImage:"star") { client.favorite(item) }
                             }
                     }
                 }.padding(5)
@@ -266,7 +266,7 @@ struct EmojiPanel:View {
                 do {
                     try await Task.sleep(for:.milliseconds(400))
                     let info = try await client.api.send("media/config")
-                    guard info["enabled"].flag else { throw ServiceError("Каталог GIPHY пока не подключён") }
+                    guard info["enabled"].flag else { throw ServiceError(ui("Каталог GIPHY пока не подключён")) }
                     let kind = source == "gif" ? "gif" : "sticker"
                     let result = try await client.api.send("media/giphy",query:["kind":kind,"q":String(filter.trimmed.prefix(50)),"lang":client.settings.language])
                     try Task.checkCancellation()

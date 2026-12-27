@@ -24,7 +24,7 @@ public extension TaktAPI {
         return min(6000,max(hint,delay))
     }
     func rendition(_ file:Value,variant:MediaVariant) async throws -> Data {
-        guard file.id > 0, MediaVariant.order(file,choice:"auto").contains(variant) else { throw ServiceError("Формат не поддерживается") }
+        guard file.id > 0, MediaVariant.order(file,choice:"auto").contains(variant) else { throw ServiceError(ui("Формат не поддерживается")) }
         let path = "attachments/\(file.id)"
         if variant == .original { return try await bytes(path) }
         let pending = ["playback":variant.rawValue,"playback_status":"1"]
@@ -42,12 +42,12 @@ public extension TaktAPI {
                 do { return try await bytes(path,query:ready) }
                 catch let error as ServiceError where error.code == "PLAYBACK_PREPARING" {}
             case "queued","preparing": break
-            default: throw ServiceError("Сервер не смог подготовить запись")
+            default: throw ServiceError(ui("Сервер не смог подготовить запись"))
             }
             let ms = Self.playbackDelay(payload,attempt:attempt)
             try await Task.sleep(for:.milliseconds(ms))
             attempt += 1
         }
-        throw ServiceError("Запись ещё готовится. Попробуйте позже.")
+        throw ServiceError(ui("Запись ещё готовится. Попробуйте позже."))
     }
 }

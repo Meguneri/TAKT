@@ -38,18 +38,18 @@ public extension Value {
         return (parts.path,v,"portrait-\(authorID)-\(v)")
     }
     var synopsis:String {
-        if deleted { return "Сообщение удалено" }
+        if deleted { return ui("Сообщение удалено") }
         let body = first("quote","body","last_message","transcript")
         if !body.isEmpty { return RichText.preview(body) }
         let file = attachments.first ?? self["last_attachment"]
-        if file["spoiler"].flag { return "Вложение под спойлером" }
+        if file["spoiler"].flag { return ui("Вложение под спойлером") }
         switch first("kind","last_kind") {
-        case "voice": return "Голосовое сообщение"
-        case "sticker": return "Стикер"
+        case "voice": return ui("Голосовое сообщение")
+        case "sticker": return ui("Стикер")
         case "gif": return "GIF"
-        case "image","photo": return "Фото"
-        case "video": return "Видео"
-        default: return file.first("name","filename","original_name").nilIfEmpty ?? (file.present ? "Файл" : "")
+        case "image","photo": return ui("Фото")
+        case "video": return ui("Видео")
+        default: return file.first("name","filename","original_name").nilIfEmpty ?? (file.present ? ui("Файл") : "")
         }
     }
 }
@@ -62,7 +62,7 @@ public enum RichText {
         public let link:URL?
     }
     public static func preview(_ text:String) -> String {
-        if text.hasPrefix("__TAKT_STICKER__:") { return "Стикер" }
+        if text.hasPrefix("__TAKT_STICKER__:") { return ui("Стикер") }
         var result = "", concealed = false
         for run in runs(text) {
             if run.styles.contains(.hidden) {

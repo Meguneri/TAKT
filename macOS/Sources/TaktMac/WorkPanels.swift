@@ -122,7 +122,7 @@ struct LaterPanel:View {
                                                                                   "note":.text(note),"status":"later"])
                         } else { try await client.api.schedule(row,at:when,note:note) }
                         client.panel = nil
-                        client.show("Напоминание добавлено во входящие")
+                        client.show(ui("Напоминание добавлено во входящие"))
                         try await client.refresh()
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -163,9 +163,9 @@ struct ForwardPanel:View {
                 }
             }
             HStack {
-                Text("Сообщений · \(rows.count)").foregroundStyle(.secondary)
+                Text(ui("Сообщений · %@", rows.count)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Переслать в чаты · \(selected.count)") {
+                Button(ui("Переслать в чаты · %@", selected.count)) {
                     let targets = selected
                     busy = true
                     client.perform {
@@ -174,7 +174,7 @@ struct ForwardPanel:View {
                         try await client.waitForWrites()
                         client.selectedMessages = []
                         client.panel = nil
-                        client.show("Добавлено в очередь отправки")
+                        client.show(ui("Добавлено в очередь отправки"))
                     }
                 }.buttonStyle(.borderedProminent).disabled(selected.isEmpty || busy)
             }
@@ -206,7 +206,7 @@ struct ReportPanel:View {
                     defer { busy = false }
                     let data = try await client.api.send("messages/\(row.id)/reports",.post,["reason":.text(reason),"details":.text(details)])
                     client.panel = nil
-                    client.show(data["duplicate"].flag ? "Жалоба уже рассматривается" : "Жалоба №\(data["report_id"].int) принята")
+                    client.show(data["duplicate"].flag ? ui("Жалоба уже рассматривается") : ui("Жалоба №%@ принята", data["report_id"].int))
                 }
             }.disabled(details.unicodeScalars.count > 500 || busy).buttonStyle(.borderedProminent)
         }
@@ -236,10 +236,10 @@ struct AnalysisPanel:View {
                         HStack(alignment:.top) {
                             Text(verbatim:line.participant).font(.headline)
                             TextField("Текст цитаты",text:$line.text,axis:.vertical).lineLimit(1...8)
-                            Glyph("xmark","Убрать цитату") { quotes.lines.removeAll { $0.id == line.id } }
+                            Glyph("xmark",ui("Убрать цитату")) { quotes.lines.removeAll { $0.id == line.id } }
                         }
                     }
-                    Text("До 40 цитат по 3000 символов · \(quotes.total) / 24000 · до 8 участников").font(.caption)
+                    Text(ui("До 40 цитат по 3000 символов · %@ / 24000 · до 8 участников", quotes.total)).font(.caption)
                     Text("Проверьте текст. Уберите личные сведения, которые вы не хотите передавать. Вложения и соседние сообщения не включаются.").font(.caption)
                     Toggle("Разрешаю отправить показанный текст в OpenAI для одного разбора",isOn:$quotes.confirmed)
                     Button("Начать разбор") { submit() }
@@ -273,7 +273,7 @@ struct AnalysisPanel:View {
             Text(verbatim:result["summary"].string).font(.headline)
             ForEach(result["positions"].items,id:\.participantKey) { row in
                 ListPanel {
-                    Text("Участник \(row["participant"].string)").bold()
+                    Text(ui("Участник %@", row["participant"].string)).bold()
                     Text(verbatim:row["position"].string)
                     evidence(row)
                 }

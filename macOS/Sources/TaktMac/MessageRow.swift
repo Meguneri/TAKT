@@ -136,14 +136,14 @@ struct MessageRow:View {
                     Button {
                         if forwarded["chat_id"].int > 0 { client.enter(forwarded["chat_id"].int,message:forwarded.id) }
                     } label: {
-                        Label("От \(forwarded["sender"].string)",systemImage:"arrowshape.turn.up.right")
+                        Label(ui("От %@", forwarded["sender"].string),systemImage:"arrowshape.turn.up.right")
                             .font(.caption.weight(.medium)).lineLimit(1)
                     }.buttonStyle(.plain).disabled(forwarded["chat_id"].int == 0)
                 }
                 if row["reply_to_id"].int > 0 {
                     Button { client.jump(reply.id) } label: {
-                        Quote(sender:reply.present ? reply["sender"].string : "Ответ",
-                              excerpt:reply.present ? reply.synopsis : "Сообщение удалено",
+                        Quote(sender:reply.present ? reply["sender"].string : ui("Ответ"),
+                              excerpt:reply.present ? reply.synopsis : ui("Сообщение удалено"),
                               swatch:client.palette.quote(row.mine))
                     }.buttonStyle(.plain).disabled(!reply.present)
                 }
@@ -179,7 +179,7 @@ private struct Stamp:View {
             if row.mine {
                 let read = row["read_at"].present, delivered = row["delivered_at"].present
                 Image(systemName:read ? "envelope.open" : delivered ? "envelope.fill" : "envelope")
-                    .accessibilityLabel(read ? "Прочитано" : delivered ? "Доставлено" : "Отправлено")
+                    .accessibilityLabel(read ? ui("Прочитано") : delivered ? ui("Доставлено") : ui("Отправлено"))
             }
         }.font(.system(size:10,weight:.medium).monospacedDigit()).opacity(0.78)
     }
@@ -215,7 +215,7 @@ extension Value {
     func deleteMessages(_ items:[Value]) {
         let token = selected, source = current
         guard source.writable else { return }
-        confirm("Удалить сообщения?",detail:"Для всех участников · \(items.count)",button:"Удалить") { [weak self] in
+        confirm(ui("Удалить сообщения?"),detail:ui("Для всех участников · %@", items.count),button:ui("Удалить")) { [weak self] in
             guard let self else { return }
             self.perform { [self] in
                 for item in items where item.mine {
@@ -261,22 +261,22 @@ private struct BubbleActions:View {
             ForEach(Self.reactions,id:\.self) { emoji in Button(emoji) { close(); client.react(row,emoji:emoji) } }
         } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
         if !row["reactions"].items.isEmpty {
-            action("Кто отреагировал","person.2") { client.panel = .reactions(row) }
+            action(ui("Кто отреагировал"),"person.2") { client.panel = .reactions(row) }
         }
         Divider()
         if client.current.writable {
-            action("Ответить","arrowshape.turn.up.left") { client.reply(row) }
-            if !row["body"].string.isEmpty { action("Выбрать цитату","text.quote") { client.panel = .quote(row) } }
+            action(ui("Ответить"),"arrowshape.turn.up.left") { client.reply(row) }
+            if !row["body"].string.isEmpty { action(ui("Выбрать цитату"),"text.quote") { client.panel = .quote(row) } }
         }
-        action("Копировать","doc.on.doc") { client.copy(row.selectableText) }
-        action("Переслать","arrowshape.turn.up.right") { client.panel = .forward([row]) }
+        action(ui("Копировать"),"doc.on.doc") { client.copy(row.selectableText) }
+        action(ui("Переслать"),"arrowshape.turn.up.right") { client.panel = .forward([row]) }
         if !client.current.isSaved {
-            action(starred ? "Убрать из избранного" : "В избранное",starred ? "star.fill" : "star") { client.saved(row) }
+            action(starred ? ui("Убрать из избранного") : ui("В избранное"),starred ? "star.fill" : "star") { client.saved(row) }
         }
-        if client.current.writable && row.mine && !row["media"].present { action("Изменить","pencil") { client.panel = .edit(row) } }
+        if client.current.writable && row.mine && !row["media"].present { action(ui("Изменить"),"pencil") { client.panel = .edit(row) } }
         Divider()
         if client.current.writable {
-            action(pinned ? "Открепить" : "Закрепить",pinned ? "pin.slash" : "pin") {
+            action(pinned ? ui("Открепить") : ui("Закрепить"),pinned ? "pin.slash" : "pin") {
                 let next = !pinned, admission = client.current.admission
                 client.perform {
                     _ = try await client.api.setPinned(row.id,on:next,admission:admission)
@@ -284,13 +284,13 @@ private struct BubbleActions:View {
                 }
             }
         }
-        action("Напомнить позже","clock") { client.panel = .later(row) }
-        action("Выбрать","checkmark.circle") { client.toggle(row) }
-        if !row["body"].string.isEmpty { action("Разобрать с ИИ","sparkles") { client.panel = .analysis([row]) } }
+        action(ui("Напомнить позже"),"clock") { client.panel = .later(row) }
+        action(ui("Выбрать"),"checkmark.circle") { client.toggle(row) }
+        if !row["body"].string.isEmpty { action(ui("Разобрать с ИИ"),"sparkles") { client.panel = .analysis([row]) } }
         if row.mine {
-            action("Удалить","trash",danger:true) { client.deleteMessages([row]) }
+            action(ui("Удалить"),"trash",danger:true) { client.deleteMessages([row]) }
         } else if !client.current.isFeed {
-            action("Пожаловаться","flag",danger:true) { client.panel = .report(row) }
+            action(ui("Пожаловаться"),"flag",danger:true) { client.panel = .report(row) }
         }
     }
     private func action(_ label:String,_ icon:String,danger:Bool = false,operation:@escaping ()->Void) -> some View {
@@ -309,15 +309,15 @@ struct SelectionBar:View {
     var body:some View {
         let items = client.chat.messages.filter { client.selectedMessages.contains($0.id) && !$0.deleted }
         HStack {
-            Text("Выбрано · \(items.count)").bold()
+            Text(ui("Выбрано · %@", items.count)).bold()
             Spacer()
             Group {
-                Glyph("doc.on.doc","Копировать") { client.copy(items.map(\.selectableText).joined(separator:"\n")) }
-                Glyph("arrowshape.turn.up.right","Переслать") { client.panel = .forward(items) }
-                Glyph("sparkles","Разобрать с ИИ") { client.panel = .analysis(items) }
-                if items.allSatisfy(\.mine) { Glyph("trash","Удалить") { client.deleteMessages(items) } }
+                Glyph("doc.on.doc",ui("Копировать")) { client.copy(items.map(\.selectableText).joined(separator:"\n")) }
+                Glyph("arrowshape.turn.up.right",ui("Переслать")) { client.panel = .forward(items) }
+                Glyph("sparkles",ui("Разобрать с ИИ")) { client.panel = .analysis(items) }
+                if items.allSatisfy(\.mine) { Glyph("trash",ui("Удалить")) { client.deleteMessages(items) } }
             }.disabled(items.isEmpty)
-            Glyph("xmark","Снять выделение") { client.selectedMessages = [] }
+            Glyph("xmark",ui("Снять выделение")) { client.selectedMessages = [] }
         }.padding(12).background(client.palette.panel)
     }
 }

@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Камера нужна для видеозвонков.";
+"NSDownloadsFolderUsageDescription" = "Такт сохраняет файлы по вашему выбору.";
+"NSMicrophoneUsageDescription" = "Микрофон нужен для звонков и голосовых сообщений.";
+"NSSpeechRecognitionUsageDescription" = "Диктовка и расшифровка голосовых выполняются на этом устройстве.";

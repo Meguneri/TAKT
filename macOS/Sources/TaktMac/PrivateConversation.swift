@@ -21,8 +21,8 @@ import TaktCore
             header
             if !room["ready"].flag {
                 HStack {
-                    Text(room["removed"].flag ? "Доступ отозван. Только чтение" :
-                            room["waiting"].flag ? "Ожидаем подключение" : "Сверьте код с участниками").font(.callout)
+                    Text(room["removed"].flag ? ui("Доступ отозван. Только чтение") :
+                            room["waiting"].flag ? ui("Ожидаем подключение") : ui("Сверьте код с участниками")).font(.callout)
                     Spacer()
                     if room["owner"] == rooms.me && room["members"].items.count < 2 && !room["waiting"].flag {
                         Button("Добавить устройство") { rooms.go(.invite) }
@@ -54,7 +54,7 @@ import TaktCore
                         if atBottom && query.isEmpty { proxy.scrollTo("bottom") }
                     }
                     .overlay {
-                        if shown.isEmpty { EmptyList(query.isEmpty ? "Здесь ещё нет сообщений" : "Совпадений нет") }
+                        if shown.isEmpty { EmptyList(query.isEmpty ? ui("Здесь ещё нет сообщений") : ui("Совпадений нет")) }
                     }
             }
             if !rooms.network.isEmpty { Text(verbatim:rooms.network).font(.caption) }
@@ -67,10 +67,10 @@ import TaktCore
             HStack {
                 Text(verbatim:room.title).lineLimit(1).font(.headline)
                 Spacer()
-                if room["pending"].int > 0 { Text("В очереди · \(room["pending"].int)").font(.caption) }
+                if room["pending"].int > 0 { Text(ui("В очереди · %@", room["pending"].int)).font(.caption) }
                 Button("Устройства") { rooms.go(.members) }
-                Glyph("archivebox","Архив") { rooms.go(.backup) }
-                Glyph("arrow.clockwise","Обновить") { Task { await rooms.sync() } }
+                Glyph("archivebox",ui("Архив")) { rooms.go(.backup) }
+                Glyph("arrow.clockwise",ui("Обновить")) { Task { await rooms.sync() } }
                     .disabled(rooms.syncing || room["removed"].flag)
             }
             TextField("Поиск на этом Mac",text:$query).textFieldStyle(.roundedBorder)
@@ -82,20 +82,20 @@ import TaktCore
             if rooms.editing.present || rooms.quote.present {
                 let target = rooms.editing.present ? rooms.editing : rooms.quote
                 HStack {
-                    Text(rooms.editing.present ? "Изменение" : "Ответ").bold()
+                    Text(rooms.editing.present ? ui("Изменение") : ui("Ответ")).bold()
                     Text(verbatim:target["text"].string.nilIfEmpty ?? target["file"]["name"].string).lineLimit(1)
                     Spacer()
-                    Glyph("xmark","Отменить") { rooms.run { try await rooms.select(.none) } }
+                    Glyph("xmark",ui("Отменить")) { rooms.run { try await rooms.select(.none) } }
                 }.font(.callout)
             }
             if rooms.upload.present {
                 HStack {
                     Text(verbatim:rooms.upload["name"].string).lineLimit(1)
-                    Glyph("xmark","Убрать файл") { rooms.attach(.none) }
+                    Glyph("xmark",ui("Убрать файл")) { rooms.attach(.none) }
                 }.font(.callout)
             }
             HStack(alignment:.bottom,spacing:6) {
-                if !rooms.editing.present { Glyph("paperclip","Прикрепить файл",action:pickFile) }
+                if !rooms.editing.present { Glyph("paperclip",ui("Прикрепить файл"),action:pickFile) }
                 TextField("Сообщение",text:Binding(get:{rooms.text},set:rooms.setText),axis:.vertical)
                     .lineLimit(1...5).textFieldStyle(.plain).padding(9).autocorrectionDisabled()
                     .background(client.palette.panel,in:RoundedRectangle(cornerRadius:9))
@@ -106,19 +106,19 @@ import TaktCore
                         }
                     } label:{ Image(systemName:"laptopcomputer.and.iphone") }.fixedSize().help("Передать черновик")
                 }
-                Glyph(rooms.editing.present ? "checkmark" : "paperplane.fill","Отправить") {
+                Glyph(rooms.editing.present ? "checkmark" : "paperplane.fill",ui("Отправить")) {
                     rooms.run { try await rooms.post() }
                 }.keyboardShortcut(.return,modifiers:[.command])
             }
         }
     }
     private func share(_ destination:Value) {
-        guard rooms.alert("Передать черновик","Текст получат все устройства из группы «\(destination.title)».","Передать") else { return }
+        guard rooms.alert(ui("Передать черновик"),ui("Текст получат все устройства из группы «%@».", destination.title),ui("Передать")) else { return }
         rooms.run {
             try await rooms.flush()
             try await rooms.request("share_draft",["source":room["id"],"link":destination["id"],"consent":true])
             let report = try await rooms.request("sync",["room":destination["id"]])
-            rooms.tell(report["offline"].flag ? "Черновик в очереди" : "Черновик передан")
+            rooms.tell(report["offline"].flag ? ui("Черновик в очереди") : ui("Черновик передан"))
         }
     }
     private func pickFile() {
@@ -152,13 +152,13 @@ import TaktCore
     private var surface:Pigment { client.palette.swatch(own) }
     private var file:Value { row["file"] }
     private func label(_ author:Value) -> String {
-        rooms.room["members"].items.first { $0["key"] == author }?["label"].string ?? "Участник"
+        rooms.room["members"].items.first { $0["key"] == author }?["label"].string ?? ui("Участник")
     }
     private var state:String {
         if !own { return "" }
-        if row["queued"].flag { return "В очереди" }
+        if row["queued"].flag { return ui("В очереди") }
         let receipts = row["receipts"].fields.values
-        return receipts.contains(where:\.flag) ? "Прочитано" : receipts.isEmpty ? "Отправлено" : "Доставлено"
+        return receipts.contains(where:\.flag) ? ui("Прочитано") : receipts.isEmpty ? ui("Отправлено") : ui("Доставлено")
     }
     var body:some View {
         HStack(alignment:.top,spacing:8) {
@@ -172,8 +172,8 @@ import TaktCore
                 }
                 if row["reply"].present {
                     Button { jump(quoted["id"]) } label:{
-                        Quote(sender:quoted.present ? label(quoted["author"]) : "Ответ",
-                              excerpt:quoted.present && !quoted.deleted ? quoted["text"].string.nilIfEmpty ?? quoted["file"]["name"].string : "Сообщение недоступно",
+                        Quote(sender:quoted.present ? label(quoted["author"]) : ui("Ответ"),
+                              excerpt:quoted.present && !quoted.deleted ? quoted["text"].string.nilIfEmpty ?? quoted["file"]["name"].string : ui("Сообщение недоступно"),
                               swatch:client.palette.quote(own))
                     }.buttonStyle(.plain)
                 }
@@ -236,7 +236,7 @@ import TaktCore
             if own {
                 Button("Изменить",systemImage:"pencil") { rooms.run { try await rooms.select(row,edit:true) } }
                 Button("Удалить",role:.destructive) {
-                    if rooms.alert("Удалить сообщение","Отправить удаление всем участникам?","Удалить") {
+                    if rooms.alert(ui("Удалить сообщение"),ui("Отправить удаление всем участникам?"),ui("Удалить")) {
                         rooms.run { try await rooms.act(["type":"delete","target":row["id"]]) }
                     }
                 }

@@ -96,14 +96,14 @@ public extension TaktAPI {
     func dial(_ chat:Int,video:Bool) async throws -> CallLink {
         let data = try await send("chats/\(chat)/calls",.post,["mode":video ? "video" : "audio"])
         guard let link = CallLink(data["call"]), link.chat == chat, link.origin == ownerID else {
-            throw ServiceError("Сервер не подтвердил звонок")
+            throw ServiceError(ui("Сервер не подтвердил звонок"))
         }
         return link
     }
     func checkCall(_ link:CallLink) async throws -> CallLink {
         let reply = try await send("calls/\(link.id)")
         guard let fresh = CallLink(reply["call"]), fresh.id == link.id, fresh.chat == link.chat else {
-            throw ServiceError("Звонок недоступен")
+            throw ServiceError(ui("Звонок недоступен"))
         }
         return fresh
     }
@@ -116,9 +116,9 @@ public extension TaktAPI {
         return result["ice_servers"].items.prefix(8).compactMap(Route.init)
     }
     func callStatus(_ link:CallLink,_ status:String) async throws {
-        guard ["active","declined","ended"].contains(status) else { throw ServiceError("Неизвестный статус") }
+        guard ["active","declined","ended"].contains(status) else { throw ServiceError(ui("Неизвестный статус")) }
         let reply = try await send("calls/\(link.id)",.patch,["status":.text(status)])
-        if status == "active" && reply["status"].string != "active" { throw ServiceError("Звонок уже завершён") }
+        if status == "active" && reply["status"].string != "active" { throw ServiceError(ui("Звонок уже завершён")) }
     }
     func signal(_ link:CallLink,_ signal:CallSignal) async throws {
         try await send("calls/\(link.id)/signals",.post,signal.payload)

@@ -6,16 +6,16 @@ private enum ConsolePage:String,CaseIterable,Identifiable {
     var id:String { rawValue }
     var title:String {
         switch self {
-        case .overview: return "Обзор"
-        case .queue: return "Обращения"
-        case .registrations: return "Регистрации"
-        case .log: return "Журнал"
+        case .overview: return ui("Обзор")
+        case .queue: return ui("Обращения")
+        case .registrations: return ui("Регистрации")
+        case .log: return ui("Журнал")
         }
     }
 }
-private let caseKinds = ["account":"Аккаунт","message":"Сообщение","bug":"Ошибка","complaint":"Жалоба"]
-private let statusTexts = ["open":"Новое","in_progress":"В работе","done":"Завершено","submitted":"Создано",
-                           "dismissed":"Отклонено","removed":"Удалено","reviewed":"Проверено"]
+private var caseKinds: [String: String] { ["account":ui("Аккаунт"),"message":ui("Сообщение"),"bug":ui("Ошибка"),"complaint":ui("Жалоба")] }
+private var statusTexts: [String: String] { ["open":ui("Новое"),"in_progress":ui("В работе"),"done":ui("Завершено"),"submitted":ui("Создано"),
+                           "dismissed":ui("Отклонено"),"removed":ui("Удалено"),"reviewed":ui("Проверено")] }
 
 private func caseTime(_ row:Value) -> String {
     row["created_at"].string.taktDate?.formatted(date:.abbreviated,time:.shortened) ?? ""
@@ -41,7 +41,7 @@ struct AdminPanel:View {
                     Picker("Раздел",selection:$page) {
                         ForEach(ConsolePage.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden()
-                    Glyph("arrow.clockwise","Обновить") { refresh = UUID() }
+                    Glyph("arrow.clockwise",ui("Обновить")) { refresh = UUID() }
                 }
                 if page == .queue {
                     HStack {
@@ -60,7 +60,7 @@ struct AdminPanel:View {
                     LazyVStack(alignment:.leading,spacing:14) {
                         if page == .overview {
                             if stats.present { Metrics(data:stats) }
-                        } else if rows.isEmpty && !working && issue.isEmpty { EmptyList("Пока нет записей") }
+                        } else if rows.isEmpty && !working && issue.isEmpty { EmptyList(ui("Пока нет записей")) }
                         else {
                             ForEach(rows.indices,id:\.self) { index in
                                 let item = rows[index]
@@ -87,7 +87,7 @@ struct AdminPanel:View {
             }.task(id:requestKey) { await load(next:false) }
                 .onDisappear { stats = .none; rows = []; token = UUID() }
                 .privacySensitive()
-        } else { EmptyList("Требуются права администратора") }
+        } else { EmptyList(ui("Требуются права администратора")) }
     }
     @MainActor private func load(next:Bool) async {
         guard client.latestSecurity["admin"].flag else { return }
@@ -129,9 +129,9 @@ private struct Metrics:View {
                 Text(instant.formatted(date:.long,time:.shortened)).font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing:10) {
-                amount("В сети",users["online"].int)
-                amount("Активны за сутки",users["active_24h"].int)
-                amount("Всего",users["total"].int)
+                amount(ui("В сети"),users["online"].int)
+                amount(ui("Активны за сутки"),users["active_24h"].int)
+                amount(ui("Всего"),users["total"].int)
             }
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:8) {
                 GridRow { Text("Активны за 7 дней"); Text(users["active_7d"].string) }
@@ -177,7 +177,7 @@ private struct LogItem: View {
     var body:some View {
         VStack(alignment:.leading,spacing:5) {
             let action = statusTexts[row["action"].string] ?? row["action"].string
-            let source = row["source"].string == "message" ? "Сообщение" : "Обращение"
+            let source = row["source"].string == "message" ? ui("Сообщение") : ui("Обращение")
             Text("\(source) №\(row["case_id"].int) · \(action)").font(.headline)
             Text("@"+row["actor"].string+" · "+caseTime(row)).font(.caption).foregroundStyle(.secondary)
             if !row["note"].string.isEmpty { Text(verbatim:row["note"].string).textSelection(.enabled) }
@@ -255,7 +255,7 @@ private struct AdminCase:View {
             defer { pending = false }
             do {
                 let bytes = try await client.api.bytes("admin/screenshots/\(row.id)")
-                guard bytes.count < 6*1024*1024, let image = NSImage(data:bytes) else { throw ServiceError("Снимок недоступен") }
+                guard bytes.count < 6*1024*1024, let image = NSImage(data:bytes) else { throw ServiceError(ui("Снимок недоступен")) }
                 screenshot = image
             } catch { errorText = error.localizedDescription }
         }

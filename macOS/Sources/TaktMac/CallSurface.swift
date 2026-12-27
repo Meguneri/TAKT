@@ -10,12 +10,12 @@ struct CallSurface:View {
     private var status:String {
         switch call.stage {
         case .idle: return ""
-        case .incoming: return call.video ? "Входящий видеозвонок" : "Входящий звонок"
-        case .preparing: return "Подключаем устройства…"
-        case .waiting: return "Ждём ответа…"
-        case .connecting: return "Подключение…"
-        case .active: return "На связи"
-        case .reconnecting: return "Восстанавливаем связь…"
+        case .incoming: return call.video ? ui("Входящий видеозвонок") : ui("Входящий звонок")
+        case .preparing: return ui("Подключаем устройства…")
+        case .waiting: return ui("Ждём ответа…")
+        case .connecting: return ui("Подключение…")
+        case .active: return ui("На связи")
+        case .reconnecting: return ui("Восстанавливаем связь…")
         }
     }
     var body:some View {
@@ -34,7 +34,7 @@ struct CallSurface:View {
                     Spacer(minLength:0)
                     if call.mediaReady && call.stage != .incoming {
                         Glyph(compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                              compact ? "Развернуть" : "Свернуть") { compact.toggle() }
+                              compact ? ui("Развернуть") : ui("Свернуть")) { compact.toggle() }
                     }
                 }
                 if !compact && call.video && call.mediaReady {
@@ -53,11 +53,11 @@ struct CallSurface:View {
                             Label("Ответить",systemImage:"phone.fill")
                         }.buttonStyle(.borderedProminent).tint(.green)
                     } else if call.mediaReady {
-                        Glyph(call.muted ? "mic.slash.fill" : "mic.fill",call.muted ? "Включить микрофон" : "Выключить микрофон") {
+                        Glyph(call.muted ? "mic.slash.fill" : "mic.fill",call.muted ? ui("Включить микрофон") : ui("Выключить микрофон")) {
                             call.toggleMic()
                         }.foregroundStyle(call.muted ? Color.red : client.palette.ink)
                         if call.video {
-                            Glyph(call.cameraOn ? "video.fill" : "video.slash.fill",call.cameraOn ? "Выключить камеру" : "Включить камеру") {
+                            Glyph(call.cameraOn ? "video.fill" : "video.slash.fill",call.cameraOn ? ui("Выключить камеру") : ui("Включить камеру")) {
                                 call.toggleCamera()
                             }.disabled(call.switchingCamera)
                             Menu {
@@ -71,7 +71,7 @@ struct CallSurface:View {
                     }
                     Spacer(minLength:4)
                     Button { call.end() } label: {
-                        Label(call.stage == .incoming ? "Отклонить" : "Завершить",systemImage:"phone.down.fill")
+                        Label(call.stage == .incoming ? ui("Отклонить") : ui("Завершить"),systemImage:"phone.down.fill")
                     }.buttonStyle(.borderedProminent).tint(.red)
                 }
             }
@@ -118,10 +118,10 @@ struct CallSettings:View {
                 Text("Отключённое устройство").tag(settings.cameraID)
             }
         }.disabled(client.call.busy).onAppear { cameras = PeerBridge.cameras }
-        SettingAction("Микрофон и динамики","speaker.wave.2","Выбрать устройства в настройках звука macOS") {
+        SettingAction(ui("Микрофон и динамики"),"speaker.wave.2",ui("Выбрать устройства в настройках звука macOS")) {
             if let url = URL(string:"x-apple.systempreferences:com.apple.Sound-Settings.extension") { NSWorkspace.shared.open(url) }
         }
-        SettingAction("Доступ к камере и микрофону","hand.raised","Проверить настройки конфиденциальности macOS") {
+        SettingAction(ui("Доступ к камере и микрофону"),"hand.raised",ui("Проверить настройки конфиденциальности macOS")) {
             if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
         }
         Text("При входящем звонке устройства подключаются после вашего ответа. Для звонка с видео можно выбрать другую камеру прямо во время разговора.")

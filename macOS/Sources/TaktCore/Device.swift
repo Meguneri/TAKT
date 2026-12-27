@@ -83,7 +83,7 @@ public extension TaktAPI {
     func authorize(_ mode: AccessMode, form: AccessForm) async throws -> Value {
         try await send("auth/" + form.endpoint(mode),.post,form.payload(mode))
         let identity = try await send("session")
-        guard identity["authenticated"].flag, identity["user"].id > 0 else { throw ServiceError("Вход не подтверждён") }
+        guard identity["authenticated"].flag, identity["user"].id > 0 else { throw ServiceError(ui("Вход не подтверждён")) }
         return identity
     }
     func identity(_ action: String, fields: Value = [:]) async throws -> Value {

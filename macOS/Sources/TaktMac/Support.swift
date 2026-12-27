@@ -17,15 +17,15 @@ struct HelpPanel:View {
                     GridRow { Text("Увеличить или уменьшить"); Text(verbatim:"⌘ +   /   ⌘ −") }
                 }
                 Divider()
-                SettingAction("Обратиться в поддержку","questionmark.bubble","Сообщить об ошибке или пожаловаться") {
+                SettingAction(ui("Обратиться в поддержку"),"questionmark.bubble",ui("Сообщить об ошибке или пожаловаться")) {
                     client.panel = .settings(.support)
                 }
-                SettingAction("Вход и защита","lock.shield","Сменить пароль, проверить утечки и включить второй фактор") {
+                SettingAction(ui("Вход и защита"),"lock.shield",ui("Сменить пароль, проверить утечки и включить второй фактор")) {
                     client.panel = .settings(.protection)
                 }
-                SettingAction("Мои жалобы","flag") { client.panel = .reports(false) }
+                SettingAction(ui("Мои жалобы"),"flag") { client.panel = .reports(false) }
                 if client.latestSecurity["admin"].flag {
-                    SettingAction("Админ-консоль","chart.bar.xaxis","Активность и обращения") { client.panel = .admin }
+                    SettingAction(ui("Админ-консоль"),"chart.bar.xaxis",ui("Активность и обращения")) { client.panel = .admin }
                 }
                 Text("В поддержку не нужно отправлять пароль, одноразовые коды или ключи восстановления.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -70,7 +70,7 @@ struct SupportSettings:View {
                     Button("Убрать") { self.preview = nil; attachment = nil }
                 }
             }
-            Text("В поддержку уйдут введённые данные, выбранный снимок, платформа macOS и версия \(version). Проверьте, что на снимке нет личных переписок и паролей.")
+            Text(ui("В поддержку уйдут введённые данные, выбранный снимок, платформа macOS и версия %@. Проверьте, что на снимке нет личных переписок и паролей.", version))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
                 Button("Отправить обращение") { send() }.disabled(!valid)
@@ -94,7 +94,7 @@ struct SupportSettings:View {
               let props = CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
               let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
               w > 0, h > 0, w <= 12_000_000 / h, let image = NSImage(data:bytes) else {
-            result = "Подойдёт PNG, JPG или WebP до 12 Мп и 4 МБ"
+            result = ui("Подойдёт PNG, JPG или WebP до 12 Мп и 4 МБ")
             return
         }
         result = ""
@@ -113,7 +113,7 @@ struct SupportSettings:View {
             do {
                 let reply = try await client.api.send("support",.post,data,files:attachment.map { [$0] } ?? [])
                 details = ""; subject = ""; attachment = nil; preview = nil
-                result = "Обращение №\(reply.id) отправлено"
+                result = ui("Обращение №%@ отправлено", reply.id)
             } catch { result = error.localizedDescription }
         }
     }

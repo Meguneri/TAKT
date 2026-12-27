@@ -61,7 +61,7 @@ struct StartChat:View {
                     let data = try await client.api.send("users",query:["q":query.trimmed])
                     guard !Task.isCancelled else { return }
                     people = data["users"].items.filter { $0.id != client.account.id }
-                    error = people.isEmpty ? "Участник не найден" : ""
+                    error = people.isEmpty ? ui("Участник не найден") : ""
                 } catch { if !Task.isCancelled { client.handle(error) } }
             }
     }
@@ -103,9 +103,9 @@ struct ProfilePanel:View {
                         Button("Написать",systemImage:"text.bubble") { open(call:false) }.buttonStyle(.borderedProminent)
                         if !contact["test_companion"].flag { Button("Позвонить",systemImage:"phone") { open(call:true) } }
                     }
-                    Button(blocked ? "Разблокировать" : "Заблокировать") {
-                        client.confirm(blocked ? "Снять блокировку?" : "Заблокировать пользователя?",
-                                       detail:profile.title,button:blocked ? "Разблокировать" : "Заблокировать") {
+                    Button(blocked ? ui("Разблокировать") : ui("Заблокировать")) {
+                        client.confirm(blocked ? ui("Снять блокировку?") : ui("Заблокировать пользователя?"),
+                                       detail:profile.title,button:blocked ? ui("Разблокировать") : ui("Заблокировать")) {
                             client.update("users/\(profile.id)/block",method:blocked ? .delete : .put)
                             client.panel = nil
                         }
@@ -134,7 +134,7 @@ struct FeedsPanel:View {
     @State private var ready = false
     var body:some View {
         VStack {
-            if ready && rows.isEmpty { EmptyList("Сервер пока не предлагает лент") }
+            if ready && rows.isEmpty { EmptyList(ui("Сервер пока не предлагает лент")) }
             ForEach(rows,id:\.feedKey) { item in
                 ListPanel {
                     HStack {
@@ -149,7 +149,7 @@ struct FeedsPanel:View {
                         if item["subscribed"].flag {
                             Button("Открыть") { client.enter(item["chat_id"].int) }
                             Button("Отписаться",role:.destructive) {
-                                client.confirm("Отписаться от ленты?",detail:item.title,button:"Отписаться") {
+                                client.confirm(ui("Отписаться от ленты?"),detail:item.title,button:ui("Отписаться")) {
                                     client.perform {
                                         try await client.api.send("chats/\(item["chat_id"].int)/trash",.post,[:])
                                         try await client.refresh()
@@ -203,7 +203,7 @@ struct GroupPanel:View {
                 Text(verbatim:title).font(.headline)
                 Spacer()
                 Button("Покинуть группу",role:.destructive) {
-                    client.confirm("Покинуть группу?",detail:title,button:"Выйти") {
+                    client.confirm(ui("Покинуть группу?"),detail:title,button:ui("Выйти")) {
                         client.perform {
                             try await client.api.send("\(base)/members/\(client.account.id)",.delete)
                             client.panel = nil
@@ -216,8 +216,8 @@ struct GroupPanel:View {
                 Picker("Раздел",selection:$tab) {
                     Text("Участники").tag(0)
                     Text("Приглашения").tag(1)
-                    Text("Жалобы · \(moderation["reports"].items.count)").tag(2)
-                    if policy.present { Text("Заявки · \(moderation["requests"].items.count)").tag(3) }
+                    Text(ui("Жалобы · %@", moderation["reports"].items.count)).tag(2)
+                    if policy.present { Text(ui("Заявки · %@", moderation["requests"].items.count)).tag(3) }
                     if owner { Text("Доступ").tag(4) }
                 }.pickerStyle(.segmented).labelsHidden()
             }
@@ -239,7 +239,7 @@ struct GroupPanel:View {
                 Button("Добавить") {
                     let handle = String(username.trimmed.drop(while:{ $0 == "@" }))
                     if data["members"].items.contains(where:{ $0["username"].string.lowercased() == handle.lowercased() }) {
-                        client.show("Участник уже в группе")
+                        client.show(ui("Участник уже в группе"))
                     } else { change("/members",.post,["username":.text(handle)]) }
                 }.disabled(username.trimmed.isEmpty)
             }
@@ -259,28 +259,28 @@ struct GroupPanel:View {
                         else if member.role == "restricted" { Text("Только чтение").font(.caption) }
                         if canManage && member.id != client.account.id && member.id != policy["owner_id"].int {
                             Menu {
-                                Button(member.role == "admin" ? "Снять права" : "Назначить администратором") {
+                                Button(member.role == "admin" ? ui("Снять права") : ui("Назначить администратором")) {
                                     let admin = member.role != "admin"
-                                    client.confirm(admin ? "Назначить администратором?" : "Снять права администратора?",
-                                                   detail:member.title,button:"Применить") {
+                                    client.confirm(admin ? ui("Назначить администратором?") : ui("Снять права администратора?"),
+                                                   detail:member.title,button:ui("Применить")) {
                                         change("/members/\(member.id)",.patch,["role":.text(admin ? "admin" : "member")])
                                     }
                                 }
                                 if policy.present && member.role != "admin" {
                                     let allowed = member.role == "restricted"
-                                    Button(allowed ? "Разрешить писать" : "Оставить только чтение") {
+                                    Button(allowed ? ui("Разрешить писать") : ui("Оставить только чтение")) {
                                         change("/members/\(member.id)",.patch,["role":.text(allowed ? "member" : "restricted")])
                                     }
                                 }
                                 if owner && member.role != "restricted" {
                                     Button("Передать владение…") {
-                                        client.confirm("Передать владение?",detail:"\(member.title) получит права владельца. Вы останетесь администратором.",button:"Передать") {
+                                        client.confirm(ui("Передать владение?"),detail:ui("%@ получит права владельца. Вы останетесь администратором.", member.title),button:ui("Передать")) {
                                             change("/transfer",.post,["user_id":.integer(member.id)])
                                         }
                                     }
                                 }
                                 Button("Исключить",role:.destructive) {
-                                    client.confirm("Исключить участника?",detail:member.title,button:"Исключить") {
+                                    client.confirm(ui("Исключить участника?"),detail:member.title,button:ui("Исключить")) {
                                         change("/members/\(member.id)",.delete,[:])
                                     }
                                 }
@@ -305,7 +305,7 @@ struct GroupPanel:View {
         }
     }
     @ViewBuilder private var requests:some View {
-        if moderation["requests"].items.isEmpty { EmptyList("Новых заявок нет") }
+        if moderation["requests"].items.isEmpty { EmptyList(ui("Новых заявок нет")) }
         ScrollView {
             ForEach(moderation["requests"].items,id:\.id) { request in
                 HStack {
@@ -327,9 +327,9 @@ struct GroupPanel:View {
                     let active = !invite["revoked_at"].present && (invite["expires_at"].string.taktDate ?? .distantPast) > Date.now
                     ListPanel {
                         HStack {
-                            Text(active ? "Действует до " + String(invite["expires_at"].string.prefix(10)) : "Недействительна").font(.headline)
+                            Text(active ? ui("Действует до ") + String(invite["expires_at"].string.prefix(10)) : ui("Недействительна")).font(.headline)
                             Spacer()
-                            Text("Переходов · \(invite["use_count"].int)").font(.caption)
+                            Text(ui("Переходов · %@", invite["use_count"].int)).font(.caption)
                         }
                         if active {
                             HStack {
@@ -384,7 +384,7 @@ struct JoinPanel:View {
                     let row = try await client.api.join(token)
                     if row["pending"].flag {
                         client.panel = nil
-                        client.show("Заявка отправлена. Группа появится после одобрения.")
+                        client.show(ui("Заявка отправлена. Группа появится после одобрения."))
                         return
                     }
                     try await client.refresh()
@@ -433,7 +433,7 @@ private struct ReportList:View {
     let canResolve:Bool
     let reload:@MainActor () async -> Void
     var body:some View {
-        if rows.isEmpty { EmptyList("Обращений пока нет") }
+        if rows.isEmpty { EmptyList(ui("Обращений пока нет")) }
         ScrollView {
             LazyVStack {
                 ForEach(rows,id:\.id) { row in
@@ -458,7 +458,7 @@ private struct ReportList:View {
         }
     }
     private func resolve(_ item:Value,action:String) {
-        client.confirm(action == "dismiss" ? "Отклонить жалобу?" : "Удалить сообщение для всех?",detail:"№\(item.id)",button:"Подтвердить") {
+        client.confirm(action == "dismiss" ? ui("Отклонить жалобу?") : ui("Удалить сообщение для всех?"),detail:"№\(item.id)",button:ui("Подтвердить")) {
             client.perform {
                 try await client.api.send("reports/\(item.id)",.patch,["action":.text(action)])
                 await reload()

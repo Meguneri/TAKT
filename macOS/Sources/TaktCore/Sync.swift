@@ -87,7 +87,7 @@ extension Workspace {
         do {
             let info = try await api.postPresence(presenceID,active:active)
             if info["login_alert"].present && info["login_alert"] != .bool(false) {
-                show("Новый вход в аккаунт. Проверьте активные сеансы.")
+                show(ui("Новый вход в аккаунт. Проверьте активные сеансы."))
             }
         } catch { handle(error) }
     }
@@ -154,7 +154,7 @@ extension Workspace {
                           NotificationPolicy.allow(chat:item,payload:payload,settings:prefs) else { continue }
                     received(Notice(id:payload["message_id"].int,chat:id,user:payload["sender_id"].int,
                         name:payload["sender"].string.nilIfEmpty ?? item.title,
-                        text:payload["body"].string.nilIfEmpty ?? "Новое сообщение",mention:payload["mentioned"].flag))
+                        text:payload["body"].string.nilIfEmpty ?? ui("Новое сообщение"),mention:payload["mentioned"].flag))
                 }
             }
         }

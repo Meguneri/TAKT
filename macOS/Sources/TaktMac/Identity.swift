@@ -39,9 +39,9 @@ import TaktCore
                                     try Task.checkCancellation()
                                     guard let url = URL(string:answer["url"].string), url.scheme == "https",
                                           url.host == "accounts.google.com",url.user == nil,url.password == nil,url.port == nil,
-                                          !answer["ticket"].string.isEmpty else { throw ServiceError("Адрес входа Google недоступен") }
+                                          !answer["ticket"].string.isEmpty else { throw ServiceError(ui("Адрес входа Google недоступен")) }
                                     self?.ticket = answer["ticket"]
-                                    if !NSWorkspace.shared.open(url) { throw ServiceError("Не удалось открыть браузер") }
+                                    if !NSWorkspace.shared.open(url) { throw ServiceError(ui("Не удалось открыть браузер")) }
                                 } catch { self?.finish(.failure(error)) }
                             }
                         case .failed(let error): self.finish(.failure(error))
@@ -56,7 +56,7 @@ import TaktCore
                 timeout = Task { [weak self] in
                     try? await Task.sleep(nanoseconds:180_000_000_000)
                     guard !Task.isCancelled else { return }
-                    self?.finish(.failure(ServiceError("Время входа истекло. Попробуйте ещё раз.")))
+                    self?.finish(.failure(ServiceError(ui("Время входа истекло. Попробуйте ещё раз."))))
                 }
             }
         } onCancel: {
@@ -133,9 +133,9 @@ import TaktCore
     if (/^([a-zA-Z0-9_-]{32}|cancel)$/.test(code)) {
       fetch(location.pathname+"/"+code,{method:"POST",credentials:"omit"}).then(r=>{
         if(!r.ok)throw Error()
-        document.querySelector("p").textContent="Вернитесь в Такт. Вкладку можно закрыть."
+        document.querySelector("p").textContent=ui("Вернитесь в Такт. Вкладку можно закрыть.")
         window.close()
-      }).catch(()=>document.querySelector("p").textContent="Откройте Такт и повторите вход.")
+      }).catch(()=>document.querySelector("p").textContent=ui("Откройте Такт и повторите вход."))
     }
     </script></html>
     """
@@ -168,17 +168,17 @@ private extension Data {
     }
     func credential(_ options:Value, registration:Bool, origin:String) async throws -> Value {
         guard Self.available(origin), let host = URL(string:origin)?.host, let challenge = Data(url64:options["challenge"].string),
-              !challenge.isEmpty, let window = NSApp.keyWindow else { throw ServiceError("Ключ доступа недоступен в этой сборке") }
+              !challenge.isEmpty, let window = NSApp.keyWindow else { throw ServiceError(ui("Ключ доступа недоступен в этой сборке")) }
         anchor = window
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier:host)
         let request: ASAuthorizationRequest
         if registration {
-            guard options["rp"]["id"].string == host,let id = Data(url64:options["user"]["id"].string) else { throw ServiceError("Проверьте адрес ключа") }
+            guard options["rp"]["id"].string == host,let id = Data(url64:options["user"]["id"].string) else { throw ServiceError(ui("Проверьте адрес ключа")) }
             let item = provider.createCredentialRegistrationRequest(challenge:challenge,name:options["user"]["name"].string,userID:id)
             item.userVerificationPreference = .required
             request = item
         } else {
-            guard options["rpId"].string == host else { throw ServiceError("Проверьте адрес ключа") }
+            guard options["rpId"].string == host else { throw ServiceError(ui("Проверьте адрес ключа")) }
             let item = provider.createCredentialAssertionRequest(challenge:challenge)
             item.userVerificationPreference = .required
             request = item
@@ -201,7 +201,7 @@ private extension Data {
                   let attestation = answer.rawAttestationObject {
             let response: Value = ["attestationObject":attestation.web,"clientDataJSON":answer.rawClientDataJSON.web]
             credential = ["id":answer.credentialID.web,"rawId":answer.credentialID.web,"type":"public-key","response":response]
-        } else { finish(.failure(ServiceError("Неподдерживаемый ключ доступа"))); return }
+        } else { finish(.failure(ServiceError(ui("Неподдерживаемый ключ доступа")))); return }
         finish(.success(credential))
     }
     func authorizationController(controller:ASAuthorizationController,didCompleteWithError error:Error) { finish(.failure(error)) }

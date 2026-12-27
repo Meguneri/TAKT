@@ -10,18 +10,18 @@ private enum MethodChange:String {
     case enable = "check-password", extra = "enable-xon", removeExtra = "disable-xon"
     var title:String {
         switch self {
-        case .password: return "Смена пароля"
-        case .recovery: return "Новый код восстановления"
-        case .delete: return "Удаление аккаунта"
-        case .setupOTP,.confirmOTP: return "Подключение аутентификатора"
-        case .removeOTP: return "Отключение второго фактора"
-        case .connectGoogle: return "Подключение Google"
-        case .disconnectGoogle: return "Отключение Google"
-        case .createKey: return "Создание ключа доступа"
-        case .removeKey: return "Удаление ключа доступа"
-        case .enable: return "Включение проверки пароля"
-        case .extra: return "Подключение XposedOrNot"
-        case .removeExtra: return "Отключение XposedOrNot"
+        case .password: return ui("Смена пароля")
+        case .recovery: return ui("Новый код восстановления")
+        case .delete: return ui("Удаление аккаунта")
+        case .setupOTP,.confirmOTP: return ui("Подключение аутентификатора")
+        case .removeOTP: return ui("Отключение второго фактора")
+        case .connectGoogle: return ui("Подключение Google")
+        case .disconnectGoogle: return ui("Отключение Google")
+        case .createKey: return ui("Создание ключа доступа")
+        case .removeKey: return ui("Удаление ключа доступа")
+        case .enable: return ui("Включение проверки пароля")
+        case .extra: return ui("Подключение XposedOrNot")
+        case .removeExtra: return ui("Отключение XposedOrNot")
         }
     }
 }
@@ -43,14 +43,14 @@ struct AccessSettings:View {
         } else {
             ListPanel {
                 Text("Способы входа").font(.headline)
-                SettingAction("Пароль Такта","key","Смена пароля завершит остальные сеансы") { method = .password }
+                SettingAction(ui("Пароль Такта"),"key",ui("Смена пароля завершит остальные сеансы")) { method = .password }
                 if info["google_available"].flag || info["google_linked"].flag {
                     let linked = info["google_linked"].flag
-                    SettingAction("Google","globe",linked ? "Подключён" : "Подключить") { method = linked ? .disconnectGoogle : .connectGoogle }
+                    SettingAction("Google","globe",linked ? ui("Подключён") : ui("Подключить")) { method = linked ? .disconnectGoogle : .connectGoogle }
                 }
                 if info["has_passkey"].flag || !info["passkey_origin"].string.isEmpty {
                     let active = info["has_passkey"].flag, available = Passkey.available(info["passkey_origin"].string)
-                    SettingAction("Ключ доступа","person.badge.key",active ? "Подключён" : available ? "Подключить" : "Нужна сборка с правом на домен авторизации") {
+                    SettingAction(ui("Ключ доступа"),"person.badge.key",active ? ui("Подключён") : available ? ui("Подключить") : ui("Нужна сборка с правом на домен авторизации")) {
                         method = active ? .removeKey : .createKey
                     }.disabled(!active && !available)
                 }
@@ -58,8 +58,8 @@ struct AccessSettings:View {
             ListPanel {
                 Text("Дополнительная защита").font(.headline)
                 let otp = info["two_factor"].flag
-                SettingAction("Аутентификатор","lock.shield",otp ? "Подключён" : "Включить второй фактор") { method = otp ? .removeOTP : .setupOTP }
-                SettingAction("Код восстановления","lifepreserver",info["recovery_ready"].flag ? "Создан. Можно выпустить новый." : "Создать и сохранить отдельно") { method = .recovery }
+                SettingAction(ui("Аутентификатор"),"lock.shield",otp ? ui("Подключён") : ui("Включить второй фактор")) { method = otp ? .removeOTP : .setupOTP }
+                SettingAction(ui("Код восстановления"),"lifepreserver",info["recovery_ready"].flag ? ui("Создан. Можно выпустить новый.") : ui("Создать и сохранить отдельно")) { method = .recovery }
                 Toggle("Оповещения о новых входах",isOn:Binding(get:{ info["login_alerts"].flag },set:{ value in
                     client.perform {
                         _ = try await client.api.identity("alerts",fields:["enabled":.bool(value)])
@@ -75,8 +75,8 @@ struct AccessSettings:View {
                     else { manualAction }
                 }
                 if info["password_leaked"].flag || extra["possible"].flag || !watch["common"].items.isEmpty {
-                    Label(info["password_leaked"].flag ? "Пароль встречался в утечках. Смените его." :
-                            extra["possible"].flag ? "Возможное совпадение. Лучше сменить пароль." : "Слишком распространённый пароль.",
+                    Label(info["password_leaked"].flag ? ui("Пароль встречался в утечках. Смените его.") :
+                            extra["possible"].flag ? ui("Возможное совпадение. Лучше сменить пароль.") : ui("Слишком распространённый пароль."),
                           systemImage:"exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Button("Сменить пароль") { method = .password }
                 }
@@ -86,13 +86,13 @@ struct AccessSettings:View {
                     Text("Для регулярной проверки один раз подтвердите текущий пароль.").font(.callout)
                 } else {
                     let status = watch["status"].string
-                    dataLine("Pwned Passwords",info["password_leaked"].flag ? "Есть совпадение" :
-                        status == "active" ? "Совпадений нет" : status == "pending" ? "Ожидаем результат" : "Нет ответа")
-                    dataLine("Часто используемые пароли",!watch["common"].present ? "Нет данных" :
-                             watch["common"].items.isEmpty ? "Совпадений нет" : "Есть совпадение")
-                    dataLine("XposedOrNot",!extra["enabled"].flag ? "По желанию" : extra["unavailable"].flag ?
-                             "Нет ответа" : extra["possible"].flag ? "Возможное совпадение" :
-                                extra["checked_at"].present ? "Совпадений нет" : "Ожидаем результат")
+                    dataLine("Pwned Passwords",info["password_leaked"].flag ? ui("Есть совпадение") :
+                        status == "active" ? ui("Совпадений нет") : status == "pending" ? ui("Ожидаем результат") : ui("Нет ответа"))
+                    dataLine(ui("Часто используемые пароли"),!watch["common"].present ? ui("Нет данных") :
+                             watch["common"].items.isEmpty ? ui("Совпадений нет") : ui("Есть совпадение"))
+                    dataLine("XposedOrNot",!extra["enabled"].flag ? ui("По желанию") : extra["unavailable"].flag ?
+                             ui("Нет ответа") : extra["possible"].flag ? ui("Возможное совпадение") :
+                                extra["checked_at"].present ? ui("Совпадений нет") : ui("Ожидаем результат"))
                     let date = watch["checked_at"].int
                     Text("Каждые 6 ч" + (date > 0 ? " · " + Date(timeIntervalSince1970:Double(date)).formatted() : ""))
                         .font(.caption).foregroundStyle(.secondary)
@@ -100,7 +100,7 @@ struct AccessSettings:View {
                         Text("XposedOrNot · "+Date(timeIntervalSince1970:Double(extra["checked_at"].int)).formatted())
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Button(extra["enabled"].flag ? "Отключить XposedOrNot" : "Подключить XposedOrNot") {
+                    Button(extra["enabled"].flag ? ui("Отключить XposedOrNot") : ui("Подключить XposedOrNot")) {
                         method = extra["enabled"].flag ? .removeExtra : .extra
                     }
                 }
@@ -118,7 +118,7 @@ struct AccessSettings:View {
         } else if watch["status"].string != "disabled" {
             TimelineView(.periodic(from:.now,by:1)) { tick in
                 let left = max(0,Int(ceil(waitUntil.timeIntervalSince(tick.date))))
-                Button(left > 0 ? "Через \(left) с" : "Проверить сейчас") { requestCheck() }
+                Button(left > 0 ? ui("Через %@ с", left) : ui("Проверить сейчас")) { requestCheck() }
                     .disabled(left > 0 || checking)
             }
         }
@@ -138,7 +138,7 @@ struct AccessSettings:View {
             } catch let error as ServiceError where error.code == "PASSWORD_MONITOR_REQUIRED" {
                 method = .enable
             } catch {
-                detail = "Проверка не завершена. Показан прошлый результат."
+                detail = ui("Проверка не завершена. Показан прошлый результат.")
                 if (error as? ServiceError)?.status == 401 { client.handle(error) }
             }
         }
@@ -197,9 +197,9 @@ private struct MethodForm:View {
                     Button("Отмена") { cancel(); done() }
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button(operation == .delete ? "Удалить аккаунт" : "Продолжить",role:operation == .delete ? .destructive : nil) {
+                    Button(operation == .delete ? ui("Удалить аккаунт") : ui("Продолжить"),role:operation == .delete ? .destructive : nil) {
                         if operation == .delete {
-                            client.confirm("Окончательно удалить аккаунт?",detail:"Действие необратимо.",button:"Удалить") { submit() }
+                            client.confirm(ui("Окончательно удалить аккаунт?"),detail:ui("Действие необратимо."),button:ui("Удалить")) { submit() }
                         } else { submit() }
                     }.disabled(!ready).buttonStyle(.borderedProminent)
                 }
@@ -217,7 +217,7 @@ private struct MethodForm:View {
             Text("Прежний код восстановления перестанет действовать.").font(.callout)
         case .delete:
             Text("Выйдут все устройства. Ваш профиль будет удалён. Сведения в переписке могут сохраниться у других участников.")
-            TextField("Для подтверждения введите \(client.account["username"].string)",text:$confirmation)
+            TextField(ui("Для подтверждения введите %@", client.account["username"].string),text:$confirmation)
         case .extra:
             Text("Такт отправляет XposedOrNot короткий префикс хеша. Сам пароль и логин туда не передаются. Совпадения возможны и для других паролей.").font(.callout)
             Toggle("Согласен на регулярную проверку через XposedOrNot",isOn:$consent)
@@ -292,7 +292,7 @@ private struct MethodForm:View {
                 }
                 guard !Task.isCancelled, runtime == client.generation else { return }
                 try await client.refreshSecurity()
-                client.show("Настройки защиты обновлены")
+                client.show(ui("Настройки защиты обновлены"))
                 done()
             } catch let problem as ServiceError {
                 if ["PASSWORD_LEAKED","PASSWORD_COMMON"].contains(problem.code) { risk = true; accept = false }
@@ -312,7 +312,7 @@ struct PrivacySettings:View {
         if deleting { MethodForm(operation:.delete) { deleting = false } }
         else {
             ListPanel {
-                SettingAction("Экспорт данных","square.and.arrow.up","Личная копия в JSON, включая сообщения. Храните её в безопасном месте.") {
+                SettingAction(ui("Экспорт данных"),"square.and.arrow.up",ui("Личная копия в JSON, включая сообщения. Храните её в безопасном месте.")) {
                     exporting = true
                     client.perform {
                         defer { exporting = false }
@@ -321,14 +321,14 @@ struct PrivacySettings:View {
                     }
                 }.disabled(exporting)
                 if client.latestSecurity["admin"].flag {
-                    SettingAction("Админ-консоль","chart.bar.xaxis","Статистика, обращения, регистрации и журнал") { client.panel = .admin }
+                    SettingAction(ui("Админ-консоль"),"chart.bar.xaxis",ui("Статистика, обращения, регистрации и журнал")) { client.panel = .admin }
                 }
-                SettingAction("Мои жалобы","flag") { client.panel = .reports(false) }
+                SettingAction(ui("Мои жалобы"),"flag") { client.panel = .reports(false) }
                 if client.latestSecurity["service_moderator"].flag {
-                    SettingAction("Модерация","checkmark.shield") { client.panel = .reports(true) }
+                    SettingAction(ui("Модерация"),"checkmark.shield") { client.panel = .reports(true) }
                 }
                 #if PRIVATE_REVIEW
-                SettingAction("Приватные чаты","lock.fill","Изолированная тестовая среда") { client.panel = .privateRooms }
+                SettingAction(ui("Приватные чаты"),"lock.fill",ui("Изолированная тестовая среда")) { client.panel = .privateRooms }
                 #endif
             }
             ListPanel {

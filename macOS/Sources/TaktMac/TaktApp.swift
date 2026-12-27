@@ -67,7 +67,7 @@ private final class SessionSlot: @unchecked Sendable {
                 try await connect(user:previous.owner)
             } else { try await loginScreen() }
         } catch {
-            launchNotice = (error as? ServiceError)?.detail ?? "Не удалось восстановить сеанс. Проверьте соединение."
+            launchNotice = (error as? ServiceError)?.detail ?? ui("Не удалось восстановить сеанс. Проверьте соединение.")
         }
     }
     private func loginScreen() async throws {
@@ -78,11 +78,11 @@ private final class SessionSlot: @unchecked Sendable {
         capabilities = try await candidate.send("session")
     }
     func requestSwitch() async {
-        guard client?.call.busy != true else { client?.show("Сначала завершите звонок"); return }
+        guard client?.call.busy != true else { client?.show(ui("Сначала завершите звонок")); return }
         guard !loading else { return }
         do {
             try await client?.waitForWrites()
-            guard client?.call.busy != true else { client?.show("Сначала завершите звонок"); return }
+            guard client?.call.busy != true else { client?.show(ui("Сначала завершите звонок")); return }
             client?.panel = nil
             client?.recorder.cancel()
             client?.visibility(false)
@@ -124,7 +124,7 @@ private final class SessionSlot: @unchecked Sendable {
         if next.phase == .ended || next.phase == .login {
             try Keys.forget("active-session")
             try await loginScreen()
-            launchNotice = "Сеанс завершён. Войдите снова."
+            launchNotice = ui("Сеанс завершён. Войдите снова.")
             return
         }
         let old = client, previous = currentSlot
@@ -167,7 +167,7 @@ private final class SessionSlot: @unchecked Sendable {
 
     func signOut() {
         guard let active = client else { return }
-        active.confirm("Выйти из Такта?",detail:"Для повторного входа потребуется пароль или другой способ входа.",button:"Выйти") {
+        active.confirm(ui("Выйти из Такта?"),detail:ui("Для повторного входа потребуется пароль или другой способ входа."),button:ui("Выйти")) {
             active.perform {
                 try await active.waitForWrites()
                 try await active.api.send("auth/logout",.post,[:])
@@ -183,7 +183,7 @@ private final class SessionSlot: @unchecked Sendable {
         clearAlerts()
         do { try Keys.forget("active-session") }
         catch { launchNotice = error.localizedDescription; return }
-        launchNotice = revoked ? "Сеанс завершён на другом устройстве." : ""
+        launchNotice = revoked ? ui("Сеанс завершён на другом устройстве.") : ""
         Task { [weak self] in try? await self?.loginScreen() }
     }
     func openNotification(_ payload: [String:Int]) {
@@ -221,7 +221,7 @@ private final class SessionSlot: @unchecked Sendable {
                 if client.call.busy { client.call.end() }
                 sender.reply(toApplicationShouldTerminate:true)
             } catch {
-                client.show("Черновик пока не сохранён. Проверьте место на диске.")
+                client.show(ui("Черновик пока не сохранён. Проверьте место на диске."))
                 sender.reply(toApplicationShouldTerminate:false)
             }
         }
@@ -240,6 +240,7 @@ private final class SessionSlot: @unchecked Sendable {
 @main struct TaktApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var app = AppState()
+    @AppStorage(InterfaceLanguage.key) private var language = "ru"
     var body: some Scene {
         Window("Такт",id:"takt-main") {
             Group {
@@ -252,7 +253,6 @@ private final class SessionSlot: @unchecked Sendable {
                         .id(ObjectIdentifier(client))
                         .environmentObject(client)
                         .environmentObject(app)
-                        .environment(\.locale,Locale(identifier:client.settings.language))
                 } else {
                     ContentUnavailableView {
                         Label("Сеанс не открыт",systemImage:"network.slash")
@@ -263,42 +263,44 @@ private final class SessionSlot: @unchecked Sendable {
                     }
                 }
             }
+            .environment(\.locale,Locale(identifier:language))
             .frame(minWidth:860,minHeight:560)
             .task { delegate.state = app; await app.start() }
             .onOpenURL { app.route($0) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width:1280,height:820)
-        .commands { TaktCommands(app:app) }
+        .commands { TaktCommands(app:app,language:language) }
     }
 }
 
 struct TaktCommands: Commands {
     @ObservedObject var app: AppState
+    let language: String
     var body: some Commands {
         CommandGroup(after:.appInfo) {
-            Button("Проверить обновления…") { app.updates.check() }.disabled(!app.updates.configured)
+            Button(ui("Проверить обновления…")) { app.updates.check() }.disabled(!app.updates.configured)
         }
         CommandGroup(replacing:.appSettings) {
-            Button("Настройки…") { app.client?.panel = .settings(.appearance) }.keyboardShortcut(",")
+            Button(ui("Настройки…")) { app.client?.panel = .settings(.appearance) }.keyboardShortcut(",")
                 .disabled(app.client == nil || app.signingIn)
         }
         CommandGroup(after:.toolbar) {
-            Button("Увеличить текст") { app.client?.resize(0.1) }.keyboardShortcut("+")
-            Button("Уменьшить текст") { app.client?.resize(-0.1) }.keyboardShortcut("-")
-            Button("Исходный размер") { app.client?.resize(0) }.keyboardShortcut("0")
+            Button(ui("Увеличить текст")) { app.client?.resize(0.1) }.keyboardShortcut("+")
+            Button(ui("Уменьшить текст")) { app.client?.resize(-0.1) }.keyboardShortcut("-")
+            Button(ui("Исходный размер")) { app.client?.resize(0) }.keyboardShortcut("0")
         }
-        CommandMenu("Переписка") {
+        CommandMenu(ui("Переписка")) {
             Group {
-                Button("Новый диалог") { app.client?.panel = .create(false) }.keyboardShortcut("n")
-                Button("Новая группа") { app.client?.panel = .create(true) }.keyboardShortcut("n",modifiers:[.command,.shift])
-                Button("Искать в диалоге") { app.client?.panel = .search(app.client?.selected ?? 0) }.keyboardShortcut("f")
-                Button("Искать везде") { app.client?.panel = .search(0) }.keyboardShortcut("f",modifiers:[.command,.shift])
-                Button("Избранное") { if let client = app.client { client.enter(client.savedID) } }.keyboardShortcut("s",modifiers:[.command,.shift])
-                Button("Перейти к сообщению") { app.client?.composerFocus += 1 }.keyboardShortcut("l")
+                Button(ui("Новый диалог")) { app.client?.panel = .create(false) }.keyboardShortcut("n")
+                Button(ui("Новая группа")) { app.client?.panel = .create(true) }.keyboardShortcut("n",modifiers:[.command,.shift])
+                Button(ui("Искать в диалоге")) { app.client?.panel = .search(app.client?.selected ?? 0) }.keyboardShortcut("f")
+                Button(ui("Искать везде")) { app.client?.panel = .search(0) }.keyboardShortcut("f",modifiers:[.command,.shift])
+                Button(ui("Избранное")) { if let client = app.client { client.enter(client.savedID) } }.keyboardShortcut("s",modifiers:[.command,.shift])
+                Button(ui("Перейти к сообщению")) { app.client?.composerFocus += 1 }.keyboardShortcut("l")
                 Divider()
-                Button("Сменить аккаунт") { Task { await app.requestSwitch() } }
-                Button("Выйти из аккаунта") { app.signOut() }
+                Button(ui("Сменить аккаунт")) { Task { await app.requestSwitch() } }
+                Button(ui("Выйти из аккаунта")) { app.signOut() }
             }.disabled(app.client == nil || app.signingIn)
         }
     }

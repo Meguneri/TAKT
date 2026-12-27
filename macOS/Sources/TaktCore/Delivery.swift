@@ -62,7 +62,7 @@ extension Workspace {
         let token = epoch, channel = current
         guard !bytes.isEmpty, bytes.count <= 100 * 1024 * 1024,
               composer.files.count < 20, selected == chatID, current.writable else {
-            throw ServiceError("Можно прикрепить до 20 файлов по 100 МБ")
+            throw ServiceError(ui("Можно прикрепить до 20 файлов по 100 МБ"))
         }
         let key = "blob-" + file.id
         try await disk.write(bytes,to:key)
@@ -82,11 +82,11 @@ extension Workspace {
     public func enqueue(_ item: Outgoing, draftRevision: String? = nil) throws {
         guard phase == .ready || phase == .offline, account.id > 0,
               let destination = chats.first(where: { $0.id == item.chat }), destination.writable else {
-            throw ServiceError("Этот диалог недоступен для отправки")
+            throw ServiceError(ui("Этот диалог недоступен для отправки"))
         }
         let scoped = item.bound(to:destination)
         guard scoped.visible(in:destination), item.admission == nil || item.admission == scoped.admission else {
-            throw ServiceError("Доступ к группе изменился")
+            throw ServiceError(ui("Доступ к группе изменился"))
         }
         try pending.enqueue(scoped,clearing:draftRevision)
         saveDelivery()
@@ -142,7 +142,7 @@ extension Workspace {
                     guard maySend(item) else { throw CancellationError() }
                     let message = try await api.sendMessage(item,load:{ [disk] file in
                         guard let bytes = try await disk.read("blob-" + file.id) else {
-                            throw ServiceError("Не удалось открыть вложение")
+                            throw ServiceError(ui("Не удалось открыть вложение"))
                         }
                         return bytes
                     },progress:{ [weak self] n,total in

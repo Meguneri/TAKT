@@ -70,7 +70,7 @@ struct MessageList:View {
                             }
                         }
                     if client.chat.messages.isEmpty && !client.loading && pending.isEmpty {
-                        Text(client.phase == .offline ? "Нет сохранённых сообщений" : "Здесь начнётся ваша переписка")
+                        Text(client.phase == .offline ? ui("Нет сохранённых сообщений") : ui("Здесь начнётся ваша переписка"))
                             .font(.callout).padding(.horizontal,16).padding(.vertical,9)
                             .background(.regularMaterial,in:Capsule()).frame(maxWidth:.infinity).allowsHitTesting(false)
                     }
@@ -163,7 +163,7 @@ struct MessageList:View {
         if id > 0 && !client.chat.messages.contains(where:{ $0.id == id }) {
             client.scrollTarget = nil
             hasLocation = true
-            client.show("Сообщение недоступно")
+            client.show(ui("Сообщение недоступно"))
             return
         }
         land(proxy,id:id)
@@ -214,7 +214,7 @@ private struct TimeMarks:View {
                         .opacity(active ? 0.96 : 0.28).frame(width:active ? 15 : (row.mine ? 10 : 6),height:active ? 3 : 2)
                         .frame(width:19,height:12,alignment:.trailing).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("\(row.stamp("created_at"))  \(row.synopsis.prefix(40))")
-                    .accessibilityLabel("Перейти к \(row.stamp("created_at"))")
+                    .accessibilityLabel(ui("Перейти к %@", row.stamp("created_at")))
             }
         }.accessibilityElement(children:.contain).accessibilityLabel("Переход по времени")
     }
@@ -230,17 +230,17 @@ private struct WaitingBubble:View {
                 if !item.draft.body.isEmpty { Text(verbatim:RichText.preview(item.draft.body)) }
                 if !item.uploads.isEmpty { Text(verbatim:item.uploads.map(\.name).joined(separator:", ")).lineLimit(2) }
                 if item.forward > 0 { Text("Пересланное сообщение") }
-                if item.media.present { Text(verbatim:item.media.title.nilIfEmpty ?? "Стикер") }
+                if item.media.present { Text(verbatim:item.media.title.nilIfEmpty ?? ui("Стикер")) }
                 HStack {
                     if client.sending.contains(item.id) {
                         Image(systemName:"clock")
                         if let value = client.transfer[item.id] { Text("\(value)%").monospacedDigit() }
                         else { Text("Отправка") }
                     } else {
-                        Text(item.error ?? "В очереди").lineLimit(2)
+                        Text(item.error ?? ui("В очереди")).lineLimit(2)
                         Button("Повторить") { client.retryPending(item.id) }
                         Button("Отменить") {
-                            client.confirm("Убрать из очереди?",detail:"Отправленное ранее сообщение может уже быть доставлено.",button:"Убрать") {
+                            client.confirm(ui("Убрать из очереди?"),detail:ui("Отправленное ранее сообщение может уже быть доставлено."),button:ui("Убрать")) {
                                 client.perform { try await client.removePending(id:item.id) }
                             }
                         }

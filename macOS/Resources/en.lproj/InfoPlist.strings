@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Takt uses the camera for video calls.";
+"NSDownloadsFolderUsageDescription" = "Takt saves files you choose to download.";
+"NSMicrophoneUsageDescription" = "Takt uses the microphone for calls and voice messages.";
+"NSSpeechRecognitionUsageDescription" = "Dictation and voice message transcription run on this Mac.";

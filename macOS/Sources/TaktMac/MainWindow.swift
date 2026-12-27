@@ -6,13 +6,13 @@ extension Value {
     var feedRowKey:String { self["id"].string }
     var isGroup:Bool { kind == "group" && !isFeed && !isSaved }
     var detailLine:String {
-        if isSaved { return "Личные заметки" }
-        if isFeed { return "Лента" }
-        if isGroup { return "Участников · \(self["member_count"].int)" }
-        if self["peer_deleted"].flag { return "Аккаунт удалён" }
-        if self["blocked_by_me"].flag { return "Заблокирован" }
-        if self["online"].flag { return "В сети" }
-        if let date = self["last_seen"].string.taktDate { return "В сети " + date.formatted(.relative(presentation:.named)) }
+        if isSaved { return ui("Личные заметки") }
+        if isFeed { return ui("Лента") }
+        if isGroup { return ui("Участников · %@", self["member_count"].int) }
+        if self["peer_deleted"].flag { return ui("Аккаунт удалён") }
+        if self["blocked_by_me"].flag { return ui("Заблокирован") }
+        if self["online"].flag { return ui("В сети") }
+        if let date = self["last_seen"].string.taktDate { return ui("В сети ") + date.formatted(.relative(presentation:.named)) }
         let username = self.first("peer_username","username")
         return username.isEmpty ? "" : "@"+username
     }
@@ -51,8 +51,8 @@ extension Value {
         }
     }
     func trash(_ row:Value) {
-        confirm("В корзину?",detail:row.title,button:"Переместить") { [weak self] in
-            self?.update("chats/\(row.id)/trash",success:"Диалог в корзине")
+        confirm(ui("В корзину?"),detail:row.title,button:ui("Переместить")) { [weak self] in
+            self?.update("chats/\(row.id)/trash",success:ui("Диалог в корзине"))
         }
     }
 }
@@ -192,8 +192,8 @@ private struct NavigationRail:View {
             }
             Spacer()
             Glyph("pin.circle","Pinterest") { client.panel = .web(URL(string:"https://www.pinterest.com/")!) }
-            Glyph("questionmark.circle","Справка и поддержка") { client.panel = .help }
-            Glyph("gearshape","Настройки") { client.panel = .settings(.appearance) }
+            Glyph("questionmark.circle",ui("Справка и поддержка")) { client.panel = .help }
+            Glyph("gearshape",ui("Настройки")) { client.panel = .settings(.appearance) }
             Button { client.panel = .settings(.account) } label: {
                 Portrait(row:client.account,size:36)
             }.buttonStyle(.plain).help(client.account.title).accessibilityLabel("Мой профиль")
@@ -252,12 +252,12 @@ private struct Sidebar:View {
                 Text(tab.name).font(.system(size:21,weight:.bold,design:.rounded))
                 Spacer()
                 if tab == .chats || tab == .groups || tab == .feeds {
-                    Glyph(unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle","Только непрочитанные") { unread.toggle() }
-                    Glyph("plus","Добавить") {
+                    Glyph(unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",ui("Только непрочитанные")) { unread.toggle() }
+                    Glyph("plus",ui("Добавить")) {
                         client.panel = tab == .feeds ? .feeds : .create(tab == .groups)
                     }
                 }
-                Glyph("magnifyingglass","Поиск по сообщениям") { client.panel = .search(0) }
+                Glyph("magnifyingglass",ui("Поиск по сообщениям")) { client.panel = .search(0) }
             }
             HStack {
                 Image(systemName:"magnifyingglass")
@@ -283,7 +283,7 @@ private struct Sidebar:View {
             }
             if filtered.isEmpty {
                 Spacer()
-                ContentUnavailableView(search.isEmpty ? "Здесь пока пусто" : "Ничего не найдено",systemImage:tab.symbol)
+                ContentUnavailableView(search.isEmpty ? ui("Здесь пока пусто") : ui("Ничего не найдено"),systemImage:tab.symbol)
                 if tab == .feeds { Button("Каталог лент") { client.panel = .feeds } }
                 if !search.isEmpty { Button("Искать везде") { client.panel = .search(0) } }
                 Spacer()
@@ -318,17 +318,17 @@ private struct SidebarRow:View {
     var line:String {
         if tab == .calls {
             let incoming = row["initiator_id"].int != client.account.id
-            let direction = row["missed"].flag || row["status"].string == "missed" ? "Пропущенный" : (incoming ? "Входящий" : "Исходящий")
-            return direction + (row["mode"].string == "video" ? " видеозвонок" : " звонок")
+            let direction = row["missed"].flag || row["status"].string == "missed" ? ui("Пропущенный") : (incoming ? ui("Входящий") : ui("Исходящий"))
+            return direction + (row["mode"].string == "video" ? ui(" видеозвонок") : ui(" звонок"))
         }
         if tab == .inbox { return row["note"].string.nilIfEmpty ?? row.synopsis }
         if let pending = client.pending.drafts[chatID], !pending.text.empty || !pending.files.isEmpty {
-            return "Черновик · " + (RichText.preview(pending.text.body).nilIfEmpty ?? "Вложение")
+            return ui("Черновик · ") + (RichText.preview(pending.text.body).nilIfEmpty ?? ui("Вложение"))
         }
         if client.selected == chatID && !client.typing.isEmpty { return client.typing }
         let own = row["last_sender_id"].int == client.account.id
-        let sender = own ? "Вы · " : (row.isGroup && !row["last_sender"].string.isEmpty ? row["last_sender"].string + " · " : "")
-        return sender + (row.synopsis.nilIfEmpty ?? "Начните переписку")
+        let sender = own ? ui("Вы · ") : (row.isGroup && !row["last_sender"].string.isEmpty ? row["last_sender"].string + " · " : "")
+        return sender + (row.synopsis.nilIfEmpty ?? ui("Начните переписку"))
     }
     var body:some View {
         let chosen = client.selected == chatID, p = client.palette
@@ -429,11 +429,11 @@ private struct ConversationTop:View {
                 }.buttonStyle(.plain)
                 Spacer(minLength:0)
                 if row.kind == "direct" && !row.isSaved && row.writable && !row["test_companion"].flag {
-                    Glyph("phone","Позвонить") { client.call.start(row,video:false) }
-                    Glyph("video","Видеозвонок") { client.call.start(row,video:true) }
+                    Glyph("phone",ui("Позвонить")) { client.call.start(row,video:false) }
+                    Glyph("video",ui("Видеозвонок")) { client.call.start(row,video:true) }
                 }
-                Glyph("magnifyingglass","Искать в переписке") { client.panel = .search(row.id) }
-                if !row.isSaved { Glyph(row["muted"].flag ? "bell.slash" : "bell","Уведомления") { client.panel = .notifications(row.id) } }
+                Glyph("magnifyingglass",ui("Искать в переписке")) { client.panel = .search(row.id) }
+                if !row.isSaved { Glyph(row["muted"].flag ? "bell.slash" : "bell",ui("Уведомления")) { client.panel = .notifications(row.id) } }
                 Menu { ChatActions(row:row) } label: {
                     Image(systemName:"ellipsis").font(.system(size:17,weight:.medium)).frame(width:30,height:30)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Действия с чатом")
@@ -447,12 +447,12 @@ private struct ConversationTop:View {
                     } label: {
                         HStack(spacing:10) {
                             Image(systemName:"pin.fill").foregroundStyle(p.primary)
-                            Text("Закреплено · \(pins.count)").bold().foregroundStyle(p.primary)
+                            Text(ui("Закреплено · %@", pins.count)).bold().foregroundStyle(p.primary)
                             Text(verbatim:pin.synopsis).foregroundStyle(p.muted).lineLimit(1)
                             Spacer(minLength:0)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    Glyph("list.bullet","Все закреплённые") { client.panel = .pins(row.id) }
+                    Glyph("list.bullet",ui("Все закреплённые")) { client.panel = .pins(row.id) }
                 }.padding(.leading,12).padding(.trailing,6).padding(.vertical,2)
                     .font(.caption).background(p.ink.opacity(0.04),in:RoundedRectangle(cornerRadius:10))
                     .padding(.horizontal,14).padding(.bottom,10)

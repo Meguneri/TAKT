@@ -53,7 +53,7 @@ struct TaktBackdrop:View {
                 if let data = try? await client.vault.read("media-wallpaper") { next = Visuals.image(data,limit:4096) }
                 if !Task.isCancelled && mark == artKey {
                     client.artInfo = .none
-                    if next == nil { client.show("Иллюстрации Aestryon временно недоступны") }
+                    if next == nil { client.show(ui("Иллюстрации Aestryon временно недоступны")) }
                 }
             }
         }

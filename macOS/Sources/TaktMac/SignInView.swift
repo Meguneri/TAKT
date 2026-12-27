@@ -3,6 +3,7 @@ import TaktCore
 
 struct SignInView: View {
     @ObservedObject var app: AppState
+    @AppStorage(InterfaceLanguage.key) private var language = "ru"
     @State private var mode: AccessMode = .login
     @State private var form = AccessForm()
     @State private var error = ""
@@ -13,9 +14,9 @@ struct SignInView: View {
     enum Field { case name, password, code }
     private var action: String {
         switch mode {
-        case .register: return "Создать аккаунт"
-        case .recover: return "Сменить пароль и войти"
-        case .login: return "Войти"
+        case .register: return ui("Создать аккаунт")
+        case .recover: return ui("Сменить пароль и войти")
+        case .login: return ui("Войти")
         }
     }
     private var external: Bool { mode == .login && form.grant.present }
@@ -29,6 +30,10 @@ struct SignInView: View {
                     TaktMark().frame(width:66,height:66)
                     Text("Такт").font(.system(size:46,weight:.bold,design:.rounded))
                     Text("Личные сообщения, группы и звонки").font(.title3).foregroundStyle(.secondary)
+                    Picker("Язык",selection:$language) {
+                        Text(verbatim:"Русский").tag("ru")
+                        Text(verbatim:"English").tag("en")
+                    }.pickerStyle(.segmented).labelsHidden().frame(width:200)
                 }.frame(width:250,alignment:.leading)
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
@@ -44,7 +49,7 @@ struct SignInView: View {
                                 TextField("Код восстановления",text:$form.recovery)
                                 Text("Восстановление завершит остальные сеансы.").font(.callout).foregroundStyle(.secondary)
                             }
-                            SecureField(mode == .recover ? "Новый пароль" : "Пароль",text:$form.password)
+                            SecureField(mode == .recover ? ui("Новый пароль") : ui("Пароль"),text:$form.password)
                                 .textContentType(mode == .login ? .password : .newPassword).focused($focused,equals:.password)
                         }
                         if form.grant.present {
@@ -70,7 +75,7 @@ struct SignInView: View {
                         } else if !form.grant.present && mode != .recover {
                             if app.capabilities["google_available"].flag {
                                 Button { externalSignIn(google:true) } label: {
-                                    Label(mode == .register ? "Привязать Google" : "Войти через Google",systemImage:"person.crop.circle")
+                                    Label(mode == .register ? ui("Привязать Google") : ui("Войти через Google"),systemImage:"person.crop.circle")
                                         .frame(maxWidth:.infinity)
                                 }
                             }

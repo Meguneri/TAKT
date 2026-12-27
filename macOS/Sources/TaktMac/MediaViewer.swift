@@ -93,7 +93,7 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
     init(data:Data,mime:String) throws {
         let type = UTType(mimeType:mime) ?? .data
         let ext = type.preferredFilenameExtension ?? "bin"
-        guard !data.isEmpty, let url = URL(string:"takt-asset://memory/\(String.newID).\(ext)") else { throw ServiceError("Пустой файл") }
+        guard !data.isEmpty, let url = URL(string:"takt-asset://memory/\(String.newID).\(ext)") else { throw ServiceError(ui("Пустой файл")) }
         content = data
         self.type = type
         resourceURL = url
@@ -176,7 +176,7 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
                 self.qualities = info?["qualities"].items ?? []
             }
             let order = MediaVariant.order(file,choice:quality).map(\.rawValue)
-            var reason = "Этот формат не поддерживается"
+            var reason = ui("Этот формат не поддерживается")
             for key in order {
                 do {
                     try Task.checkCancellation()
@@ -197,7 +197,7 @@ private final class MemoryAsset:NSObject,AVAssetResourceLoaderDelegate {
                         if item.status == .failed {
                             Task { @MainActor in
                                 guard let self, self.version == token else { return }
-                                self.error = "Запись не воспроизводится. Выберите другое качество или сохраните оригинал."
+                                self.error = ui("Запись не воспроизводится. Выберите другое качество или сохраните оригинал.")
                                 self.loading = false
                             }
                         }
@@ -262,7 +262,7 @@ private struct VoicePlayer:View {
             HStack {
                 if movie.loading { ProgressView().controlSize(.small) }
                 else {
-                    Glyph(movie.playing ? "pause.fill" : "play.fill","Воспроизведение") {
+                    Glyph(movie.playing ? "pause.fill" : "play.fill",ui("Воспроизведение")) {
                         if movie.loaded && movie.error.isEmpty { movie.play() } else { movie.start(file,client:client) }
                     }
                 }
@@ -300,17 +300,17 @@ struct Viewer:View {
         VStack(spacing:12) {
             HStack {
                 if files.count > 1 {
-                    Glyph("chevron.left","Назад") { change(-1) }.keyboardShortcut(.leftArrow,modifiers:[])
+                    Glyph("chevron.left",ui("Назад")) { change(-1) }.keyboardShortcut(.leftArrow,modifiers:[])
                     Text("\(position+1) / \(files.count)").monospacedDigit()
-                    Glyph("chevron.right","Вперёд") { change(1) }.keyboardShortcut(.rightArrow,modifiers:[])
+                    Glyph("chevron.right",ui("Вперёд")) { change(1) }.keyboardShortcut(.rightArrow,modifiers:[])
                 }
                 Text(verbatim:file.safeName).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if file.imageFile && !shouldReveal {
-                    Glyph("minus.magnifyingglass","Уменьшить") { zoom = max(0.5,zoom-0.25) }
-                    Glyph("plus.magnifyingglass","Увеличить") { zoom = min(5,zoom+0.25) }
-                    Glyph("rotate.right","Повернуть") { angle += 90 }
-                    Glyph("doc.on.doc","Копировать фото") {
+                    Glyph("minus.magnifyingglass",ui("Уменьшить")) { zoom = max(0.5,zoom-0.25) }
+                    Glyph("plus.magnifyingglass",ui("Увеличить")) { zoom = min(5,zoom+0.25) }
+                    Glyph("rotate.right",ui("Повернуть")) { angle += 90 }
+                    Glyph("doc.on.doc",ui("Копировать фото")) {
                         if let picture { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([picture]) }
                     }
                 }
@@ -319,14 +319,14 @@ struct Viewer:View {
                         Button("Авто") { movie.start(file,client:client) }
                         ForEach(movie.qualities,id:\.feedRowKey) { item in
                             let id = item["id"].string
-                            Button(id == "original" ? "Оригинал" : "\(item["height"].int)p") { movie.start(file,client:client,quality:id) }
+                            Button(id == "original" ? ui("Оригинал") : "\(item["height"].int)p") { movie.start(file,client:client,quality:id) }
                         }
                         Button("Совместимый формат") { movie.start(file,client:client,quality:"full") }
                     }.fixedSize()
                     Speed(movie:movie)
                 }
                 DownloadButton(file:file)
-                Glyph("xmark","Закрыть") { client.panel = nil }.keyboardShortcut(.cancelAction)
+                Glyph("xmark",ui("Закрыть")) { client.panel = nil }.keyboardShortcut(.cancelAction)
             }
             Group {
                 if shouldReveal {

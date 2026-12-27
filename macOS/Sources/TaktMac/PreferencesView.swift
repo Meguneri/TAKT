@@ -9,34 +9,34 @@ enum SettingsPage:String,CaseIterable,Identifiable {
     var id:Self { self }
     var name:String {
         switch self {
-        case .account: return "Мой профиль"
-        case .appearance: return "Оформление"
-        case .notifications: return "Уведомления"
-        case .protection: return "Вход и защита"
-        case .privacy: return "Приватность"
-        case .devices: return "Устройства"
-        case .data: return "Данные и память"
-        case .input: return "Язык и ввод"
-        case .calls: return "Звонки"
-        case .trash: return "Корзина"
-        case .support: return "Поддержка"
-        case .updates: return "О приложении"
+        case .account: return ui("Мой профиль")
+        case .appearance: return ui("Оформление")
+        case .notifications: return ui("Уведомления")
+        case .protection: return ui("Вход и защита")
+        case .privacy: return ui("Приватность")
+        case .devices: return ui("Устройства")
+        case .data: return ui("Данные и память")
+        case .input: return ui("Язык и ввод")
+        case .calls: return ui("Звонки")
+        case .trash: return ui("Корзина")
+        case .support: return ui("Поддержка")
+        case .updates: return ui("О приложении")
         }
     }
     var hints:String {
         switch self {
-        case .account: return "имя логин фото аватар состояние переключить выйти"
-        case .appearance: return "цвет размер обои фон масштаб яркость тема светлая тёмная"
-        case .notifications: return "звук тишина не беспокоить уведомления"
-        case .protection: return "безопасность утечки пароль пин вход ключ код google 2fa passkey восстановление"
-        case .privacy: return "экспорт приватные данные удалить аккаунт шифрование"
-        case .devices: return "сеансы компьютеры сессии"
-        case .data: return "кэш память видео качество"
-        case .input: return "клавиатура перевод орфография грамотность"
-        case .calls: return "микрофон голос камера входящие"
-        case .trash: return "очистить восстановить диалоги"
-        case .support: return "жалобы ошибка помощь отладка диагностика администрирование"
-        case .updates: return "версия приложение обновления скачать"
+        case .account: return ui("имя логин фото аватар состояние переключить выйти")
+        case .appearance: return ui("цвет размер обои фон масштаб яркость тема светлая тёмная")
+        case .notifications: return ui("звук тишина не беспокоить уведомления")
+        case .protection: return ui("безопасность утечки пароль пин вход ключ код google 2fa passkey восстановление")
+        case .privacy: return ui("экспорт приватные данные удалить аккаунт шифрование")
+        case .devices: return ui("сеансы компьютеры сессии")
+        case .data: return ui("кэш память видео качество")
+        case .input: return ui("клавиатура перевод орфография грамотность")
+        case .calls: return ui("микрофон голос камера входящие")
+        case .trash: return ui("очистить восстановить диалоги")
+        case .support: return ui("жалобы ошибка помощь отладка диагностика администрирование")
+        case .updates: return ui("версия приложение обновления скачать")
         }
     }
     var symbol:String {
@@ -101,7 +101,7 @@ struct PreferencesView:View {
                 HStack {
                     Text(page.name).font(.system(size:21,weight:.bold,design:.rounded))
                     Spacer()
-                    Glyph("xmark","Закрыть") { client.panel = nil }.keyboardShortcut(.cancelAction)
+                    Glyph("xmark",ui("Закрыть")) { client.panel = nil }.keyboardShortcut(.cancelAction)
                 }
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) { section }
@@ -171,7 +171,7 @@ private struct AppearanceSettings:View {
             Text("Встретимся у маяка?").padding(.horizontal,11).padding(.vertical,7)
                 .background(p.incoming.color,in:RoundedRectangle(cornerRadius:12)).foregroundStyle(p.incoming.ink)
             VStack(alignment:.leading,spacing:6) {
-                Quote(sender:"Лена",excerpt:"Встретимся у маяка?",swatch:p.quote(true))
+                Quote(sender:ui("Лена"),excerpt:ui("Встретимся у маяка?"),swatch:p.quote(true))
                 Text("Буду в шесть").foregroundStyle(p.outgoing.ink)
             }.padding(8).background(p.outgoing.color,in:RoundedRectangle(cornerRadius:13))
         }.font(.system(size:14*client.zoom)).padding(13)
@@ -241,7 +241,7 @@ private struct AppearanceSettings:View {
                     if sheet.runModal() == .OK, let file = sheet.url {
                         client.perform {
                             let data = try await Visuals.data(file,maximum:16*1024*1024)
-                            guard Visuals.image(data,limit:512) != nil else { throw ServiceError("Файл не открывается") }
+                            guard Visuals.image(data,limit:512) != nil else { throw ServiceError(ui("Файл не открывается")) }
                             try await client.vault.write(data,to:"wallpaper")
                             settings.imageRevision += 1
                             settings.ownWallpaper = true
@@ -261,8 +261,8 @@ private struct AppearanceSettings:View {
             if !settings.ownWallpaper && ["kda-firestar","aestryon"].contains(settings.theme) {
                 Toggle("Менять фон каждые пять минут",isOn:$settings.rotation)
                 HStack {
-                    Glyph("chevron.left","Предыдущий фон") { changeImage(-1) }
-                    Glyph("chevron.right","Следующий фон") { changeImage(1) }
+                    Glyph("chevron.left",ui("Предыдущий фон")) { changeImage(-1) }
+                    Glyph("chevron.right",ui("Следующий фон")) { changeImage(1) }
                     if settings.theme == "aestryon" {
                         if let url = LinkPolicy.external(client.artInfo["source_page"].string) { Link("Источник",destination:url) }
                         let download = client.artInfo["download"].string
@@ -294,9 +294,9 @@ private struct AppearanceSettings:View {
                         Label(theme.name,systemImage:settings.customID == theme.id.uuidString ? "checkmark.circle.fill" : "circle")
                     }.buttonStyle(.plain)
                     Spacer()
-                    Glyph("pencil","Изменить") { custom = theme; creating = true }
-                    Glyph("trash","Удалить") {
-                        client.confirm("Удалить тему?",detail:theme.name,button:"Удалить") {
+                    Glyph("pencil",ui("Изменить")) { custom = theme; creating = true }
+                    Glyph("trash",ui("Удалить")) {
+                        client.confirm(ui("Удалить тему?"),detail:theme.name,button:ui("Удалить")) {
                             settings.customThemes.removeAll { $0.id == theme.id }
                             if settings.customID == theme.id.uuidString { settings.customID = "" }
                         }
@@ -306,12 +306,12 @@ private struct AppearanceSettings:View {
             if creating {
                 TextField("Название темы",text:$custom.name)
                 HStack {
-                    swatch("Фон",$custom.base)
-                    swatch("Акцент",$custom.accent)
+                    swatch(ui("Фон"),$custom.base)
+                    swatch(ui("Акцент"),$custom.accent)
                 }
                 HStack {
-                    swatch("Входящие",$custom.incoming)
-                    swatch("Исходящие",$custom.outgoing)
+                    swatch(ui("Входящие"),$custom.incoming)
+                    swatch(ui("Исходящие"),$custom.outgoing)
                 }
                 HStack {
                     Button("Отмена") { creating = false }
@@ -331,11 +331,12 @@ private struct AppearanceSettings:View {
 }
 
 private struct InputSettings:View {
+    @AppStorage(InterfaceLanguage.key) private var language = "ru"
     @ObservedObject var settings:Preferences
     var body:some View {
         ListPanel {
-            Picker("Язык",selection:$settings.language) {
-                Text("Русский").tag("ru")
+            Picker("Язык",selection:$language) {
+                Text(verbatim:"Русский").tag("ru")
                 Text("English").tag("en")
             }
             Toggle("Отправлять по Return",isOn:$settings.sendOnReturn)
@@ -358,17 +359,17 @@ private struct DataSettings:View {
             if let bytes { Text(ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)).font(.title2.monospacedDigit()) }
             if !detail.isEmpty { Text(detail).font(.callout) }
             Button("Очистить кэш") {
-                client.confirm("Очистить кэш?",detail:"Черновики, очередь, сообщения и сохранённые файлы останутся.",button:"Очистить") {
+                client.confirm(ui("Очистить кэш?"),detail:ui("Черновики, очередь, сообщения и сохранённые файлы останутся."),button:ui("Очистить")) {
                     client.perform {
                         try await client.media.flush()
                         bytes = try await client.vault.mediaSize()
-                        detail = "Кэш очищен"
+                        detail = ui("Кэш очищен")
                     }
                 }
             }.disabled(bytes == nil || bytes == 0)
             DisclosureGroup("Ограничение и содержимое") {
                 Picker("Лимит",selection:$settings.storageLimit) {
-                    ForEach([0,128,256,512,1024,2048],id:\.self) { mb in Text(mb == 0 ? "Выключен" : "\(mb) МБ").tag(mb) }
+                    ForEach([0,128,256,512,1024,2048],id:\.self) { mb in Text(mb == 0 ? ui("Выключен") : ui("%@ МБ", mb)).tag(mb) }
                 }
                 Text("Фотографии, аватары, видео и голосовые. Файлы кэша зашифрованы для этого аккаунта.").font(.caption)
             }

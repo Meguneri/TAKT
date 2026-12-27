@@ -50,12 +50,12 @@ import TaktCore
     func start(_ row:Value,video:Bool) {
         guard !busy, let client else { return }
         guard !client.recorder.recording && !client.recorder.processing else {
-            client.show("Сначала завершите голосовую запись")
+            client.show(ui("Сначала завершите голосовую запись"))
             return
         }
         guard row.id > 0, row.kind == "direct", row.writable, !row.isSaved,
               !row["test_companion"].flag, client.phase == .ready else {
-            client.show("В этом чате звонок сейчас недоступен")
+            client.show(ui("В этом чате звонок сейчас недоступен"))
             return
         }
         stage = .preparing
@@ -87,8 +87,8 @@ import TaktCore
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = client.settings.privateBanners ? "Такт" : title
-            content.body = call.video ? "Входящий видеозвонок" : "Входящий звонок"
+            content.title = client.settings.privateBanners ? ui("Такт") : title
+            content.body = call.video ? ui("Входящий видеозвонок") : ui("Входящий звонок")
             content.userInfo = ["account":client.account.id,"chat":call.chat]
             if client.settings.sound { content.sound = client.settings.bannerSound }
             let id = "call-"+call.id
@@ -102,7 +102,7 @@ import TaktCore
     }
     func accept() {
         guard stage == .incoming, let call = link, let client else { return }
-        if client.recorder.recording || client.recorder.processing { client.show("Сначала завершите голосовую запись"); return }
+        if client.recorder.recording || client.recorder.processing { client.show(ui("Сначала завершите голосовую запись")); return }
         stage = .preparing
         clearAlert()
         prepare(chat:call.chat)
@@ -129,10 +129,10 @@ import TaktCore
         setup = Task { [weak self] in
             guard let self, let client else { return }
             do {
-                guard await AVCaptureDevice.requestAccess(for:.audio) else { throw ServiceError("Разрешите доступ к микрофону в настройках macOS") }
+                guard await AVCaptureDevice.requestAccess(for:.audio) else { throw ServiceError(ui("Разрешите доступ к микрофону в настройках macOS")) }
                 try check(token)
                 if video {
-                    guard await AVCaptureDevice.requestAccess(for:.video) else { throw ServiceError("Разрешите доступ к камере в настройках macOS") }
+                    guard await AVCaptureDevice.requestAccess(for:.video) else { throw ServiceError(ui("Разрешите доступ к камере в настройках macOS")) }
                     try check(token)
                 }
                 if negotiation.outgoing {
@@ -150,7 +150,7 @@ import TaktCore
                     try check(token)
                     guard fresh.status == "ringing", !fresh.expired() else {
                         reset()
-                        client.show(fresh.ended || fresh.expired() ? "Звонок завершён" : "Ответили на другом устройстве")
+                        client.show(fresh.ended || fresh.expired() ? ui("Звонок завершён") : ui("Ответили на другом устройстве"))
                         return
                     }
                 }
@@ -177,7 +177,7 @@ import TaktCore
             } catch {
                 if current(token) {
                     end()
-                    client.show((error as? ServiceError)?.detail ?? "Не удалось начать звонок")
+                    client.show((error as? ServiceError)?.detail ?? ui("Не удалось начать звонок"))
                 }
             }
         }
@@ -202,12 +202,12 @@ import TaktCore
         let state = event["payload"]["status"].string
         if negotiation.answeredElsewhere(state) {
             reset()
-            client?.show("Ответили на другом устройстве")
+            client?.show(ui("Ответили на другом устройстве"))
             return
         }
         if state == "ended" || state == "declined" {
             reset()
-            client?.show(state == "declined" ? "Звонок отклонён" : "Звонок завершён")
+            client?.show(state == "declined" ? ui("Звонок отклонён") : ui("Звонок завершён"))
             return
         }
         wait?.cancel()
@@ -267,7 +267,7 @@ import TaktCore
                     try check(token)
                     if fresh.ended || fresh.expired() || negotiation.answeredElsewhere(fresh.status) {
                         reset()
-                        client.show(fresh.ended || fresh.expired() ? "Звонок завершён" : "Ответили на другом устройстве")
+                        client.show(fresh.ended || fresh.expired() ? ui("Звонок завершён") : ui("Ответили на другом устройстве"))
                         return
                     }
                     if fresh.status == "active" { acknowledged(token) }
@@ -286,7 +286,7 @@ import TaktCore
                         if signals.count == 100 { delay = 10 }
                         if let since = disconnectedAt, Date.now.timeIntervalSince(since) > 35 {
                             end()
-                            client.show("Не удалось восстановить связь")
+                            client.show(ui("Не удалось восстановить связь"))
                             return
                         }
                         if Date.now.timeIntervalSince(signedAt) > 3000 && hasRelay {
@@ -319,7 +319,7 @@ import TaktCore
                     }
                     if Date.now.timeIntervalSince(lastResponse) > 40 {
                         end()
-                        client.show("Потеряна связь с сервером звонков")
+                        client.show(ui("Потеряна связь с сервером звонков"))
                         return
                     }
                     delay = max(1500,min(10000,((error as? ServiceError)?.retryAfter ?? 0)*1000))
@@ -380,7 +380,7 @@ import TaktCore
             do { try await Task.sleep(nanoseconds:45_000_000_000) } catch { return }
             guard let self, current(token), started == nil else { return }
             end()
-            client?.show("Не удалось соединиться. Проверьте доступ к сети и повторите звонок.")
+            client?.show(ui("Не удалось соединиться. Проверьте доступ к сети и повторите звонок."))
         }
     }
 
@@ -412,7 +412,7 @@ import TaktCore
                 if current(token) {
                     bridge.pauseCamera()
                     cameraOn = false
-                    client?.show("Камера недоступна. Звук остаётся включён по вашим настройкам.")
+                    client?.show(ui("Камера недоступна. Звук остаётся включён по вашим настройкам."))
                 }
             }
         }

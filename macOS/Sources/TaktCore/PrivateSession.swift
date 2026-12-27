@@ -76,7 +76,7 @@ import Foundation
     private func handle(_ error:Error) {
         if error is CancellationError { return }
         guard let failure = error as? ServiceError else {
-            tell("Не удалось выполнить действие. Проверьте хранилище на Mac.")
+            tell(ui("Не удалось выполнить действие. Проверьте хранилище на Mac."))
             return
         }
         if ["locked","reopen"].contains(failure.code) { lock() }
@@ -268,10 +268,10 @@ import Foundation
             let result = try await request("sync",["room":id])
             guard room["id"] == id else { return }
             if result["offline"].flag {
-                network = "Нет связи. Повторим автоматически."
+                network = ui("Нет связи. Повторим автоматически.")
                 delay = 20
             } else if result["deferred"].int > 0 {
-                network = "Часть данных ждёт сверки"
+                network = ui("Часть данных ждёт сверки")
                 delay = 12
             } else {
                 network = ""

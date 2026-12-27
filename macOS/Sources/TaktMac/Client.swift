@@ -10,11 +10,11 @@ enum Destination: Hashable, CaseIterable, Identifiable {
     var id: Self { self }
     var name: String {
         switch self {
-        case .chats: return "Чаты"
-        case .groups: return "Группы"
-        case .feeds: return "Ленты"
-        case .inbox: return "Входящие"
-        case .calls: return "Звонки"
+        case .chats: return ui("Чаты")
+        case .groups: return ui("Группы")
+        case .feeds: return ui("Ленты")
+        case .inbox: return ui("Входящие")
+        case .calls: return ui("Звонки")
         }
     }
     var symbol: String {
@@ -132,8 +132,8 @@ enum Panel: Identifiable {
               notified.insert(notification.id).inserted else { return }
         if notified.count > 1024 { notified = [notification.id] }
         let content = UNMutableNotificationContent()
-        content.title = settings.privateBanners ? "Такт" : notification.name
-        content.body = settings.privateBanners ? "Новое сообщение" : String(notification.text.prefix(240))
+        content.title = settings.privateBanners ? ui("Такт") : notification.name
+        content.body = settings.privateBanners ? ui("Новое сообщение") : String(notification.text.prefix(240))
         content.userInfo = ["chat":notification.chat,"message":notification.id,"account":account.id]
         content.threadIdentifier = "channel-\(account.id)-\(notification.chat)"
         if settings.sound { content.sound = settings.bannerSound }
@@ -193,7 +193,7 @@ enum Panel: Identifiable {
         else { enter(selected,message:id) }
     }
     func react(_ row: Value, emoji: String) {
-        guard current.writable && selected == row["chat_id"].int else { show("Вам доступно только чтение"); return }
+        guard current.writable && selected == row["chat_id"].int else { show(ui("Вам доступно только чтение")); return }
         let admission = current.admission
         let existing = row["reactions"].items.first { $0["emoji"].string == emoji }
         perform { [self] in
@@ -221,11 +221,11 @@ enum Panel: Identifiable {
             if copy > 0 {
                 try await api.send(key,.delete,["copy_id":.integer(copy)])
                 starred.remove(row.id)
-                show("Убрано из «Избранного»")
+                show(ui("Убрано из «Избранного»"))
             } else {
                 try enqueue(Outgoing(owner:account.id,chat:savedID,forward:row.id))
                 starred.insert(row.id)
-                show("Добавлено в «Избранное»")
+                show(ui("Добавлено в «Избранное»"))
             }
         }
     }

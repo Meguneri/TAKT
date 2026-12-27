@@ -48,7 +48,7 @@ import TaktCore
                         Button("Вернуться в чат") { rooms.go(.chat) }
                     } else {
                         Text("Добавить устройство").font(.title2.bold())
-                        Text(rooms.room["personal"].flag ? "Подключайте только свои устройства. Им можно будет передавать черновики." : "Попросите у собеседника запрос на подключение. Позвоните ему для сверки кода.")
+                        Text(rooms.room["personal"].flag ? ui("Подключайте только свои устройства. Им можно будет передавать черновики.") : ui("Попросите у собеседника запрос на подключение. Позвоните ему для сверки кода."))
                         TextField("Имя устройства",text:$alias)
                         incoming
                         Button("Проверить и пригласить") {
@@ -119,14 +119,14 @@ import TaktCore
         }
     }
     private func remove(_ id:Value) {
-        if rooms.alert("Отозвать доступ","Старая переписка останется на устройстве. Новые сообщения ему не придут.","Отозвать") {
+        if rooms.alert(ui("Отозвать доступ"),ui("Старая переписка останется на устройстве. Новые сообщения ему не придут."),ui("Отозвать")) {
             change("revoke",["device":id])
         }
     }
     private let events = [
-        "boundary":"Начало приватного чата","added":"Добавлено устройство","removed":"Доступ отозван",
-        "revoked":"Это устройство отключено","check_epoch":"Ключи изменены","rotated":"Ключи обновлены",
-        "invited":"Создано приглашение","verified":"Код сверен","roster":"Состав подтверждён"
+        "boundary":ui("Начало приватного чата"),"added":ui("Добавлено устройство"),"removed":ui("Доступ отозван"),
+        "revoked":ui("Это устройство отключено"),"check_epoch":ui("Ключи изменены"),"rotated":ui("Ключи обновлены"),
+        "invited":ui("Создано приглашение"),"verified":ui("Код сверен"),"roster":ui("Состав подтверждён")
     ]
     var body:some View {
         ScrollView {
@@ -148,7 +148,7 @@ import TaktCore
                 }
                 Divider()
                 if !room["comparison"].string.isEmpty {
-                    Text("Код чата · \(room["epoch"].int)").font(.headline)
+                    Text(ui("Код чата · %@", room["epoch"].int)).font(.headline)
                     Text(verbatim:room["comparison"].string).font(.system(.callout,design:.monospaced)).textSelection(.enabled)
                 }
                 if !room["verified"].flag && !room["waiting"].flag && !room["removed"].flag {
@@ -165,7 +165,7 @@ import TaktCore
                             Button("Добавить устройство") { rooms.go(.invite) }
                             if room["ready"].flag {
                                 Button("Обновить ключи") {
-                                    if rooms.alert("Обновить ключи","Все участники должны будут заново сверить код чата.","Обновить") { change("rotate") }
+                                    if rooms.alert(ui("Обновить ключи"),ui("Все участники должны будут заново сверить код чата."),ui("Обновить")) { change("rotate") }
                                 }
                             }
                         }
@@ -175,7 +175,7 @@ import TaktCore
                 Text("Последние события").bold()
                 ForEach(Array(room["notices"].items.suffix(12).reversed().enumerated()),id:\.offset) { _,row in
                     HStack {
-                        Text(verbatim:events[row["code"].string] ?? "Состав изменён")
+                        Text(verbatim:events[row["code"].string] ?? ui("Состав изменён"))
                         Spacer()
                         Text(Date(timeIntervalSince1970:Double(row["time"].int)),style:.date)
                     }.font(.caption)

@@ -70,21 +70,21 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
         let constraints = RTCMediaConstraints(mandatoryConstraints:nil,optionalConstraints:nil)
         let factory = Self.factory
         guard let peer = factory.peerConnection(with:configuration,constraints:constraints,delegate:observer) else {
-            throw ServiceError("Не удалось открыть соединение")
+            throw ServiceError(ui("Не удалось открыть соединение"))
         }
         events = observer
         connection = peer
         microphone = factory.audioTrack(withTrackId:"takt-audio")
         guard peer.add(microphone,streamIds:["takt"]) != nil else {
             peer.close()
-            throw ServiceError("Не удалось подключить микрофон")
+            throw ServiceError(ui("Не удалось подключить микрофон"))
         }
         if video {
             let source = factory.videoSource()
             let track = factory.videoTrack(with:source,trackId:"takt-camera")
             guard peer.add(track,streamIds:["takt"]) != nil else {
                 peer.close()
-                throw ServiceError("Не удалось подключить видео")
+                throw ServiceError(ui("Не удалось подключить видео"))
             }
             local = track
             camera = RTCCameraVideoCapturer(delegate:source)
@@ -106,7 +106,7 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
         let devices = Self.cameras
         guard let id = CallCamera.resolve(selected,available:devices.map(\.uniqueID)),
               let device = devices.first(where:{$0.uniqueID == id}) else {
-            throw ServiceError(selected.isEmpty ? "Нет доступной камеры" : "Выбранная камера отключена. Подключите её или выберите другую в настройках звонков.")
+            throw ServiceError(selected.isEmpty ? ui("Нет доступной камеры") : "Выбранная камера отключена. Подключите её или выберите другую в настройках звонков.")
         }
         let formats = RTCCameraVideoCapturer.supportedFormats(for:device)
         let choices = formats.compactMap { format -> (AVCaptureDevice.Format,Int,Int)? in
@@ -119,7 +119,7 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
             let cost = abs(Int(size.width)-1280) + abs(Int(size.height)-720) + (30-fps)*10
             return (format,fps,cost)
         }
-        guard let choice = choices.min(by:{$0.2 < $1.2}) else { throw ServiceError("Камера не поддерживает формат звонка") }
+        guard let choice = choices.min(by:{$0.2 < $1.2}) else { throw ServiceError(ui("Камера не поддерживает формат звонка")) }
         cameraRevision += 1
         let ticket = cameraRevision
         try await withCheckedThrowingContinuation { (reply:CheckedContinuation<Void,Error>) in
@@ -154,7 +154,7 @@ final class PeerEvents: NSObject, RTCPeerConnectionDelegate {
         let sdp = try await withCheckedThrowingContinuation { (reply:CheckedContinuation<RTCSessionDescription,Error>) in
             let done: (RTCSessionDescription?, Error?) -> Void = { result, error in
                 if let result { reply.resume(returning:result) }
-                else { reply.resume(throwing:error ?? ServiceError("Не удалось согласовать параметры звонка")) }
+                else { reply.resume(throwing:error ?? ServiceError(ui("Не удалось согласовать параметры звонка"))) }
             }
             if offer { connection.offer(for:options,completionHandler:done) }
             else { connection.answer(for:options,completionHandler:done) }
