@@ -2442,8 +2442,10 @@ test('a late chat response cannot replace text typed while it was loading', asyn
 test('delayed draft save remains attached to the chat where typing happened', async () => {
   let callback;
   const saved = [];
+  const draft = { key: '2:7', chatId: 7, userId: 2, dirty: true, revision: 'edited' };
   const context = vm.createContext({
-    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer: () => ({ chatId: 7, userId: 2 }),
+    draftTimer: 0, activeChatId: 7, applyingComposerDraft: false, captureLocalComposer: () => draft,
+    localComposerDrafts: new Map([[draft.key, draft]]), composerRestoreToken: 1,
     getState: () => ({ current_user: { id: 2 } }),
     window: { clearTimeout: () => {}, setTimeout: (fn) => { callback = fn; return 1; } },
     persistDraft: async (chatId) => saved.push(chatId),

@@ -605,6 +605,160 @@ test('unchanged input does not make an acknowledged draft dirty again', async ()
   assert.equal(old.dirty, false);
   assert.equal(context.api.captureLocalComposer(), old);
   await tick();
+  context.lastDraftOperation = null;
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, null);
+});
+
+test('hiding and reloading an untouched empty chat cannot delete a newer draft from another device', async () => {
+  const { context, db } = harness();
+  context.api.applyDraft(7);
+  context.api.captureLocalComposer(); // pagehide
+  await context.api.persistDraft(); // visibilitychange / native background
+  assert.equal(db.journal.size, 0);
+  assert.equal(db.drafts.size, 0);
+  assert.equal(context.lastDraftOperation, undefined);
+  const next = harness(db).context;
+  next.serverState.drafts = [{ chat_id: 7, body: 'From the other phone' }];
+  await next.api.restoreComposerDrafts();
+  next.api.applyDraft(7);
+  assert.equal(next.messageInput.value, 'From the other phone');
+  await next.api.persistDraft();
+  assert.equal(next.lastDraftOperation, undefined);
+  assert.equal(db.journal.size, 0);
+});
+
+test('an applied remote draft is a clean baseline including the rendered reply, until a real edit or clear', async () => {
+  const { context, db } = harness();
+  context.serverState.drafts = [{ chat_id: 7, body: 'one', reply: { id: 32, quote: 'part' } }];
+  context.conversationCache.set(7, { messages: [{id:32, body:'part of the reply', sender:'Author'}] });
+  context.api.applyDraft(7);
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, undefined);
+  assert.equal(db.drafts.size, 0);
+  context.replyTarget.quote = 'of the reply';
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation.payload.reply_quote, 'of the reply');
+  context.api.markComposerDraftSynced({...context.lastDraftOperation, userId:1}, {event_cursor:14});
+  context.lastDraftOperation = null;
+  context.serverState.drafts = [{ chat_id: 7, body:'newer remote' }];
+  context.api.applyDraft(7);
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, null);
+  context.messageInput.value = '**newer remote**';
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation.payload.body, '**newer remote**');
+  context.messageInput.value = '';
+  context.api.scheduleDraftSave();
+  const offline = harness(db).context;
+  offline.serverState.drafts = [{ chat_id: 7, body: 'newer remote' }];
+  await offline.api.restoreComposerDrafts(); offline.api.applyDraft(7);
+  assert.equal(offline.messageInput.value, '');
+  await offline.api.persistDraft();
+  assert.equal(offline.lastDraftOperation.method, 'DELETE');
+  const clear = {...offline.lastDraftOperation, userId:1};
+  offline.api.markComposerDraftSynced(clear, {event_cursor:16});
+  offline.lastDraftOperation = null;
+  await offline.api.persistDraft();
+  assert.equal(offline.lastDraftOperation, null);
+  assert.equal(offline.api.composerDraftEventIsCurrent(7, 15), false);
+});
+
+test('an untouched server reply still sends and clears the draft exactly once after acknowledgement', async () => {
+  const { context } = harness();
+  context.serverState.drafts = [{chat_id:7, body:'', reply:{id:31,quote:'selected'}}];
+  context.api.applyDraft(7);
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, undefined);
+  await context.api.sendMessage();
+  const items = [...context.outboxMemory.values()];
+  assert.equal(items.find(item => item.type === 'text').reply.quote, 'selected');
+  const clears = items.filter(item => item.operation === 'draft');
+  assert.equal(clears.length, 1);
+  assert.equal(clears[0].method, 'DELETE');
+  context.api.markComposerDraftSynced(clears[0], {event_cursor:22});
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, undefined);
+});
+
+test('an unpersisted revision remains retryable and an acknowledgement overtaking its retry stops the repeat', async () => {
+  const { context, db } = harness();
+  context.messageInput.value = 'keep me';
+  db.failures.drafts = 1;
+  await assert.rejects(context.api.persistDraft());
+  const revision = context.localComposerDrafts.get('1:7').revision;
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation.draftRevision, revision);
+  const operation = {...context.lastDraftOperation, userId:1};
+  context.lastDraftOperation = null;
+  const retry = context.api.persistDraft();
+  context.api.markComposerDraftSynced(operation, {event_cursor:31});
+  await retry;
+  assert.equal(context.lastDraftOperation, null);
+});
+
+test('late saves from a retired session do not enqueue when the same account signs in again', async () => {
+  const { context, db } = harness();
+  const timers = [];
+  context.window.setTimeout = fn => timers.push(fn);
+  let release;
+  context.draftSyncChains.set('1:7', new Promise(resolve => { release = resolve; }));
+  context.messageInput.value = 'offline';
+  context.api.scheduleDraftSave();
+  const writing = context.api.persistDraft();
+  const previous = context.localComposerDrafts.get('1:7');
+  await context.api.waitForComposerWrites();
+  context.api.invalidateComposerRestore(true);
+  context.serverState = { current_user: { id: 2 }, chats: [{id:7}], drafts: [] };
+  await context.api.restoreComposerDrafts(); context.api.applyDraft(7);
+  assert.equal(context.messageInput.value, '');
+  context.api.invalidateComposerRestore(true);
+  context.serverState = { current_user: { id: 1 }, chats: [{id:7}], drafts: [] };
+  await context.api.restoreComposerDrafts(); context.api.applyDraft(7);
+  assert.equal(context.messageInput.value, 'offline');
+  release();
+  await writing;
+  timers[0]();
+  await tick(); await tick();
+  assert.equal(context.lastDraftOperation, undefined);
+  assert.equal(db.drafts.get(previous.key).body, 'offline');
+  timers[1]();
+  await context.api.waitForComposerWrites(); await tick();
+  assert.equal(context.lastDraftOperation.draftRevision, previous.revision);
+});
+
+test('removing an applied reply without text sends an explicit clear but a remote clear is never echoed', async () => {
+  const { context } = harness();
+  context.serverState.drafts = [{chat_id:7, body:'', reply:{id:5,quote:'source'}}];
+  context.api.applyDraft(7);
+  context.clearReply();
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation.method, 'DELETE');
+  context.api.markComposerDraftSynced({...context.lastDraftOperation, userId:1});
+  context.serverState.drafts = [{chat_id:7, body:'other device'}];
+  context.api.applyDraft(7);
+  context.serverState.drafts = [];
+  context.api.applyDraft(7);
+  context.lastDraftOperation = null;
+  await context.api.persistDraft();
+  assert.equal(context.lastDraftOperation, null);
+});
+
+test('rehydrating an acknowledged attachment and reply with fresh source metadata does not resend a draft', async () => {
+  const { context, db } = harness();
+  context.composerAttachmentDrafts.set(7, [{id:3,kind:'image',file:new File(['x'], 'picture.jpg')}]);
+  context.replyTarget = {id:5, body:'old', quote:'same'};
+  await context.api.persistDraft();
+  context.api.markComposerDraftSynced({...context.lastDraftOperation, userId:1});
+  await context.api.waitForComposerWrites();
+  const reloaded = harness(db).context;
+  reloaded.conversationCache.set(7, {messages:[{id:5,body:'updated',sender:'Source'}]});
+  await reloaded.api.restoreComposerDrafts();
+  reloaded.api.applyDraft(7);
+  assert.equal(reloaded.replyTarget.body,'updated');
+  await reloaded.api.persistDraft();
+  assert.equal(reloaded.lastDraftOperation, undefined);
+  assert.equal(reloaded.composerAttachmentDrafts.get(7)[0].file.name, 'picture.jpg');
 });
 
 test('preparation produces one captioned album without a duplicate text message', async () => {

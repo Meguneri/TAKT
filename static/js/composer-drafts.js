@@ -121,7 +121,7 @@ window.TaktComposerDrafts = ({
       writeComposerJournal.last = { key, raw: serialized, value };
     } catch (error) { showComposerSaveError(error); }
   };
-  const captureLocalComposer = (chatId = getChatId()) => {
+  const captureLocalComposer = (chatId = getChatId(), { rendered = false } = {}) => {
     if (!isLocalReady()) return null;
     const userId = Number(getState()?.current_user?.id);
     chatId = Number(chatId);
@@ -132,6 +132,9 @@ window.TaktComposerDrafts = ({
     if (chatId !== Number(getChatId())) return previous || null;
     const attachments = composerDraftAttachments(chatId);
     const reply = getReplyTarget();
+    // pagehide and native backgrounding also capture untouched composers.
+    // Only a previously populated draft can be deliberately cleared.
+    if (!previous && !messageInput.value && !reply && !attachments.length) return null;
     const editing = previous?.editingDraft || previous;
     if (editing && editing.body === messageInput.value && JSON.stringify(editing.reply) === JSON.stringify(reply)
         && editing.attachments.length === attachments.length && editing.attachments.every((attachment, index) => attachment.id === attachments[index].id && Boolean(attachment.spoiler) === Boolean(attachments[index].spoiler) && attachment.compression === attachments[index].compression)) return previous;
@@ -139,14 +142,15 @@ window.TaktComposerDrafts = ({
       key, userId, chatId, body: messageInput.value, reply: reply ? { ...reply } : null,
       ...(chat.kind === 'group' ? { eventsAfter: Number(chat.events_after || 0) } : {}),
       attachments: attachments.map(({ id, file, kind, spoiler, compression }) => ({ id, file, kind, spoiler, compression })),
-      revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: true,
+      revision: crypto.randomUUID(), updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), dirty: !rendered,
     };
     if (previous?.pendingItems) {
       const pending = { ...previous, editingDraft: composerEditingDraft(snapshot), recoveredDraft: composerFollowingDraft(snapshot, previous), updatedAt: snapshot.updatedAt };
       localComposerDrafts.set(key, pending); writeComposerJournal(pending.recoveredDraft);
       return pending;
     }
-    localComposerDrafts.set(key, snapshot); writeComposerJournal(snapshot);
+    localComposerDrafts.set(key, snapshot);
+    if (!rendered) writeComposerJournal(snapshot);
     return snapshot;
   };
   const restoreComposerDrafts = async () => {
@@ -215,7 +219,8 @@ window.TaktComposerDrafts = ({
   };
   const persistDraft = async (chatId = getChatId(), {localOnly = false} = {}) => {
     const snapshot = captureLocalComposer(chatId);
-    if (!snapshot) return;
+    if (!snapshot || (!snapshot.dirty && !snapshot.pendingItems)) return;
+    const restoreToken = composerRestoreToken;
     try {
       await writeComposerRecord(snapshot);
       if (localOnly) return;
@@ -227,8 +232,9 @@ window.TaktComposerDrafts = ({
       if (messageTextLength(snapshot.body) > messageTextLimit) return;
       const previous = draftSyncChains.get(snapshot.key) || Promise.resolve();
       const sync = previous.catch(() => {}).then(async () => {
-        if (Number(getState()?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
-            || localComposerDrafts.get(snapshot.key)?.pendingItems || composerSendLocks.has(snapshot.key)) return;
+        const current = localComposerDrafts.get(snapshot.key);
+        if (restoreToken !== composerRestoreToken || Number(getState()?.current_user?.id) !== snapshot.userId
+            || !current?.dirty || current.revision !== snapshot.revision || current.pendingItems || composerSendLocks.has(snapshot.key)) return;
         const chat = getState()?.chats?.find(item => Number(item.id) === snapshot.chatId);
         if (!chat || chat.current_role === 'restricted' || !sameAdmission(snapshot, chat)
             || snapshot.reply?.id <= chat.history_after) return;
@@ -261,10 +267,12 @@ window.TaktComposerDrafts = ({
   const scheduleDraftSave = () => {
     if (applyingComposerDraft) return;
     const draft = captureLocalComposer();
-    if (!draft) return;
+    if (!draft || (!draft.dirty && !draft.pendingItems)) return;
+    const restoreToken = composerRestoreToken;
     window.clearTimeout(draftTimer);
     draftTimer = window.setTimeout(() => {
-      if (Number(getState()?.current_user?.id) === draft.userId) void persistDraft(draft.chatId).catch(() => {});
+      if (restoreToken === composerRestoreToken && Number(getState()?.current_user?.id) === draft.userId
+          && localComposerDrafts.get(draft.key)?.revision === draft.revision) void persistDraft(draft.chatId).catch(() => {});
     }, 500);
   };
 
@@ -285,6 +293,11 @@ window.TaktComposerDrafts = ({
       } else clearReply();
       messageInput.dispatchEvent(new Event('input'));
       renderComposerAttachments(chatId);
+      // Compare future edits to the actual rendered text and reply. Keep this
+      // clean baseline in memory so an explicit deletion still reaches the server.
+      if (!local?.dirty && !local?.pendingItems && chat?.current_role !== 'restricted') {
+        captureLocalComposer(chatId, { rendered: true });
+      }
     } finally { applyingComposerDraft = false; }
     if (local?.dirty && !local.pendingItems) scheduleDraftSave();
   };
