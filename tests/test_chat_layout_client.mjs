@@ -297,12 +297,15 @@ test('glass menu leaves the chat untouched and keeps every action and reaction r
       const r=node.getBoundingClientRect();
       return r.left>=0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth && node.scrollWidth<=node.clientWidth;
     });
-    for (const edge of ['center','bottom','top','long']) {
+    const edges = ['center','bottom','top','long'];
+    if (width === 390 && height === 844) edges.unshift('android-reply');
+    for (const edge of edges) {
       const unchanged=await page.evaluate(edge=>{
         const b=document.querySelector('.message-bubble'), mm=document.querySelector('.message-menu');
         controls.closeMessageMenu();
-        b.style.top=({center:Math.round(innerHeight/2-24)+'px',bottom:(innerHeight-56)+'px',top:'9px',long:'-90px'})[edge];
-        b.style.height=edge==='long'?'180vh':'47px';
+        document.documentElement.style.setProperty('--takt-native-safe-top',edge==='android-reply'?'28px':'0px');
+        b.style.top=({center:Math.round(innerHeight/2-24)+'px',bottom:(innerHeight-56)+'px',top:'9px',long:'-90px','android-reply':'470px'})[edge];
+        b.style.height=edge==='long'?'180vh':edge==='android-reply'?'105px':'47px';
         const before=b.getBoundingClientRect();
         controls.openMessageMenu(b,{x:edge==='bottom'?innerWidth-3:60,y:Math.max(10,before.y+8)});
         const style=getComputedStyle(mm);
@@ -319,6 +322,18 @@ test('glass menu leaves the chat untouched and keeps every action and reaction r
         assert.ok(Math.abs(p.x+p.width/2-a.x-a.width/2)<1);
         assert.equal(await options.count(),width===320?5:7);
         assert.ok(await trigger.isHidden());
+        if (edge==='android-reply') {
+          const bounds = await actions.evaluate(panel => {
+            const visible = [...panel.querySelectorAll('button')].filter(button=>button.getClientRects().length);
+            const last = panel.querySelector('[data-action="menu-delete"]').getBoundingClientRect();
+            return {
+              overflow:panel.scrollHeight-panel.clientHeight, clearance:panel.getBoundingClientRect().bottom-last.bottom,
+              minHeight:Math.min(...visible.map(button=>button.getBoundingClientRect().height)),
+            };
+          });
+          assert.ok(bounds.overflow===0 && bounds.clearance>=3 && bounds.minHeight>=44,JSON.stringify(bounds));
+          assert.ok(p.y>=36 && a.y+a.height<=462,JSON.stringify({a,p}));
+        }
         if (edge!=='long' && height>500) {
           const bubble=await page.locator('.message-bubble').boundingBox();
           assert.ok(a.y+a.height<=bubble.y || p.y>=bubble.y+bubble.height,JSON.stringify({a,p,bubble}));

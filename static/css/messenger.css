@@ -6439,8 +6439,14 @@ html[data-theme="light"] .message-menu[data-message-menu] {
   padding: 3px 5px; border-radius: 27px; background: var(--menu-reactions);
 }
 .message-menu[data-message-menu] .message-menu-stack.is-mobile > .message-menu-actions {
-  width: 258px; padding: 6px; border-radius: 21px;
+  width: 258px; padding: 4px 6px; border-radius: 21px;
 }
+/* The phone needs the room around the dividers for the last action. Keep
+   the touch targets full size and leave the desktop flyout unchanged. */
+.is-mobile .message-menu-actions :is([data-action="menu-forward"],[data-menu-back]) { margin-bottom: 2px; }
+.is-mobile .message-menu-actions :is([data-action="menu-forward"],[data-menu-back])::after { bottom: -1px; }
+.is-mobile .message-menu-actions :is([data-report-message],[data-delete-own-message]) { margin-top: 2px; }
+.is-mobile .message-menu-actions :is([data-report-message],[data-delete-own-message])::before { top: -1px; }
 .is-mobile .message-menu-actions > button { min-height: 44px; border-radius: 13px; padding-inline: 12px; font-size: max(15px, .9375rem); gap: 13px; }
 .is-mobile .message-menu-actions .ui-icon:not(.menu-arrow) { width: 20px; height: 20px; }
 .is-mobile .reaction-picker button { height: 44px; font-size: 24px; border-radius: 50%; }
