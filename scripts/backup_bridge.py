@@ -167,7 +167,12 @@ def _uploads(directory):
             require(stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode), "unsafe_upload")
         dirs.sort()
         for name in sorted(files):
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                # A cancelled upload may disappear during enumeration. Every
+                # committed file is independently required by the SQLite copy.
+                continue
             relative = (Path(root) / name).as_posix()
             require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                     and not re.search(r"[\\:\x00-\x1f]", relative), "unsafe_upload")
@@ -228,11 +233,13 @@ def _append(archive, name, size, source, compression):
 def _media(archive, previous, records, inventory, uploads):
     entries, count, total = [], 0, 0
     for name, stamp, directory, file in _uploads(uploads):
-        require(stamp == inventory.get(name), "upload_changed")
+        if name not in inventory:
+            continue
+        require(stamp == inventory[name], "upload_changed_before_read")
         size = stamp[2]
         fd = os.open(file, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
         with os.fdopen(fd, "rb") as source:
-            require(backup.fingerprint(os.fstat(fd)) == stamp, "upload_changed")
+            require(backup.fingerprint(os.fstat(fd)) == stamp, "upload_changed_on_open")
             old = records.get(name)
             digest = _stream(source, size).hexdigest() if old and old[1] == size else None
             if digest is not None and digest == old[2]:
@@ -247,10 +254,10 @@ def _media(archive, previous, records, inventory, uploads):
                 archive.fp.ensure(size)  # Stored uploads need at least their full input size.
                 source.seek(0)
                 entry = _append(archive, name, size, source, ZIP_STORED)
-                require(digest is None or entry["sha256"] == digest, "upload_changed")
-            require(backup.fingerprint(os.fstat(fd)) == stamp and _same(fd, directory, file), "upload_changed")
+                require(digest is None or entry["sha256"] == digest, "upload_digest_changed")
+            require(backup.fingerprint(os.fstat(fd)) == stamp and _same(fd, directory, file), "upload_changed_during_read")
             entries.append(entry)
-    require(len(entries) == len(inventory), "upload_changed")
+    require(len(entries) == len(inventory), "snapshot_file_disappeared")
     return entries, count, total
 
 
@@ -291,10 +298,14 @@ def prepare(data: Path, parent: Path, dest: Path, *, schema=47, reserve=512 * 10
         prefix.seek(0)
         whole = _stream(prefix, parent_size)
         parent_hash = whole.hexdigest()
-        inventory = {name: stamp for name, stamp, _, _ in _uploads(uploads)}
-        sizes = {name: stamp[2] for name, stamp in inventory.items()}
         db_size = _snapshot(database, dest, stage, floor, schema)
         created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        # The immutable database fixes the set of attachments and portraits.
+        # Later sends and uncommitted files belong to a subsequent snapshot.
+        references = tm._database_blob_references(dest / SNAPSHOT)
+        inventory = {name: stamp for name, stamp, _, _ in _uploads(uploads) if name in references}
+        require(inventory.keys() == references, "referenced_upload_missing")
+        sizes = {name: stamp[2] for name, stamp in inventory.items()}
         backup.check_database(dest / SNAPSHOT, schema, sizes)
         limit = min(MAX_DELTA, initial - floor - db_size)
         require(limit > 0, "insufficient_space")
@@ -313,9 +324,9 @@ def prepare(data: Path, parent: Path, dest: Path, *, schema=47, reserve=512 * 10
                              json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode())
         stage.finish("delta.bin")
         require(os.fstat(sink.fd).st_size == sink.size, "delta_changed")
-        require(_same(uploads, None, directory) and inventory == {
-            name: stamp for name, stamp, _, _ in _uploads(uploads)
-        }, "upload_changed")
+        # The bytes already read are checked again from the completed ZIP.
+        # Uploads created or removed after that read do not change this point.
+        require(_same(uploads, None, directory), "upload_directory_changed")
         _metadata(stage, parent_hash, sink.part.hexdigest(), whole.hexdigest(), sink.floor)
         require(_free(stage.directory) > sink.floor, "insufficient_space")
         return dict(sha256=whole.hexdigest(), parent_sha256=parent_hash, delta_sha256=sink.part.hexdigest(),

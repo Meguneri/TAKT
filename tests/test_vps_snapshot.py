@@ -53,6 +53,8 @@ def store(tmp_path, monkeypatch):
     (data/'uploads/extra').write_bytes(b'media')
     (data/'settings.key').write_bytes(b'never in backup')
     write_db(data/'takt.sqlite3',47)
+    with closing(sqlite3.connect(data/'takt.sqlite3')) as db, db:
+        db.execute("INSERT INTO attachments VALUES ('extra',5)")
     folder=data/'backups'
     folder.mkdir(mode=0o700)
     db=folder/'pre-migration-v45-to-v47-20261226T122151Z-abcd9988.sqlite3'

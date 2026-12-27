@@ -245,3 +245,29 @@ def test_bridge_never_drops_last_link_if_original_is_replaced(source, monkeypatc
     assert (dest / "parent.zip").read_bytes() == before
     parent.rename(tmp_path / "replacement")
     (dest / "parent.zip").rename(parent)
+
+
+def test_capture_live_chat_during_new_messages_and_in_progress_files(source, tmp_path, monkeypatch):
+    data, parent, target, files = source
+    pending = data / 'uploads' / 'in-progress'
+    pending.write_bytes(b'pending')
+    original = backup.check_database
+
+    def after_database(*args):
+        original(*args)
+        # A later send cannot retroactively change the selected SQLite point.
+        pending.write_bytes(b'still-pending')
+        (data / 'uploads/next-message').write_bytes(b'next')
+        with closing(sqlite3.connect(data/'takt.sqlite3')) as newer, newer:
+            newer.execute("INSERT INTO attachments VALUES('next-message',4)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, 'check_database', after_database)
+        status = bridge.prepare(data, parent, target, reserve=0)
+    result = backup.inspect_backup(target, scratch=tmp_path, expected=status['sha256'], restore=True, reserve=0)
+    recovered = Path(result['recovered'])
+    assert {p.relative_to(recovered).as_posix() for p in (recovered/'uploads').rglob('*') if p.is_file()} == set(files)
+    assert (data/'uploads/next-message').read_bytes() == b'next'
+    assert pending.read_bytes() == b'still-pending'
+    with closing(sqlite3.connect(recovered/'takt.sqlite3')) as db:
+        assert db.execute("SELECT count(*) FROM attachments WHERE storage_key='next-message'").fetchone()==(0,)
