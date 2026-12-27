@@ -56,7 +56,10 @@ public struct Notice: Sendable {
     public var current: Value { chats.first { $0.id == selected } ?? chat.chat }
     public var savedID: Int { chats.first(where:\.isSaved)?.id ?? 0 }
     public var unread: Int { chats.reduce(0) { $0 + ($1["muted"].flag ? 0 : $1["unread_count"].int) } }
-    public var composer: LocalDraft { pending.drafts[selected] ?? LocalDraft(Draft(),dirty:false) }
+    public var composer: LocalDraft {
+        if let item = pending.drafts[selected], item.visible(in:current) { return item }
+        return LocalDraft(Draft(),dirty:false)
+    }
     public var inbox: [Value] { state["inbox"].items }
     public var calls: [Value] { state["calls"].items }
     public var generation: Int { epoch }
@@ -191,7 +194,9 @@ public struct Notice: Sendable {
             cursor = state["event_cursor"].int
             selected = cache.chat
             chat = Conversation(selected)
-            _ = chat.apply(cache.page,at:.latest)
+            if let cached = chats.first(where:{ $0.id == selected }), cached.sameAdmission(as:cache.page["chat"]) {
+                _ = chat.apply(cache.page,at:.latest)
+            } else { selected = 0; chat = Conversation(0) }
             phase = .offline
             authenticated()
             changed()
@@ -204,10 +209,14 @@ public struct Notice: Sendable {
         let previous = current
         state = next
         account = next["current_user"]
-        if mergeDrafts { pending.reconcile(next["drafts"].items) }
+        if mergeDrafts {
+            let before = pending.drafts
+            pending.reconcile(next["drafts"].items,rooms:chats)
+            if before != pending.drafts { saveDelivery() }
+        }
         if selected > 0 {
             let refreshed = chats.first { $0.id == selected }
-            if refreshed == nil || previous["history_after"].int != refreshed?["history_after"].int {
+            if refreshed.map({ previous.sameAdmission(as:$0) }) != true || (previous.writable && refreshed?.writable == false) {
                 let old = selected
                 chatLoad?.cancel()
                 typingExpiry?.cancel()
@@ -280,11 +289,15 @@ public struct Notice: Sendable {
     }
     public func loadPage(at position: HistoryPosition, replacing: Bool = false) async throws {
         guard selected > 0 else { return }
-        let ticket = selection, id = selected
+        let ticket = selection, id = selected, channel = current
         pageTicket += 1
         let serial = pageTicket
         let data = try await api.history(id,at:position)
         guard ticket == selection, serial == pageTicket else { return }
+        guard channel.sameAdmission(as:current), current.sameAdmission(as:data["chat"]) else {
+            try await refresh()
+            return
+        }
         var page = replacing ? Conversation(id) : chat
         guard page.apply(data,at:position) else { throw ServiceError("Не удалось обновить историю") }
         chat = page

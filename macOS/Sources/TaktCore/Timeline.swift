@@ -69,6 +69,7 @@ public struct Conversation: Sendable, Equatable {
 }
 
 public struct LocalDraft: Codable, Equatable, Sendable {
+    public var admission: Int?
     public var text: Draft
     public var dirty: Bool
     public var revision: String
@@ -86,6 +87,9 @@ public struct DeliveryState: Codable, Equatable, Sendable {
     public private(set) var items: [Outgoing] = []
     public private(set) var drafts: [Int: LocalDraft] = [:]
     // Optional so a previous build's outbox decodes without migration.
+    // Preserve the user's old unsent work in the encrypted journal. A new
+    // admission can never load it as the active draft or send it.
+    private var previousDrafts: [String:LocalDraft]?
     private var receipts: Set<Int>?
     public var nextReceipts: [Int] { Array((receipts ?? []).sorted().prefix(100)) }
     @discardableResult public mutating func acknowledgeLater(_ ids: [Int]) -> Bool {
@@ -105,14 +109,31 @@ public struct DeliveryState: Codable, Equatable, Sendable {
         if draft.files.isEmpty && draft.text.empty { drafts[chat] = nil }
         else { drafts[chat]?.dirty = false }
     }
-    public mutating func reconcile(_ cloud: [Value]) {
+    public mutating func reconcile(_ cloud: [Value], rooms:[Value]? = nil) {
+        let active = Dictionary((rooms ?? []).map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
+        if rooms != nil {
+            for (id,draft) in drafts where active[id].map({ draft.visible(in:$0) }) != true {
+                if draft.dirty || !draft.files.isEmpty {
+                    if previousDrafts == nil { previousDrafts = [:] }
+                    previousDrafts?[draft.revision] = draft
+                }
+                drafts[id] = nil
+            }
+        }
         var seen = Set<Int>()
         for row in cloud {
             let chat = row["chat_id"].int
             guard chat > 0 else { continue }
+            if rooms != nil {
+                guard let channel = active[chat],
+                      channel.accepts(row["reply_to_id"].int,from:channel.admission) else { continue }
+            }
             seen.insert(chat)
             if drafts[chat]?.dirty != true {
-                drafts[chat] = LocalDraft(Draft(record:row),files:drafts[chat]?.files ?? [],dirty:false)
+                let latest = Draft(record:row)
+                if drafts[chat]?.text == latest && drafts[chat]?.admission == active[chat]?.admission { continue }
+                drafts[chat] = LocalDraft(latest,files:drafts[chat]?.files ?? [],dirty:false)
+                drafts[chat]?.admission = active[chat]?.admission
             }
         }
         for (chat,draft) in drafts where !seen.contains(chat) && !draft.dirty {
@@ -128,7 +149,10 @@ public struct DeliveryState: Codable, Equatable, Sendable {
             return
         }
         items.append(item)
-        if let revision, drafts[item.chat]?.revision == revision { drafts[item.chat] = LocalDraft(Draft()) }
+        if let revision, drafts[item.chat]?.revision == revision {
+            drafts[item.chat] = LocalDraft(Draft())
+            drafts[item.chat]?.admission = item.admission
+        }
     }
     public mutating func remove(id: String) { items.removeAll { $0.id == id } }
     public mutating func retry(id: String) {
@@ -141,10 +165,10 @@ public struct DeliveryState: Codable, Equatable, Sendable {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].failed(failure,now:now)
     }
-    public func ready(now: Date = Date()) -> [Outgoing] {
+    public func ready(now: Date = Date(), allowed:(Outgoing)->Bool = { _ in true }) -> [Outgoing] {
         var occupied = Set<Int>()
         return items.filter { item in
-            guard item.owner == owner, item.error == nil, occupied.insert(item.chat).inserted else { return false }
+            guard item.owner == owner, item.error == nil, allowed(item), occupied.insert(item.chat).inserted else { return false }
             return item.nextAttempt.map { $0 <= now } ?? true
         }
     }

@@ -28,7 +28,7 @@ struct MessageList:View {
     @State private var autoBefore = 0
     @State private var autoAfter = 0
     private var last:Int { client.chat.messages.last?.id ?? 0 }
-    private var pending:[Outgoing] { client.pending.items.filter { $0.chat == client.selected } }
+    private var pending:[Outgoing] { client.pending.items.filter { $0.visible(in:client.current) } }
 
     var body:some View {
         GeometryReader { area in

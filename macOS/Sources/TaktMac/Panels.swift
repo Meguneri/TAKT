@@ -257,10 +257,10 @@ private struct PinsPanel:View {
                 ForEach(pins,id:\.id) { row in
                     HStack {
                         ResultLine(row:row)
-                        if !row.deleted {
+                        if !row.deleted, let channel = client.chats.first(where:{ $0.id == chat && $0.writable }) {
                             Glyph("pin.slash","Открепить") {
                                 client.perform {
-                                    pins = try await client.api.setPinned(row.id,on:false)
+                                    pins = try await client.api.setPinned(row.id,on:false,admission:channel.admission)
                                     try await client.reloadVisible(row)
                                 }
                             }

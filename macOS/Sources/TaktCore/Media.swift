@@ -17,6 +17,12 @@ public enum MediaVariant:String,CaseIterable,Sendable {
 }
 
 public extension TaktAPI {
+    static func playbackDelay(_ state:Value,attempt:Int) -> Int {
+        let hint = state["retry_after_ms"].int
+        guard hint > 0 else { return 1000 * min(6,max(1,state["retry_after"].int)) }
+        let delay = [250,500,1000,2000,3000][min(max(0,attempt),4)]
+        return min(6000,max(hint,delay))
+    }
     func rendition(_ file:Value,variant:MediaVariant) async throws -> Data {
         guard file.id > 0, MediaVariant.order(file,choice:"auto").contains(variant) else { throw ServiceError("Формат не поддерживается") }
         let path = "attachments/\(file.id)"
@@ -27,6 +33,7 @@ public extension TaktAPI {
         // Never label those bytes as AAC. Fetch the result only after "ready".
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by:.seconds(variant == .audio ? 55 : 125))
+        var attempt = 0
         while clock.now < deadline {
             try Task.checkCancellation()
             let payload = try await send(path,query:pending)
@@ -37,7 +44,9 @@ public extension TaktAPI {
             case "queued","preparing": break
             default: throw ServiceError("Сервер не смог подготовить запись")
             }
-            try await Task.sleep(for:.seconds(min(6,max(1,payload["retry_after"].int))))
+            let ms = Self.playbackDelay(payload,attempt:attempt)
+            try await Task.sleep(for:.milliseconds(ms))
+            attempt += 1
         }
         throw ServiceError("Запись ещё готовится. Попробуйте позже.")
     }

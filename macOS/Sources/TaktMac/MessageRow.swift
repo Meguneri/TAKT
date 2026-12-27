@@ -213,12 +213,14 @@ extension Value {
         if !selectedMessages.insert(row.id).inserted { selectedMessages.remove(row.id) }
     }
     func deleteMessages(_ items:[Value]) {
-        let token = selected
+        let token = selected, source = current
+        guard source.writable else { return }
         confirm("Удалить сообщения?",detail:"Для всех участников · \(items.count)",button:"Удалить") { [weak self] in
             guard let self else { return }
             self.perform { [self] in
                 for item in items where item.mine {
-                    try await api.send("messages/\(item.id)",.delete)
+                    guard item["chat_id"].int == token, current.sameAdmission(as:source) else { return }
+                    try await api.send("messages/\(item.id)",.delete,query:TaktAPI.scope(source.admission))
                     selectedMessages.remove(item.id)
                 }
                 if token == selected, let first = items.first { try await reloadVisible(first) }
@@ -271,13 +273,13 @@ private struct BubbleActions:View {
         if !client.current.isSaved {
             action(starred ? "Убрать из избранного" : "В избранное",starred ? "star.fill" : "star") { client.saved(row) }
         }
-        if row.mine && !row["media"].present { action("Изменить","pencil") { client.panel = .edit(row) } }
+        if client.current.writable && row.mine && !row["media"].present { action("Изменить","pencil") { client.panel = .edit(row) } }
         Divider()
         if client.current.writable {
             action(pinned ? "Открепить" : "Закрепить",pinned ? "pin.slash" : "pin") {
-                let next = !pinned
+                let next = !pinned, admission = client.current.admission
                 client.perform {
-                    _ = try await client.api.setPinned(row.id,on:next)
+                    _ = try await client.api.setPinned(row.id,on:next,admission:admission)
                     try await client.reloadVisible(row)
                 }
             }

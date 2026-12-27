@@ -11,7 +11,7 @@ from urllib.request import urlopen
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
-checks = root / '.test-tmp'
+checks = Path(os.environ.get('TAKT_TEST_OUTPUT', root / '.test-tmp')).resolve()
 checks.mkdir(exist_ok=True)
 binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / 'macOS/.build/debug/TaktContract'
 if not binary.is_file():

@@ -61,6 +61,7 @@ public struct Outgoing: Codable, Equatable, Identifiable, Sendable {
     public let media: Value
     public let forward: Int
     public let created: Date
+    public internal(set) var admission: Int?
     public var attempts = 0
     public var error: String?
     public var nextAttempt: Date?
@@ -132,8 +133,12 @@ public extension TaktAPI {
         guard result["ok"].flag else { throw ServiceError("Сервер не подтвердил доставку") }
     }
 
-    func draft(_ chat: Int, _ draft: Draft) async throws {
-        try await send("chats/\(chat)/draft", draft.empty ? .delete : .put, draft.empty ? .none : draft.payload)
+    nonisolated static func scope(_ admission:Int?) -> [String:String] {
+        admission.map { ["events_after":String($0)] } ?? [:]
+    }
+    func draft(_ chat: Int, _ draft: Draft, admission:Int? = nil) async throws {
+        try await send("chats/\(chat)/draft", draft.empty ? .delete : .put, draft.empty ? .none : draft.payload,
+                       query:Self.scope(admission))
     }
 
     func sendMessage(_ item: Outgoing,
@@ -142,13 +147,14 @@ public extension TaktAPI {
         try item.validate()
         guard ownerID == item.owner else { throw ServiceError("Сообщение принадлежит другому пользователю") }
         let path = "chats/\(item.chat)"
+        let query = Self.scope(item.admission)
         var result: Value = .none
         if item.forward > 0 {
-            result = try await send("messages/\(item.forward)/forward", .post, ["chat_id": .integer(item.chat), "client_id": .text(item.id)])
+            result = try await send("messages/\(item.forward)/forward", .post, ["chat_id": .integer(item.chat), "client_id": .text(item.id)],query:query)
         } else if item.media.present {
-            result = try await send(path+"/media",.post,item.media.updated(["client_id":.text(item.id)]))
+            result = try await send(path+"/media",.post,item.media.updated(["client_id":.text(item.id)]),query:query)
         } else if item.uploads.isEmpty {
-            result = try await send(path+"/messages",.post,item.draft.payload.updated(["client_id":.text(item.id)]))
+            result = try await send(path+"/messages",.post,item.draft.payload.updated(["client_id":.text(item.id)]),query:query)
         } else {
             for (index, file) in item.uploads.enumerated() {
                 try Task.checkCancellation()
@@ -158,7 +164,7 @@ public extension TaktAPI {
                     "kind":.text(file.voice ? "voice" : "file"),"spoiler":.bool(file.spoiler),
                     "transcript":.text(file.transcript)]
                 let data = try await load(file)
-                result = try await send(path+"/attachments",.post,item.draft.payload.updated(fields),
+                result = try await send(path+"/attachments",.post,item.draft.payload.updated(fields),query:query,
                                         files:[Upload(name:file.name,mime:file.mime,data:data)])
                 await progress(index+1,item.uploads.count)
                 if result["message"].id > 0 { break }
@@ -178,14 +184,14 @@ public extension TaktAPI {
     func typing(in chat: Int, active: Bool) async throws {
         try await send("chats/\(chat)/typing",.post,["typing":.bool(active)])
     }
-    func react(to id: Int, emoji: String, active: Bool) async throws -> Value {
-        try await send("messages/\(id)/reactions",.put,["emoji":.text(emoji),"active":.bool(active)])["message"]
+    func react(to id: Int, emoji: String, active: Bool, admission:Int? = nil) async throws -> Value {
+        try await send("messages/\(id)/reactions",.put,["emoji":.text(emoji),"active":.bool(active)],query:Self.scope(admission))["message"]
     }
-    func edit(_ id: Int, text: String) async throws -> Value {
-        try await send("messages/\(id)",.patch,["body":.text(text)])["message"]
+    func edit(_ id: Int, text: String, admission:Int? = nil) async throws -> Value {
+        try await send("messages/\(id)",.patch,["body":.text(text)],query:Self.scope(admission))["message"]
     }
-    func setPinned(_ id: Int, on: Bool) async throws -> [Value] {
-        try await send("messages/\(id)/pin",on ? .put : .delete)["pinned_messages"].items
+    func setPinned(_ id: Int, on: Bool, admission:Int? = nil) async throws -> [Value] {
+        try await send("messages/\(id)/pin",on ? .put : .delete,query:Self.scope(admission))["pinned_messages"].items
     }
     func search(_ text: String, chat: Int? = nil, kind: String = "", sender: String = "", before: Int? = nil) async throws -> Value {
         var query = ["q":text]

@@ -20,7 +20,9 @@ extension Workspace {
         let key = selected
         guard key > 0, current.writable, account.id > 0 else { return }
         let old = composer
-        let new = LocalDraft(value,files:files ?? old.files)
+        var new = LocalDraft(value,files:files ?? old.files)
+        new.admission = current.admission
+        guard new.visible(in:current) else { return }
         guard new.text != old.text || new.files != old.files else { return }
         pending.edit(chat:key,draft:new)
         saveDelivery()
@@ -41,7 +43,7 @@ extension Workspace {
         }
     }
     func syncDraft(_ key: Int) async {
-        guard phase == .ready, let initial = pending.drafts[key], initial.dirty,
+        guard phase == .ready, let initial = pending.drafts[key], initial.dirty, maySyncDraft(key,initial),
               draftSyncing.insert(key).inserted else { return }
         defer {
             draftSyncing.remove(key)
@@ -49,22 +51,22 @@ extension Workspace {
         }
         do {
             try await waitForWrites()
-            guard phase == .ready, pending.drafts[key]?.revision == initial.revision else { return }
-            try await api.draft(key,initial.text)
+            guard phase == .ready, maySyncDraft(key,initial), pending.drafts[key]?.revision == initial.revision else { return }
+            try await api.draft(key,initial.text,admission:initial.admission)
             guard phase != .ended else { return }
             pending.completeDraft(chat:key,revision:initial.revision)
             saveDelivery()
         } catch { handle(error) }
     }
     public func stage(_ file: LocalUpload, bytes: Data, for chatID: Int) async throws {
-        let token = epoch
+        let token = epoch, channel = current
         guard !bytes.isEmpty, bytes.count <= 100 * 1024 * 1024,
               composer.files.count < 20, selected == chatID, current.writable else {
             throw ServiceError("Можно прикрепить до 20 файлов по 100 МБ")
         }
         let key = "blob-" + file.id
         try await disk.write(bytes,to:key)
-        guard token == epoch, selected == chatID, composer.files.count < 20 else {
+        guard token == epoch, selected == chatID, current.writable, current.sameAdmission(as:channel), composer.files.count < 20 else {
             try? await disk.write(nil,to:key)
             throw CancellationError()
         }
@@ -82,7 +84,11 @@ extension Workspace {
               let destination = chats.first(where: { $0.id == item.chat }), destination.writable else {
             throw ServiceError("Этот диалог недоступен для отправки")
         }
-        try pending.enqueue(item,clearing:draftRevision)
+        let scoped = item.bound(to:destination)
+        guard scoped.visible(in:destination), item.admission == nil || item.admission == scoped.admission else {
+            throw ServiceError("Доступ к группе изменился")
+        }
+        try pending.enqueue(scoped,clearing:draftRevision)
         saveDelivery()
         if draftRevision != nil { stopTyping(); scheduleDraft(item.chat) }
         changed()
@@ -112,7 +118,7 @@ extension Workspace {
         sendReceipts()
         guard phase == .ready, flushJob == nil else { return }
         retryJob?.cancel()
-        for (key, draft) in pending.drafts where draft.dirty && draftJobs[key] == nil && !draftSyncing.contains(key) {
+        for (key, draft) in pending.drafts where draft.dirty && maySyncDraft(key,draft) && draftJobs[key] == nil && !draftSyncing.contains(key) {
             scheduleDraft(key)
         }
         guard !pending.items.isEmpty else { return }
@@ -120,7 +126,7 @@ extension Workspace {
             guard let self else { return }
             defer {
                 flushJob = nil
-                if phase == .ready, let next = pending.items.filter({$0.error == nil}).compactMap(\.nextAttempt).min() {
+                if phase == .ready, let next = pending.items.filter({$0.error == nil && self.maySend($0)}).compactMap(\.nextAttempt).min() {
                     let delay = min(600,max(1,next.timeIntervalSinceNow))
                     retryJob = Task { [weak self] in
                         try? await Task.sleep(nanoseconds:UInt64(delay * 1_000_000_000))
@@ -128,11 +134,12 @@ extension Workspace {
                     }
                 }
             }
-            while phase == .ready && !Task.isCancelled, let item = pending.ready().first {
+            while phase == .ready && !Task.isCancelled, let item = pending.ready(allowed:maySend).first {
                 sending.insert(item.id)
                 changed()
                 do {
                     try await waitForWrites()
+                    guard maySend(item) else { throw CancellationError() }
                     let message = try await api.sendMessage(item,load:{ [disk] file in
                         guard let bytes = try await disk.read("blob-" + file.id) else {
                             throw ServiceError("Не удалось открыть вложение")
@@ -142,16 +149,17 @@ extension Workspace {
                         await self?.markProgress(item.id,n * 100 / total)
                     })
                     guard item.owner == account.id else { return }
-                    if selected == item.chat { chat.replace(message) }
+                    if selected == item.chat && item.visible(in:current) { chat.replace(message) }
                     sending.remove(item.id)
                     transfer[item.id] = nil
                     try await removePending(id:item.id)
                     saveSnapshot()
-                    if pending.ready().isEmpty { try await refresh() }
+                    if pending.ready(allowed:maySend).isEmpty { try await refresh() }
                 } catch {
                     sending.remove(item.id)
                     transfer[item.id] = nil
                     guard item.owner == account.id, !Task.isCancelled else { return }
+                    if (error as? ServiceError)?.code == "CHAT_MEMBERSHIP_CHANGED" { try? await refresh() }
                     pending.fail(id:item.id,error)
                     saveDelivery()
                     handle(error)

@@ -172,6 +172,40 @@ final class RuntimeTests: XCTestCase {
         XCTAssertNil(group.updated(["avatar":"/api/users/4/avatar?v=009"]).avatarPath)
         XCTAssertEqual(group.updated(["avatar":"/api/users/2/avatar?v=abc"]).avatarPath?.key,"portrait-2-abc")
     }
+    func testPlaybackBackoff() {
+        let preparing:Value = ["retry_after_ms":250,"retry_after":3]
+        XCTAssertEqual((0...6).map { TaktAPI.playbackDelay(preparing,attempt:$0) },[250,500,1000,2000,3000,3000,3000])
+        XCTAssertEqual(TaktAPI.playbackDelay(["retry_after":3],attempt:0),3000)
+        XCTAssertEqual(TaktAPI.playbackDelay(["retry_after_ms":0],attempt:0),1000)
+        XCTAssertEqual(TaktAPI.playbackDelay(["retry_after_ms":69000],attempt:0),6000)
+    }
+
+    func testReentryCannotRestoreAnOldOutboxOrReply() throws {
+        let first:Value = ["id":3,"kind":"group","events_after":1,"history_after":0]
+        let second:Value = first.updated(["events_after":33])
+        let privateHistory = second.updated(["history_after":44])
+        XCTAssertFalse(first.sameAdmission(as:second))
+        XCTAssertFalse(second.sameAdmission(as:privateHistory))
+        var local = LocalDraft(Draft("Первое вступление"))
+        local.admission = first.admission
+        var state = DeliveryState(owner:1)
+        state.edit(chat:3,draft:local)
+        try state.enqueue(Outgoing(owner:1,chat:3,draft:local.text).bound(to:first))
+        let restored = try JSONDecoder().decode(DeliveryState.self,from:JSONEncoder().encode(state))
+        XCTAssertEqual(restored.items.first?.admission,first.admission)
+        state.reconcile([],rooms:[second])
+        XCTAssertNil(state.drafts[3])
+        let visible = Outgoing(owner:1,chat:3,draft:Draft("Второе вступление")).bound(to:second)
+        try state.enqueue(visible)
+        XCTAssertEqual(state.ready(allowed:{ $0.visible(in:second) }),[visible])
+        XCTAssertFalse(Outgoing(owner:1,chat:3,draft:Draft("Цитата",replyingTo:44)).bound(to:second).visible(in:privateHistory))
+        state.reconcile([["chat_id":3,"body":"С сервера"]],rooms:[second])
+        XCTAssertEqual(state.drafts[3]?.admission,second.admission)
+        let prior = state.drafts[3]?.revision
+        state.reconcile([["chat_id":3,"body":"С сервера"]],rooms:[second])
+        XCTAssertEqual(state.drafts[3]?.revision,prior)
+    }
+
     func testRenditionChoice() {
         XCTAssertEqual(MediaVariant.order(["kind":"voice","content_type":"audio/webm; codecs=opus"],choice:"hd"),[.original,.audio])
         XCTAssertEqual(MediaVariant.order(["kind":"voice","content_type":"audio/ogg"],choice:"auto"),[.original,.audio])

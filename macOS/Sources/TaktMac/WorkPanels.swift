@@ -15,10 +15,12 @@ struct EditPanel:View {
                 Text("\(bodyText.unicodeScalars.count) / 12000").foregroundStyle(.secondary)
                 Spacer()
                 Button("Сохранить") {
+                    guard client.current.writable, client.selected == row["chat_id"].int else { return }
+                    let admission = client.current.admission
                     busy = true
                     client.perform {
                         defer { busy = false }
-                        _ = try await client.api.edit(row.id,text:bodyText)
+                        _ = try await client.api.edit(row.id,text:bodyText,admission:admission)
                         client.panel = nil
                         try await client.reloadVisible(row)
                         try await client.refresh()

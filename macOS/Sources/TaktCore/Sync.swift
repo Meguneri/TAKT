@@ -108,7 +108,7 @@ extension Workspace {
             return
         }
         var needState = false, needPage = false
-        var notices: [(Int,Value)] = []
+        var notices: [(Int,Int,Value)] = []
         for event in events {
             let target = event["chat_id"].int, payload = event["payload"]
             let action = payload["action"].string
@@ -134,7 +134,7 @@ extension Workspace {
                     needPage = needPage || (chat.newer == nil && !loading)
                 }
                 if (event.kind == "message" || action == "reaction-notification") &&
-                    payload["sender_id"].int != account.id { notices.append((target,payload)) }
+                    payload["sender_id"].int != account.id { notices.append((target,event.id,payload)) }
             case "call", "signal", "call-signal":
                 receivedSignal(event)
                 needState = needState || event.kind == "call"
@@ -148,8 +148,9 @@ extension Workspace {
         if !notices.isEmpty && !active {
             // Read once per batch. With unknown preferences, suppress the banner.
             if let prefs = try? await api.send("notifications/settings")["settings"], epoch == token && !active {
-                for (id,payload) in notices.suffix(3) {
+                for (id,sequence,payload) in notices.suffix(3) {
                     guard let item = chats.first(where: { $0.id == id }),
+                          item.admission.map({ sequence > $0 && payload["message_id"].int > item["history_after"].int }) ?? true,
                           NotificationPolicy.allow(chat:item,payload:payload,settings:prefs) else { continue }
                     received(Notice(id:payload["message_id"].int,chat:id,user:payload["sender_id"].int,
                         name:payload["sender"].string.nilIfEmpty ?? item.title,
@@ -159,10 +160,11 @@ extension Workspace {
         }
         guard token == epoch else { return }
         if explicit && page["receipt"].string == "client-v1" {
-            let visibleRooms = Set(chats.map(\.id))
+            let visibleRooms = Dictionary(chats.map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
             acceptDelivery(events.compactMap { event -> Int? in
                 let payload = event["payload"]
-                guard event.kind == "message", !payload["requires_history"].flag, visibleRooms.contains(event["chat_id"].int),
+                guard event.kind == "message", !payload["requires_history"].flag, let channel = visibleRooms[event["chat_id"].int],
+                      channel.admission.map({ event.id > $0 && payload["message_id"].int > channel["history_after"].int }) ?? true,
                       payload["sender_id"].int > 0, payload["sender_id"].int != account.id else { return nil }
                 return payload["message_id"].int
             })

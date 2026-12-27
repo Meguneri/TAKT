@@ -182,10 +182,11 @@ enum Panel: Identifiable {
         else { enter(selected,message:id) }
     }
     func react(_ row: Value, emoji: String) {
-        guard !current.readOnly else { show("Вам доступно только чтение"); return }
+        guard current.writable && selected == row["chat_id"].int else { show("Вам доступно только чтение"); return }
+        let admission = current.admission
         let existing = row["reactions"].items.first { $0["emoji"].string == emoji }
         perform { [self] in
-            _ = try await api.react(to:row.id,emoji:emoji,active:!(existing?["mine"].flag ?? false))
+            _ = try await api.react(to:row.id,emoji:emoji,active:!(existing?["mine"].flag ?? false),admission:admission)
             try await reloadVisible(row)
         }
     }

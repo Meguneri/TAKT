@@ -188,6 +188,7 @@ actor MemoryStorage: LocalStorage {
         let shared = try await first.send("chats/\(chat)/shared",query:["kind":"stickers"])
         try require(shared["messages"].items.contains(where:{ $0.id == sentSticker.id }),"Shared materials")
         try await second.send("messages/\(response.id)",.delete)
+        try await groups(owner:first,member:second,peer:peer,username:username)
         let storage = MemoryStorage()
         var pending = DeliveryState(owner:me)
         let queued = Outgoing(owner:me,chat:chat,draft:Draft("После восстановления сети"))

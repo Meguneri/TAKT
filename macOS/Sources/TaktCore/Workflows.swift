@@ -64,7 +64,8 @@ public extension Workspace {
         var next = pending
         for chat in targets.sorted() {
             for row in rows {
-                try next.enqueue(Outgoing(owner:account.id,chat:chat,forward:row.id))
+                guard let target = chats.first(where:{ $0.id == chat && $0.writable }) else { throw ServiceError("Нет прав на пересылку") }
+                try next.enqueue(Outgoing(owner:account.id,chat:chat,forward:row.id).bound(to:target))
             }
         }
         pending = next
