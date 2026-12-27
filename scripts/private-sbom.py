@@ -64,7 +64,7 @@ def build(profile):
             digest = hashlib.sha256()
             source = Path(p['manifest_path']).parent
             for file in sorted([source / 'Cargo.toml', *(source / 'src').rglob('*.rs')]):
-                if file.name == 'tests.rs':
+                if file.name in ('tests.rs', 'fixture.rs'):
                     continue
                 digest.update(file.relative_to(source).as_posix().encode() + b'\0')
                 digest.update(hashlib.sha256(file.read_bytes()).digest())

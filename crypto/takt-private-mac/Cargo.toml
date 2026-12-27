@@ -11,6 +11,7 @@ crate-type = ["staticlib"]
 [features]
 default = ["private-review"]
 private-review = []
+integration-fixture = []
 
 [dependencies]
 takt-private = { path = "../takt-private" }

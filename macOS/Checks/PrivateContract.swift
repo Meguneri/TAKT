@@ -45,7 +45,70 @@ extension Contract {
             throw ServiceError("Bad base64url")
         } catch let problem as ServiceError where problem.code == "invalid" {}
         first.close()
+        if PrivateClient.localFixture { try await testRooms() }
         print("Private Swift and Rust contract OK")
+    }
+}
+#endif
+
+#if DEBUG && PRIVATE_REVIEW
+extension Contract {
+    @MainActor static func testRooms() async throws {
+        guard PrivateClient.localFixture else { throw ServiceError("Local relay required") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("takt-mac-check-"+UUID().uuidString)
+        let owner = PrivateSession(), guest = PrivateSession()
+        defer { owner.lock(); guest.lock() }
+        let pass = UUID().uuidString
+        try await owner.unlock(pass,create:true,owner:1,directory:directory)
+        try await guest.unlock(UUID().uuidString,create:true,owner:2,directory:directory)
+        let room = try await owner.request("create",["title":"Встреча","alias":"Алиса","personal":false])
+        let key = try await guest.request("offer",["personal":false])
+        let answer = try await owner.request("invite",["room":room,"packet":key["packet"],"code":key["comparison"],"alias":"Боб"])
+        let joined = try await guest.request("join",["packet":answer["packet"],"code":answer["comparison"],"personal":false])
+        try require(joined == room,"Room ID")
+        for party in [guest,owner,owner,guest] { try await party.request("sync",["room":room]) }
+        try await owner.open(room)
+        try await guest.open(room)
+        try require(owner.room["ready"].flag && owner.room["comparison"] == guest.room["comparison"],"Roster")
+        owner.setText("Первая строка")
+        try await owner.flush()
+        try await owner.navigate(.index)
+        try await owner.open(room)
+        try require(owner.text == "Первая строка","Saved draft")
+        let bytes = Data(repeating:68,count:210000)
+        owner.attach(["name":"note.txt","data":.text(PrivateClient.encode(bytes))])
+        try await owner.post()
+        try await exchange(owner,guest,room)
+        guard let message = guest.room["messages"].items.first else { throw ServiceError("No private message") }
+        try require(message["text"] == "Первая строка" && guest.room["messages"].items.count == 1,"One post")
+        let file = try await guest.request("file",["room":room,"id":message["id"],"preview":false])
+        try require(try PrivateClient.decode(file["data"].string,maximum:bytes.count) == bytes,"Chunked file")
+        try await guest.act(["type":"react","target":message["id"],"emoji":"👍"])
+        try await guest.select(message)
+        guest.setText("Готово")
+        try await guest.post()
+        try await exchange(guest,owner,room)
+        let messages = owner.room["messages"].items
+        try require(messages.count == 2 && messages.last?["reply"] == message["id"],"Reply")
+        try require(messages.first?["reactions"][guest.me.string] == "👍","Reaction")
+        let password = Value.text(UUID().uuidString)
+        let save = try await owner.request("backup",["room":room,"passphrase":password,"include_files":true])
+        let archive = try await owner.request("restore",["data":save,"passphrase":password])
+        try await owner.readArchive(archive)
+        try require(owner.history["rows"].items.count == 2,"Archive")
+        try await owner.request("revoke",["room":room,"device":guest.me])
+        try await exchange(owner,guest,room)
+        try require(!guest.room["ready"].flag && guest.room["removed"].flag,"Removed device")
+        owner.lock()
+        try require(!owner.index.present && !owner.room.present && !owner.upload.present && !owner.history.present && owner.text.isEmpty,"Screen lock")
+        print("Two Swift sessions via isolated Rust relay OK")
+    }
+
+    @MainActor static func exchange(_ a:PrivateSession,_ b:PrivateSession,_ room:Value) async throws {
+        for p in [a,b,a,b] where !p.room["removed"].flag {
+            try await p.request("sync",["room":room])
+            try await p.refresh()
+        }
     }
 }
 #endif

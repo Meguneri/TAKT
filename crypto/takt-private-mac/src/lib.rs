@@ -1,7 +1,11 @@
 //! Optional SwiftUI static library. Native callers own a single opaque handle
 //! on one serial queue. No subprocess, environment values, WebView or IPC.
 #![deny(unsafe_op_in_unsafe_fn)]
+#[cfg(not(feature = "integration-fixture"))]
 #[path = "../../../src-tauri/src/private_transport.rs"]
+mod transport;
+#[cfg(feature = "integration-fixture")]
+#[path = "fixture.rs"]
 mod transport;
 
 use serde_json::{json, Value};
@@ -146,4 +150,9 @@ mod tests {
             takt_rooms_close(state);
         }
     }
+}
+
+#[no_mangle]
+pub extern "C" fn takt_rooms_is_test() -> i32 {
+    i32::from(cfg!(feature = "integration-fixture"))
 }

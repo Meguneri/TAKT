@@ -5,6 +5,7 @@ import TaktPrivate
 /// Each view owns a fresh connection. Neither the room session nor the
 /// account's normal API credentials are ever supplied by a remote peer.
 public final class PrivateClient: @unchecked Sendable {
+    public static var localFixture:Bool { takt_rooms_is_test() == 1 }
     private let queue = DispatchQueue(label:"chat.meguneri.takt.rooms",qos:.userInitiated)
     private let guardLock = NSLock()
     private var invalid = false
