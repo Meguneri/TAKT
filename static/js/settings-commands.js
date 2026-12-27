@@ -450,6 +450,7 @@ window.TaktSettingsCommands = ({
   closeAvatarCrop, applyAvatarCrop, removeProfileAvatar, toggleLocale, openSessions, openAccountSecurity, exportData,
   openNotificationSettings, refreshOpenNotificationStatus, loadNotificationPreferences, toggleSounds, checkConnection,
   nativeUpdateState, getConnectionState, releaseClientDatabases, waitForClientOperation, persistDraft, syncNativeUpdateUI,
+  updateDraftState, waitForComposerWrites,
   showComposerSaveError, openNativeUpdate, closeNativeUpdate, applyNativeUpdate, notificationsDialog, toggleDeviceNotifications,
   testDeviceNotification, switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, closeSessions, getSessionGeneration,
 }) => ({
@@ -513,17 +514,42 @@ window.TaktSettingsCommands = ({
       const generation = getSessionGeneration();
       app.classList.add('is-updating');
       const updateButtons = [...app.querySelectorAll('[data-action="reload-app"]')];
+      const labels = updateButtons.map(button => button.getAttribute?.('aria-label') || button.title || '');
       updateButtons.forEach(button => { button.disabled = true; button.setAttribute('aria-label', tr('Сохраняем и обновляем…', 'Saving and updating…')); });
       showToast(tr('Сохраняем черновик и обновляем приложение…', 'Saving your draft and updating…'));
       const releaseUpdateUi = () => {
         app.classList.remove('is-updating');
-        updateButtons.forEach(button => { button.disabled = false; });
+        updateButtons.forEach((button,index) => { button.disabled = false; button.setAttribute('aria-label', labels[index]); });
         syncNativeUpdateUI();
       };
-      void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(() =>
-        generation === getSessionGeneration() && waitForClientOperation(persistDraft())
-      ).then(() => {
-        if (generation !== getSessionGeneration()) { releaseUpdateUi(); return; }
+      void new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))).then(async () => {
+        // A user can keep typing during an IndexedDB write. Save the new
+        // revision too, or leave the editor intact if it still changes.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (generation !== getSessionGeneration()) return false;
+          const before = updateDraftState?.();
+          if (before?.busy) {
+            showToast(tr('Завершите звонок, запись или отправку и повторите обновление.', 'Finish the call, recording or upload before updating.'));
+            return false;
+          }
+          await waitForClientOperation(persistDraft());
+          if (waitForComposerWrites) {
+            const writes = await waitForClientOperation(waitForComposerWrites());
+            const failed = writes?.find(write => write.status === 'rejected');
+            if (failed) throw failed.reason;
+          }
+          if (generation !== getSessionGeneration()) return false;
+          const after = updateDraftState?.();
+          if (after?.volatile) {
+            showToast(tr('Вложения пока не сохранены. Отправьте их до обновления.', 'Attachments are not saved yet. Send them before updating.'));
+            return false;
+          }
+          if (!after?.busy && before?.key === after?.key && before?.revision === after?.revision) return true;
+        }
+        showToast(tr('Черновик изменился. Закончив ввод, повторите обновление.', 'Your draft changed. Finish typing and try the update again.'));
+        return false;
+      }).then(ready => {
+        if (!ready || generation !== getSessionGeneration()) { releaseUpdateUi(); return; }
         realtime.realtimeRunning = false;
         realtime.realtimeAbort?.abort();
         window.location.reload();

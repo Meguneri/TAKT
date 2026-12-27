@@ -91,6 +91,16 @@ window.TaktMessengerBindings = (runtime) => {
       if (ui.soundsEnabled) playSound('incoming');
     }, checkConnection,
     nativeUpdateState, getConnectionState, releaseClientDatabases, waitForClientOperation, persistDraft, syncNativeUpdateUI,
+    waitForComposerWrites: runtime.data.waitForComposerWrites,
+    updateDraftState: () => {
+      const draft = captureLocalComposer();
+      return {
+        key: draft?.key, revision: draft?.editingDraft?.revision || draft?.revision,
+        volatile: Boolean(draft?.volatileAttachments),
+        busy: Boolean(callState.currentCall || runtime.data.composerSendLocks.size || runtime.data.activeUploadRequests.size
+          || app.querySelector('[data-voice-recording]')?.hidden === false),
+      };
+    },
     showComposerSaveError, openNativeUpdate, closeNativeUpdate, applyNativeUpdate, notificationsDialog, toggleDeviceNotifications,
     testDeviceNotification, switchAccount, cancelAccountSwitch, logout, renewSession, demoLogin, closeSessions, getSessionGeneration,
   });
@@ -181,11 +191,20 @@ window.TaktMessengerBindings = (runtime) => {
     openSearch, messageSearchChatScope, navigateMediaViewer, toggleViewerVideoPlayback, focusComposer,
   });
 
+  let restoringPush = false;
+  const recoverBrowserPush = () => {
+    if (restoringPush || !getUserId() || session.outboxSessionPaused || session.cachedStartupPending
+        || document.documentElement.dataset.appShell === 'native' || window.Notification?.permission !== 'granted') return;
+    const generation = getSessionGeneration();
+    restoringPush = true;
+    void runtime.data.runNotificationOperation(() => generation === getSessionGeneration() && runtime.data.syncPushSubscription(false))
+      .catch(() => {}).finally(() => { restoringPush = false; });
+  };
   const { bindClientLifecycle } = window.TaktClientLifecycle({
     app, session, navigation, realtime, presenceSurfaceActive, notePresenceActivity, heartbeatPresence, suspendPresence,
     suspendForegroundSync, resumeForegroundSync, stopInlinePlayback, persistDraft, focusComposer, schedulePoll,
     refreshOpenNotificationStatus, setNativeAppForeground: (value) => { ui.nativeAppForeground = value; },
-    syncNativeVisibleConversation, stopTyping, nativeFcmBridge, navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics,
+    syncNativeVisibleConversation, stopTyping, nativeFcmBridge, navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics, recoverBrowserPush,
     syncBrandVisibility: () => { syncBrandVisibility(); syncConnectionBrandAnimation(); }, syncVisibleChatCardStatuses, refreshHeaderStatus,
     outboxChannel, outboxTabId, restoreOutbox, openChat, scheduleOutboxFlush, hasCall: () => Boolean(callState.currentCall), cleanupCall,
     captureLocalComposer, releaseClientDatabases, resetConversationDatabase, resetOutboxDatabase, resetComposerStorage,

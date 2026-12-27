@@ -5,7 +5,7 @@ window.TaktClientLifecycle = ({
   app, session, navigation, realtime, presenceSurfaceActive, notePresenceActivity, heartbeatPresence, suspendPresence,
   suspendForegroundSync, resumeForegroundSync, stopInlinePlayback, persistDraft, focusComposer, schedulePoll,
   refreshOpenNotificationStatus, setNativeAppForeground, syncNativeVisibleConversation, stopTyping, nativeFcmBridge,
-  navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics, syncBrandVisibility,
+  navigateToChat, cancelConnectionProbe, checkConnection, flushOperationalMetrics, syncBrandVisibility, recoverBrowserPush,
   syncVisibleChatCardStatuses, refreshHeaderStatus, outboxChannel, outboxTabId, restoreOutbox, openChat, scheduleOutboxFlush,
   hasCall, cleanupCall, captureLocalComposer, releaseClientDatabases, resetConversationDatabase, resetOutboxDatabase,
   resetComposerStorage, captureConversationViewport, resumeStartupSession, restartRealtime, loadState, syncAppBadge, poll,
@@ -89,8 +89,12 @@ window.TaktClientLifecycle = ({
       void resumeForegroundSync();
     });
     window.navigator?.serviceWorker?.addEventListener('message', (event) => {
+      if (event.data?.type === 'takt-push-renew') { recoverBrowserPush?.(); return; }
+      const recipient = Number(event.data?.user_id || event.data?.payload?.user_id || 0);
+      if (recipient && (recipient !== getUserId() || session.cachedStartupPending || session.outboxSessionPaused)) return;
       if (event.data?.type === 'takt-open-chat' && event.data.chat_id) {
-        void navigateToChat(Number(event.data.chat_id));
+        const chatId = Number(event.data.chat_id);
+        if (session.serverState?.chats?.some(chat => Number(chat.id) === chatId)) void navigateToChat(chatId);
       } else if (event.data?.type === 'takt-push') {
         if (event.data.payload?.badge_count !== undefined) void syncAppBadge(event.data.payload.badge_count);
         void poll();
@@ -109,7 +113,7 @@ window.TaktClientLifecycle = ({
       const chatId = Number(event.detail?.chatId || pendingChatId);
       if (chatId && session.serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
     });
-    window.addEventListener('online', () => { cancelConnectionProbe(); void resumeForegroundSync(); void checkConnection({interactive: true}); void flushOperationalMetrics(); });
+    window.addEventListener('online', () => { cancelConnectionProbe(); void resumeForegroundSync(); recoverBrowserPush?.(); void checkConnection({interactive: true}); void flushOperationalMetrics(); });
     window.addEventListener('offline', () => { suspendForegroundSync(); void checkConnection(); });
     window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 5000);
     window.setInterval(refreshVisiblePresence, 60000);

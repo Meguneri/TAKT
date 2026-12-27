@@ -2080,7 +2080,7 @@ async function testPushSubscription(request, env, user) {
   if (!subscription) return json({ error: 'Подписка этого устройства не найдена' }, 404);
   try {
     const response = await sendWebPush(env, subscription, {
-      title: 'Такт', body: 'Тестовое уведомление доставлено', url: '/', force_show: true,
+      title: 'Такт', body: 'Тестовое уведомление доставлено', user_id: user.id, url: '/', force_show: true,
       badge_count: await unreadCountForUser(env.DB, user.id),
     });
     if (response.status === 404 || response.status === 410) {
@@ -2144,7 +2144,7 @@ async function sendPushForMessage(env, chatId, messageId, senderId) {
     try {
       if (!unreadCounts.has(subscription.user_id)) unreadCounts.set(subscription.user_id, unreadCountForUser(env.DB, subscription.user_id));
       const payload = {
-        title, body, chat_id: chatId, message_id: messageId, url: '/#chat=' + chatId,
+        title, body, user_id: subscription.user_id, chat_id: chatId, message_id: messageId, url: '/#chat=' + chatId,
         badge_count: await unreadCounts.get(subscription.user_id),
       };
       const response = await sendWebPush(env, subscription, payload);
@@ -3100,6 +3100,9 @@ async function handleRequest(request, env, context) {
       return json({ error: 'Маршрут не найден' }, 404);
     }
   if (url.pathname !== '/' && url.pathname !== '/messenger') return new Response('Not found', { status: 404 });
+  if (url.searchParams.get('source') === 'offline-shell' && !request.headers.has('cookie') && !request.headers.has('authorization')) {
+    return new Response(page, {headers:{...pageHeaders,'x-takt-offline-shell':RELEASE_VERSION,'cache-control':'public, no-cache'}});
+  }
   return new Response(page, { headers: pageHeaders });
 }
 

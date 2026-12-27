@@ -5,7 +5,7 @@ import test from 'node:test';
 
 const source = readFileSync(new URL('../static/js/service-worker.js', import.meta.url), 'utf8');
 function setup(store = new Map(), options = {}) {
-  const handlers = {}, shown = [], posted = [], closed = [];
+  const handlers = {}, shown = [], posted = [], closed = [], opened = [];
   const cache = {
     match: async key => store.get(key)?.clone(),
     put: async (key, response) => { store.set(key, response); },
@@ -13,7 +13,8 @@ function setup(store = new Map(), options = {}) {
   const context = vm.createContext({URL, Response, setTimeout, clearTimeout,
     caches: {open: async () => { if (options.storageFail) throw Error('storage blocked'); return cache; }},
     self: {location: {origin: 'https://takt.test'}, addEventListener: (name, fn) => {handlers[name] = fn;},
-      clients: {matchAll: async () => options.visible ? [{visibilityState: 'visible', postMessage: value => posted.push(value)}] : []},
+      clients: {matchAll: async () => options.visible ? [{visibilityState: 'visible', focus: async () => {}, postMessage: value => posted.push(value)}] : [],
+        openWindow: async path => opened.push(path)},
       registration: {
         showNotification: async (...args) => { if (options.fail) throw Error('permission'); shown.push(args); },
         getNotifications: async () => shown.map(([, detail], index) => ({data: detail.data, close: () => closed.push(index)})),
@@ -21,12 +22,16 @@ function setup(store = new Map(), options = {}) {
     },
   });
   vm.runInContext(source, context);
-  const push = payload => {
+  const emit = (name,event) => {
     let task;
-    handlers.push({data: {json: () => payload}, waitUntil: value => { task = value; }});
+    handlers[name]({...event, waitUntil: value => { task = value; }});
     return task;
   };
-  return {push, shown, posted, closed};
+  const push = payload => emit('push',{data:{json:()=>payload}});
+  const owner = (user_id,previous_user_id=0) => emit('message',{source:{url:'https://takt.test/'},
+    data:{type:'takt-push-account',user_id,previous_user_id}});
+  const click = data => emit('notificationclick',{notification:{data,close(){}}});
+  return {push, shown, posted, closed, opened, emit, owner, click};
 }
 const message = (id = 42, user = 1) => ({user_id: user, chat_id: 7, message_id: id, title: 'Name', body: 'Message'});
 
@@ -96,6 +101,41 @@ test('blocked persistence still delivers and remembers duplicates in memory', as
   await worker.push(message());
   await worker.push(message());
   assert.equal(worker.shown.length, 1);
+  assert.equal(worker.shown[0][0], 'Такт');
+  assert.doesNotMatch(JSON.stringify(worker.shown), /Name|Message|chat_id/);
+});
+
+test('recipient survives restart, logout and a late previous-account logout', async () => {
+  const store = new Map(), first = setup(store);
+  await first.owner(1);
+  await first.push(message());
+  await first.owner(2);
+  await first.owner(0,1);
+  assert.ok(first.closed.includes(0));
+  const second = setup(store);
+  await second.push({...message(43),force_show:true});
+  await second.push(message(44,2));
+  assert.equal(second.shown.length,1);
+  await second.click(message(43));
+  await second.click(message(44,2));
+  assert.deepEqual(second.opened,['/#chat=7&user=2']);
+  await second.owner(0,2);
+  const signedOut = setup(store);
+  await signedOut.push(message(45,2));
+  await signedOut.click(message(44,2));
+  assert.equal(signedOut.shown.length+signedOut.opened.length,0);
+});
+
+test('subscription changes request page-side renewal without credentials or message text', async () => {
+  const client = setup(new Map(),{visible:true});
+  await client.owner(2);
+  await client.emit('pushsubscriptionchange',{});
+  await client.push(message(48,2));
+  await client.click(message(48,2));
+  await client.click(message(48,1));
+  assert.deepEqual(client.posted.map(p=>p.type),['takt-push-renew','takt-push','takt-open-chat']);
+  assert.equal(client.posted.at(-1).user_id,2);
+  assert.doesNotMatch(JSON.stringify(client.posted), /Name|Message|token/);
 });
 
 test('persisted delivery ledger is bounded and stores identifiers only', async () => {

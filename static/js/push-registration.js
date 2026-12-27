@@ -2,10 +2,34 @@
 (() => {
 'use strict';
 
+const webOptOutKey = user => `takt.web-push.disabled.${user}`;
+const webOptedOut = user => {
+  try { return localStorage.getItem(webOptOutKey(user)) === 'yes'; } catch { return false; }
+};
+let sendCurrentOwner;
+const informPushWorker = (user, previous = 0) => {
+  const worker = window.navigator?.serviceWorker;
+  if (!worker || document.documentElement?.dataset.appShell === 'native') return;
+  // A pre-upgrade controller can ignore this message. Repeat the most recent
+  // binding when the new worker takes control, including a completed logout.
+  if (!sendCurrentOwner) worker.addEventListener?.('controllerchange', () => sendCurrentOwner(worker.controller));
+  const send = target => {
+    if (send !== sendCurrentOwner) return;
+    try {
+      target?.postMessage({type:'takt-push-account',user_id:Number(user),
+        previous_user_id:Number(previous),disabled:Boolean(user && webOptedOut(user))});
+    } catch { /* replaced between controller lookup and delivery */ }
+  };
+  sendCurrentOwner = send;
+  if (worker.controller) send(worker.controller);
+  else void worker.ready?.then(registration => send(registration.active)).catch(() => {});
+};
+
 window.TaktPushRegistration = ({
   clientRelease, requestJson, tr, nativeUpdateState, getUserId, getSessionEpoch, getDeviceId, setPushEnabled, setDeviceChannel,
 }) => {
   let serviceWorkerRegistration = null;
+  let registering = null;
 
   const waitForNotification = (operation, timeoutMs = 10000, onTimeout = () => {}) => new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
@@ -30,8 +54,12 @@ window.TaktPushRegistration = ({
   };
 
   const ensureServiceWorker = async () => {
-    if (!('serviceWorker' in navigator)) return null;
-    if (!serviceWorkerRegistration) serviceWorkerRegistration = await navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`, { scope: '/' });
+    if (!('serviceWorker' in navigator) || document.documentElement?.dataset.appShell === 'native') return null;
+    if (!serviceWorkerRegistration) {
+      registering ||= navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(clientRelease)}`,
+        { scope: '/', updateViaCache:'none' }).finally(() => { registering = null; });
+      serviceWorkerRegistration = await registering;
+    }
     return serviceWorkerRegistration;
   };
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -145,7 +173,7 @@ window.TaktPushRegistration = ({
   };
 
   const currentPushSubscription = async () => {
-    if (!pushSupported()) return null;
+    if (!pushSupported() || webOptedOut(getUserId())) return null;
     if (!serviceWorkerRegistration) serviceWorkerRegistration = await waitForNotification(navigator.serviceWorker.getRegistration('/')) || await waitForNotification(ensureServiceWorker());
     return waitForNotification(serviceWorkerRegistration?.pushManager.getSubscription() || null);
   };
@@ -178,37 +206,51 @@ window.TaktPushRegistration = ({
       if (interactive) throw new Error(tr('Фоновые уведомления не поддерживаются этим браузером', 'Background notifications are not supported by this browser'));
       return false;
     }
-    const config = await requestNotificationJson('/api/push/config');
-    if (!config.enabled || !config.public_key) {
-      if (interactive) throw new Error(tr('Фоновые уведомления ещё не подключены на сервере', 'Background notifications are not configured on the server yet'));
-      return false;
-    }
+    const user = getUserId(), epoch = getSessionEpoch();
+    const current = () => user && getUserId() === user && getSessionEpoch() === epoch && (interactive || !webOptedOut(user));
+    if (!current()) return false;
+    // iOS Home Screen apps require permission to be requested within the
+    // original user gesture, before a network round trip loses activation.
     let permission = Notification.permission;
     if (interactive && permission === 'default') permission = await waitForNotification(Notification.requestPermission(), 60000);
+    if (!current()) return false;
     if (permission !== 'granted') {
       if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
+      return false;
+    }
+    const config = await requestNotificationJson('/api/push/config');
+    if (!current()) return false;
+    if (!config.enabled || !config.public_key) {
+      if (interactive) throw new Error(tr('Фоновые уведомления ещё не подключены на сервере', 'Background notifications are not configured on the server yet'));
       return false;
     }
     if (!serviceWorkerRegistration) serviceWorkerRegistration = await waitForNotification(ensureServiceWorker());
     await waitForNotification(navigator.serviceWorker.ready);
     let subscription = await waitForNotification(serviceWorkerRegistration.pushManager.getSubscription());
+    if (!current()) return false;
     if (subscription && !pushKeyMatches(subscription, config.public_key)) {
       await requestNotificationJson('/api/push/subscription', {
         method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
       }).catch(() => {});
+      if (!current()) return false;
       await waitForNotification(subscription.unsubscribe());
       subscription = null;
     }
+    if (!current()) return false;
     if (!subscription) {
       subscription = await waitForNotification(serviceWorkerRegistration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: pushKeyBytes(config.public_key),
       }));
     }
+    if (!current()) return false;
     await requestNotificationJson('/api/push/subscription', {
       method: 'PUT',
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
+    if (!current()) return false;
+    if (interactive) { try { localStorage.removeItem(webOptOutKey(user)); } catch {} }
+    informPushWorker(user);
     setPushEnabled(true);
     return true;
   };
@@ -224,14 +266,22 @@ window.TaktPushRegistration = ({
       setPushEnabled(false);
       return;
     }
+    const user = getUserId(), epoch = getSessionEpoch();
+    const current = () => user && user === getUserId() && epoch === getSessionEpoch();
     const subscription = await currentPushSubscription();
+    if (!current()) return;
     if (subscription) {
       await requestNotificationJson('/api/push/subscription', {
         method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
       });
-      await waitForNotification(subscription.unsubscribe());
+      if (!current()) return;
     }
+    try { localStorage.setItem(webOptOutKey(user), 'yes'); } catch {}
+    informPushWorker(0, user);
     setPushEnabled(false);
+    // Server revocation and the local opt-out remain authoritative even if
+    // the browser has lost its connection to the push service.
+    if (subscription) await waitForNotification(subscription.unsubscribe()).catch(() => {});
   };
 
   return {
@@ -241,4 +291,5 @@ window.TaktPushRegistration = ({
     nativeNotificationPermission, pushKeyMatches, currentPushSubscription, syncPushSubscription, disablePushSubscription,
   };
 };
+window.TaktPushRegistration.setAccount = informPushWorker;
 })();

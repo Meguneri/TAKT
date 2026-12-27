@@ -39,8 +39,68 @@ const storeStaticAsset = (cache, key, response) => {
   return write;
 };
 
+const shellCache = 'takt-public-shell-v1';
+const shellURL = () => new URL('/?source=offline-shell', self.location.origin).href;
+const publicResponse = response => response.status === 200 && !response.redirected && response.type === 'basic'
+  && !/\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') || '');
+
+const prepareOfflineShell = async () => {
+  const version = new URL(self.location.href).searchParams.get('v');
+  if (!version || version === 'dev') return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  const options = {credentials:'omit', redirect:'error', signal:controller.signal};
+  try {
+    const response = await fetch(shellURL(), {...options, cache:'no-store'});
+    if (!publicResponse(response) || response.headers.get('x-takt-offline-shell') !== version
+        || !response.headers.get('content-type')?.startsWith('text/html')) return;
+    const html = await response.clone().text();
+    if (!html.includes(`data-release="${version}"`)) return;
+    const assets = new Set();
+    for (const match of html.matchAll(/(?:src|href|data-account-security-script)="(\/(?:assets|static)\/[a-z0-9/_-]+\.(?:js|css|webmanifest)\?v=[a-zA-Z0-9_.:-]+)"/g)) {
+      const url = new URL(match[1], self.location.origin);
+      const tag = url.searchParams.get('v');
+      if (url.origin !== self.location.origin || (!url.pathname.endsWith('.webmanifest')
+          && tag !== version && !/^[a-f0-9]{64}$/.test(tag))) return;
+      assets.add(url.href);
+    }
+    if (assets.size < 3 || assets.size > 64) return;
+    // Fetch only public versioned code. Commit the HTML last so a failed
+    // rollout or missing chunk leaves the previous complete shell usable.
+    const cache = await caches.open(shellCache);
+    const pending = [...assets];
+    const staged = new Map();
+    let total = 0;
+    const fill = async () => {
+      while (pending.length) {
+        const url = pending.pop();
+        const item = await fetch(url, options);
+        const type = item.headers.get('content-type') || '';
+        const valid = url.includes('.js?') ? /javascript/.test(type) : url.includes('.css?') ? /text\/css/.test(type) : /json/.test(type);
+        if (!publicResponse(item) || !valid) throw new Error('Invalid offline resource');
+        const size = (await item.clone().blob()).size;
+        total += size;
+        if (!size || size > 8 * 1024 * 1024 || total > 24 * 1024 * 1024) throw new Error('Offline resource limit');
+        staged.set(url, item);
+      }
+    };
+    await Promise.all(Array.from({length:4}, fill));
+    const previous = new Set((await cache.keys()).map(entry => entry.url));
+    try {
+      for (const [url,item] of staged) await cache.put(url,item);
+      await cache.put(shellURL(), response);
+    } catch (error) {
+      for (const url of assets) if (!previous.has(url)) await cache.delete(url);
+      throw error;
+    }
+    for (const entry of await cache.keys()) {
+      if (entry.url !== shellURL() && !assets.has(entry.url)) await cache.delete(entry);
+    }
+  } finally { clearTimeout(timer); controller.abort(); }
+};
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(prepareOfflineShell().catch(() => {}).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -59,16 +119,30 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || request.headers.has('range')) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/'))) return;
+  if (url.origin !== self.location.origin) return;
+  if (request.mode === 'navigate' && ['/', '/messenger'].includes(url.pathname)
+      && (!url.search || url.search === '?source=installed')) {
+    event.respondWith(fetch(request).catch(async error => {
+      const shell = await caches.match(shellURL(), {cacheName:shellCache});
+      if (!shell) throw error;
+      return shell;
+    }));
+    return;
+  }
+  if (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/')) return;
   // Keep the release query: old JS must never accompany a new HTML document.
   const cacheKey = new Request(url.href, { method: 'GET', credentials: 'same-origin' });
   const cachePromise = staticDeadline(Promise.resolve().then(() => caches.open('takt-static-v1')), 1200);
   let lookup;
   const cachedResponse = () => {
-    if (!lookup) lookup = cachePromise.then(cache => cache?.match(cacheKey));
+    if (!lookup) lookup = (async () => {
+      const bundled = versioned && typeof caches.match === 'function'
+        ? await caches.match(cacheKey, {cacheName:shellCache}).catch(() => null) : null;
+      return bundled || (await cachePromise)?.match(cacheKey);
+    })();
     return staticDeadline(lookup, 500);
   };
-  const versioned = Boolean(url.searchParams.get('v')) && /\.(js|css)$/.test(url.pathname);
+  const versioned = Boolean(url.searchParams.get('v')) && /\.(js|css|webmanifest)$/.test(url.pathname);
   const task = (async () => {
     if (versioned) {
       const cached = await cachedResponse();
@@ -86,7 +160,7 @@ self.addEventListener('fetch', (event) => {
           }, 12000);
         }),
       ]);
-      if (!response.ok || response.type !== 'basic' || Number(response.headers.get('content-length')) > 8 * 1024 * 1024) {
+      if (!publicResponse(response) || Number(response.headers.get('content-length')) > 8 * 1024 * 1024) {
         return { response };
       }
       const copy = response.clone();
@@ -128,6 +202,54 @@ const boundedPushStorage = (operation) => {
   return Promise.race([operation, new Promise(resolve => { timer = setTimeout(resolve, 250); })])
     .catch(() => {}).finally(() => clearTimeout(timer));
 };
+// Persist only the recipient id. Zero revokes the binding across SW restarts.
+// A missing record is a pre-upgrade subscription until the app next signs in.
+const pushAccountURL = () => new URL('/__takt/push-account', self.location.origin).href;
+let pushOwner;
+let ownerUpdates = Promise.resolve();
+const readOwner = async () => {
+  if (pushOwner !== undefined || typeof caches === 'undefined') return pushOwner;
+  const value = await boundedPushStorage((async () => {
+    const cache = await caches.open('takt-push-deliveries-v1');
+    const response = await cache.match(pushAccountURL());
+    return response ? pushDeliveryId(await response.json()) : null;
+  })());
+  if (pushOwner === undefined) pushOwner = value;
+  return pushOwner;
+};
+const matchesOwner = payload => pushOwner == null || (pushOwner > 0 && pushDeliveryId(payload?.user_id) === pushOwner);
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'takt-push-account' || !event.source?.url
+      || new URL(event.source.url).origin !== self.location.origin) return;
+  const next = event.data.disabled ? 0 : pushDeliveryId(event.data.user_id);
+  const previous = pushDeliveryId(event.data.previous_user_id);
+  const pendingNotification = pushNotificationWork;
+  ownerUpdates = ownerUpdates.catch(() => {}).then(async () => {
+    const current = await readOwner();
+    if (!next && previous && current && previous !== current) return;
+    pushOwner = next;
+    const save = boundedPushStorage((async () => {
+      const cache = await caches.open('takt-push-deliveries-v1');
+      await cache.put(pushAccountURL(),new Response(JSON.stringify(next)));
+    })());
+    await pendingNotification.catch(() => {});
+    if (typeof self.registration.getNotifications === 'function') {
+      for (const notification of await self.registration.getNotifications()) {
+        if (!matchesOwner(notification.data)) notification.close();
+      }
+    }
+    await save;
+  });
+  event.waitUntil(ownerUpdates);
+});
+
+self.addEventListener('pushsubscriptionchange', event => {
+  // Only an authenticated page can attach a subscription with its current
+  // CSRF token. With no window the next signed-in startup performs the repair.
+  event.waitUntil(self.clients.matchAll({type:'window'}).then(windows => {
+    for (const client of windows) client.postMessage({type:'takt-push-renew'});
+  }));
+});
 const pushDeliveryCacheKey = () => new URL('/__takt/push-deliveries', self.location.origin).href;
 const loadPushDeliveryHistory = () => {
   if (!pushDeliveryHistoryReady) {
@@ -156,10 +278,14 @@ self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     let payload = {};
     try { payload = event.data?.json() || {}; } catch { payload = { body: event.data?.text() || '' }; }
+    await ownerUpdates.catch(() => {});
+    await readOwner();
+    if (!matchesOwner(payload)) return;
+    const unavailable = pushOwner === undefined && typeof caches !== 'undefined';
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const visibleWindow = windows.find((client) => client.visibilityState === 'visible');
     const badgeUpdate = (async () => {
-      if (typeof self.registration.setAppBadge === 'function' && payload.badge_count !== undefined) {
+      if (!unavailable && typeof self.registration.setAppBadge === 'function' && payload.badge_count !== undefined) {
         if (Number(payload.badge_count) > 0) await self.registration.setAppBadge(Number(payload.badge_count));
         else if (typeof self.registration.clearAppBadge === 'function') await self.registration.clearAppBadge();
       }
@@ -183,7 +309,7 @@ self.addEventListener('push', (event) => {
       return;
     }
     if (visibleWindow && !payload.force_show) {
-      visibleWindow.postMessage({ type: 'takt-push', payload });
+      visibleWindow.postMessage({ type: 'takt-push', payload:{user_id:payload.user_id,badge_count:payload.badge_count} });
       await badgeUpdate;
       return;
     }
@@ -197,12 +323,16 @@ self.addEventListener('push', (event) => {
         prunePushDeliveryHistory();
         if (pushDeliveryHistory.has(key) || pushAlreadyRead(payload)) return;
       }
-      await self.registration.showNotification(payload.title || 'Такт', {
+      if (!matchesOwner(payload)) return;
+      // A storage outage could be hiding a revocation. Keep the delivery
+      // de-duplicated but never expose private text, avatars or deep links.
+      if (unavailable) await self.registration.showNotification('Такт', {body:'Новое уведомление',silent:true});
+      else await self.registration.showNotification(payload.title || 'Такт', {
       body: payload.body || 'Новое сообщение',
       icon: payload.avatar_url || '/assets/icons/app-icon-192.png?v=20260905meeting',
       badge: '/assets/icons/app-icon-192.png?v=20260905meeting',
       tag: payload.type === 'reaction' ? `takt-reaction-${payload.user_id}-${payload.chat_id}`
-        : payload.chat_id ? 'takt-chat-' + payload.chat_id : 'takt-message',
+        : payload.chat_id ? `takt-chat-${payload.user_id || 0}-${payload.chat_id}` : 'takt-message',
       renotify: true,
       silent: Boolean(payload.silent),
       data: { type: payload.type, user_id: payload.user_id || null, message_id: payload.message_id || null,
@@ -224,14 +354,18 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil((async () => {
-    const chatId = event.notification.data?.chat_id;
+    await ownerUpdates.catch(() => {});
+    await readOwner();
+    if (!matchesOwner(event.notification.data) || (pushOwner === undefined && typeof caches !== 'undefined')) return;
+    const chatId = pushDeliveryId(event.notification.data?.chat_id);
+    const user = pushDeliveryId(event.notification.data?.user_id);
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const existing = windows[0];
     if (existing) {
       await existing.focus();
-      existing.postMessage({ type: 'takt-open-chat', chat_id: chatId });
+      existing.postMessage({ type: 'takt-open-chat', chat_id: chatId, user_id: user });
       return;
     }
-    await self.clients.openWindow(chatId ? '/#chat=' + chatId : '/');
+    await self.clients.openWindow(chatId ? '/#chat=' + chatId + (user ? '&user=' + user : '') : '/');
   })());
 });

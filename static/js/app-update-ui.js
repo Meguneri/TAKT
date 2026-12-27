@@ -296,9 +296,10 @@ window.TaktAppUpdateUI = ({
       });
       if (!response.ok) return;
       const data = await response.json();
-      if (typeof data.release === 'string' && data.release && clientRelease !== 'dev' && data.release !== clientRelease) {
-        webUpdateAvailable = true;
-        updateBanners.forEach((banner) => { banner.hidden = false; });
+      if (typeof data.release === 'string' && data.release && clientRelease !== 'dev'
+          && webUpdateAvailable !== (data.release !== clientRelease)) {
+        webUpdateAvailable = data.release !== clientRelease;
+        updateBanners.forEach((banner) => { banner.hidden = !webUpdateAvailable; });
         syncNativeUpdateUI();
       }
     } catch { /* the next check retries */ }

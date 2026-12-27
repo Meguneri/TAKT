@@ -127,6 +127,11 @@ window.TaktClientConnection = ({
     try {
       const response = await waitForClientOperation((async () => {
         const result = await fetch(`/api/version?connection=${Date.now()}`, { cache: 'no-store', signal: controller.signal, credentials: 'same-origin' });
+        if (result.status === 404 || result.status === 405) {
+          // Pre-version APIs can still authenticate and synchronize chats.
+          const session = await fetch('/api/session', {cache:'no-store', signal:controller.signal, credentials:'same-origin'});
+          if (session.ok && typeof (await session.json()).authenticated === 'boolean') return {legacy:true};
+        }
         if (!result.ok) throw new Error('Server unavailable');
         const data = await result.json();
         if (typeof data.release !== 'string' || !data.release) throw new Error('Invalid server response');

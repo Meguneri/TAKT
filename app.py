@@ -2523,6 +2523,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return app.jinja_env.from_string(client_source)
 
     def compressed_static(filename: str) -> Response:
+        # The shared manifest resolves its SVG beside the manifest on both hosts.
+        if filename == 'favicon.svg':
+            filename = 'icons/favicon.svg'
         if filename in script_bundles:
             content, digest = script_bundles[filename]
             if request.args.get('v', digest) != digest:
@@ -2735,6 +2738,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         page = render_template(messenger_template()).replace("__RELEASE_VERSION__", APP_RELEASE)
         response = make_response(page.replace("__APP_SHELL_ATTRIBUTE__", shell_attribute))
         response.headers["Cache-Control"] = "no-store"
+        if request.args.get("source") == "offline-shell" and "Cookie" not in request.headers and "Authorization" not in request.headers:
+            # Explicit opt-in for the account-neutral template fetched without
+            # credentials. Never cache a normal navigation or authenticated API.
+            response.headers["X-Takt-Offline-Shell"] = APP_RELEASE
+            response.headers["Cache-Control"] = "public, no-cache"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
@@ -3500,7 +3508,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         try:
             send_web_push(current_app.config, subscription, {
                 "title": "Такт", "body": "Тестовое уведомление работает",
-                "url": "/", "badge_count": 1, "force_show": True,
+                "user_id": int(current_user_id()), "url": "/", "badge_count": 1, "force_show": True,
             })
         except Exception as error:
             response = getattr(error, "response", None)

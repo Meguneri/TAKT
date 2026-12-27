@@ -14,6 +14,7 @@ window.TaktClientSession = ({
   showComposerSaveError, navigateToChat, nativeFcmBridge,
 }) => {
   const showAuth = () => {
+    if (!session.accountSwitchPending) window.TaktPushRegistration?.setAccount?.(0, session.serverState?.current_user?.id);
     ++session.startupViewGeneration;
     globalThis.TaktPrivateReview?.lock?.();
     window.TaktImageSources?.clearAvatarImageCache();
@@ -244,6 +245,7 @@ window.TaktClientSession = ({
     // enabling writes, let any in-flight restoration of local drafts settle.
     if (!session.cachedStartupLocalReady && session.cachedStartupRestoreTask) await waitForClientOperation(session.cachedStartupRestoreTask).catch(() => {});
     if (!ownsBoot()) return;
+    window.TaktPushRegistration?.setAccount?.(state.current_user.id);
     setMediaFavoritesAccount(state.current_user.id);
     // Restore the selected snapshot first; the remaining optional cache must
     // not hold realtime or the UI behind a slow archive/media-metadata read.
@@ -416,8 +418,11 @@ window.TaktClientSession = ({
         }
         catch (error) { showToast(error.message); }
       }
-      const linkedChat = Number(location.hash.match(/^#chat=(\d+)$/)?.[1] || 0);
-      if (linkedChat && session.serverState?.chats.some((chat) => Number(chat.id) === linkedChat)) {
+      const linked = location.hash.match(/^#chat=(\d+)(?:&user=(\d+))?$/);
+      const linkedChat = Number(linked?.[1] || 0);
+      const owner = Number(linked?.[2] || 0);
+      if (owner && (session.cachedStartupPending || owner !== Number(session.serverState?.current_user?.id))) history.replaceState(null, '', '/');
+      else if (linkedChat && session.serverState?.chats.some((chat) => Number(chat.id) === linkedChat)) {
         history.replaceState(null, '', '/');
         await navigateToChat(linkedChat);
       }

@@ -1,0 +1,265 @@
+// Real loopback HTTP and service worker. No accounts, push providers or deployment credentials.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {closeSync, mkdtempSync, openSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {dirname,join,resolve} from 'node:path';
+import {setTimeout as pause} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright-core';
+import {resolveAuditBrowser,resolveAuditPython} from './audit-python.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const dir = mkdtempSync(join(tmpdir(),'takt-pwa-'));
+const listener = createServer();
+listener.listen(0,'127.0.0.1');
+await once(listener,'listening');
+const port = String(listener.address().port);
+listener.close();
+await once(listener,'close');
+const base = 'http://127.0.0.1:' + port;
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(TAKT_|GOOGLE_|OPENAI_|GIPHY_)/.test(key)));
+Object.assign(env,{PORT:port,TAKT_HOST:'127.0.0.1',TAKT_AUDIT_FIXTURE:dir,TAKT_DATABASE:join(dir,'audit.sqlite3'),
+  TAKT_UPLOAD_FOLDER:join(dir,'uploads'),TAKT_BACKUP_FOLDER:join(dir,'backup'),TAKT_COOKIE_SECURE:'0',TAKT_PRODUCTION:'0',
+  TAKT_DEMO_MODE:'1',TAKT_FEEDS_ENABLED:'0',TAKT_FEEDS_POLLING_ENABLED:'0',TAKT_BREACH_CHECK:'0',TAKT_STUN_URLS:'',
+  TAKT_RELEASE:'qa-first',TAKT_SECRET_KEY:randomBytes(32).toString('hex')});
+let server;
+async function start(version='qa-first') {
+  const log = openSync(join(dir,'server.log'),'a',0o600);
+  server = spawn(resolveAuditPython(root),['-I','-B','scripts/run-pwa-audit-server.py'],{
+    cwd:root,env:{...env,TAKT_RELEASE:version},stdio:['pipe',log,log]});
+  closeSync(log);
+  for (let attempt=0;attempt<100;attempt++) {
+    assert.equal(server.exitCode,null);
+    try { if ((await fetch(base+'/api/version')).ok) return; } catch {}
+    await pause(100);
+  }
+  throw new Error('Local audit server did not start');
+}
+async function stop() {
+  if (server?.exitCode !== null) return;
+  server.stdin.end();
+  await once(server,'exit');
+}
+const release = async step => assert.ok((await fetch(base+'/__audit/pwa/'+step,{method:'POST'})).ok);
+const registrations = () => fetch(base+'/__audit/pwa').then(r=>r.json());
+const device = 'takt-pwa-browser-0123456789';
+const chat = '.view-card[data-chat-id="1"]';
+const editor = '[data-message-input]';
+let browser, page;
+const errors = [];
+const action = name => page.locator('[data-action="'+name+'"]').first().evaluate(button=>button.click());
+const waitForOwner = (page, id) => page.waitForFunction(async expected => {
+  const response = await caches.match('/__takt/push-account');
+  return response && await response.json() === expected;
+},id);
+async function pushAndSwitch(context, page) {
+  await waitForOwner(page,1);
+  const cdp = await context.newCDPSession(page);
+  let registrationId;
+  cdp.on('ServiceWorker.workerRegistrationUpdated', ({registrations}) => {
+    const active = registrations.find(entry => entry.scopeURL === base+'/' && !entry.isDeleted);
+    if (active) registrationId = active.registrationId;
+  });
+  await cdp.send('ServiceWorker.enable');
+  for(let n=0;n<30 && !registrationId;n++) await pause(50);
+  assert.ok(registrationId);
+  const deliver = user => cdp.send('ServiceWorker.deliverPushMessage', {origin:base,registrationId,
+    data:JSON.stringify({type:'message',user_id:user,chat_id:1,message_id:401,force_show:true,title:'Fixture '+user,body:'Receiver '+user})});
+  const worker = context.serviceWorkers().find(w => w.url().endsWith('v=qa-second'));
+  assert.ok(worker);
+  await worker.evaluate(()=>{
+    // Some headless notification centres dismiss alerts immediately. Observe
+    // successful completion of the actual browser API, not desktop dwell time.
+    const show = self.registration.showNotification.bind(self.registration);
+    self.observedPosts = [];
+    self.registration.showNotification = async (title,options)=>{
+      const result = await show(title,options);
+      self.observedPosts.push(title);
+      return result;
+    };
+  });
+  async function expectPosts(expected) {
+    for(let n=0;n<40;n++) {
+      const posted = await worker.evaluate(()=>self.observedPosts);
+      if (posted.length >= expected.length) {assert.deepEqual(posted,expected);return;}
+      await pause(50);
+    }
+    throw new Error('Browser did not post the expected notification');
+  }
+  const notifications = () => page.evaluate(async()=>(await (await navigator.serviceWorker.ready).getNotifications())
+    .map(notification=>notification.title));
+  await deliver(1);
+  await expectPosts(['Fixture 1']);
+  await page.evaluate(()=>{localStorage.removeItem('fixture.endpoint');window.dispatchEvent(new Event('online'));});
+  await page.waitForFunction(()=>localStorage.getItem('fixture.endpoint'));
+  await page.route('**/api/auth/logout',route=>route.fulfill({status:503,json:{error:'Offline fixture'}}),{times:1});
+  await action('logout');
+  await page.locator('[data-toast-copy]').filter({hasText:'Offline fixture'}).waitFor();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('takt.startup.account.v1')),'1');
+  await waitForOwner(page,1);
+  await action('switch-account');
+  await page.locator('[data-cancel-account-switch]').waitFor();
+  await page.route('**/api/auth/login',route=>route.abort('internetdisconnected'),{times:1});
+  await page.locator('[data-auth-form] [name="username"]').fill('anton');
+  await page.locator('[data-auth-form] [name="password"]').fill('demo12345');
+  await page.locator('[data-auth-submit]').click();
+  await page.locator('[data-auth-error]').waitFor();
+  await waitForOwner(page,1);
+  await page.locator('[data-cancel-account-switch]').click();
+  await page.waitForFunction(()=>localStorage.getItem('takt.startup.account.v1')==='1');
+  await action('logout');
+  await page.locator('[data-auth-submit]').waitFor();
+  await waitForOwner(page,0);
+  assert.deepEqual(await registrations(),[]);
+  await deliver(1);
+  assert.deepEqual(await notifications(),[]);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('takt.startup.account.v1')),null);
+  await page.locator('[data-auth-form] [name="username"]').fill('anton');
+  await page.locator('[data-auth-form] [name="password"]').fill('demo12345');
+  await page.locator('[data-auth-submit]').click();
+  await waitForOwner(page,2);
+  await page.waitForFunction(()=>localStorage.getItem('takt.startup.account.v1')==='2');
+  await deliver(1);
+  await deliver(2);
+  await expectPosts(['Fixture 1','Fixture 2']);
+  await action('notifications');
+  const toggle = page.locator('[data-notification-toggle]');
+  await toggle.click();
+  await waitForOwner(page,0);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator(chat).waitFor({state:'attached'});
+  await page.waitForFunction(()=>!document.querySelector('#messenger-app')?.classList.contains('is-booting'));
+  assert.deepEqual(await registrations(),[]);
+  await release('legacy');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator(chat).click();
+  await page.locator(editor).waitFor();
+  assert.equal(await page.locator(editor).evaluate(input=>input.value),'');
+  assert.equal(await page.locator('[data-update-banner]:visible').count(),0);
+  assert.deepEqual(await registrations(),[]);
+  await action('logout');
+  await page.locator('[data-auth-submit]').waitFor();
+  await stop();
+  await context.setOffline(true);
+  await page.reload({waitUntil:'domcontentloaded'});
+  // With no authenticated snapshot, an unreachable session endpoint must
+  // offer a retry without assuming either login or logout.
+  const retry = page.locator('[data-action="retry-startup"]');
+  await retry.waitFor();
+  assert.equal(await page.locator(chat).count(),0);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('takt.startup.account.v1')),null);
+  await start('qa-second');
+  await context.setOffline(false);
+  await retry.click();
+  await page.locator('[data-auth-submit]').waitFor();
+  assert.equal(await page.locator(chat).count(),0);
+  console.log('Verified local push, failed and completed logout/switch, opt-out, older API and signed-out offline reload');
+}
+try {
+  await start();
+  browser = await chromium.launch({executablePath:resolveAuditBrowser(),headless:true,
+    args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  for (const width of [1280,390]) {
+    await release('first');
+    const context = await browser.newContext({viewport:{width,height:800},isMobile:width<800,hasTouch:width<800});
+    context.setDefaultTimeout(15000);
+    await context.route('**/*',route=>new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    await context.grantPermissions(['notifications'],{origin:base});
+    await context.addInitScript(device=>{
+      localStorage.setItem('takt.device.id',device);
+      // Keep PushManager itself off the network. Subscription storage, session
+      // cookies, server registration, SW activation and fetches remain real.
+      const subscription = () => {
+        const endpoint = localStorage.getItem('fixture.endpoint');
+        return endpoint ? {endpoint,options:{applicationServerKey:new Uint8Array([1,2,3,4]).buffer},
+          toJSON:()=>({endpoint,keys:{p256dh:'F'.repeat(88),auth:'A'.repeat(23)}}),
+          unsubscribe:async()=>{localStorage.removeItem('fixture.endpoint');return true;}} : null;
+      };
+      const manager = {getSubscription:async()=>subscription(),subscribe:async()=>{
+        localStorage.setItem('fixture.endpoint','https://fcm.googleapis.com/fcm/send/isolated-'+device);
+        return subscription();
+      }};
+      Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{get:()=>manager});
+    },device);
+    const login = await context.request.post(base+'/api/auth/demo',{headers:{'X-Takt-Device-Id':device}});
+    assert.equal(login.status(),200);
+    page=await context.newPage();
+    page.on('pageerror',err=>errors.push(err.message.slice(0,140)));
+    await page.goto(base+'/?source=installed',{waitUntil:'domcontentloaded'});
+    await page.locator(chat).click();
+    await page.waitForFunction(()=>navigator.serviceWorker.controller && localStorage.getItem('takt.startup.account.v1'));
+    await page.waitForFunction(()=>caches.match('/?source=offline-shell',{cacheName:'takt-public-shell-v1'}).then(Boolean));
+    const resources=await page.evaluate(async()=>{
+      const shell=await caches.open('takt-public-shell-v1');
+      const entries=(await shell.keys()).map(r=>r.url);
+      const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href)).json();
+      const images = await Promise.all(manifest.icons.map(async icon=>{
+        const item = await fetch(new URL(icon.src,document.querySelector('link[rel="manifest"]').href));
+        return item.ok && item.headers.get('content-type')?.startsWith('image/');
+      }));
+      return {count:entries.length,images,all: [...document.querySelectorAll('script[src],link[rel="stylesheet"]')]
+        .every(node=>entries.includes(node.src || node.href)),private: entries.some(url=>url.includes('/api/'))};
+    });
+    assert.ok(resources.all && !resources.private && resources.images.every(Boolean), JSON.stringify(resources));
+    assert.equal((await registrations()).length,1);
+    const draft = 'Сохраняю при обновлении ' + width;
+    await page.locator(editor).fill(draft);
+    await release('second');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    const reload = page.locator('[data-action="reload-app"]:visible').first();
+    await page.waitForFunction(()=>Boolean(document.querySelector('[data-update-banner]:not([hidden])')));
+    assert.equal(await page.locator(editor).evaluate(input => input.value),draft);
+    // The existing mobile design reserves the update strip for the chat list.
+    if (width<800) await page.locator('[data-action="mobile-back"]').click();
+    await reload.waitFor();
+    assert.equal(await page.locator('#messenger-app').getAttribute('data-release'),'qa-first');
+    await reload.click();
+    await page.waitForFunction(()=>document.querySelector('#messenger-app')?.dataset.release==='qa-second');
+    if (width<800) await page.locator(chat).click();
+    await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
+    await page.locator(editor).waitFor();
+    await page.waitForFunction(async()=> (await caches.match('/?source=offline-shell'))?.headers.get('x-takt-offline-shell')==='qa-second');
+    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('v=qa-second'));
+    if (width===1280) {
+      await release('incomplete');
+      await page.evaluate(()=>navigator.serviceWorker.register('/service-worker.js?v=qa-incomplete',{scope:'/'}).then(()=>true));
+      await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('v=qa-incomplete'));
+      const changed=await page.evaluate(async()=>{
+        const cache=await caches.open('takt-public-shell-v1');
+        return (await cache.keys()).filter(r=>r.url.includes('qa-incomplete')).length;
+      });
+      assert.equal(changed,0);
+    }
+    // Page-level network emulation can leave worker fetches online.
+    await stop();
+    await context.setOffline(true);
+    const offline = await page.reload({waitUntil:'domcontentloaded'});
+    assert.equal(offline.headers()['x-takt-offline-shell'],'qa-second');
+    await page.locator(chat).waitFor({state:'attached'});
+    if (!await page.locator(editor).isVisible()) await page.locator(chat).click();
+    await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
+    await start('qa-second');
+    await context.setOffline(false);
+    await page.waitForFunction(()=>!document.querySelector('#messenger-app')?.classList.contains('is-connection-lost'));
+    assert.deepEqual(errors,[]);
+    console.log('Verified',width,resources.count,'shell entries, visible chat, draft and offline recovery');
+    if (width===390) await pushAndSwitch(context,page);
+    assert.deepEqual(errors,[]);
+    await context.close();
+  }
+} catch (error) {
+  console.error('See',dir,errors);
+  if (page && !page.isClosed()) console.error(await page.evaluate(async()=>({
+    release:document.querySelector('#messenger-app')?.dataset.release,classes:document.querySelector('#messenger-app')?.className,
+    editor:document.querySelector('[data-message-input]')?.value?.length,sw:navigator.serviceWorker.controller?.scriptURL,
+    caches:await caches.keys(), notifications:Notification.permission,
+  })).catch(()=>null));
+  throw error;
+} finally {
+  await browser?.close();
+  await stop();
+}

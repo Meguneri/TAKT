@@ -117,6 +117,8 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['js/startup-cache.js', 'text/javascript; charset=utf-8'],
     ['css/account-security.css', 'text/css; charset=utf-8'],
     ['icons/google.svg', 'image/svg+xml'],
+    ['icons/app-icon-maskable-192.png', 'image/png'],
+    ['icons/app-icon-maskable-512.png', 'image/png'],
     ...(await readdir(resolve(root, 'static/packs/hots'))).filter(name => /^(?:emojis|stickers)-[a-z0-9-]+\.svg$/.test(name)).map(name => [`packs/hots/${name}`, 'image/svg+xml']),
     ...taktEmojiPacks.map(pack => [`packs/takt/${pack.id}-v1.svg`, 'image/svg+xml']),
     ['packs/hots/ATTRIBUTION.txt', 'text/plain; charset=utf-8'],
@@ -127,7 +129,7 @@ const worker = (await readFile(workerPath, 'utf8'))
     ['data/spelling/LICENSE-ru.txt', 'static/data/spelling/LICENSE-ru.txt'], ['data/spelling/LICENSE-en.txt', 'static/data/spelling/LICENSE-en.txt'],
   ].map(async ([url, path]) => [url, (await readFile(resolve(root, path))).toString('base64')])))))
   .replace('__BOOT_SCRIPT_JSON__', JSON.stringify(await readFile(resolve(root, 'static', 'js', 'boot.js'), 'utf8')))
-  .replace('__SERVICE_WORKER_JSON__', JSON.stringify(serviceWorker))
+  .replace('__SERVICE_WORKER_JSON__', () => JSON.stringify(serviceWorker))
   .replace('__FAVICON_JSON__', JSON.stringify(favicon))
   .replace('__MANIFEST_JSON__', JSON.stringify(manifest))
   .replace('__APP_ICON_180_JSON__', JSON.stringify(appIcon180.toString('base64')))
@@ -182,6 +184,10 @@ await syncGeneratedTree(dist, ({copy: cp, write: writeFile}) => {
   cp(appIcon180Path, resolve(dist, 'assets', 'icons', 'app-icon-180.png'));
   cp(appIcon192Path, resolve(dist, 'assets', 'icons', 'app-icon-192.png'));
   cp(appIcon512Path, resolve(dist, 'assets', 'icons', 'app-icon-512.png'));
+  for (const size of [192, 512]) {
+    const name = `app-icon-maskable-${size}.png`;
+    cp(resolve(root, 'static/icons', name), resolve(dist, 'assets/icons', name));
+  }
   cp(appIconDeep192Path, resolve(dist, 'assets', 'icons', 'app-icon-deep-192.png'));
   cp(appIconAiry192Path, resolve(dist, 'assets', 'icons', 'app-icon-airy-192.png'));
   cp(cosmosSkyPath, resolve(dist, 'assets', 'images', 'cosmos-real-sky-fast.jpg'));
