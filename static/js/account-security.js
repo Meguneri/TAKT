@@ -222,7 +222,12 @@
           try { await navigator.clipboard.writeText(code.value); notice(tr('Код скопирован. Сохраните его в безопасном месте.', 'Code copied. Save it somewhere safe.')); }
           catch { code.focus(); code.select(); notice(tr('Код выделен. Скопируйте и сохраните его.', 'Code selected. Copy and save it.')); }
         }));
-        content.append(button(tr('Я сохранил код', 'I saved the code'), () => { code.value = ''; void home(); }, 'primary-action'));
+        content.append(button(tr('Я сохранил код', 'I saved the code'), () => {
+          // The issuer has committed recovery_ready. Discard the one-time
+          // view synchronously, even if the next network request stalls.
+          code.value = '';
+          void home({...security, recovery_ready:true});
+        }, 'primary-action'));
         code.focus();
       })); content.append(form); password.focus();
     };

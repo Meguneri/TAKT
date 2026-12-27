@@ -40,6 +40,16 @@ test('account UI protects pending secrets, clears one-time codes and applies rot
     assert.equal(await page.locator('.account-recovery-code').count(),0);
     await page.evaluate(()=>window.ui.open());
     assert.ok(!(await page.locator('main').innerText()).includes('ONE-TIME-SECRET'));
+    await page.getByRole('button',{name:'Код восстановления',exact:false}).click();
+    await page.locator('[name=current_password]').fill('initial-password');
+    await page.getByRole('button',{name:'Создать код',exact:true}).click();
+    await page.evaluate(()=>window.issue());
+    const secret=await page.locator('.account-recovery-code').elementHandle();
+    const before=await page.evaluate(()=>window.calls.length);
+    await page.getByRole('button',{name:'Я сохранил код',exact:true}).click();
+    assert.deepEqual(await secret.evaluate(node=>[node.isConnected,node.value]),[false,'']);
+    assert.equal(await page.evaluate(()=>window.calls.length),before);
+    await page.getByRole('button',{name:/Код восстановления.*Создан/}).waitFor({timeout:1500});
     await page.getByRole('button',{name:/Пароль.*Сменить пароль/}).click();
     await page.locator('[name=current_password]').fill('initial-password');
     await page.locator('[name=new_password]').fill('new-password');
