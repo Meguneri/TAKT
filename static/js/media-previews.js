@@ -177,7 +177,8 @@ window.TaktMediaPreviews = ({
             display.dataset.previewWarm = 'true';
             display.classList.add('attachment-preview-upgrade');
             display.style.opacity = '0';
-            display.style.objectFit = window.getComputedStyle(image).objectFit;
+            // Both frames use the same tile rules. A retained frame can
+            // move to an album with different cropping after reconciliation.
             display.setAttribute('aria-hidden', 'true'); parent.append(display);
             // Reconciliation can hand this decoded frame to a newer row while
             // either callback waits. Its old animation no longer owns it.

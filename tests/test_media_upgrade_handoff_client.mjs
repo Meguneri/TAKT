@@ -84,6 +84,19 @@ for(const stage of ['queued','fading'])for(const width of [390,1280]){
       assert.equal(state.wasExactNode,true,'The regression must exercise transfer of the decoded upgrade node');
       assert.deepEqual(pixel,[23,191,200,255],`The photo vanished after a row update; rendered screenshot is in ${output}`);
       assert.equal(state.stillConnected,true,'An obsolete animation must not remove the frame now owned by a newer row');
+      // A server update can turn a lone upload into a photo album, then
+      // add a video. The retained frame must follow the new tile's crop.
+      const crops=await page.evaluate(()=>{
+        const frame=window.retainedAtTransfer,figure=frame.closest('figure');
+        const fit=()=>getComputedStyle(frame).objectFit;
+        const single=fit(), album=document.createElement('div');
+        album.className='message-media-album';
+        figure.before(album);album.append(figure);
+        const photos=fit();
+        album.classList.add('has-video');
+        return [single,photos,fit()];
+      });
+      assert.deepEqual(crops,['contain','cover','contain']);
     }finally{await browser?.close();await new Promise(done=>server.close(done));}
   });
 }
