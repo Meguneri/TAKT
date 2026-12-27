@@ -91,31 +91,63 @@ test('failed revocation rolls the session marker back with subscription changes'
   assert.equal((await first('/api/search?q=1')).status, 401);
 });
 
-test('a device revoked while a poll is open gets no event payload or delivery receipt', async t => {
+async function revokeDuringPoll(t, withMessage) {
   const {db, env, first, other} = setup(t);
   await first('/api/session');
-  db.exec("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(1,1,'message',json_object('message_id',1),'now')");
+  if (withMessage) db.exec("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(1,1,'message',json_object('message_id',1),'now')");
   const prepare = env.DB.prepare;
   let revoked = false;
   env.DB.prepare = sql => {
     const stmt = prepare(sql);
-    if (!sql.includes('FROM realtime_events e')) return stmt;
+    if (revoked || !sql.includes('FROM realtime_events e')) return stmt;
     return { bind: (...args) => ({ async all() {
       const page = await stmt.bind(...args).all();
-      assert.equal(page.results.length, 1);
+      assert.equal(page.results.length, withMessage ? 1 : 0);
       const result = await other('/api/sessions/' + deviceFor(1), {method:'DELETE'});
       assert.equal(result.status, 200);
       revoked = true;
       return page;
     } }) };
   };
-  const response = await first('/api/events?after=0&wait=1000');
+  const response = await first('/api/events?after=0&wait=10');
   assert.ok(revoked);
   assert.equal(response.status, 401);
   assert.equal((await response.json()).code, 'SESSION_REVOKED');
   assert.equal(db.prepare('SELECT delivered_at FROM messages WHERE id=1').get().delivered_at, null);
   assert.equal(db.prepare('SELECT count(*) n FROM realtime_poll_leases').get().n, 0);
   assert.equal(db.prepare("SELECT count(*) n FROM realtime_events WHERE kind='delivery'").get().n, 0);
+}
+
+test('a device revoked while a poll is open gets no event payload or delivery receipt', t => revokeDuringPoll(t, true));
+test('an empty event stream cannot hide revocation during a long poll', t => revokeDuringPoll(t, false));
+
+test('valid device and per-user high-water mark share one indexed lookup, including empty streams', async t => {
+  const {db, env, first} = setup(t, 0);
+  const prepare = env.DB.prepare;
+  const lookups = [];
+  env.DB.prepare = sql => {
+    if (sql.includes('MAX(id)') && sql.includes('realtime_events')) lookups.push(sql);
+    return prepare(sql);
+  };
+  const poll = async after => (await first('/api/events?wait=0&after=' + after)).json();
+  assert.deepEqual(await poll(0), {events:[],cursor:0,latest_cursor:0,connected:true});
+  assert.equal(lookups.length, 1);
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + lookups[0]).all(deviceFor(1), 1);
+  assert.ok(plan.some(row => row.detail.includes('idx_realtime_events_user_cursor')));
+  assert.ok(plan.some(row => row.detail.includes('SEARCH s USING INDEX')));
+  const insert = db.prepare("INSERT INTO realtime_events(user_id,chat_id,kind,created_at) VALUES(?,1,'chat','now')");
+  for (let i = 0; i < 101; i++) insert.run(1);
+  insert.run(2);
+  const page = await poll(0);
+  assert.equal(page.events.length, 100);
+  assert.equal(page.cursor, 100);
+  assert.equal(page.latest_cursor, 101);
+  const tail = await poll(page.cursor);
+  assert.deepEqual(tail.events.map(event => event.id), [101]);
+  assert.equal(tail.cursor, 101);
+  assert.equal(tail.latest_cursor, 101);
+  assert.deepEqual(await poll(101), {events:[],cursor:101,latest_cursor:101,connected:true});
+  assert.equal(lookups.length, 4);
 });
 
 test('site search covers scan continuation, mixed scripts, link boundaries and attachment names', async t => {
@@ -277,4 +309,26 @@ test('a delayed web push refresh cannot recreate a subscription after device rev
   assert.equal(response.status, 401);
   assert.equal((await response.json()).code, 'SESSION_REVOKED');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM push_subscriptions').get().n, 0);
+});
+
+test('removing a group member advances their cursor even when their queued events have the highest ids', async t => {
+  const {db, env, first} = setup(t);
+  db.exec("UPDATE chats SET kind='group'; UPDATE chat_members SET role='admin' WHERE user_id=1");
+  const insert = db.prepare("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES(?,1,'chat',?,'now')");
+  insert.run(1, '{}');
+  for (let index = 0; index < 5; index++) insert.run(2, JSON.stringify({body:'old group data'}));
+  const other = client(env, 2);
+  const before = await (await other('/api/events?after=0&wait=0')).json();
+  assert.equal(before.events.length, 5);
+  assert.equal(before.cursor, 6);
+  const remove = await first('/api/chats/1/members/2', {method:'DELETE'});
+  assert.equal(remove.status, 200);
+  const after = await (await other('/api/events?after=' + before.cursor + '&wait=0')).json();
+  assert.equal(after.events.length, 1);
+  assert.ok(after.cursor > before.cursor);
+  assert.equal(after.latest_cursor, after.cursor);
+  assert.deepEqual(after.events[0].payload, {action:'access-revoked'});
+  const retained = db.prepare('SELECT user_id,payload FROM realtime_events ORDER BY id').all();
+  assert.deepEqual(retained.map(row => row.user_id), [1,2]);
+  assert.equal(JSON.stringify(retained).includes('old group data'), false);
 });

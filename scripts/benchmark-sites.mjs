@@ -7,12 +7,15 @@ import { client, freshDatabase, localD1, seedHistory } from './sites-fixture.mjs
 
 const {values} = parseArgs({ options:{
   clients:{type:'string', default:'50'}, waves:{type:'string', default:'5'},
+  empty:{type:'boolean', default:false}, 'wait-ms':{type:'string', default:'0'},
 }});
 const clients = Number(values.clients), waves = Number(values.waves);
+const empty = values.empty, waitMs = Number(values['wait-ms']);
 assert.ok(Number.isInteger(clients) && clients > 1 && clients % 2 === 0 && clients <= 200);
 assert.ok(Number.isInteger(waves) && waves > 0 && waves <= 20);
+assert.ok(Number.isInteger(waitMs) && waitMs >= 0 && waitMs <= 25000 && (empty || waitMs === 0));
 const db = freshDatabase();
-seedHistory(db, clients / 2, 40);
+seedHistory(db, clients / 2, empty ? 0 : 40);
 const env = { DB:localD1(db) };
 const users = Array.from({length:clients}, (_, i) => ({
   id:i + 1, chat:1 + Math.floor(i/2), call:client(env, i + 1), cursor:0,
@@ -33,6 +36,18 @@ async function phase(name, run) {
 const seen = new Set();
 const start = performance.now();
 for (let wave = 0; wave < waves; wave++) {
+  if (empty) {
+    await phase('events', async user => {
+      const response = await user.call('/api/events?after=0&wait=' + waitMs);
+      assert.equal(response.status, 200);
+      const page = await response.json();
+      assert.equal(page.connected, true);
+      assert.deepEqual(page.events, []);
+      assert.equal(page.cursor, 0);
+      assert.equal(page.latest_cursor, 0);
+    });
+    continue;
+  }
   const ids = await phase('send', async ({id, chat, call}) => {
     const body = JSON.stringify({body:'Договор ' + wave, client_id:'sites-' + id + '-' + wave});
     const response = await call('/api/chats/' + chat + '/messages', {method:'POST', body});
@@ -62,7 +77,8 @@ for (let wave = 0; wave < waves; wave++) {
 }
 const seconds = Number(((performance.now() - start) / 1000).toFixed(3));
 const count = sql => db.prepare(sql).get().n;
-assert.equal(seen.size, clients * waves);
+assert.equal(seen.size, empty ? 0 : clients * waves);
+if (empty) assert.equal(count('SELECT count(*) n FROM realtime_events'), 0);
 assert.equal(count('SELECT count(*) n FROM messages WHERE delivered_at IS NOT NULL'), seen.size);
 assert.equal(count("SELECT count(*) n FROM realtime_events WHERE kind='delivery'"), seen.size);
 assert.equal(count('SELECT count(*) n FROM realtime_poll_leases'), 0);
@@ -78,4 +94,4 @@ for (const [name, samples] of Object.entries(elapsed)) {
     sql_per_request:Number((counts[name]/samples.length).toFixed(2)),
   };
 }
-console.log(JSON.stringify({clients,waves,seconds,observed:seen.size,measurements}));
+console.log(JSON.stringify({clients,waves,empty,waitMs,seconds,observed:seen.size,measurements}));

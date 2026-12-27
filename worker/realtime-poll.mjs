@@ -60,10 +60,15 @@ export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, 
       if (rows.results.length || remaining <= 0) break;
       await new Promise(resolve => setTimeout(resolve, Math.min(remaining, 250)));
     } while (true);
-    // A poll may have started up to 25 seconds before a revocation. Check
-    // again before disclosing the page or generating delivery receipts.
-    if (deviceId && !await db.prepare('SELECT 1 FROM app_sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-      .bind(deviceId, user.id).first()) return sessionRevoked();
+    // Recheck after waiting and before any receipt. The outer query must
+    // return no row for a revoked device, even when its event stream is empty.
+    // Receipts below belong to other users and never advance this cursor.
+    const latest = deviceId
+      ? await db.prepare(`SELECT COALESCE((SELECT MAX(id) FROM realtime_events WHERE user_id = s.user_id), 0) AS id
+          FROM app_sessions s WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL`)
+        .bind(deviceId, user.id).first()
+      : await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?').bind(user.id).first();
+    if (deviceId && !latest) return sessionRevoked();
     const events = rows.results.filter((row) => feedsEnabled || row.feed_key == null).map((row) => {
       if (row.chat_id != null && row.chat_access === 0) return {
         id: row.id, chat_id: row.chat_id, kind: 'chat', payload: { action: 'access-revoked' }, created_at: row.created_at,
@@ -84,7 +89,6 @@ export function createRealtimePoll({ json, consumeRateLimit, rateLimitResponse, 
       .map((event) => event.payload.message_id))];
     const newlyDelivered = await deliverEventPage(db, messageIds, user.id, deliveredAt);
     if (newlyDelivered.length) await recordDeliveryLatencyBatch(db, newlyDelivered, deliveredAt);
-    const latest = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?').bind(user.id).first();
     return json({ events, cursor: rows.results.at(-1)?.id || after, latest_cursor: Number(latest?.id || 0), connected: true });
   }
   return { realtimeEvents, boundedRealtimeEvents };

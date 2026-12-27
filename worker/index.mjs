@@ -2424,9 +2424,14 @@ async function removeChatMember(db, chatId, memberId, user) {
     db.prepare('DELETE FROM inbox_items WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
     db.prepare('DELETE FROM chat_read_state WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
     db.prepare('DELETE FROM chat_members WHERE chat_id = ? AND user_id = ?').bind(chatId, memberId),
-    db.prepare('DELETE FROM realtime_events WHERE user_id = ? AND chat_id = ?').bind(memberId, chatId),
+    // D1 uses INTEGER PRIMARY KEY without AUTOINCREMENT. Allocate the
+    // invalidation before pruning the tail, so its id stays ahead of every
+    // cursor already given to the removed member.
     db.prepare("INSERT INTO realtime_events(user_id,chat_id,kind,payload,created_at) VALUES (?,?,'chat',?,?)")
       .bind(memberId, chatId, eventPayload({action: 'access-revoked'}), new Date().toISOString()),
+    db.prepare(`DELETE FROM realtime_events WHERE user_id = ? AND chat_id = ?
+      AND id < (SELECT MAX(id) FROM realtime_events WHERE user_id = ? AND chat_id = ?)`)
+      .bind(memberId, chatId, memberId, chatId),
   ]);
   return json({ ok: true, left: memberId === user.id });
 }
