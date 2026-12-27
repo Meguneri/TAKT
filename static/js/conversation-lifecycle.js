@@ -5,12 +5,17 @@
 // onto the current tail. Older pages remain reachable via next_before.
 // Six 80-row pages fit within the existing 500-message snapshot limit.
 window.TaktRecoveryHistory = async (latest, oldest, readBefore, mergeHistoryPage) => {
+  const validBoundary = page => page.next_before == null || (Number.isSafeInteger(page.next_before)
+    && page.next_before > 0 && page.next_before === page.messages[0]?.id);
+  if (!validBoundary(latest)) throw new Error('Invalid latest history boundary');
   let result = latest;
   for (let count = 1; count < 6 && oldest && result.next_before > oldest; count++) {
     const before = Number(result.next_before);
     const page = await readBefore(before);
     if (page?.chat?.id !== latest.chat.id || !Array.isArray(page.messages)
-        || (page.next_before && Number(page.next_before) >= before)) {
+        || Number(page.chat.history_after || 0) !== Number(latest.chat.history_after || 0)
+        || Number(page.chat.events_after || 0) !== Number(latest.chat.events_after || 0)
+        || !validBoundary(page) || (page.next_before && page.next_before >= before)) {
       throw new Error('Invalid history boundary');
     }
     const { messages } = mergeHistoryPage(result, page);

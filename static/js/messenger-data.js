@@ -121,6 +121,19 @@ window.TaktMessengerData = (runtime) => {
     requestJson, deliveryReceipts, waitForClientOperation, wait: (delay) => wait(delay), recordOperationalMetric, cancelStartupJson,
     syncGroupPolicy: (...args) => runtime.dialogs?.syncGroupPolicy?.(...args),
     suspendConversationWarm: () => runtime.conversations.suspendConversationWarm(),
+    discardAccess(id) {
+      conversationWindows.delete(id);
+      conversationRenderStart.delete(id);
+      for (const message of optimisticMessagesByChat.get(id)?.values() || []) {
+        activeUploadRequests.get(message.client_id)?.abort();
+        releaseOutboxPreview(message.client_id);
+      }
+      for (const message of failedSendsByChat.get(id) || []) releaseOutboxPreview(message.client_id);
+      optimisticMessagesByChat.delete(id);
+      failedSendsByChat.delete(id);
+      outboxOperationsByChat.delete(id);
+      if (id === Number(getActiveChatId())) clearReply();
+    },
     getCommittedEventCursor: () => runtime.account.getCommittedEventCursor(), getStateRequestSequence: () => runtime.account.getStateRequestSequence(),
     closeReadInboxItems: (...args) => runtime.conversations.closeReadInboxItems(...args), syncActiveConversationCard: (...args) => runtime.conversations.syncActiveConversationCard(...args),
     markInlineMessageDraftDeleted: (...args) => runtime.dialogs.markInlineMessageDraftDeleted(...args),

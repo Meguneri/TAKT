@@ -18,7 +18,7 @@ test('snapshot retention avoids cloning every conversation below its limit and s
     const index={count:()=>Promise.resolve(count),getAll:()=>{fullReads++;return Promise.resolve(records);}};
     const store={put:record=>puts.push(record),delete:key=>deleted.push(key),index:()=>index};
     const db={transaction:()=>({objectStore:()=>store,addEventListener:(type,callback)=>{if(type==='complete')queueMicrotask(callback);}})};
-    const context=createMediaContext({serverState:{current_user:{id:1}},conversationCacheLimit:6,
+    const context=createMediaContext({serverState:{current_user:{id:1},chats:[{id:1}]},conversationCacheLimit:6,
       openConversationDatabase:async()=>db,indexedRequest:request=>request,conversationSnapshotKey:(user,chat)=>`${user}:${chat}`,Date});
     context.getState = () => context.serverState;
     vm.runInContext(storageSource.slice(storageSource.indexOf('  const persistConversationSnapshot ='), storageSource.indexOf('  const persistMediaDimensions ='))+'globalThis.persist=persistConversationSnapshot;',context);
@@ -58,7 +58,7 @@ test('startup retains only a bounded recent media-dimension cache and prunes old
 test('restored conversation snapshots renew native media credentials before the first render',async()=>{
   const payload={chat:{id:2},messages:[{attachment:{url:'previous-launch'}}]};
   let normalized=0;
-  const stores={snapshots:{index:()=>({getAll:()=>Promise.resolve([{chatId:2,payload}])})},
+  const stores={snapshots:{index:()=>({getAll:()=>Promise.resolve([{userId:1,chatId:2,payload}])})},
     mediaDimensions:{index:()=>({getAll:()=>Promise.resolve([])})}};
   const context=createMediaContext({window:{taktNativeNormalizeApiUrls:value=>{
     normalized++;value.messages[0].attachment.url='current-launch';return value;

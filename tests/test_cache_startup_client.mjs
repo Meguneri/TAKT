@@ -135,3 +135,20 @@ test('a stale account cannot clear current chats before opening storage', async 
   assert.equal(h.context.conversationCacheUserId, 1);
   assert.equal(h.context.conversationCache.get(7).messages[0].body, 'current account');
 });
+
+test('disk history must match the account, replay floor and current membership including a rejoin with full history', async () => {
+  for (const [record, valid] of [
+    [{ userId: 2 }, false], [{ eventCursor: 99 }, false], [{ historyAfter: 3 }, false],
+    [{ eventsAfter: 12 }, false], [{ eventsAfter: undefined }, false], [{}, true],
+  ]) {
+    const h = harness();
+    h.context.serverState.replay_floor = 100;
+    h.context.serverState.chats[0] = { id: 7, kind: 'group', history_after: 0, events_after: 88 };
+    const task = h.context.hydrate(1, h.context.serverState.chats, { priorityChatId: 7 });
+    h.priority.resolve({ ...snapshot(1, 7, 'history'), eventCursor: 100, historyAfter: 0, eventsAfter: 88, ...record });
+    h.snapshots.resolve([]);
+    h.dimensions.resolve([]);
+    await task;
+    assert.equal(h.context.conversationCache.has(7), valid, JSON.stringify(record));
+  }
+});

@@ -11,7 +11,8 @@
       current_user: { id: Number(user.id), username: user.username, display_name: user.display_name, avatar: user.avatar, bio: user.bio },
       chats: state.chats, inbox: state.inbox || [], drafts: state.drafts || [], feeds: state.feeds || [],
       appearance: state.appearance || {}, session_count: state.session_count || 1,
-      event_cursor: 0, calls: [], incoming_call: null,
+      // The floor rejects expired offline history, but cannot advance replay.
+      replay_floor: Number(state.replay_floor || 0), event_cursor: 0, calls: [], incoming_call: null,
     };
     if (!clone) return result;
     // The persisted snapshot is already restricted to JSON display data.

@@ -31,11 +31,14 @@ window.TaktOutboxTransport = ({
       : new Blob([bytes], options);
   };
 
-  const uploadOutboxAttachment = async (item, onProgress, attachment = item, position = 0, total = 1) => {
+  const uploadOutboxAttachment = async (item, onProgress, attachment = item, position = 0, total = 1, requireOwner) => {
     if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
     const uploadFile = await materializeUploadBlob(attachment.file, attachment.fileName);
     const uploadPreview = await materializeUploadBlob(attachment.preview);
     const uploadThumbnail = await materializeUploadBlob(attachment.thumbnail);
+    // File reads can outlive a logout. Never borrow the next session's
+    // credentials for a file that started preparing in an earlier one.
+    requireOwner?.();
     if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
     return new Promise((resolve, reject) => {
       if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; reject(error); return; }
@@ -124,8 +127,8 @@ window.TaktOutboxTransport = ({
     }
     return total ? Math.min(99, Math.round(uploaded / total)) : 0;
   };
-  const sendOutboxItem = async (item) => {
-    const ownsSession = () => !isSessionPaused() && Number(item.userId) === Number(getUserId());
+  const sendOutboxItem = async (item, ownsItem = () => true) => {
+    const ownsSession = () => ownsItem() && !isSessionPaused() && Number(item.userId) === Number(getUserId());
     const requireOwner = () => {
       if (!ownsSession()) { const error = new Error('Outbox session changed'); error.cancelled = true; throw error; }
     };
@@ -142,7 +145,7 @@ window.TaktOutboxTransport = ({
       return uploadOutboxAttachment(item, (progress) => {
         if (!ownsSession()) return;
         item.progress = progress; item.uploadProgress = progress; renderOutboxItem(item);
-      });
+      }, item, 0, 1, requireOwner);
     }
     if (item.type === 'album') {
       let response = null;
@@ -163,7 +166,8 @@ window.TaktOutboxTransport = ({
           attachment.uploadProgress = progress;
           item.progress = albumUploadProgress(item.attachments);
           renderOutboxItem(item);
-        }, attachment, position, total);
+        }, attachment, position, total, requireOwner);
+        requireOwner();
         if (position === total - 1 && !response?.message) {
           // A restored server may have lost staged positions that were saved
           // by this device. Replay the same IDs to deduplicate surviving parts.

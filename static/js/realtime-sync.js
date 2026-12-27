@@ -8,6 +8,7 @@ window.TaktRealtimeRecovery = ({
   conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
   invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, clearRestrictedHistory, scheduleRealtimeRefresh, discardAccess,
 }) => {
+  let recoveryAnchor;
   const invalidate = id => {
     conversationCache.delete(id);
     conversationDirty.add(id);
@@ -16,6 +17,7 @@ window.TaktRealtimeRecovery = ({
     invalidatePeerProfilePages(id);
   };
   const revokeConversationAccess = id => {
+    if (recoveryAnchor?.chatId === id) recoveryAnchor = null;
     suspendConversationWarm();
     invalidate(id);
     discardAccess?.(id);
@@ -54,6 +56,12 @@ window.TaktRealtimeRecovery = ({
     const current = () => running() && getSessionGeneration() === generation && getState()?.current_user?.id === user;
     const previous = Number(getActiveChatId());
     const oldest = conversationCache.get(previous)?.messages?.find(m => !m.provisional && m.id > 0)?.id;
+    // Failed history requests have already invalidated the old cache. Keep
+    // only its scroll anchor across retries for this session and conversation.
+    if (recoveryAnchor?.user !== user || recoveryAnchor?.generation !== generation || recoveryAnchor?.chatId !== previous) {
+      recoveryAnchor = { user, generation, chatId: previous, oldest };
+    }
+    const anchor = recoveryAnchor;
     const state = await loadState(true);
     if (!current()) return;
     const cursor = Number(state?.event_cursor);
@@ -69,7 +77,7 @@ window.TaktRealtimeRecovery = ({
     if (active) {
       if (active.kind === 'group') syncGroupPolicy?.(activeId, 'resync');
       const result = await openChat(activeId, true, app.classList.contains('chat-open'), false, 0,
-        { current, oldest: previous === activeId ? oldest : 0 });
+        { current, oldest: previous === activeId && recoveryAnchor === anchor ? anchor.oldest : 0 });
       if (!current()) return;
       if (Number(getActiveChatId()) === activeId && Number(result?.chat?.id) !== activeId) {
         throw new Error('Conversation was not recovered');
@@ -77,6 +85,7 @@ window.TaktRealtimeRecovery = ({
     }
     // Do not jump to the newest cursor from any concurrent state request.
     // Messages committed while history was loading still have to be processed.
+    if (recoveryAnchor === anchor) recoveryAnchor = null;
     return cursor;
   };
   return { recoverRealtime, reconcileConversationAccess, revokeConversationAccess };

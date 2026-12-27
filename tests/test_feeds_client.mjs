@@ -408,7 +408,7 @@ test('state, realtime and subscription requests advertise feed support through n
     await context.request(url);
   }
   for (const { options } of requests) {
-    assert.equal(options.headers.get('X-Takt-Features'), 'feeds-v1');
+    assert.equal(options.headers.get('X-Takt-Features'), 'feeds-v1,group-policy-v1');
     assert.equal(options.headers.get('X-Takt-Device-Id'), 'device');
     assert.equal(options.headers.get('X-CSRF-Token'), 'csrf');
   }

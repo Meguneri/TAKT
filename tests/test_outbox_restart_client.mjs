@@ -281,3 +281,33 @@ test('an acknowledged message refreshes the list while a different chat is still
   await tick();
   try { assert.ok(refreshes > 0); } finally { gate.resolve({}); await running; }
 });
+
+test('a response from a previous login of the same account cannot confirm rows in the new view', async () => {
+  const gate = deferred(), confirmed = [];
+  const h = boot([item()], { send: () => gate.promise, confirm: value => confirmed.push(value) });
+  const task = h.flushOutbox();
+  await tick();
+  h.context.startupViewGeneration++;
+  gate.resolve({message: {id: 10}});
+  await task;
+  assert.deepEqual(confirmed, []);
+  assert.equal(h.stored.size, 1, 'Retry under the current session must use the same client id');
+});
+
+test('rejoining a group cannot send an old queue or restore a quoted draft from the previous membership', async () => {
+  const h = boot([
+    item({ clientId: 'prior', eventsAfter: 5 }),
+    item({ clientId: 'prior-draft', type: 'operation', operation: 'draft', method: 'PUT', payload: { body: 'prior' }, eventsAfter: 5 }),
+    item({ clientId: 'current', eventsAfter: 17 }),
+    item({ clientId: 'gone', chatId: 8, eventsAfter: 9 }),
+  ]);
+  h.context.serverState.chats = [{ id: 7, kind: 'group', events_after: 17 }];
+  const visible = [];
+  h.context.renderOutboxItem = row => visible.push(row.clientId);
+  await h.restoreOutbox();
+  assert.deepEqual(visible, ['current']);
+  assert.equal(h.context.serverState.drafts?.length || 0, 0);
+  await h.flushOutbox();
+  assert.deepEqual(h.sent, ['current']);
+  assert.ok(h.stored.has('prior'), 'Local work is preserved');
+});

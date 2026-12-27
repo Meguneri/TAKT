@@ -30,17 +30,27 @@ window.TaktConversationStorage = ({
     const userId = Number(state?.current_user?.id);
     const chatId = Number(payload?.chat?.id);
     if (!userId || !chatId) return;
+    const historyAfter = Number(payload.chat.history_after || 0);
+    const eventsAfter = Number(payload.chat.events_after || 0);
+    const eventCursor = Number(state.event_cursor || 0);
+    const allowed = () => {
+      const current = getState();
+      const chat = current?.chats?.find(item => Number(item.id) === chatId);
+      return chat && Number(current.current_user?.id) === userId
+        && historyAfter === Number(chat.history_after || 0) && eventsAfter === Number(chat.events_after || 0)
+        && eventCursor >= Number(current.replay_floor || 0);
+    };
+    if (!allowed()) return;
     if (payload.messages.length > 500) {
       const messages = payload.messages.slice(-500);
       payload = { ...payload, messages, next_before: messages[0].id };
     }
     const database = await openConversationDatabase();
-    if (!database) return;
+    if (!database || !allowed()) return;
     const transaction = database.transaction('snapshots', 'readwrite');
     transaction.objectStore('snapshots').put({
       key: conversationSnapshotKey(userId, chatId), userId, chatId,
-      eventCursor: Number(state.event_cursor || 0),
-      historyAfter: Number(state.chats?.find(chat => Number(chat.id) === chatId)?.history_after || 0),
+      eventCursor, historyAfter, eventsAfter,
       payload, updatedAt: Date.now(),
     });
     await new Promise((resolve) => {
@@ -88,15 +98,17 @@ window.TaktConversationStorage = ({
     const database = await openConversationDatabase();
     if (!database || !current()) return;
     const chatIds = new Set((chats || []).map((chat) => Number(chat.id)));
-    const eligible = (record) => record && chatIds.has(Number(record.chatId))
+    const eligible = (record) => record && Number(record.userId) === normalizedUserId && chatIds.has(Number(record.chatId))
       && Number(record.payload?.chat?.id) === Number(record.chatId)
       && Number(record.eventCursor || 0) >= Number(getState().replay_floor || 0)
       && getState().chats.some((chat) => Number(chat.id) === Number(record.chatId)
-        && Number(record.historyAfter || 0) === Number(chat.history_after || 0))
+        && Number(record.historyAfter || 0) === Number(chat.history_after || 0)
+        && Number(record.eventsAfter || 0) === Number(chat.events_after || 0))
       && !conversationCache.has(Number(record.chatId)) && !conversationDirty.has(Number(record.chatId));
     const restoreSnapshot = (record) => {
       if (current() && eligible(record) && conversationCache.size < conversationCacheLimit) {
-        conversationCache.set(Number(record.chatId), window.taktNativeNormalizeApiUrls?.(record.payload) || record.payload);
+        const payload = window.taktNativeNormalizeApiUrls?.(record.payload) || record.payload;
+        conversationCache.set(Number(record.chatId), { ...payload, snapshotCursor: Number(record.eventCursor || 0) });
       }
     };
     const restoreRemaining = async () => {

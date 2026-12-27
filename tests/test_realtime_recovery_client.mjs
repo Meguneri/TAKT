@@ -166,6 +166,7 @@ test('gap recovery invalidates untrusted snapshots, not drafts, and rejects fail
   assert.equal(drafts.get(11), 'unfinished');
   loaded = true;
   assert.equal(await recoverRealtime(410, () => true), 500);
+  assert.equal(opened[1][5].oldest, 7, 'a failed first page must not lose the reading anchor');
   assert.deepEqual(groups.at(-1), [11, 'resync']);
 });
 
@@ -230,4 +231,46 @@ test('a late page from a previous membership cannot revoke the new one or paint 
   await handle([{ ...removal, id: 82 }]);
   assert.deepEqual(actions, [[9, 'access-revoked']]);
   assert.deepEqual(revoked, [9]);
+});
+
+test('an old history response is neither displayed nor acknowledged after rejoining a group', async () => {
+  for (const query of ['peek=1&limit=80', 'peek=1&before=120', 'peek=1&after=12', 'read=1&through=20']) {
+    const device = requests();
+    device.session.serverState.chats = [{ id: 1, kind: 'group', events_after: 0, history_after: 0 }];
+    const pending = device.requestJson('/api/chats/1/messages?' + query);
+    device.session.serverState.chats = [{ id: 1, kind: 'group', events_after: 31, history_after: 25 }];
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(device.timers.size, 0);
+    assert.equal(device.storage.size, 0);
+  }
+});
+
+test('resync rejects invalid boundaries and pages from a different membership', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('conversation-history') + moduleText('conversation-lifecycle'), { window });
+  const { mergeHistoryPage } = window.TaktConversationHistory({});
+  const valid = { chat: { id: 42, history_after: 0, events_after: 2 }, messages: [{ id: 6 }], next_before: 6 };
+  const invalid = [
+    { ...valid, next_before: 'wrong' },
+    { ...valid, messages: [{ id: 5 }], next_before: -1 },
+    { ...valid, messages: [{ id: 2 }], chat: { ...valid.chat, events_after: 7 }, next_before: null },
+  ];
+  for (const badPage of invalid) {
+    await assert.rejects(window.TaktRecoveryHistory(valid, 2, async () => badPage, mergeHistoryPage));
+  }
+});
+
+test('a delayed file read cannot borrow credentials after an account change', async () => {
+  const window = {};
+  let session = true, started = false;
+  vm.runInNewContext(moduleText('outbox-transport'), { window, Blob, File, WeakSet,
+    navigator: { userAgent: '' }, document: { documentElement: { dataset: {} } },
+    XMLHttpRequest: class { constructor() { started = true; } } });
+  const transport = window.TaktOutboxTransport({
+    isSessionPaused: () => false, getUserId: () => 1, cancelledUploadIds: new Set(), renderOutboxItem() {},
+  });
+  const task = transport.sendOutboxItem({ userId: 1, clientId: 'upload', type: 'attachment', file: new Blob() }, () => session);
+  session = false;
+  await assert.rejects(task, error => error.cancelled);
+  assert.equal(started, false);
 });

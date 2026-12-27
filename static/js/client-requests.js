@@ -90,6 +90,9 @@ window.TaktClientRequests = ({
   const requestJson = async (url, options = {}, changingPassword = false) => {
     const generation = session.startupViewGeneration;
     const csrfToken = session.csrfToken;
+    const historyId = Number(/^\/api\/chats\/(\d+)\/messages(?:\?|$)/.exec(url)?.[1] || 0);
+    const membership = () => session.serverState?.chats?.find(chat => Number(chat.id) === historyId);
+    const before = historyId && membership();
     // A cached account is not proof that the current cookie still belongs to
     // it. Keep reads/receipts and mutations local until /state verifies it.
     if (session.cachedStartupPending && !/^\/api\/(session$|state$|auth\/|sessions\/renew$|health$)/.test(url)) {
@@ -102,7 +105,7 @@ window.TaktClientRequests = ({
       headers.set('content-type', 'application/json');
     }
     if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
-    headers.set('X-Takt-Features', 'feeds-v1');
+    headers.set('X-Takt-Features', 'feeds-v1,group-policy-v1');
     headers.set('X-Takt-Device-Id', deviceId);
     headers.set('X-Takt-Device-Label', deviceLabel);
     const devicePublicKey = getDevicePublicKey();
@@ -148,8 +151,17 @@ window.TaktClientRequests = ({
       error.retryAfter = retryAfterSeconds(data.retry_after ?? response.headers.get('Retry-After'));
       throw error;
     }
-    if (session.serverState?.receipt === 'client-v1' && /^\/api\/chats\/\d+\/messages(?:\?|$)/.test(url) && Array.isArray(data?.messages)) {
-      deliveryReceipts.history(data.messages);
+    if (historyId && Array.isArray(data?.messages)) {
+      // All history consumers share this check, including background warmup,
+      // pagination and native reads which can complete after cancellation.
+      const active = membership();
+      const mismatch = chat => chat && (!active || Number(chat.id) !== historyId
+        || Number(chat.history_after || 0) !== Number(active.history_after || 0)
+        || Number(chat.events_after || 0) !== Number(active.events_after || 0));
+      if (mismatch(before) || (active && mismatch(data.chat))) {
+        throw new DOMException('Membership changed', 'AbortError');
+      }
+      if (session.serverState?.receipt === 'client-v1') deliveryReceipts.history(data.messages);
     }
     return data;
   };
