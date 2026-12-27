@@ -44,7 +44,11 @@ const injected = source.replace('  const { compareMessagesChronologically,', `
       const message = { ...current.messages.find(message => !message.mine), id, sender_id:2, sender:'Аня',
         mine:false, provisional:false, body:'Ответ вместо индикатора', kind:'text', attachments:[], attachment:null,
         media:null, reply:null, reactions:reaction ? [{emoji:'❤️',count:1,mine:true,users:[{id:2,name:'Аня',avatar:''}]}] : [], created_at:new Date().toISOString() };
-      renderMessages({...current,messages:[...current.messages,message]},true);
+      const payload = {...current,messages:[...current.messages,message]};
+      // The virtual window remounts rows from this cache on scroll.
+      conversationCache.set(Number(getActiveChatId()),payload);
+      renderMessages(payload,true);
+      return id;
     },
     release() { releaseConversationEnd(); }
   };
@@ -73,7 +77,13 @@ try {
     // Exercise the shared UI under each shell's CSS, without pretending to run its OS.
     await page.evaluate(platform => { document.documentElement.dataset.appShell=platform==='browser'?'web':'native'; document.documentElement.dataset.nativePlatform=platform; },platform);
     for (const [theme,variant] of [['light',''],['dark',''],['dark','cosmos'],['dark','graphite']]) {
-      await page.evaluate(({theme,variant}) => {document.documentElement.dataset.theme=theme;document.documentElement.dataset.themeVariant=variant;window.__typingAudit.type();},{theme,variant});
+      await page.evaluate(({theme,variant}) => {
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        if (variant) root.dataset.themeVariant = variant;
+        else delete root.dataset.themeVariant;
+        window.__typingAudit.type();
+      }, {theme,variant});
       // A fixed sleep can end before the first painted frame on a busy runner.
       // Require the actual fade-in to finish; missing indicators still time out.
       await page.waitForFunction(() =>
@@ -204,20 +214,29 @@ try {
       for (const viewportHeight of [height, Math.round(height * .58)]) {
         await page.setViewportSize({width,height:viewportHeight});
         for (const reaction of [false,true]) {
+          // Finish the scroll from the old reading anchor before testing the
+          // live end. A virtual placeholder is not a message or a visual gap.
+          await page.evaluate(()=>{
+            const area=document.querySelector('.message-area');
+            area.scrollTop=area.scrollHeight;
+          });
+          await page.waitForFunction(()=>!document.querySelector('.conversation-window-spacer.is-bottom'),
+            null,{timeout:5000});
           const spacing=await page.evaluate(reactionEnabled=>{
-            window.__typingAudit.receive(reactionEnabled);
+            const received=window.__typingAudit.receive(reactionEnabled);
             const area=document.querySelector('.message-area'); area.scrollTop=area.scrollHeight;
             window.__typingAudit.type();
             const last=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].at(-1);
+            if(Number(last.dataset.messageId)!==received) throw new Error('Newest incoming message not mounted');
             for(const animation of last.getAnimations({subtree:true})) if(Number.isFinite(animation.effect.getComputedTiming().endTime)) animation.finish();
             area.scrollTop=area.scrollHeight;
             const reaction=last.querySelector('.message-reaction');
             const control=reaction?.getBoundingClientRect();
             const bubble=last.querySelector('.message-bubble').getBoundingClientRect();
-            const bottom=bubble.bottom;
-            if (reactionEnabled && (!control || control.top >= bubble.top || control.bottom <= bubble.top
+            const bottom=last.getBoundingClientRect().bottom;
+            if (reactionEnabled && (!control || control.top >= bubble.bottom || control.bottom <= bubble.bottom
                 || Math.abs(control.right - bubble.right) > 12 || control.right > innerWidth)) {
-              throw new Error('Incoming reaction must hug the upper right bubble corner');
+              throw new Error('Incoming reaction must hug the lower right bubble corner');
             }
             const composer=document.querySelector('.composer').getBoundingClientRect();
             const typing=document.querySelector('.chat-composing-status').getBoundingClientRect();

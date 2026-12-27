@@ -428,7 +428,7 @@ h1, h2, h3, p { margin-top: 0; }
 .chat-person { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-left: 8px; }
 .chat-person > :is(strong, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-person strong { font-size: 14px; }
-.chat-person span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
+.chat-person > span { color: var(--muted); font-size: 11px; transition: color var(--motion-fast) var(--ease-standard); }
 .chat-person span.is-typing { color: var(--primary); }
 .chat-person > span.is-typing { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
 .chat-person > .is-typing > span { color: inherit; }
