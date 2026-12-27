@@ -566,6 +566,8 @@ def test_playback_status_never_waits_for_conversion_and_preserves_original(tmp_p
     monkeypatch.setattr(takt_media, '_video_playback_future', lambda *_: (target, Pending()))
     status = client.get(url + '?playback=compat&playback_status=1')
     assert status.get_json()['state'] == 'preparing'
+    assert status.get_json()['retry_after_ms'] == 250
+    assert status.get_json()['retry_after'] == 3
     assert status.headers['Cache-Control'] == 'no-store'
     assert client.get(url + '?playback=compat&playback_ready=1').status_code == 503
     assert client.get(url + '?download=1&playback=compat').data == raw

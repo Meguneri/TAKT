@@ -654,14 +654,38 @@ test('late source completion and old play failure cannot replace a newer selecti
 });
 
 const preparationCode = playbackSource.slice(playbackSource.indexOf('  const waitForVideoPlayback ='), playbackSource.indexOf('  const viewerVideoQualities ='));
-function preparationHarness(states) {
-  const calls = [], timers = [];
-  const context = vm.createContext({ URL, DOMException, location: {href:'https://takt.test/'}, tr:ru=>ru,
-    requestJson:async(url, options)=>{ calls.push({url,options}); const state=states.shift(); if(state instanceof Error)throw state; return {state}; },
-    window:{setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=()=>{};}} });
+function preparationHarness(states, waitForClientOperation=promise=>promise) {
+  const calls = [], timers = [], delays=[];
+  const context = vm.createContext({ URL, DOMException, AbortController, waitForClientOperation, location: {href:'https://takt.test/'}, tr:ru=>ru,
+    requestJson:async(url, options)=>{ calls.push({url,options}); const state=states.shift(); if(state instanceof Error)throw state; return typeof state==='object'?state:{state}; },
+    window:{setTimeout:(fn,delay)=>{delays.push(delay);timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=()=>{};}} });
   vm.runInContext(`${preparationCode} globalThis.wait = waitForVideoPlayback;`,context);
-  return {wait:context.wait,calls,timers};
+  return {wait:context.wait,calls,timers,delays};
 }
+test('short preparations check early then back off, respecting queue and old server intervals',async()=>{
+  const h=preparationHarness([...Array(5).fill({state:'preparing',retry_after_ms:250}),
+    {state:'queued',retry_after_ms:3500},{state:'preparing',retry_after:4},'ready']);
+  const pending=h.wait('/api/attachments/7?playback=compat',new AbortController().signal);
+  for(let i=0;i<7;i++){await tick();h.timers.shift()();}
+  await pending;
+  assert.deepEqual(h.delays,[250,500,1000,2000,3000,3500,4000]);
+});
+test('a stuck status request is cancelled individually without aborting the whole viewer',async()=>{
+  const controller=new AbortController();
+  const h=preparationHarness(['preparing'],(_request,ms,cancel)=>{
+    assert.equal(ms,10000);cancel();return Promise.reject(new Error('timeout'));
+  });
+  await assert.rejects(h.wait('/api/attachments/7?playback=compat',controller.signal),/timeout/);
+  assert.ok(h.calls[0].options.signal.aborted);assert.ok(!controller.signal.aborted);
+});
+test('a fallback video poster never enters the synchronous legacy playback route',()=>{
+  const s=readFileSync(new URL('../static/js/image-sources.js',import.meta.url),'utf8');
+  const start=s.indexOf('  const attachmentPlaybackUrl =');
+  const resolve=vm.runInNewContext(s.slice(start,s.indexOf('\n  };',start)+5)+'\nattachmentPlaybackUrl',{URL,location:{href:'https://takt.test/'}});
+  const src=new URL(resolve({url:'/api/attachments/7?fixture=1'}));
+  assert.equal(src.searchParams.get('playback_ready'),'1');assert.equal(src.searchParams.get('fixture'),'1');
+  assert.equal(resolve({url:'blob:source'}),'blob:source');
+});
 test('prepared quality polls bounded status requests while original starts directly', async()=>{
   const h=preparationHarness(['queued','preparing','ready']);const controller=new AbortController();let notices=0;
   await h.wait('/api/attachments/7',controller.signal,()=>notices++);assert.equal(h.calls.length,0);

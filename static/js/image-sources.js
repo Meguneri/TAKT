@@ -241,6 +241,7 @@
     if (!/\/api\/attachments\/\d+(?:\?|$)/.test(value)) return value;
     const url = new URL(value, location.href);
     url.searchParams.set('playback', '1');
+    url.searchParams.set('playback_ready', '1');
     return url.href;
   };
 

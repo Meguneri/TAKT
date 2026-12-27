@@ -376,7 +376,12 @@ def register_attachment_routes(
                 return jsonify({"error": "Файл не является видео"}), 400
             if request.args.get("playback_status") == "1":
                 state = video_playback_status(path, str(row["content_type"]), compat=playback_variant == "compat", full=playback_variant == "full")
-                response = jsonify({"state": state, "retry_after": 3 if state != "failed" else 60})
+                # Clients with adaptive polling can check a short conversion early.
+                # Installed clients still read the old interval in whole seconds.
+                payload = {"state": state, "retry_after": 3 if state != "failed" else 60}
+                if state == "preparing":
+                    payload["retry_after_ms"] = 250
+                response = jsonify(payload)
                 response.headers["Cache-Control"] = "no-store"
                 response.headers["Vary"] = "Cookie"
                 return response

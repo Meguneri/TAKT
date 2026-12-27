@@ -125,16 +125,26 @@ window.TaktVideoPlayback = ({ requestJson, tr, make, waitForClientOperation }) =
     url.searchParams.set('playback_status', '1');
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-      const state = await requestJson(url.href, { signal });
+      const request = new AbortController();
+      const cancel = () => request.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      let state;
+      try {
+        state = await waitForClientOperation(requestJson(url.href, { signal: request.signal }), 10000, cancel);
+      } finally { signal.removeEventListener('abort', cancel); }
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       if (state.state === 'ready') return;
       if (!['preparing', 'queued'].includes(state.state)) {
         throw new Error(tr('Не удалось подготовить выбранное качество. Повторите позже или выберите другое разрешение.',
           'This quality could not be prepared. Try again later or choose another resolution.'));
       }
       onPreparing?.();
+      // Keep the legacy interval on older servers and when the queue is full.
+      const advertised = Number(state.retry_after_ms) || Number(state.retry_after) * 1000 || 3000;
+      const delay = Math.max(advertised, Math.min(3000, 250 * 2 ** attempt));
       await new Promise((resolve, reject) => {
         const cancel = () => { window.clearTimeout(timer); reject(new DOMException('Cancelled', 'AbortError')); };
-        const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, 3000);
+        const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, delay);
         signal.addEventListener('abort', cancel, { once: true });
         if (signal.aborted) cancel();
       });
