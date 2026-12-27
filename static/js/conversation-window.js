@@ -4,7 +4,7 @@
 window.TaktConversationWindow = ({
   messageArea, conversationWindows, conversationCache, conversationRenderStart,
   conversationRenderLimit, conversationRenderChunkSize, make, renderMessages,
-  getActiveChatId, getRenderedChatId, isLoadingEarlier, setLoadingEarlier, isClosing,
+  getActiveChatId, getRenderedChatId, isLoadingEarlier, setLoadingEarlier, isClosing, followsEnd,
 }) => {
   let conversationWindowFrame = 0;
 
@@ -286,9 +286,19 @@ window.TaktConversationWindow = ({
     const keep = spacing && oldest ? capacity : visible;
     state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, keep + increment));
     setLoadingEarlier(true);
+    // Replacing the estimated bottom spacer can change the height below a
+    // still-mounted anchor. Recheck intent before every slice so scrolling
+    // back into history immediately releases the live edge.
+    const paintSlice = (size, readingAnchor, scrollTop, jumpedToEnd = false) => {
+      const payload = conversationCache.get(chatId);
+      const keepEnd = followsEnd?.() && !payload?.next_after
+        && messageArea.scrollHeight - scrollTop - messageArea.clientHeight <= 2;
+      renderMessages(payload, true, false, size);
+      if (jumpedToEnd || keepEnd) messageArea.scrollTop = Math.max(0, messageArea.scrollHeight - messageArea.clientHeight);
+      else restoreReadingAnchor(readingAnchor, scrollTop);
+    };
     conversationRenderStart.set(chatId, start);
-    renderMessages(conversationCache.get(chatId), true, false, limit);
-    restoreReadingAnchor(anchor, atEnd ? messageArea.scrollHeight - messageArea.clientHeight : top);
+    paintSlice(limit, anchor, top, atEnd);
     const mounted = state.messages;
     let previousStart = start, count = limit, settledTop = messageArea.scrollTop;
     const expand = () => {
@@ -310,8 +320,7 @@ window.TaktConversationWindow = ({
         count += extra;
         previousStart = Math.max(fullStart, previousStart - extra);
         conversationRenderStart.set(chatId, previousStart);
-        renderMessages(conversationCache.get(chatId), true, false, count);
-        restoreReadingAnchor(currentAnchor, currentTop);
+        paintSlice(count, currentAnchor, currentTop);
         settledTop = messageArea.scrollTop;
         more = count < capacity;
         if (more) window.requestAnimationFrame(expand);

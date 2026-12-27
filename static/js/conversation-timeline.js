@@ -53,7 +53,7 @@ window.TaktConversationTimeline = ({
     messageArea, conversationWindows, conversationCache, conversationRenderStart,
     conversationRenderLimit, conversationRenderChunkSize, make, renderMessages: (...args) => renderMessages(...args),
     getActiveChatId, getRenderedChatId, isClosing: () => Boolean(chatPanel.finishClose),
-    isLoadingEarlier, setLoadingEarlier,
+    isLoadingEarlier, setLoadingEarlier, followsEnd,
   });
 
   const { renderMessages } = window.TaktConversationRender({

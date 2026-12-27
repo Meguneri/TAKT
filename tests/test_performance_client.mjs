@@ -532,7 +532,7 @@ test('the floating date follows the current conversation without a full DOM sear
 
 // Flinging across a short page used to discard most of the target buffer
 // only to rebuild the same rows on the next animation frame.
-function jumpHarness({total, limit, start, cost, top, height=600}) {
+function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=>false, nextAfter, growth=0}) {
   const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
   const messages = Array.from({length:total}, (_, i) => ({id:i + 1}));
   const state = {start, end: start + limit, messages, recentRowCost:cost,
@@ -549,21 +549,47 @@ function jumpHarness({total, limit, start, cost, top, height=600}) {
     get firstElementChild(){return row(state.start)}, get lastElementChild(){return row(state.end-1)}};
   vm.runInNewContext(source,{window,CSS:{escape:String}});
   const {scheduleConversationWindow: schedule}=window.TaktConversationWindow({
-    messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages}]]),
+    messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages,next_after:nextAfter}]]),
     conversationRenderLimit:limit,conversationRenderChunkSize:18,conversationRenderStart:starts,
-    getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,
+    getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,followsEnd,
     isLoadingEarlier:()=>loading,setLoadingEarlier:value=>{loading=value;},
     renderMessages(payload,preserve,force,count) {
       const lo=starts.get(7),hi=lo+count;
       const reused=Math.max(0,Math.min(state.end,hi)-Math.max(state.start,lo));
       renders.push({lo,hi,added:count-reused});
       state.start=lo;state.end=hi;
+      area.scrollHeight+=growth;
     },
   });
   const frame=time=>{ assert.ok(frames.length); frames.shift()(time); };
   const flush=()=>{ let left=50;while(frames.length){assert.ok(left--);frame();}assert.equal(loading,false); };
   return {schedule,frame,flush,state,area,renders,leave:()=>{chat=9;}};
 }
+
+test('replacing a bottom spacer preserves the live edge and respects a detached reading anchor',()=>{
+  for (const [following,nextAfter,remaining,pinned] of [
+    [true,null,0,true],[true,null,2,true],[true,null,3,false],[false,null,0,false],[true,101,0,false],
+  ]) {
+    const top=9400-remaining;
+    const h=jumpHarness({total:100,limit:36,start:60,cost:0,top,growth:8,followsEnd:()=>following,nextAfter});
+    h.schedule();h.flush();
+    assert.equal(h.state.end,100);
+    assert.equal(h.area.scrollTop,pinned ? 9408 : top);
+  }
+});
+
+test('successive tail measurements stop following immediately when the reader scrolls away',()=>{
+  for (const released of [false,true]) {
+    let following=true;
+    const h=jumpHarness({total:500,limit:36,start:0,cost:8,top:49400,growth:4,followsEnd:()=>following});
+    h.schedule();h.frame();
+    assert.equal(h.area.scrollTop,49404);
+    if (released) {following=false;h.area.scrollTop-=100;}
+    h.flush();
+    assert.ok(h.renders.length>1);
+    assert.equal(h.area.scrollTop,released ? 49304 : h.area.scrollHeight-h.area.clientHeight);
+  }
+});
 
 test('jumping between overlapping history windows mounts only the missing edge',()=>{
   const h=jumpHarness({total:81,limit:72,start:0,cost:2,top:7500});
