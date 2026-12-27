@@ -40,6 +40,7 @@ extension Palette {
         "kda-desktop-kda-allout.jpg","kda-desktop-evelynn-allout.webp","kda-desktop-kda-rooftop.webp"]
     private let prefix: String
     private let owner: Int
+    private var retired = false
     private var changes = AppearanceChanges()
     private var syncTask: Task<Void,Never>?
     private var retryTask: Task<Void,Never>?
@@ -128,9 +129,19 @@ extension Palette {
             applyChoices()
         }
     }
-    private func store(_ value:Any,_ name:String) { UserDefaults.standard.set(value,forKey:prefix+name) }
+    private func store(_ value:Any,_ name:String) {
+        if !retired { UserDefaults.standard.set(value,forKey:prefix+name) }
+    }
+
+    func retire(_ removal:ProfileRemoval) {
+        guard removal.owner == owner else { return }
+        retired = true
+        stopAppearance()
+        removal.clearPreferences(.standard)
+    }
 
     private func persistChoices() {
+        guard !retired else { return }
         let key = prefix + "appearance-pending"
         if let data = changes.persisted { UserDefaults.standard.set(data,forKey:key) }
         else { UserDefaults.standard.removeObject(forKey:key) }
@@ -172,7 +183,7 @@ extension Palette {
     }
 
     func resumeAppearance(_ client:MacClient) {
-        guard changes.pending, !local, !paused, syncTask == nil, retryTask == nil,
+        guard !retired, changes.pending, !local, !paused, syncTask == nil, retryTask == nil,
               client.phase == .ready, client.active, client.account.id == owner else { return }
         let epoch = client.generation
         syncTask = Task { [weak self,weak client] in

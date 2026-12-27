@@ -101,6 +101,19 @@ actor Vault: LocalStorage {
         try bytes.write(to:path, options:.atomic)
     }
     func close() { closed = true }
+    func retire(_ removal:ProfileRemoval) -> Bool {
+        guard owner == removal.owner else { return false }
+        closed = true
+        let id = "account-key-\(owner)"
+        do {
+            // Do not discard a newer key after an account or vault change.
+            if let stored = try Keys.data(id) {
+                guard SymmetricKey(data:stored) == key else { return false }
+                try Keys.forget(id)
+            }
+        } catch { return false }
+        return removal.clearVault(root,namespace:Keys.namespace)
+    }
     func clearMedia() throws {
         guard !closed else { return }
         for path in try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)

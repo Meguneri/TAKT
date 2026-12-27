@@ -194,7 +194,7 @@ private struct MethodForm:View {
                 if !issue.isEmpty { Text(issue).foregroundStyle(.orange).font(.callout) }
                 if risk { Toggle("Понимаю риск и всё равно хочу использовать этот пароль",isOn:$accept) }
                 HStack {
-                    Button("Отмена") { cancel(); done() }
+                    Button("Отмена") { cancel(); done() }.disabled(busy && operation == .delete)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
                     Button(operation == .delete ? ui("Удалить аккаунт") : ui("Продолжить"),role:operation == .delete ? .destructive : nil) {
@@ -217,6 +217,10 @@ private struct MethodForm:View {
             Text("Прежний код восстановления перестанет действовать.").font(.callout)
         case .delete:
             Text("Выйдут все устройства. Ваш профиль будет удалён. Сведения в переписке могут сохраниться у других участников.")
+            Text("После подтверждения сервером с этого Mac удалятся настройки, черновики, очередь и кэш этого профиля. Экспортированные файлы сохранятся.").font(.callout)
+            #if PRIVATE_REVIEW
+            Text("Отдельное хранилище приватных чатов сохранится.").font(.callout)
+            #endif
             TextField(ui("Для подтверждения введите %@", client.account["username"].string),text:$confirmation)
         case .extra:
             Text("Такт отправляет XposedOrNot короткий префикс хеша. Сам пароль и логин туда не передаются. Совпадения возможны и для других паролей.").font(.callout)
@@ -234,7 +238,9 @@ private struct MethodForm:View {
         }
     }
     private func cancel() {
-        task?.cancel()
+        // Once submitted, an irreversible server action cannot be cancelled
+        // by simply closing the sheet. Finish processing its acknowledgement.
+        if operation != .delete || !busy { task?.cancel() }
         task = nil
         old = ""; new = ""; verify = ""; confirmation = ""; recovery = ""; otp = ""; ticket = .none
     }
@@ -256,8 +262,18 @@ private struct MethodForm:View {
                     try await client.api.send("account/password",.post,fields)
                 case .delete:
                     fields["confirmation"] = .text(confirmation)
-                    try await client.api.send("account",.delete,fields)
+                    let app = client.coordinator
+                    let removal = try await client.api.deleteProfile(account:client.account,credentials:fields)
                     client.finish(revoked:false)
+                    if let removal {
+                        client.settings.retire(removal)
+                        let completed = await client.vault.retire(removal)
+                        if !completed, app?.client == nil {
+                            app?.launchNotice = ui("Аккаунт удалён. Не удалось полностью очистить данные этого профиля на Mac.")
+                        }
+                    } else if app?.client == nil {
+                        app?.launchNotice = ui("Сервер не подтвердил удаление. Локальные данные сохранены.")
+                    }
                     return
                 case .recovery:
                     let data = try await client.api.send("account/recovery-code",.post,fields)

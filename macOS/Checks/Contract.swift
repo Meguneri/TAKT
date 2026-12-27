@@ -248,6 +248,27 @@ actor MemoryStorage: LocalStorage {
         } catch is CancellationError {}
         print("Detached old profile OK")
         try await second.send("auth/logout",.post,[:])
+        try await checkProfileRemoval(port:port)
+    }
+
+    static func checkProfileRemoval(port:UInt16) async throws {
+        let api = TaktAPI(fixturePort:port)
+        let fixture = try await api.send("session")
+        try require(fixture["demo_available"].flag && !fixture["authenticated"].flag,"Isolated removal fixture")
+        let username = "localcleanup", password = String.newID
+        try await api.send("auth/register",.post,["username":.text(username),"display_name":"Local fixture",
+                                                "password":.text(password),"source":"macos"])
+        let profile = try await api.send("session")["user"]
+        let credentials:Value = ["confirmation":.text(username),"current_password":.text(password)]
+        do {
+            _ = try await api.deleteProfile(account:profile,credentials:credentials.updated(["current_password":"invalid"]))
+            throw ServiceError("Removal accepted invalid confirmation")
+        } catch let problem as ServiceError where problem.status == 403 {}
+        let stillActive = try await api.state()["current_user"]
+        try require(profile.id > 0 && stillActive.id == profile.id,"Removal refusal preserved account")
+        let confirmation = try await api.deleteProfile(account:profile,credentials:credentials)
+        try require(confirmation?.owner == profile.id,"Removal positively acknowledged")
+        print("Isolated removal refusal and confirmed profile boundary OK")
     }
     #endif
 }

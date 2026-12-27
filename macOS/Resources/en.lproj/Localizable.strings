@@ -14,6 +14,7 @@
 "Адрес чата недоступен. История осталась на устройстве." = "This chat address is unavailable. The history remains on this device.";
 "Аккаунт" = "Account";
 "Аккаунт удалён" = "Account deleted";
+"Аккаунт удалён. Не удалось полностью очистить данные этого профиля на Mac." = "Account deleted. Some local profile data could not be removed from this Mac.";
 "Активность и обращения" = "Activity and cases";
 "Активность считается по уникальным аккаунтам. Тестовые собеседники и ленты исключены." = "Activity counts unique accounts. Test contacts and feeds are excluded.";
 "Активны за 30 дней" = "Active in the last 30 days";
@@ -144,6 +145,7 @@
 "Дальше" = "Later";
 "Данные и память" = "Data and storage";
 "Данные изменились. Обновите чат и проверьте черновик." = "The data changed. Refresh the chat and review your draft.";
+"Данные профиля изменились. Откройте настройки заново." = "Profile changed. Reopen settings.";
 "Действие необратимо." = "This action can’t be undone.";
 "Действия" = "Actions";
 "Действия с чатом" = "Chat actions";
@@ -461,6 +463,7 @@
 "Ответить на фрагмент" = "Reply to selection";
 "Отдельная переписка со сквозным шифрованием. Независимая проверка ещё не завершена. Используйте только тестовые данные." = "A separate chat with end-to-end encryption. Independent review is still pending. Use test data only.";
 "Отдельная фраза от 12 символов" = "Separate passphrase, at least 12 characters";
+"Отдельное хранилище приватных чатов сохранится." = "Separate private chat storage will be kept.";
 "Отклонено" = "Rejected";
 "Отклонить" = "Decline";
 "Отклонить жалобу?" = "Dismiss report?";
@@ -593,6 +596,7 @@
 "Покинуть группу?" = "Leave group?";
 "Понимаю риск и всё равно хочу использовать этот пароль" = "I understand the risk and still want to use this password";
 "Попросите у собеседника запрос на подключение. Позвоните ему для сверки кода." = "Ask for a connection request, then call to compare the code.";
+"После подтверждения сервером с этого Mac удалятся настройки, черновики, очередь и кэш этого профиля. Экспортированные файлы сохранятся." = "After the server confirms deletion, this profile’s settings, drafts, queue and cache will be removed from this Mac. Exported files will be kept.";
 "Последние 7 дней · UTC" = "Last 7 days · UTC";
 "Последние события" = "Recent events";
 "Послушать" = "Play";
@@ -697,6 +701,7 @@
 "Сервер не подтвердил доставку" = "Delivery not confirmed by the server";
 "Сервер не подтвердил звонок" = "The server did not confirm the call";
 "Сервер не подтвердил решение" = "The server did not confirm the decision";
+"Сервер не подтвердил удаление. Локальные данные сохранены." = "The server did not confirm deletion. Local data has been kept.";
 "Сервер не смог подготовить запись" = "The server couldn’t prepare this recording";
 "Сервер пока не предлагает лент" = "No feeds available yet";
 "Сжимать фотографии" = "Compress photos";
