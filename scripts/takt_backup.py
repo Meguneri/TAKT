@@ -271,7 +271,7 @@ def inspect_backup(path, *, scratch, restore=False, expected=None, limit=MAX_EXP
                         require(previous.get(record[0]) == record and
                                 info.header_offset == parent.getinfo(record[0]).header_offset,
                                 "inherited_entry_mismatch")
-            require(version == 45 and all(archive.getinfo(name).header_offset >= source.lengths[0]
+            require(version in (45, 47) and all(archive.getinfo(name).header_offset >= source.lengths[0]
                                          for name in (tm.DATABASE_ARCHIVE_PATH, tm.MANIFEST_ARCHIVE_PATH)),
                     "wrong_delta_snapshot")
         uploads = {name: size for name, size, _ in files[1:]}
