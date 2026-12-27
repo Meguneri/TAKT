@@ -35,6 +35,7 @@ from flask import (
     Response,
     current_app,
     g,
+    has_request_context,
     jsonify,
     make_response,
     redirect,
@@ -57,7 +58,7 @@ from takt_release import client_assets, compute_release
 from takt_downloads import register_download_routes
 from takt_conversation_reads import register_conversation_reads
 from takt_attachment_routes import register_attachment_routes
-from takt_realtime import EventWakeups, RealtimeConnection, RETENTION_SCHEMA
+from takt_realtime import EventWakeups, RealtimeConnection, RealtimeWorker, RETENTION_SCHEMA
 from takt_realtime_routes import register_realtime_routes
 from takt_state_routes import register_state_routes
 from takt_push_delivery import push_delivery_pool
@@ -937,6 +938,7 @@ def consume_rate_limit(
     limit: int,
     window_seconds: int,
     now_seconds: int | None = None,
+    *, commit: bool = True,
 ) -> tuple[bool, int, int]:
     now = int(time.time()) if now_seconds is None else int(now_seconds)
     bucket_start = now - now % window_seconds
@@ -957,7 +959,8 @@ def consume_rate_limit(
             "DELETE FROM api_rate_limits WHERE scope = ? AND subject_hash = ? AND bucket_start < ?",
             (scope, subject_hash, bucket_start - window_seconds),
         )
-    connection.commit()
+    if commit:
+        connection.commit()
     retry_after = max(1, bucket_start + window_seconds - now)
     return count <= limit, max(0, limit - count), retry_after
 
@@ -1123,7 +1126,14 @@ def valid_username(value: str) -> bool:
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
-        connection = sqlite3.connect(str(current_app.config["DATABASE"]), factory=RealtimeConnection)
+        filename = str(current_app.config["DATABASE"])
+        worker = current_app.extensions.get('realtime_worker')
+        if worker and worker.local() and has_request_context() and request.endpoint in worker.routes:
+            g.db_lease, connection = worker.take(filename)
+            if connection is not None:
+                g.db = connection
+                return connection
+        connection = sqlite3.connect(filename, factory=RealtimeConnection)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
@@ -1134,9 +1144,15 @@ def get_db() -> sqlite3.Connection:
     return g.db
 
 
-def close_db(_: BaseException | None = None) -> None:
+def close_db(error: BaseException | None = None) -> None:
     connection = g.pop("db", None)
-    if connection is not None:
+    lease = g.pop("db_lease", None)
+    if connection is None:
+        return
+    worker = current_app.extensions.get('realtime_worker')
+    if lease and worker and worker.local() and error is None:
+        worker.release(lease, connection)
+    else:
         connection.close()
 
 
@@ -1623,14 +1639,18 @@ def reactivate_next_session_inbox(connection: sqlite3.Connection, user_id: int) 
     ).rowcount
 
 
-def session_credentials_revoked(connection: sqlite3.Connection, user_id: int) -> bool:
+def session_binding() -> tuple[str, str]:
+    return hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest(), request_device_id()
+
+
+def session_credentials_revoked(connection: sqlite3.Connection, user_id: int, *, binding: tuple[str, str] | None = None) -> bool:
     """Recheck an in-flight request without renewing or changing its session."""
-    token_hash = hashlib.sha256(str(session.get("csrf_token", "")).encode()).hexdigest()
+    token_hash, device_id = binding or session_binding()
     return connection.execute(
         """SELECT 1 FROM account_security WHERE user_id=? AND deleted_at IS NOT NULL
            UNION ALL SELECT 1 FROM app_session_bindings WHERE token_hash=? AND user_id=? AND revoked_at IS NOT NULL
            UNION ALL SELECT 1 FROM app_sessions WHERE id=? AND user_id=? AND revoked_at IS NOT NULL LIMIT 1""",
-        (user_id, token_hash, user_id, request_device_id(), user_id),
+        (user_id, token_hash, user_id, device_id, user_id),
     ).fetchone() is not None
 
 
@@ -2477,6 +2497,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return compressed_static(f'packs/hots/{filename}')
 
     app.extensions['event_wakeups'] = EventWakeups()
+    app.extensions['realtime_worker'] = RealtimeWorker.detect()
     app.extensions['breach_start_lock'] = threading.Lock()
     app.extensions['feed_poller_start_lock'] = threading.Lock()
     original_static = app.view_functions['static']
@@ -2604,6 +2625,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def assign_request_id() -> None:
         g.request_id = normalize_request_id(request.headers.get("X-Request-ID"))
 
+    def charge_realtime_limits(items):
+        connection = get_db()
+        try:
+            decisions = [consume_rate_limit(connection, *params, commit=False) for params in items]
+            connection.commit()
+            return decisions
+        except BaseException:
+            connection.rollback()
+            raise
+
     @app.before_request
     def limit_authenticated_mutations() -> tuple[Response, int] | None:
         if request.method in {"GET", "HEAD", "OPTIONS"} or not request.path.startswith("/api/"):
@@ -2626,6 +2657,11 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             scope, limit, window = "invite", int(app.config["RATE_LIMIT_INVITES"]), int(app.config["RATE_LIMIT_INVITE_WINDOW"])
         elif request.path == "/api/support" or re.fullmatch(r"/api/messages/\d+/reports", request.path):
             scope, limit, window = "report", 12, 3600
+        worker = app.extensions['realtime_worker']
+        if worker and worker.local() and request.endpoint in {'api_send_message', 'api_delivery'}:
+            item = (scope, f"user:{user_id}", max(1, limit), max(1, window), int(time.time()))
+            allowed, remaining, retry_after = worker.batch('quota', item, charge_realtime_limits)
+            return None if allowed else rate_limit_response(limit, remaining, retry_after)
         return enforce_request_limit(scope, f"user:{user_id}", limit, window)
 
     @app.after_request
@@ -3746,7 +3782,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         return jsonify({"chat": chat_for_user(connection, row, user_id)})
 
     register_realtime_routes(
-        app, login_required=login_required, csrf_required=csrf_required, current_user_id=current_user_id,
+        app, release_poll=close_db, session_binding=session_binding, login_required=login_required, csrf_required=csrf_required, current_user_id=current_user_id,
         get_db=get_db, session_credentials_revoked=session_credentials_revoked,
         request_supports_feeds=request_supports_feeds, utc_now=utc_now, record_delivery_latency_batch=record_delivery_latency_batch,
         user_is_online=user_is_online, emit_presence_event=emit_presence_event, require_membership=require_membership,

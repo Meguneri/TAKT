@@ -7,79 +7,28 @@ from datetime import UTC, datetime, timedelta
 
 from flask import Flask, Response, jsonify, request, session
 
+import takt_chat_access
+
 
 def register_realtime_routes(
-    app: Flask, *, login_required, csrf_required, current_user_id, get_db, session_credentials_revoked,
+    app: Flask, *, release_poll, session_binding, login_required, csrf_required, current_user_id, get_db, session_credentials_revoked,
     request_supports_feeds, utc_now, record_delivery_latency_batch, user_is_online, emit_presence_event,
     require_membership, feed_write_response, blocked_response, emit_chat_event,
 ) -> None:
-    @app.get("/api/events")
-    @login_required
-    def api_events() -> Response | tuple[Response, int]:
-        user_id, connection = int(current_user_id()), get_db()
-        supports_feeds = request_supports_feeds()
-        after = max(0, request.args.get("after", default=0, type=int) or 0)
-        wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
-        deadline = time.monotonic() + wait_ms / 1000
-        rows: list[sqlite3.Row] = []
-        with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
-            while True:
-                # A long poll may have been waiting when another device revoked
-                # its credentials. Do not expose events that arrived afterwards.
-                if session_credentials_revoked(connection, user_id):
-                    return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-                rows = connection.execute(
-                    "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
-                    "EXISTS(SELECT 1 FROM chat_members cm WHERE cm.chat_id = e.chat_id AND cm.user_id = e.user_id "
-                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL) AS chat_access, "
-                    "EXISTS(SELECT 1 FROM chats c WHERE c.id = e.chat_id AND c.feed_key IS NOT NULL) AS feed_chat "
-                    "FROM realtime_events e WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100",
-                    (user_id, after),
-                ).fetchall()
-                remaining = deadline - time.monotonic()
-                if rows or remaining <= 0:
-                    break
-                wakeup.wait(min(2, remaining))
-                wakeup.clear()
-        events = []
-        for row in rows:
-            event = dict(row)
-            access = event.pop("chat_access")
-            feed_chat = event.pop("feed_chat")
-            if feed_chat and not supports_feeds:
-                # Advance the raw event cursor without exposing a new chat to an old client.
-                continue
-            if row["chat_id"] is not None and not access:
-                # Retain the cursor, never the revoked chat's queued plaintext.
-                event.update(kind="chat", payload={"action": "access-revoked"})
-                events.append(event)
-                continue
-            try:
-                payload = json.loads(row["payload"] or "{}")
-                if not isinstance(payload, dict):
-                    raise ValueError("Event payload must be an object")
-                event["payload"] = payload
-            except (ValueError, TypeError):
-                # Recover events written by older releases that cut JSON at
-                # 12 KB. Keep the cursor and chat so clients can reconcile it.
-                event.update(kind="chat", payload={"action": "resync", "requires_history": True})
-            events.append(event)
-        if session_credentials_revoked(connection, user_id):
-            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        message_ids = {
-            event["payload"]["message_id"] for event in events
-            if event["kind"] == "message" and isinstance(event["payload"].get("message_id"), int)
-        }
+    def confirm_delivery(connection, user_id, message_ids, supports_feeds):
         if message_ids:
+            # Re-check membership in the write itself. An event may predate a
+            # removal, history restriction or deletion, and receipts can retry.
             delivered_at = utc_now()
-            # The event page is bounded at 100 rows. Use one update and emit
-            # receipts only for the messages this transaction just delivered.
             placeholders = ",".join("?" for _ in message_ids)
             delivered_rows = connection.execute(
                 f"UPDATE messages SET delivered_at = ? WHERE id IN ({placeholders}) "
-                "AND sender_id != ? AND delivered_at IS NULL "
+                "AND sender_id != ? AND delivered_at IS NULL AND deleted_at IS NULL "
+                "AND EXISTS (SELECT 1 FROM chat_members cm JOIN chats c ON c.id=cm.chat_id "
+                "WHERE cm.user_id=? AND cm.chat_id=messages.chat_id AND cm.removed_at IS NULL "
+                "AND cm.trashed_at IS NULL AND messages.id>cm.history_after AND (? OR c.feed_key IS NULL)) "
                 "RETURNING id, sender_id, chat_id, created_at",
-                [delivered_at, *message_ids, user_id],
+                [delivered_at, *message_ids, user_id, user_id, supports_feeds],
             ).fetchall()
             if delivered_rows:
                 record_delivery_latency_batch(connection, [row["created_at"] for row in delivered_rows], delivered_at)
@@ -92,14 +41,150 @@ def register_realtime_routes(
                         for row in delivered_rows
                     ],
                 )
+
+    def write_receipts(items):
+        connection = get_db()
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            accepted = []
+            for user_id, binding, ids, feeds in items:
+                # Every queued device gets its own in-transaction revocation
+                # check. The leader's login cannot authorize another session.
+                allowed = not session_credentials_revoked(connection, user_id, binding=binding)
+                if allowed:
+                    confirm_delivery(connection, user_id, ids, feeds)
+                accepted.append(allowed)
+            connection.commit()
+            return accepted
+        except BaseException:
+            connection.rollback()
+            raise
+
+    @app.post("/api/delivery")
+    @login_required
+    @csrf_required
+    def api_delivery() -> Response | tuple[Response, int]:
+        payload = request.get_json(silent=True)
+        ids = payload.get("message_ids") if isinstance(payload, dict) else None
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
+                or any(type(mid) is not int or not 0 < mid < 2**53 for mid in ids)):
+            return jsonify({"error": "Некорректный список сообщений"}), 400
+        item = (int(current_user_id()), session_binding(), set(ids), request_supports_feeds())
+        worker = app.extensions.get('realtime_worker')
+        if worker and worker.local():
+            release_poll()
+            allowed = worker.batch('delivery', item, write_receipts, weight=len(ids))
+        else:
+            allowed = write_receipts([item])[0]
+        if not allowed:
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        # Do not reveal whether an id exists, belongs to another chat or has
+        # already been acknowledged by a different device.
+        return jsonify({"ok": True})
+
+    @app.get("/api/events")
+    @login_required
+    def api_events() -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        supports_feeds = request_supports_feeds()
+        client_receipt = request.args.get("receipt") == "client-v1"
+        after = min(2**53 - 1, max(0, request.args.get("after", default=0, type=int) or 0))
+        wait_ms = min(25000, max(0, request.args.get("wait", default=20000, type=int) or 0))
+        deadline = time.monotonic() + wait_ms / 1000
+        rows: list[sqlite3.Row] = []
+        with app.extensions['event_wakeups'].subscribe(user_id) as wakeup:
+            while True:
+                # A long poll may have been waiting when another device revoked
+                # its credentials. Do not expose events that arrived afterwards.
+                if session_credentials_revoked(connection, user_id):
+                    return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+                rows = connection.execute(
+                    "SELECT e.id, e.chat_id, e.kind, e.payload, e.created_at, "
+                    "cm.history_after, cm.events_after, c.feed_key IS NOT NULL AS feed_chat "
+                    "FROM realtime_events e LEFT JOIN chats c ON c.id=e.chat_id "
+                    "LEFT JOIN chat_members cm ON cm.chat_id=e.chat_id AND cm.user_id=e.user_id "
+                    "AND cm.trashed_at IS NULL AND cm.removed_at IS NULL "
+                    "WHERE e.user_id = ? AND e.id > ? ORDER BY e.id LIMIT 100",
+                    (user_id, after),
+                ).fetchall()
+                remaining = deadline - time.monotonic()
+                if rows or remaining <= 0:
+                    break
+                # No session lock, cursor or transaction needs to stay open
+                # during a long poll. Revalidate credentials after every wake.
+                if app.extensions.get('realtime_worker'):
+                    release_poll()
+                wakeup.wait(min(2, remaining))
+                wakeup.clear()
+                connection = get_db()
+        # Read the low watermark *after* reading the page. A concurrent trim
+        # can then cause a harmless resync, never a silently skipped prefix.
+        offset = connection.execute(
+            "SELECT deleted_through FROM realtime_offsets WHERE user_id=?", (user_id,)
+        ).fetchone()
+        floor = int(offset[0]) if offset else 0
+        stale = after < floor
+        events = []
+        if stale:
+            rows = []
+            if not client_receipt:
+                # 0.8.209 understands ordinary chat invalidations. Ask it to
+                # refresh state and recent windows, then replay retained pages.
+                chats = connection.execute(
+                    "SELECT c.id FROM chat_members cm JOIN chats c ON c.id=cm.chat_id "
+                    "WHERE cm.user_id=? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL "
+                    "AND (? OR c.feed_key IS NULL) ORDER BY c.id DESC LIMIT 100",
+                    (user_id, supports_feeds),
+                ).fetchall()
+                now = utc_now()
+                events = [{"id": floor, "kind": "chat", "chat_id": chat[0], "created_at": now,
+                           "payload": {"action": "resync", "requires_history": True}}
+                          for chat in chats or [(None,)]]
+        for row in rows:
+            event = dict(row)
+            history_after = event.pop("history_after")
+            events_after = event.pop("events_after")
+            feed_chat = event.pop("feed_chat")
+            if feed_chat and not supports_feeds:
+                # Advance the raw event cursor without exposing a new chat to an old client.
+                continue
+            if events_after is not None and row["id"] <= events_after:
+                continue  # An earlier membership cannot revoke the new one.
+            if row["chat_id"] is not None and events_after is None:
+                # Retain the cursor, never the revoked chat's queued plaintext.
+                event.update(kind="chat", payload={"action": "access-revoked"})
+                events.append(event)
+                continue
+            try:
+                payload = json.loads(row["payload"] or "{}")
+                if not isinstance(payload, dict):
+                    raise ValueError("Event payload must be an object")
+                if history_after and type(payload.get("message_id")) is int and payload["message_id"] <= history_after:
+                    continue
+                event["payload"] = payload
+            except (ValueError, TypeError):
+                # Recover events written by older releases that cut JSON at
+                # 12 KB. Keep the cursor and chat so clients can reconcile it.
+                event.update(kind="chat", payload={"action": "resync", "requires_history": True})
+            events.append(event)
+        if session_credentials_revoked(connection, user_id):
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        message_ids = {
+            event["payload"]["message_id"] for event in events
+            if event["kind"] == "message" and type(event["payload"].get("message_id")) is int
+            and 0 < event["payload"]["message_id"] < 2**53
+        }
+        if not client_receipt and message_ids:
+            confirm_delivery(connection, user_id, message_ids, supports_feeds)
             connection.commit()
         latest_row = connection.execute(
             "SELECT COALESCE(MAX(id), 0) AS id FROM realtime_events WHERE user_id = ?", (user_id,)
         ).fetchone()
         if session_credentials_revoked(connection, user_id):
             return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        response = jsonify({"events": events, "cursor": int(rows[-1]["id"]) if rows else after,
-                            "latest_cursor": int(latest_row["id"]), "connected": True})
+        cursor = int(rows[-1]["id"]) if rows else max(after, floor)
+        response = jsonify({"events": events, "cursor": cursor, "latest_cursor": int(latest_row["id"]),
+                            "connected": True, "resync_required": stale, "receipt": "client-v1"})
         # Event cursors are user-specific and the same URL is intentionally
         # reused until an event arrives. Cellular proxies must never replay an
         # earlier empty long-poll response.
@@ -149,6 +234,8 @@ def register_realtime_routes(
         user_id, connection = int(current_user_id()), get_db()
         if not require_membership(connection, chat_id, user_id):
             return jsonify({"error": "Диалог не найден"}), 404
+        if not takt_chat_access.require_write(connection, chat_id, user_id):
+            return jsonify({"error": "Отправка сообщений ограничена", "code": "CHAT_RESTRICTED"}), 403
         if readonly := feed_write_response(connection, chat_id):
             return readonly
         if blocked := blocked_response(connection, chat_id, user_id):

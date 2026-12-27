@@ -1,6 +1,8 @@
 """Wake local long polls after commit; periodic reads cover other processes."""
 from contextlib import contextmanager
+import os
 import sqlite3
+import sys
 import threading
 
 
@@ -40,6 +42,89 @@ BEGIN
     );
 END;
 """
+
+
+class RealtimeWorker:
+    """A single gevent worker can reuse an idle connection between requests.
+
+    There is never a shared *active* connection, and no pool for threaded
+    servers, a different process, migrations or arbitrary API handlers.
+    """
+    routes = frozenset({'api_events', 'api_delivery', 'api_send_message', 'api_state', 'api_messages'})
+
+    @classmethod
+    def detect(cls):
+        monkey = sys.modules.get('gevent.monkey')
+        return cls() if monkey and monkey.is_module_patched('socket') else None
+
+    def __init__(self):
+        self.owner = (os.getpid(), threading.get_native_id())
+        self.idle = None
+        self.pending = {}
+
+    def local(self):
+        return self.owner == (os.getpid(), threading.get_native_id())
+
+    def take(self, filename):
+        # A replaced database must never serve a request from the previous file.
+        info = os.stat(filename)
+        key = (filename, info.st_dev, info.st_ino)
+        idle, self.idle = self.idle, None
+        if idle:
+            old, connection = idle
+            if old == key:
+                return key, connection
+            connection.close()
+        return key, None
+
+    def release(self, key, connection):
+        if self.idle is not None:
+            connection.close()
+            return
+        connection.rollback()  # also forget uncommitted event wakeups
+        self.idle = (key, connection)
+
+    def close(self):
+        if self.idle:
+            self.idle[1].close()
+            self.idle = None
+
+    def batch(self, operation, item, write, *, weight=1):
+        """Coalesce independent counters or receipts, never message sends.
+
+        All waiters receive their own result and only after the writer commits.
+        A failed/aborted writer fails the entire group rather than admitting
+        an uncounted request or reporting a receipt that did not persist.
+        """
+        import gevent
+        from gevent.event import AsyncResult
+
+        batch = self.pending.get(operation)
+        if batch and batch[0] + weight <= 128:
+            answer = AsyncResult()
+            jobs = batch[1]
+            jobs.append((item, answer))
+            self.pending[operation] = (batch[0] + weight, jobs)
+            return answer.get()
+        jobs = [(item, None)]
+        self.pending[operation] = (weight, jobs)
+        try:
+            # No transaction or SQLite writer lock is held during this yield.
+            gevent.sleep(.002)
+            if self.pending.get(operation, (0, None))[1] is jobs:
+                del self.pending[operation]
+            decisions = write([params for params, _ in jobs])
+            if len(decisions) != len(jobs):
+                raise RuntimeError('Incomplete realtime batch')
+        except BaseException:
+            if self.pending.get(operation, (0, None))[1] is jobs:
+                del self.pending[operation]
+            for _, answer in jobs[1:]:
+                answer.set_exception(RuntimeError('Realtime batch failed'))
+            raise
+        for (_, answer), decision in zip(jobs[1:], decisions[1:]):
+            answer.set(decision)
+        return decisions[0]
 
 
 class EventWakeups:
