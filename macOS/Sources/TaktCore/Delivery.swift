@@ -140,6 +140,7 @@ extension Workspace {
                 do {
                     try await waitForWrites()
                     guard maySend(item) else { throw CancellationError() }
+                    let timing = supportTimings.begin(.acknowledgement)
                     let message = try await api.sendMessage(item,load:{ [disk] file in
                         guard let bytes = try await disk.read("blob-" + file.id) else {
                             throw ServiceError(ui("Не удалось открыть вложение"))
@@ -148,7 +149,8 @@ extension Workspace {
                     },progress:{ [weak self] n,total in
                         await self?.markProgress(item.id,n * 100 / total)
                     })
-                    guard item.owner == account.id else { return }
+                    guard item.owner == account.id, !Task.isCancelled else { return }
+                    supportTimings.finish(timing)
                     if selected == item.chat && item.visible(in:current) { chat.replace(message) }
                     sending.remove(item.id)
                     transfer[item.id] = nil

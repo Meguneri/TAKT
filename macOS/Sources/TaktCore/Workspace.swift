@@ -65,6 +65,7 @@ public struct Notice: Sendable {
     public var generation: Int { epoch }
 
     var epoch = 0
+    var supportTimings = SupportTimings()
     var selection = 0
     var cursor = 0
     var refreshTicket = 0
@@ -134,6 +135,7 @@ public struct Notice: Sendable {
     public func finish(revoked: Bool) {
         guard phase != .ended else { return }
         epoch += 1
+        supportTimings.clear()
         selection += 1
         cancelJobs()
         phase = .ended
@@ -292,6 +294,7 @@ public struct Notice: Sendable {
         let ticket = selection, id = selected, channel = current
         pageTicket += 1
         let serial = pageTicket
+        let timing = supportTimings.begin(.history)
         let data = try await api.history(id,at:position)
         guard ticket == selection, serial == pageTicket else { return }
         guard channel.sameAdmission(as:current), current.sameAdmission(as:data["chat"]) else {
@@ -301,6 +304,7 @@ public struct Notice: Sendable {
         var page = replacing ? Conversation(id) : chat
         guard page.apply(data,at:position) else { throw ServiceError(ui("Не удалось обновить историю")) }
         chat = page
+        supportTimings.finish(timing)
         acceptDelivery(data["messages"].items.filter {
             !$0.mine && !$0.deleted && !$0["delivered_at"].present && !$0["read_at"].present
         }.map(\.id))

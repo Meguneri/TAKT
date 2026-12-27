@@ -196,6 +196,8 @@
 "Завершить сеанс?" = "End session?";
 "Завтра в 9" = "Tomorrow at 9";
 "Загрузить ещё" = "Load more";
+"Загрузка истории" = "Loading chat history";
+"Задержки на Mac за последнюю минуту" = "Mac timings in the last minute";
 "Закрепить" = "Pin";
 "Закреплено · %@" = "Pinned · %@";
 "Закреплённые" = "Pinned";
@@ -493,6 +495,7 @@
 "Отправить обращение" = "Submit case";
 "Отправить удаление всем участникам?" = "Send the deletion to all chat members?";
 "Отправка" = "Sending";
+"Отправка до ответа сервера" = "Sending until server response";
 "Отправленное ранее сообщение может уже быть доставлено." = "A message sent earlier may have already arrived.";
 "Отправлено" = "Sent";
 "Отправлять по Return" = "Send with Return";
@@ -595,6 +598,7 @@
 "Приглашения" = "Invites";
 "Прикрепить файл" = "Attach file";
 "Прикрепить файлы" = "Attach files";
+"Приложить замеры задержек" = "Include timing measurements";
 "Приложить снимок" = "Attach screenshot";
 "Применить" = "Apply";
 "Принятые" = "Accepted";
@@ -736,6 +740,7 @@
 "Создать ссылку на 7 дней" = "Create a 7-day link";
 "Создать тему" = "Create theme";
 "Создать хранилище" = "Create vault";
+"Сократите описание или уберите замеры." = "Shorten the description or remove the measurements.";
 "Сообщение" = "Message";
 "Сообщение или файл" = "Message or file";
 "Сообщение недоступно" = "Message unavailable";
@@ -893,7 +898,9 @@
 "имя логин фото аватар состояние переключить выйти" = "name login photo avatar status switch sign out";
 "клавиатура перевод орфография грамотность" = "keyboard translation spelling spell check";
 "кэш память видео качество" = "cache storage memory video quality";
+"максимум %@ мс" = "maximum %@ ms";
 "микрофон голос камера входящие" = "microphone voice camera incoming";
+"операций %@" = "operations %@";
 "очистить восстановить диалоги" = "clear restore chats";
 "сеансы компьютеры сессии" = "sessions computers devices";
 "цвет размер обои фон масштаб яркость тема светлая тёмная" = "color size wallpaper background scale brightness theme light dark";

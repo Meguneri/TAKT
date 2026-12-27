@@ -77,6 +77,7 @@ extension Workspace {
     public func setActive(_ value: Bool) {
         guard phase != .ended, active != value else { return }
         active = value
+        supportTimings.setForeground(value)
         if !value { stopTyping() }
         else { flush() }
         Task { [weak self] in await self?.heartbeat() }

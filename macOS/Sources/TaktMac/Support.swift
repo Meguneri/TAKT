@@ -42,10 +42,15 @@ struct SupportSettings:View {
     @State private var attachment:Upload?
     @State private var preview:NSImage?
     @State private var pending = false
+    @State private var timings = ""
+    @State private var attachTimings = false
+    private var submission: String {
+        SupportDetails.compose(details,kind:kind,snapshot:timings,include:attachTimings)
+    }
     @State private var result = ""
     private var version:String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "" }
     private var valid:Bool {
-        (kind != "account" || !subject.trimmed.isEmpty) && (1...2000).contains(details.trimmed.unicodeScalars.count) && !pending
+        (kind != "account" || !subject.trimmed.isEmpty) && (1...2000).contains(submission.unicodeScalars.count) && !pending
     }
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -62,7 +67,17 @@ struct SupportSettings:View {
             HStack {
                 Button("Приложить снимок") { choose() }
                 Spacer()
-                Text("\(details.unicodeScalars.count) / 2000").font(.caption).monospacedDigit()
+                Text("\(submission.unicodeScalars.count) / 2000").font(.caption).monospacedDigit()
+            }
+            if kind == "bug", !timings.isEmpty {
+                Toggle("Приложить замеры задержек",isOn:$attachTimings)
+                if attachTimings {
+                    Text(verbatim:timings).font(.caption).monospacedDigit().textSelection(.enabled)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            if submission.unicodeScalars.count > 2000 {
+                Text("Сократите описание или уберите замеры.").font(.caption).foregroundStyle(.red)
             }
             if let preview {
                 HStack {
@@ -78,6 +93,8 @@ struct SupportSettings:View {
             }
             if !result.isEmpty { Text(result).textSelection(.enabled) }
         }.disabled(pending)
+            .onAppear { timings = client.supportSnapshot() }
+            .onChange(of:kind) { _,_ in attachTimings = false }
     }
     private func choose() {
         let picker = NSOpenPanel()
@@ -106,13 +123,15 @@ struct SupportSettings:View {
         guard valid else { return }
         pending = true
         result = ""
-        let data:Value = ["kind":.text(kind),"details":.text(details.trimmed),"platform":"macos",
+        let data:Value = ["kind":.text(kind),"details":.text(submission),"platform":"macos",
             "version":.text(version),"subject":.text(kind == "account" ? subject.trimmed : "")]
         Task {
             defer { pending = false }
             do {
                 let reply = try await client.api.send("support",.post,data,files:attachment.map { [$0] } ?? [])
                 details = ""; subject = ""; attachment = nil; preview = nil
+                attachTimings = false
+                timings = client.supportSnapshot()
                 result = ui("Обращение №%@ отправлено", reply.id)
             } catch { result = error.localizedDescription }
         }
