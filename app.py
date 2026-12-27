@@ -307,6 +307,7 @@ CREATE TABLE IF NOT EXISTS native_push_subscriptions (
     token TEXT NOT NULL UNIQUE,
     refresh_secret_hash TEXT NOT NULL,
     read_sync INTEGER NOT NULL DEFAULT 0,
+    call_alerts INTEGER NOT NULL DEFAULT 0,
     refresh_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     last_used_at TEXT NOT NULL,
@@ -1360,6 +1361,7 @@ def init_database(app: Flask) -> None:
             connection.execute(statement)
         migrate_database(connection)
         takt_push_queue.ensure_schema(connection)
+        takt_calls.ensure_schema(connection)
         for statement in sql_statements(RETENTION_SCHEMA):
             connection.execute(statement)
         had_search_index = connection.execute("SELECT 1 FROM sqlite_schema WHERE name = 'message_search'").fetchone()
@@ -2047,13 +2049,18 @@ def send_fcm_push(config: dict[str, Any], token: str, payload: dict[str, Any]) -
     if not valid_fcm_token(token):
         raise ValueError("Invalid FCM token")
     data = {str(key): str(value) for key, value in payload.items() if value is not None}
+    if data.get("type") in {"call_ring", "call_cancel"}:
+        collapse_key = f"call-{data['alert_id']}"
+    else:
+        category = {"read_sync": "read", "reaction": "reaction"}.get(data.get("type"), "chat")
+        collapse_key = f"{category}-{data.get('chat_id', 'general')}"
     message = firebase_messaging.Message(
         token=token,
         data=data,
         android=firebase_messaging.AndroidConfig(
             priority="high",
             ttl=timedelta(seconds=max(0, min(86400, int(config.get("PUSH_TTL_SECONDS", 86400))))),
-            collapse_key=f"{'read' if data.get('type') == 'read_sync' else 'reaction' if data.get('type') == 'reaction' else 'chat'}-{data.get('chat_id', 'general')}",
+            collapse_key=collapse_key,
         ),
     )
     firebase_messaging.send(message, app=firebase_app_for_config(config))
@@ -2358,6 +2365,14 @@ def schedule_notification_read_sync(config: dict[str, Any], user_id: int, chat_i
     snapshot = {"DATABASE": str(config["DATABASE"]), "FCM_SERVICE_ACCOUNT_B64": str(config.get("FCM_SERVICE_ACCOUNT_B64") or "")}
     threading.Thread(target=deliver_notification_read_sync, args=(snapshot, user_id, chat_id, read_through),
                      name=f"takt-read-sync-{chat_id}", daemon=True).start()
+
+
+def start_call_alerts(config, *, wake=False):
+    if config.get("TESTING") or not fcm_configured(config):
+        return
+    snapshot = {key: config.get(key) for key in ("DATABASE", "FCM_SERVICE_ACCOUNT_B64")}
+    takt_push_queue.start(str(config["DATABASE"]), lambda job: takt_calls.deliver_alert(
+        snapshot, job, send=send_fcm_push, quiet_hours_active=quiet_hours_active), wake=wake, call_alerts=True)
 
 
 def start_push_queue(config, *, wake=False):
@@ -3178,17 +3193,35 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         connection.execute(
             """
             INSERT INTO native_push_subscriptions
-              (user_id, device_id, platform, token, refresh_secret_hash, read_sync, created_at, last_used_at)
-            VALUES (?, ?, 'android', ?, ?, ?, ?, ?)
+              (user_id, device_id, platform, token, refresh_secret_hash, read_sync, call_alerts, created_at, last_used_at)
+            VALUES (?, ?, 'android', ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, platform) DO UPDATE SET
               user_id = excluded.user_id, token = excluded.token, refresh_secret_hash = excluded.refresh_secret_hash, read_sync = excluded.read_sync,
-              refresh_version = 0,
+              call_alerts = excluded.call_alerts, refresh_version = 0,
               last_used_at = excluded.last_used_at
             """,
-            (user_id, device_id, token, refresh_secret_hash, int(payload.get("read_sync") is True), now, now),
+            (user_id, device_id, token, refresh_secret_hash, int(payload.get("read_sync") is True),
+             int(payload.get("call_alerts") is True), now, now),
         )
         connection.commit()
-        return jsonify({"ok": True, "enabled": True, "registration_key": refresh_secret})
+        return jsonify({"ok": True, "enabled": True, "registration_key": refresh_secret, "device_id": device_id})
+
+    @app.post("/api/push/native/call-alert")
+    def api_confirm_call_alert() -> Response | tuple[Response, int]:
+        # An opaque per-device wakeup only. Call actions, ICE and signalling
+        # still require a signed-in participant and use the normal call routes.
+        if limited := enforce_request_limit("call-alert", client_network_address(), 120, 60):
+            return limited
+        payload = request.get_json(silent=True)
+        result = None
+        if isinstance(payload, dict):
+            alert_id, device_id = str(payload.get("alert_id", "")), str(payload.get("device_id", ""))
+            if re.fullmatch(r"[0-9a-f]{32}", alert_id) and re.fullmatch(r"[A-Za-z0-9_-]{16,80}", device_id):
+                result = takt_calls.confirm_alert(get_db(), alert_id, device_id, quiet_hours_active)
+        response = jsonify(result or {})
+        response.status_code = 200 if result else 404
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.post("/api/push/native/refresh")
     def api_refresh_native_push_subscription() -> Response | tuple[Response, int]:
@@ -3744,6 +3777,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         session.clear()
         return jsonify({"ok": True})
 
+    def end_open_calls(connection, chat_id, now):
+        for prior in connection.execute(
+            "SELECT id FROM calls WHERE chat_id=? AND status IN ('ringing','active')", (chat_id,),
+        ).fetchall():
+            connection.execute("DELETE FROM call_signals WHERE call_id=?", (prior["id"],))
+            emit_chat_event(connection, chat_id, "call", {"call_id":prior["id"], "status":"ended"})
+        connection.execute("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')", (now, chat_id))
+
     def expire_calls(connection: sqlite3.Connection, user_id: int, call_id: str | None = None) -> None:
         if takt_calls.expire(connection, user_id, call_id=call_id, prefix=CALL_EVENT_PREFIX,
                              notify=notify_chat_members, emit=emit_chat_event):
@@ -3870,12 +3911,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             action = "unblocked"
         if changed:
             for chat in chats:
+                if action == "blocked":
+                    end_open_calls(connection, int(chat["id"]), now)
                 cursor = connection.execute(
                     "INSERT INTO messages (chat_id, sender_id, body, kind, client_id, created_at) VALUES (?, ?, ?, 'system', ?, ?)",
                     (int(chat["id"]), user_id, f"{BLOCK_EVENT_PREFIX}{user_id}:{action}", f"block-{user_id}-{profile_user_id}-{action}-{now}", now),
                 )
                 notify_chat_members(connection, int(chat["id"]), int(cursor.lastrowid), user_id, now)
         connection.commit()
+        if changed and action == "blocked":
+            start_call_alerts(app.config, wake=True)
         return jsonify({"ok": True, "changed": bool(changed), **block_state(connection, user_id, profile_user_id)})
 
     @app.post("/api/chats")
@@ -4480,15 +4525,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if count != 2:
             return jsonify({"error": "В beta звонки доступны в личных чатах"}), 409
         call_id, now = str(uuid.uuid4()), utc_now()
-        for prior in connection.execute(
-            "SELECT id FROM calls WHERE chat_id=? AND status IN ('ringing','active')", (chat_id,),
-        ).fetchall():
-            connection.execute("DELETE FROM call_signals WHERE call_id=?", (prior["id"],))
-            emit_chat_event(connection, chat_id, "call", {"call_id":prior["id"], "status":"ended"})
-        connection.execute("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')", (now, chat_id))
+        end_open_calls(connection, chat_id, now)
         connection.execute("INSERT INTO calls (id, chat_id, initiator_id, mode, status, created_at) VALUES (?, ?, ?, ?, 'ringing', ?)", (call_id, chat_id, user_id, mode, now))
+        if fcm_configured(app.config):
+            takt_calls.enqueue_alerts(connection, call_id, quiet_hours_active)
         emit_chat_event(connection, chat_id, "call", {"call_id": call_id, "status": "ringing", "mode": mode, "initiator_id": user_id}, user_id)
         connection.commit()
+        start_call_alerts(app.config, wake=True)
         return jsonify({"call": {"id": call_id, "chat_id": chat_id, "initiator_id": user_id, "mode": mode, "status": "ringing", "created_at": now, "ring_timeout": takt_calls.RING_SECONDS, "ice_routes": True}}), 201
 
     def call_for_user(connection: sqlite3.Connection, call_id: str, user_id: int) -> sqlite3.Row | None:
@@ -4563,6 +4606,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             connection.execute("DELETE FROM call_signals WHERE call_id=?", (call_id,))
         emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "status": status}, user_id)
         connection.commit()
+        if call["status"] == "ringing":
+            start_call_alerts(app.config, wake=True)
         return jsonify({"ok": True, "status": status})
 
     @app.route("/api/calls/<call_id>/signals", methods=["GET", "POST"])
@@ -4616,6 +4661,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @app.before_request
     def start_push_background_work() -> None:
         start_push_queue(app.config)
+        start_call_alerts(app.config)
 
     @app.before_request
     def start_password_monitor() -> None:

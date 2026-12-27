@@ -7,7 +7,10 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+
+import takt_push_queue as queue
 
 RING_SECONDS = 60
 CREDENTIAL_SECONDS = 3600
@@ -17,6 +20,126 @@ _URL = re.compile(
     r"(?::([0-9]{1,5}))?(?:\?transport=(udp|tcp))?", re.ASCII
 )
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def ensure_schema(connection):
+    """A call has its own deadline and must never wait behind message retries."""
+    if "call_alerts" not in {row[1] for row in connection.execute("PRAGMA table_info(native_push_subscriptions)")}:
+        connection.execute("ALTER TABLE native_push_subscriptions ADD COLUMN call_alerts INTEGER NOT NULL DEFAULT 0")
+    connection.execute("""CREATE TABLE IF NOT EXISTS call_push_deliveries (
+        id INTEGER PRIMARY KEY,
+        call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+        subscription_id INTEGER NOT NULL REFERENCES native_push_subscriptions(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        device_id TEXT NOT NULL,
+        alert_id TEXT NOT NULL UNIQUE,
+        cancelled INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending'
+            CHECK(status IN ('pending', 'leased', 'sent', 'skipped', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        available_at REAL NOT NULL,
+        expires_at REAL NOT NULL,
+        lease_until REAL NOT NULL DEFAULT 0,
+        lease_token TEXT,
+        last_error TEXT NOT NULL DEFAULT '',
+        UNIQUE(call_id, subscription_id)
+    )""")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_call_push_expiry ON call_push_deliveries(expires_at)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_call_push_device ON call_push_deliveries(subscription_id)")
+    # Invalidate any in-flight lease before the caller commits the new state.
+    # A worker returning late cannot acknowledge or retry over the cancellation.
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS trg_stop_call_alerts
+        AFTER UPDATE OF status ON calls WHEN OLD.status='ringing' AND NEW.status!='ringing'
+        BEGIN
+            DELETE FROM call_push_deliveries WHERE call_id=NEW.id AND (attempts=0 OR status='skipped');
+            UPDATE call_push_deliveries SET cancelled=1, status='pending', attempts=0,
+                available_at=0, lease_until=0, lease_token=NULL, last_error='' WHERE call_id=NEW.id;
+        END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS trg_revoke_call_alerts
+        AFTER UPDATE OF user_id,device_id,call_alerts ON native_push_subscriptions
+        WHEN OLD.user_id!=NEW.user_id OR OLD.device_id!=NEW.device_id OR NEW.call_alerts!=1
+        BEGIN
+            DELETE FROM call_push_deliveries WHERE subscription_id=OLD.id;
+        END""")
+
+
+def _ring_targets(connection, call_id, quiet_hours_active, subscription_id=None):
+    cutoff = (datetime.now(UTC) - timedelta(seconds=RING_SECONDS)).isoformat()
+    rows = connection.execute("""
+        SELECT ps.id,ps.device_id,ps.user_id,ps.token,c.created_at,
+               COALESCE(s.quiet_enabled,0) AS quiet_enabled, s.quiet_start, s.quiet_end, s.timezone
+        FROM calls c JOIN chats chat ON chat.id=c.chat_id AND chat.kind='direct'
+        JOIN chat_members caller ON caller.chat_id=c.chat_id AND caller.user_id=c.initiator_id
+            AND caller.removed_at IS NULL AND caller.trashed_at IS NULL AND caller.role!='restricted'
+        JOIN chat_members peer ON peer.chat_id=c.chat_id AND peer.user_id!=c.initiator_id
+            AND peer.removed_at IS NULL AND peer.trashed_at IS NULL AND peer.role!='restricted'
+        JOIN native_push_subscriptions ps ON ps.user_id=peer.user_id AND ps.platform='android' AND ps.call_alerts=1
+        LEFT JOIN notification_settings s ON s.user_id=peer.user_id
+        LEFT JOIN chat_notification_settings p ON p.user_id=peer.user_id AND p.chat_id=c.chat_id
+        WHERE c.id=? AND c.status='ringing' AND c.created_at>? AND (? IS NULL OR ps.id=?)
+            AND COALESCE(p.mode,'all')='all'
+            AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
+                (b.blocker_id=peer.user_id AND b.blocked_id=c.initiator_id)
+                OR (b.blocker_id=c.initiator_id AND b.blocked_id=peer.user_id))
+    """, (call_id, cutoff, subscription_id, subscription_id))
+    return (row for row in rows if not quiet_hours_active(row))
+
+
+def enqueue_alerts(connection, call_id, quiet_hours_active):
+    for row in _ring_targets(connection, call_id, quiet_hours_active):
+        expiry = datetime.fromisoformat(row["created_at"]).timestamp() + RING_SECONDS
+        connection.execute("""INSERT OR IGNORE INTO call_push_deliveries
+            (call_id,subscription_id,user_id,device_id,alert_id,available_at,expires_at)
+            VALUES (?,?,?,?,?,?,?)""", (call_id, row["id"], row["user_id"], row["device_id"],
+                                       secrets.token_hex(16), time.time(), expiry))
+
+
+def _recipient(connection, alert, quiet_hours_active):
+    if alert["cancelled"]:
+        # Dismiss a previously displayed notification even after mute or block.
+        return connection.execute("""SELECT token FROM native_push_subscriptions WHERE id=? AND user_id=?
+            AND device_id=? AND platform='android' AND call_alerts=1""",
+            (alert["subscription_id"], alert["user_id"], alert["device_id"])).fetchone()
+    return next((row for row in _ring_targets(connection, alert["call_id"], quiet_hours_active, alert["subscription_id"])
+                 if row["user_id"] == alert["user_id"] and row["device_id"] == alert["device_id"]), None)
+
+
+def confirm_alert(connection, alert_id, device_id, quiet_hours_active):
+    """Only the intended device can resolve the opaque FCM wakeup while still eligible."""
+    row = connection.execute("""SELECT * FROM call_push_deliveries WHERE alert_id=? AND device_id=?
+        AND cancelled=0 AND attempts>0 AND expires_at>? AND status NOT IN ('failed','skipped')""",
+        (alert_id, device_id, time.time())).fetchone()
+    if row and _recipient(connection, row, quiet_hours_active):
+        return {"call_id": row["call_id"], "user_id": row["user_id"], "expires_at_ms": int(row["expires_at"] * 1000)}
+    return None
+
+
+def deliver_alert(config, job, *, send, quiet_hours_active):
+    with closing(queue.connect(config["DATABASE"])) as db:
+        db.execute("BEGIN")
+        current = db.execute("""SELECT * FROM call_push_deliveries WHERE id=? AND status='leased'
+            AND lease_token=? AND expires_at>?""", (job["id"], job["lease_token"], time.time())).fetchone()
+        target = current and _recipient(db, current, quiet_hours_active)
+    if not target:
+        return queue.Outcome("skipped", "ineligible")
+    remaining = job["expires_at"] - time.time()
+    if remaining <= 0:
+        return queue.Outcome("skipped", "expired")
+    payload = {"type": "call_cancel" if job["cancelled"] else "call_ring", "user_id": job["user_id"],
+               "alert_id": job["alert_id"], "expires_at_ms": int(job["expires_at"] * 1000)}
+    try:
+        send(dict(config) | {"PUSH_TTL_SECONDS": int(remaining)}, target["token"], payload)
+        return queue.Outcome("sent")
+    except Exception as error:
+        outcome = queue.provider_failure(error, "native")
+        if outcome.reason == "expired":
+            with closing(queue.connect(config["DATABASE"])) as db:
+                db.execute("""DELETE FROM native_push_subscriptions WHERE id=? AND user_id=? AND device_id=? AND token=?
+                    AND EXISTS (SELECT 1 FROM call_push_deliveries WHERE alert_id=? AND lease_token=?)""",
+                    (job["subscription_id"], job["user_id"], job["device_id"], target["token"],
+                     job["alert_id"], job["lease_token"]))
+                db.commit()
+        return outcome
 
 
 def valid_url(value, protocols):

@@ -20,6 +20,7 @@ import uuid
 
 TTL_SECONDS = 24 * 60 * 60
 LEASE_SECONDS = 120
+CALL_LEASE_SECONDS = 15
 MAX_ATTEMPTS = 12
 SCHEMA = (
     '''CREATE TABLE IF NOT EXISTS push_deliveries (
@@ -83,32 +84,37 @@ def enqueue(connection, message_id, channel, subscription, *, now=None, event_id
     ))
 
 
-def claim(database, *, limit=8, now=None, lease_seconds=LEASE_SECONDS, message_id=None):
+def claim(database, *, limit=8, now=None, lease_seconds=None, message_id=None, call_alerts=False):
     now = time.time() if now is None else now
+    table = 'call_push_deliveries' if call_alerts else 'push_deliveries'
+    if lease_seconds is None:
+        lease_seconds = CALL_LEASE_SECONDS if call_alerts else LEASE_SECONDS
+    scope = '' if message_id is None else 'AND message_id=?'
+    params = (now, now, now) if message_id is None else (now, now, now, message_id)
     connection = connect(database)
     try:
         # Idle polling is read-only; do not compete with message commits for a
         # write lock when this process has no work to claim or expire.
-        due = connection.execute('''SELECT 1 FROM push_deliveries
+        due = connection.execute(f'''SELECT 1 FROM {table}
             WHERE expires_at > ? AND available_at <= ?
               AND (status='pending' OR (status='leased' AND lease_until <= ?))
-              AND (? IS NULL OR message_id=?) LIMIT 1''', (now, now, now, message_id, message_id)).fetchone()
-        expired = connection.execute('SELECT 1 FROM push_deliveries WHERE expires_at <= ? LIMIT 1', (now,)).fetchone()
+              {scope} LIMIT 1''', params).fetchone()
+        expired = connection.execute(f'SELECT 1 FROM {table} WHERE expires_at <= ? LIMIT 1', (now,)).fetchone()
         if not due and not expired:
             return []
         connection.execute('BEGIN IMMEDIATE')
         # Bound maintenance work to avoid delaying message writes on large queues.
-        connection.execute('''DELETE FROM push_deliveries WHERE id IN
-            (SELECT id FROM push_deliveries WHERE expires_at <= ? LIMIT 256)''', (now,))
-        rows = connection.execute('''SELECT * FROM push_deliveries
+        connection.execute(f'''DELETE FROM {table} WHERE id IN
+            (SELECT id FROM {table} WHERE expires_at <= ? LIMIT 256)''', (now,))
+        rows = connection.execute(f'''SELECT * FROM {table}
             WHERE expires_at > ? AND available_at <= ?
               AND (status='pending' OR (status='leased' AND lease_until <= ?))
-              AND (? IS NULL OR message_id=?)
-            ORDER BY available_at, id LIMIT ?''', (now, now, now, message_id, message_id, limit)).fetchall()
+              {scope}
+            ORDER BY available_at, id LIMIT ?''', (*params, limit)).fetchall()
         jobs = []
         for row in rows:
             token = uuid.uuid4().hex
-            connection.execute('''UPDATE push_deliveries SET status='leased', attempts=attempts+1,
+            connection.execute(f'''UPDATE {table} SET status='leased', attempts=attempts+1,
                 lease_until=?, lease_token=? WHERE id=?''', (now + lease_seconds, token, row['id']))
             jobs.append(dict(row) | {'lease_token': token, 'attempts': row['attempts'] + 1})
         connection.commit()
@@ -153,6 +159,7 @@ def provider_failure(error, channel):
 
 def finish(database, job, outcome, *, now=None):
     now = time.time() if now is None else now
+    table = 'call_push_deliveries' if 'alert_id' in job else 'push_deliveries'
     status = outcome.status
     delay = 0
     if status == 'retry':
@@ -160,7 +167,7 @@ def finish(database, job, outcome, *, now=None):
         delay = max(outcome.retry_after, min(900, 2 ** min(job['attempts'], 10)) * random.uniform(.8, 1.2))
     connection = connect(database)
     try:
-        connection.execute('''UPDATE push_deliveries SET status=?, available_at=?, lease_until=0,
+        connection.execute(f'''UPDATE {table} SET status=?, available_at=?, lease_until=0,
             lease_token=NULL, last_error=? WHERE id=? AND status='leased' AND lease_token=?''',
             (status, now + delay, outcome.reason, job['id'], job['lease_token']))
         connection.commit()
@@ -169,10 +176,11 @@ def finish(database, job, outcome, *, now=None):
 
 
 class DurablePushQueue:
-    def __init__(self, database, deliver, *, workers=8):
+    def __init__(self, database, deliver, *, workers=8, call_alerts=False):
         self.database = str(database)
         self.deliver = deliver
         self.workers = workers
+        self.call_alerts = call_alerts
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.thread = None
@@ -189,6 +197,8 @@ class DurablePushQueue:
     def run(self):
         active = {}
         renewed_at = 0
+        table = 'call_push_deliveries' if self.call_alerts else 'push_deliveries'
+        lease = CALL_LEASE_SECONDS if self.call_alerts else LEASE_SECONDS
         with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='takt-push') as pool:
             while not self.stopping.is_set():
                 self.wake.clear()
@@ -203,19 +213,19 @@ class DurablePushQueue:
                         finish(self.database, job, outcome)
                         del active[future]
                     now = time.time()
-                    if active and now - renewed_at >= 10:
+                    if active and now - renewed_at >= min(10, lease / 3):
                         connection = connect(self.database)
                         try:
-                            connection.executemany('''UPDATE push_deliveries SET lease_until=?
+                            connection.executemany(f'''UPDATE {table} SET lease_until=?
                                 WHERE id=? AND status='leased' AND lease_token=?''',
-                                [(now + LEASE_SECONDS, job['id'], job['lease_token']) for job in active.values()])
+                                [(now + lease, job['id'], job['lease_token']) for job in active.values()])
                             connection.commit()
                         finally:
                             connection.close()
                         renewed_at = now
                     free = self.workers - len(active)
                     if free:
-                        for job in claim(self.database, limit=free):
+                        for job in claim(self.database, limit=free, call_alerts=self.call_alerts):
                             future = pool.submit(self.deliver, job)
                             active[future] = job
                             future.add_done_callback(lambda _: self.wake.set())
@@ -235,12 +245,12 @@ _queues = {}
 _queues_lock = threading.Lock()
 
 
-def start(database, deliver, *, wake=True):
+def start(database, deliver, *, wake=True, call_alerts=False):
     # Per-PID ownership avoids inheriting live executors from Gunicorn preload.
-    key = (os.getpid(), str(database))
+    key = (os.getpid(), str(database), call_alerts)
     with _queues_lock:
         worker = _queues.get(key)
         if worker is None:
-            worker = _queues[key] = DurablePushQueue(database, deliver)
+            worker = _queues[key] = DurablePushQueue(database, deliver, call_alerts=call_alerts)
     worker.start(wake=wake)
     return worker
