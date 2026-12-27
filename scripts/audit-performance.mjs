@@ -92,49 +92,75 @@ const watchPreviewTransfers = cdp => {
 };
 // The first photo can start above the lazy-load margin. Time what is
 // visible on open, then reveal every other photo and require full previews.
-const visiblePreviewsReady = async ({display = false, all, index, messageId, started, limit}) => {
-  if (started) window.auditPreviewFrames({started, limit});
-  const area = document.querySelector('.message-area');
-  if (!area || area.getAttribute('aria-busy') === 'true') return false;
-  // Reconciliation may retain the provisional row's decoded poster while a
-  // new primary frame loads. Count photo tiles, never temporary image layers.
-  const tiles = [...area.querySelectorAll('.attachment-image')];
-  if (tiles.length !== 4) return false;
-  const clip = (tile, image = tile) => {
-    const a = area.getBoundingClientRect(), b = tile.getBoundingClientRect(), r = image.getBoundingClientRect();
-    const left = Math.max(0, a.left, b.left, r.left), top = Math.max(0, a.top, b.top, r.top);
-    const right = Math.min(innerWidth, a.right, b.right, r.right), bottom = Math.min(innerHeight, a.bottom, b.bottom, r.bottom);
-    return right > left && bottom > top && {x:(left + right) / 2, y:(top + bottom) / 2};
-  };
-  const selected = tiles.filter((tile, i) => {
-    if (messageId != null) return tile.closest('[data-message-id]')?.dataset.messageId === messageId;
-    if (index != null) return i === index;
-    return all || clip(tile);
-  });
-  if (!selected.length) return false;
-  const primary = 'img:not(.attachment-preview-upgrade):not(.attachment-preview-retained)';
-  const images = selected.map(tile => tile.querySelector(primary));
-  if (images.some(image => !image?.complete || !image.naturalWidth || !image.naturalHeight
-    || (display && (image.dataset.previewQuality !== 'display' || image.naturalWidth <= 96)))) return false;
-  try { await Promise.all(images.map(image => image.decode())); } catch { return false; }
-  for (const [i, tile] of selected.entries()) {
-    const image = images[i];
-    if (!image.isConnected || tile.querySelector(primary) !== image || tile.matches('.is-loading,.is-unavailable')) return false;
-    if (all && !clip(tile)) continue; // Recovery also requires every offscreen display to decode.
-    const point = clip(tile, image);
-    const style = getComputedStyle(image);
-    if (!point || style.visibility !== 'visible' || Number(style.opacity) < .99
-      || !image.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) return false;
-    const hit = document.elementFromPoint(point.x, point.y);
-    if (hit !== image && hit !== image.parentElement) return false;
-    // Retained frames ignore hit testing. The same decoded raster is harmless,
-    // but a different opaque poster must not mask a supposedly ready display.
-    for (const overlay of tile.querySelectorAll('.attachment-preview-retained,.attachment-preview-upgrade')) {
-      if (overlay.currentSrc !== image.currentSrc && clip(tile, overlay)
-        && getComputedStyle(overlay).visibility === 'visible' && Number(getComputedStyle(overlay).opacity) > .01) return false;
+// This version of Playwright treats a returned Promise as a truthy predicate
+// before its value is known. Await decode and repeat failed samples in-page.
+const visiblePreviewsReady = async ({display = false, all, index, messageId, started, limit, timeout = 0}) => {
+  const check = async () => {
+    if (started) window.auditPreviewFrames({started, limit});
+    const area = document.querySelector('.message-area');
+    if (!area || area.getAttribute('aria-busy') === 'true') return false;
+    // Reconciliation may retain the provisional row's decoded poster while a
+    // new primary frame loads. Count photo tiles, never temporary image layers.
+    const tiles = [...area.querySelectorAll('.attachment-image')];
+    if (tiles.length !== 4) return false;
+    const clip = (tile, image = tile) => {
+      const a = area.getBoundingClientRect(), b = tile.getBoundingClientRect(), r = image.getBoundingClientRect();
+      const left = Math.max(0, a.left, b.left, r.left), top = Math.max(0, a.top, b.top, r.top);
+      const right = Math.min(innerWidth, a.right, b.right, r.right), bottom = Math.min(innerHeight, a.bottom, b.bottom, r.bottom);
+      return right > left && bottom > top && {x:(left + right) / 2, y:(top + bottom) / 2};
+    };
+    const selected = tiles.filter((tile, i) => {
+      if (messageId != null) return tile.closest('[data-message-id]')?.dataset.messageId === messageId;
+      if (index != null) return i === index;
+      return all || clip(tile);
+    });
+    if (!selected.length) return false;
+    const primary = 'img:not(.attachment-preview-upgrade):not(.attachment-preview-retained)';
+    const images = selected.map(tile => tile.querySelector(primary));
+    if (images.some(image => !image?.complete || !image.naturalWidth || !image.naturalHeight
+      || (display && (image.dataset.previewQuality !== 'display' || image.naturalWidth <= 96)))) return false;
+    try { await Promise.all(images.map(image => image.decode())); } catch { return false; }
+    for (const [i, tile] of selected.entries()) {
+      const image = images[i];
+      if (!image.isConnected || tile.querySelector(primary) !== image || tile.matches('.is-loading,.is-unavailable')) return false;
+      if (all && !clip(tile)) continue; // Recovery also requires every offscreen display to decode.
+      const point = clip(tile, image);
+      const style = getComputedStyle(image);
+      if (!point || style.visibility !== 'visible' || Number(style.opacity) < .99
+        || !image.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) return false;
+      const hit = document.elementFromPoint(point.x, point.y);
+      if (hit !== image && hit !== image.parentElement) return false;
+      // Retained frames ignore hit testing. The same decoded raster is harmless,
+      // but a different opaque poster must not mask a supposedly ready display.
+      for (const overlay of tile.querySelectorAll('.attachment-preview-retained,.attachment-preview-upgrade')) {
+        if (overlay.currentSrc !== image.currentSrc && clip(tile, overlay)
+          && getComputedStyle(overlay).visibility === 'visible' && Number(getComputedStyle(overlay).opacity) > .01) return false;
+      }
     }
-  }
-  return selected.length;
+    return selected.length;
+  };
+  if (!timeout) return check();
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const timer = setTimeout(() => {
+      finished = true;
+      reject(new Error('Visible preview did not decode within ' + timeout + ' ms'));
+    }, timeout);
+    const sample = async () => {
+      if (finished) return;
+      try {
+        const count = await check();
+        if (finished) return;
+        if (!count) { requestAnimationFrame(sample); return; }
+        clearTimeout(timer);
+        resolve(count);
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+    };
+    void sample();
+  });
 };
 const revealPreviews = async (page, timeout) => {
   const photos = page.locator('.message-area .attachment-image');
@@ -144,7 +170,7 @@ const revealPreviews = async (page, timeout) => {
     area.dispatchEvent(new WheelEvent('wheel', {deltaY:-300,bubbles:true})));
   for (let index = 3; index >= 0; --index) {
     await photos.nth(index).scrollIntoViewIfNeeded({timeout});
-    await page.waitForFunction(visiblePreviewsReady, {display:true, index}, {timeout});
+    await page.evaluate(visiblePreviewsReady, {display:true, index, timeout});
   }
   assert.equal(await photos.count(), 4);
 };
@@ -793,9 +819,10 @@ try {
   const started=Date.now(), probe={started,limit:3500};
   try {
     await page.locator('.view-card[data-chat-id="2"]').click();
-    const visible=await page.waitForFunction(visiblePreviewsReady,probe,{timeout:15000});
+    const visible=await page.evaluate(visiblePreviewsReady,{...probe,timeout:15000});
     media.visiblePreviewsMs=Date.now()-started;
-    media.visibleCount=await visible.jsonValue();
+    media.visibleCount=visible;
+    assert.ok(Number.isInteger(visible) && visible>0, 'Expected decoded visible previews');
     assert.ok(media.visiblePreviewsMs<probe.limit,`Slow previews: ${media.visiblePreviewsMs}ms`);
   } catch(error) {
     media.previewSamples=await page.evaluate(probe=>window.auditPreviewFrames(probe,true),probe).catch(()=>[]);
@@ -804,7 +831,7 @@ try {
     const transfers=stopPreviewTransfers(started);
     if (media.previewSamples) media.previewTransfers=transfers;
   }
-  await page.waitForFunction(visiblePreviewsReady,{display:true},{timeout:15000});
+  await page.evaluate(visiblePreviewsReady,{display:true,timeout:15000});
   media.displayReadyMs=Date.now()-started;
   await revealPreviews(page,15000);
   media.allPreviewsMs=Date.now()-started;
@@ -824,7 +851,7 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.messenger-app')?.classList.contains('is-booting'));
   const warmStarted=Date.now();
   await page.locator('.view-card[data-chat-id="2"]').evaluate(card=>card.click());
-  await page.waitForFunction(visiblePreviewsReady,{display:true},{timeout:5000});
+  await page.evaluate(visiblePreviewsReady,{display:true,timeout:5000});
   media.warmPreviewsMs=Date.now()-warmStarted;
   await revealPreviews(page,5000);
   media.warmAllPreviewsMs=Date.now()-warmStarted;
@@ -865,7 +892,7 @@ try {
     await recoveryPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
     await recoveryPage.locator('.view-card[data-chat-id="2"]').click();
     await revealPreviews(recoveryPage,15000);
-    await recoveryPage.waitForFunction(visiblePreviewsReady,{display:true,all:true},{timeout:30000});
+    await recoveryPage.evaluate(visiblePreviewsReady,{display:true,all:true,timeout:30000});
     assert.equal(originals,0,'A failed thumbnail fetched an original despite an available display preview');
     mode='all-failed';await recoveryPage.reload({waitUntil:'load'});
     const chat=recoveryPage.locator('.view-card[data-chat-id="2"]');
@@ -885,7 +912,7 @@ try {
     // While the network is down, more retry buttons can appear above it.
     mode='healthy';await loaded.locator('.media-load-retry').click();
     // A nearby photo may recover first. Compare the exact retried message.
-    await recoveryPage.waitForFunction(visiblePreviewsReady,{messageId:retryId},{timeout:15000});
+    await recoveryPage.evaluate(visiblePreviewsReady,{messageId:retryId,timeout:15000});
     const after=await loaded.boundingBox();
     assert.ok(Math.abs(before.height-after.height)<1,`Retry changed reserved media height for ${retryId} from ${before.height} to ${after.height}`);
     await loaded.locator('.message-media-open').click();
@@ -902,7 +929,7 @@ try {
     await anotherFailed.scrollIntoViewIfNeeded();
     const reconnectedAt=Date.now();
     await recoveryPage.evaluate(()=>window.dispatchEvent(new Event('online')));
-    await recoveryPage.waitForFunction(visiblePreviewsReady,{messageId:failedId},{timeout:5000});
+    await recoveryPage.evaluate(visiblePreviewsReady,{messageId:failedId,timeout:5000});
     await recoveryPage.locator('.chat-header .avatar[data-avatar-state="visible"]').waitFor({timeout:5000});
     assert.equal(await recoveryPage.locator('[data-message-input]').evaluate(node=>node.value),'Черновик после восстановления картинки');
     report.scenarios.push({name:`${name}-image-reconnect`,recoveryMs:Date.now()-reconnectedAt,avatarRecovered:true,draftPreserved:true});
