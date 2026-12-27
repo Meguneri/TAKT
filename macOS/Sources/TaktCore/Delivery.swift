@@ -1,5 +1,12 @@
 import Foundation
 
+struct AttachmentPreparation {
+    let id:UUID
+    let room:Value
+    let task:Task<Void,Error>
+    var remaining:Int
+}
+
 extension Workspace {
     // Every draft revision and outbox entry goes through the same ordering
     // point. Never begin a network send until the exact client ID is durable.
@@ -35,12 +42,18 @@ extension Workspace {
         let owner = account.id, token = generation
         var retried = false
         while owner > 0, owner == pending.owner, owner == account.id, token == generation, phase != .ended {
+            // A picker may still be reading or compressing files before its
+            // first disk write. Include all chats in a quit or profile switch.
+            if let batch = preparations.first {
+                do { try await batch.task.value } catch is CancellationError {}
+                continue
+            }
             let ticket = revision
             let result = await saveJob?.result
             guard token == generation, owner == account.id, owner == pending.owner, phase != .ended else { break }
             // A new edit can arrive while the disk is writing. Wait for its
             // newer snapshot instead of retrying the previous one.
-            guard ticket == revision else { continue }
+            guard ticket == revision, preparations.isEmpty else { continue }
             if case .failure? = result {
                 guard !retried else {
                     throw ServiceError(ui("Черновик пока не сохранён. Проверьте место на диске."),code:"DELIVERY_NOT_SAVED")
@@ -54,12 +67,16 @@ extension Workspace {
         throw CancellationError()
     }
     public func updateDraft(_ value: Draft, files: [LocalUpload]? = nil, announce: Bool = false) {
-        let key = selected
-        guard key > 0, current.writable, account.id > 0 else { return }
-        let old = composer
+        guard current.id == selected else { return }
+        editDraft(in:current,value,files:files,announce:announce)
+    }
+    private func editDraft(in room:Value,_ value:Draft,files:[LocalUpload]?,announce:Bool = false) {
+        let key = room.id
+        guard key > 0, room.writable, account.id > 0 else { return }
+        let old = draft(in:room)
         var new = LocalDraft(value,files:files ?? old.files)
-        new.admission = current.admission
-        guard new.visible(in:current) else { return }
+        new.admission = room.admission
+        guard new.visible(in:room) else { return }
         guard new.text != old.text || new.files != old.files else { return }
         pending.edit(chat:key,draft:new)
         saveDelivery()
@@ -95,19 +112,75 @@ extension Workspace {
             saveDelivery()
         } catch { handle(error) }
     }
-    public func stage(_ file: LocalUpload, bytes: Data, for chatID: Int) async throws {
-        let token = epoch, channel = current
-        guard !bytes.isEmpty, bytes.count <= 100 * 1024 * 1024,
-              composer.files.count < 20, selected == chatID, current.writable else {
-            throw ServiceError(ui("Можно прикрепить до 20 файлов по 100 МБ"))
+    public var preparingAttachments:Bool {
+        preparations.contains { !$0.task.isCancelled && $0.room.sameAdmission(as:current) }
+    }
+    public func cancelPreparation() {
+        for batch in preparations where batch.room.sameAdmission(as:current) { batch.task.cancel() }
+        changed()
+    }
+
+    // Reserve a whole selection before returning to the event loop. Later
+    // drops in this chat follow it, but other composers remain independent.
+    @discardableResult
+    public func prepareAttachments(count:Int,_ load:@escaping @MainActor (Int) async throws -> (LocalUpload,Data)) -> Task<Void,Error>? {
+        let room = current, token = generation, owner = account.id
+        guard selected > 0, room.id == selected, room.writable, owner > 0, owner == pending.owner else { return nil }
+        let previous = preparations.filter { !$0.task.isCancelled && $0.room.sameAdmission(as:room) }
+        let reserved = previous.reduce(0) { $0 + $1.remaining }
+        guard count > 0, count <= 20 - composer.files.count - reserved else {
+            show(ui("До 20 файлов в одном сообщении"))
+            return nil
         }
-        let key = "blob-" + file.id
-        try await disk.write(bytes,to:key)
-        guard token == epoch, selected == chatID, current.writable, current.sameAdmission(as:channel), composer.files.count < 20 else {
-            try? await disk.write(nil,to:key)
-            throw CancellationError()
+        let id = UUID(), last = previous.last?.task
+        let task = Task<Void,Error> { [weak self] in
+            _ = await last?.result
+            guard let self else { throw CancellationError() }
+            defer {
+                preparations.removeAll { $0.id == id }
+                if generation == token { changed() }
+            }
+            @MainActor func permitted() -> Bool {
+                !Task.isCancelled && self.generation == token && self.account.id == owner && self.pending.owner == owner
+                    && self.chats.contains { $0.writable && $0.sameAdmission(as:room) }
+            }
+            do {
+                for index in 0..<count {
+                    guard permitted() else { throw CancellationError() }
+                    let (file,bytes) = try await load(index)
+                    guard permitted() else { throw CancellationError() }
+                    guard !bytes.isEmpty, bytes.count <= 100 * 1024 * 1024, draft(in:room).files.count < 20 else {
+                        throw ServiceError(ui("Можно прикрепить до 20 файлов по 100 МБ"))
+                    }
+                    let key = "blob-" + file.id
+                    try await disk.write(bytes,to:key)
+                    guard permitted(), !file.voice || selected == room.id, draft(in:room).files.count < 20,
+                          let position = preparations.firstIndex(where:{ $0.id == id }) else {
+                        try? await disk.write(nil,to:key)
+                        throw CancellationError()
+                    }
+                    let latest = draft(in:room)
+                    preparations[position].remaining -= 1
+                    editDraft(in:room,latest.text,files:latest.files + [file])
+                    // Stop before reading another file if this snapshot failed.
+                    // For the last one, keep the normal draft error and let the
+                    // caller's saveForUserAction retry the latest revision.
+                    if index+1 < count { try await waitForWrites() }
+                    else { _ = await saveJob?.result }
+                }
+            } catch {
+                guard permitted() else { throw CancellationError() }
+                handle(error)
+                throw error
+            }
         }
-        updateDraft(composer.text,files:composer.files + [file])
+        preparations.append(AttachmentPreparation(id:id,room:room,task:task,remaining:count))
+        changed()
+        return task
+    }
+    public func stage(_ file:LocalUpload,bytes:Data,for chatID:Int) async throws {
+        guard selected == chatID, let task = prepareAttachments(count:1,{ _ in (file,bytes) }) else { throw CancellationError() }
+        try await task.value
         try await waitForWrites()
     }
     public func unstage(_ file: LocalUpload) async throws {
@@ -132,6 +205,7 @@ extension Workspace {
         flush()
     }
     public func sendComposer() {
+        guard !preparingAttachments else { show(ui("Подготовка вложений…")); return }
         guard !deliveryWriteFailed else {
             show(ui("Черновик пока не сохранён. Проверьте место на диске."))
             return

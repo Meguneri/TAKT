@@ -13,6 +13,7 @@ import TaktCore
     private var recorder:AVAudioRecorder?
     private var timer:Task<Void,Never>?
     private var transcription:SFSpeechRecognitionTask?
+    private var finishing:Task<Void,Error>?
     private var sequence = 0
     private var chat = 0
 
@@ -50,6 +51,8 @@ import TaktCore
     }
     func cancel() {
         sequence += 1
+        finishing?.cancel()
+        finishing = nil
         timer?.cancel()
         timer = nil
         transcription?.cancel()
@@ -67,15 +70,23 @@ import TaktCore
         audio.stop()
         recording = false
         processing = true
-        let current = sequence
-        client.perform { [self] in
-            defer { if current == sequence { cancel() } }
+        let current = sequence, id = String.newID
+        let transcribe = client.settings.transcribe, language = client.settings.language
+        guard let task = client.prepareAttachments(count:1,{ [self] _ in
             let data = try await Visuals.data(audio.url)
-            let text = client.settings.transcribe ? await recognize(audio.url,language:client.settings.language) : ""
-            guard current == sequence && chat == client.selected else { return }
-            let file = LocalUpload(name:ui("Голосовое.m4a"),mime:"audio/mp4",voice:true,transcript:text)
-            try await client.stage(file,bytes:data,for:chat)
-            if client.settings.transcribe && text.isEmpty { client.show(ui("Запись готова. Распознавание на устройстве недоступно.")) }
+            guard current == sequence, chat == client.selected, !Task.isCancelled else { throw CancellationError() }
+            let text = transcribe ? await recognize(audio.url,language:language) : ""
+            guard current == sequence, chat == client.selected else { throw CancellationError() }
+            return (LocalUpload(id:id,name:ui("Голосовое.m4a"),mime:"audio/mp4",voice:true,transcript:text),data)
+        }) else { cancel(); return }
+        finishing = task
+        Task { [self] in
+            let result = await task.result
+            guard current == sequence else { return }
+            cancel()
+            if case .success = result, transcribe, client.composer.files.contains(where:{ $0.id == id && $0.transcript.isEmpty }) {
+                client.show(ui("Запись готова. Распознавание на устройстве недоступно."))
+            }
         }
     }
     private func recognize(_ url:URL,language:String) async -> String {
@@ -84,7 +95,7 @@ import TaktCore
         let allowed = await withCheckedContinuation { result in
             SFSpeechRecognizer.requestAuthorization { status in result.resume(returning:status == .authorized) }
         }
-        guard allowed, processing else { return "" }
+        guard allowed, processing, !Task.isCancelled else { return "" }
         let request = SFSpeechURLRecognitionRequest(url:url)
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = false
@@ -105,33 +116,28 @@ import TaktCore
 
 @MainActor extension MacClient {
     func chooseFiles(asFile:Bool = false) {
+        let room = current, token = generation
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK else { return }
+        guard panel.runModal() == .OK, currentRecipient, token == generation, current.sameAdmission(as:room) else { return }
         pick(panel.urls,asFile:asFile)
     }
     func pick(_ urls:[URL],asFile:Bool = false) {
-        let destination = selected, channel = current
         let quality = settings.photoQuality
         let compress = settings.photoCompression && !asFile
-        guard !urls.isEmpty && urls.count + composer.files.count <= 20 else { show(ui("До 20 файлов в одном сообщении")); return }
-        perform { [self] in
-            for url in urls {
-                let data = try await Visuals.data(url,maximum:100*1024*1024)
-                let type = UTType(filenameExtension:url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                var file = LocalUpload(name:url.lastPathComponent,mime:type == "audio/x-m4a" ? "audio/mp4" : type)
-                file.asFile = asFile
-                let ready = compress ? await quality.prepare(file,data) : (file,data)
-                guard current.sameAdmission(as:channel) else { throw CancellationError() }
-                try await stage(ready.0,bytes:ready.1,for:destination)
-            }
+        prepareAttachments(count:urls.count) { index in
+            let url = urls[index]
+            let data = try await Visuals.data(url,maximum:100*1024*1024)
+            let type = UTType(filenameExtension:url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            var file = LocalUpload(name:url.lastPathComponent,mime:type == "audio/x-m4a" ? "audio/mp4" : type)
+            file.asFile = asFile
+            return compress ? await quality.prepare(file,data) : (file,data)
         }
     }
     func paste(_ data:Data,mime:String) {
-        let channel = selected
         let ext = UTType(mimeType:mime)?.preferredFilenameExtension ?? "png"
-        perform { [self] in try await stage(LocalUpload(name:ui("Снимок.%@", ext),mime:mime),bytes:data,for:channel) }
+        prepareAttachments(count:1) { _ in (LocalUpload(name:ui("Снимок.%@", ext),mime:mime),data) }
     }
     func addText(_ text:String) {
         var draft = composer.text
@@ -368,6 +374,14 @@ struct Composer:View {
                     .id("\(client.account.id)-\(client.selected)-\(draft.replyingTo)")
             }
             if !client.composer.files.isEmpty { DraftFiles() }
+            if client.preparingAttachments && !client.recorder.processing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Подготовка вложений…").font(.caption)
+                    Spacer()
+                    Glyph("xmark",ui("Отменить")) { client.cancelPreparation() }
+                }
+            }
             if client.recorder.recording || client.recorder.processing {
                 Recording(controller:client.recorder)
             } else {
@@ -391,11 +405,11 @@ struct Composer:View {
                     } label: { Image(systemName:"textformat").frame(width:28,height:32) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Форматирование")
                     Glyph("face.smiling",ui("Эмодзи, GIF и стикеры")) { client.panel = .emoji }
-                    if ready {
+                    if ready || client.preparingAttachments {
                         Button { client.sendComposer() } label: {
                             Image(systemName:"paperplane.fill").frame(width:37,height:33)
                                 .foregroundStyle(palette.accent.ink).background(palette.primary,in:RoundedRectangle(cornerRadius:11))
-                        }.buttonStyle(.plain).disabled(words > 12000 || client.deliveryWriteFailed)
+                        }.buttonStyle(.plain).disabled(words > 12000 || client.deliveryWriteFailed || client.preparingAttachments)
                             .help("Отправить").accessibilityLabel("Отправить")
                     } else { Glyph("mic",ui("Записать голосовое")) { client.recorder.start(client) } }
                 }

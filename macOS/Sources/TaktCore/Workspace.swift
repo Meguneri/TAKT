@@ -57,8 +57,9 @@ public struct Notice: Sendable {
     public var current: Value { chats.first { $0.id == selected } ?? chat.chat }
     public var savedID: Int { chats.first(where:\.isSaved)?.id ?? 0 }
     public var unread: Int { chats.reduce(0) { $0 + ($1["muted"].flag ? 0 : $1["unread_count"].int) } }
-    public var composer: LocalDraft {
-        if let item = pending.drafts[selected], item.visible(in:current) { return item }
+    public var composer: LocalDraft { draft(in:current) }
+    func draft(in room:Value) -> LocalDraft {
+        if let item = pending.drafts[room.id], item.visible(in:room) { return item }
         return LocalDraft(Draft(),dirty:false)
     }
     public var inbox: [Value] { state["inbox"].items }
@@ -86,6 +87,7 @@ public struct Notice: Sendable {
     var flushJob: Task<Void,Never>?
     var retryJob: Task<Void,Never>?
     var draftJobs: [Int: Task<Void,Never>] = [:]
+    var preparations:[AttachmentPreparation] = []
     var snapshotJob: Task<Void,Never>?
     var saveJob: Task<Void,Error>?
     var draftSyncing = Set<Int>()
@@ -134,6 +136,8 @@ public struct Notice: Sendable {
     }
     func cancelJobs() {
         [savedNotice,typingExpiry,editExpiry,chatLoad,pollJob,pulseJob,receiptJob,flushJob,retryJob,snapshotJob].forEach { $0?.cancel() }
+        for preparation in preparations { preparation.task.cancel() }
+        preparations.removeAll()
         for job in draftJobs.values { job.cancel() }
         draftJobs = [:]
     }
@@ -218,6 +222,9 @@ public struct Notice: Sendable {
         let inspected = inspectedGroup
         state = next
         account = next["current_user"]
+        for batch in preparations where !chats.contains(where:{ $0.writable && $0.sameAdmission(as:batch.room) }) {
+            batch.task.cancel()
+        }
         if let old = inspected {
             if let fresh = inspectedGroup, old.sameAdmission(as:fresh) {
                 if old["current_role"] != fresh["current_role"] || old.readOnly != fresh.readOnly ||
