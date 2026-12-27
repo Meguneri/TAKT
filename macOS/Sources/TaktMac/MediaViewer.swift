@@ -312,24 +312,6 @@ private final class PlaybackAsset:NSObject,AVAssetResourceLoaderDelegate {
     }
 }
 
-private struct AnimatedPicture:NSViewRepresentable {
-    let image:NSImage
-    func makeNSView(context:Context) -> NSImageView {
-        let view = NSImageView()
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.imageAlignment = .alignCenter
-        view.animates = true
-        return view
-    }
-    func updateNSView(_ view:NSImageView,context:Context) {
-        if view.image !== image { view.image = image }
-    }
-    static func dismantleNSView(_ view:NSImageView,coordinator:()) {
-        view.animates = false
-        view.image = nil
-    }
-}
-
 private struct NativePlayer:NSViewRepresentable {
     let player:AVPlayer
     func makeNSView(context:Context) -> AVPlayerView {
@@ -388,6 +370,7 @@ private struct VoicePlayer:View {
 
 struct Viewer:View {
     @EnvironmentObject var client:MacClient
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let files:[Value]
     let origin:MediaOrigin
     @State private var position:Int
@@ -448,7 +431,9 @@ struct Viewer:View {
                     GeometryReader { geo in
                         ScrollView([.horizontal,.vertical]) {
                             Group {
-                                if file.animatedGIF { AnimatedPicture(image:picture) }
+                                if file.animatedGIF {
+                                    AnimatedImage(image:picture,motion:client.active && !reduced && !client.settings.reduceMotion)
+                                }
                                 else { Image(nsImage:picture).resizable().scaledToFit() }
                             }.rotationEffect(.degrees(angle))
                                 .frame(width:geo.size.width*zoom,height:geo.size.height*zoom)

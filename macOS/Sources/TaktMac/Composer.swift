@@ -305,6 +305,30 @@ private struct AttachmentOptions:View {
     }
 }
 
+private struct DraftReply:View {
+    @EnvironmentObject var client:MacClient
+    let draft:Draft
+    let original:Value
+    @State private var expanded = false
+    var body:some View {
+        let preview = MessageExcerpt(original,selection:draft.excerpt,fallback:ui("Перейти к сообщению"))
+        let jump = Button { client.jump(draft.replyingTo) } label: {
+            Quote(sender:original["sender"].string.nilIfEmpty ?? ui("Ответ"),excerpt:preview.text,
+                  swatch:client.palette.quote(true),preview:preview,expanded:expanded)
+        }.buttonStyle(.plain).accessibilityHint(ui("Перейти к сообщению"))
+        HStack {
+            if expanded && preview.canExpand {
+                ScrollView { jump.frame(maxWidth:.infinity,alignment:.leading) }.frame(height:124)
+            } else { jump }
+            Spacer(minLength:0)
+            if preview.canExpand {
+                Button(expanded ? ui("Свернуть") : ui("Развернуть")) { expanded.toggle() }.font(.caption)
+            }
+            Glyph("xmark",ui("Отменить ответ")) { client.updateDraft(Draft(draft.body)) }
+        }.onChange(of:draft.excerpt) { _,_ in expanded = false }
+    }
+}
+
 struct Composer:View {
     @EnvironmentObject var client:MacClient
     @State private var height:CGFloat = 32
@@ -318,14 +342,8 @@ struct Composer:View {
         VStack(spacing:6) {
             if draft.replyingTo > 0 {
                 let original = client.chat.messages.first { $0.id == draft.replyingTo }
-                HStack {
-                    Button { client.jump(draft.replyingTo) } label: {
-                        Quote(sender:original?["sender"].string ?? ui("Ответ"),
-                              excerpt:draft.excerpt.nilIfEmpty ?? original?.synopsis ?? ui("Перейти к сообщению"),swatch:palette.quote(true))
-                    }.buttonStyle(.plain)
-                    Spacer()
-                    Glyph("xmark",ui("Отменить ответ")) { client.updateDraft(Draft(draft.body)) }
-                }
+                DraftReply(draft:draft,original:original ?? .none)
+                    .id("\(client.account.id)-\(client.selected)-\(draft.replyingTo)")
             }
             if !client.composer.files.isEmpty { DraftFiles() }
             if client.recorder.recording || client.recorder.processing {

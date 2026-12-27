@@ -42,7 +42,8 @@ struct ExcerptPanel:View {
             ReadSelection(source:RichText.runs(row["body"].string).map(\.text).joined(),quote:$quote)
                 .frame(minHeight:116).padding(9).background(client.palette.panel,in:RoundedRectangle(cornerRadius:12))
             if !quote.trimmed.isEmpty {
-                Quote(sender:row["sender"].string,excerpt:quote,swatch:client.palette.quote(true))
+                let detail = MessageExcerpt(row,selection:quote)
+                Quote(sender:row["sender"].string,excerpt:detail.text,swatch:client.palette.quote(true),preview:detail)
             }
             HStack {
                 Spacer()
@@ -145,6 +146,15 @@ struct ForwardPanel:View {
     private var dialogs:[Value] { client.chats.filter { $0.writable && (filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter)) } }
     var body:some View {
         VStack {
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:5) {
+                    ForEach(rows,id:\.id) { row in
+                        let detail = MessageExcerpt(row,forwarding:true)
+                        Quote(sender:row["sender"].string.nilIfEmpty ?? ui("Сообщение"),excerpt:detail.text,
+                              swatch:client.palette.quote(row.mine),preview:detail,forwarding:true)
+                    }
+                }
+            }.frame(height:rows.count > 1 ? 144 : 78)
             TextField("Найти чат",text:$filter)
             ScrollView {
                 LazyVStack {

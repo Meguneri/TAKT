@@ -97,9 +97,13 @@ struct AnimatedImage:NSViewRepresentable {
         if view.image !== image { view.image = image }
         view.animates = motion
     }
+    static func dismantleNSView(_ view:NSImageView,coordinator:()) {
+        view.animates = false
+        view.image = nil
+    }
 }
 
-private struct SymbolTile:View {
+struct SymbolTile:View {
     @EnvironmentObject var client:MacClient
     @Environment(\.accessibilityReduceMotion) var reduced
     let item:Value
@@ -120,6 +124,7 @@ private struct SymbolTile:View {
         }.frame(width:edge,height:edge)
             .help(item.title).accessibilityLabel(item.title)
             .task(id:"\(item.mediaKey)-\(animate)") {
+                picture = nil
                 if item.kind == "emoji" && item["asset"].string.isEmpty { return }
                 failed = false
                 let result = try? await Artwork.shared.render(item,animated:animate)

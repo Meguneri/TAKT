@@ -61,16 +61,61 @@ private struct ChatText:View {
     }
 }
 
+private struct ExcerptThumbnail:View {
+    @EnvironmentObject var client:MacClient
+    let file:Value
+    @State private var image:NSImage?
+    var body:some View {
+        ZStack {
+            if let image {
+                Image(nsImage:image).resizable().scaledToFill().frame(width:36,height:36).clipped()
+                if file.videoFile {
+                    Image(systemName:"play.fill").font(.caption2).foregroundStyle(.white)
+                        .frame(width:19,height:19).background(.black.opacity(0.6),in:Circle())
+                }
+            } else {
+                Image(systemName:file.videoFile ? "film" : file.imageFile ? "photo" : file.audioFile ? "waveform" : "doc")
+            }
+        }.frame(width:36,height:36).clipShape(RoundedRectangle(cornerRadius:7))
+            .task(id:"\(client.generation)-\(client.account.id)-\(file.id)") {
+                image = nil
+                let owner = client.account.id, room = client.current, generation = client.generation
+                guard owner > 0, file.id > 0, !file["spoiler"].flag, file.imageFile || file.videoFile else { return }
+                let thumb = try? await client.media.picture(file,allowOriginal:false)
+                guard !Task.isCancelled, generation == client.generation,
+                      client.account.id == owner, room.sameAdmission(as:client.current) else { return }
+                image = thumb
+            }
+    }
+}
+
 struct Quote:View {
     let sender:String
     let excerpt:String
     let swatch:Pigment
+    var preview:MessageExcerpt? = nil
+    var expanded = false
+    var forwarding = false
     var body:some View {
         HStack(spacing:9) {
-            Image(systemName:"arrowshape.turn.up.left").font(.caption2)
+            Image(systemName:forwarding ? "arrowshape.turn.up.right" : "arrowshape.turn.up.left")
+                .font(.caption2).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:3) {
                 Text(verbatim:sender).font(.caption.bold()).lineLimit(1)
-                Text(verbatim:excerpt).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
+                if let host = preview?.host {
+                    Label { Text(verbatim:host) } icon: { Image(systemName:"link") }
+                        .font(.caption.weight(.medium)).lineLimit(1)
+                }
+                Text(verbatim:excerpt).font(.callout).lineLimit(expanded ? nil : 2)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+            }
+            if preview?.concealed == true {
+                Image(systemName:"eye.slash").accessibilityHidden(true)
+            } else if let file = preview?.attachment {
+                ExcerptThumbnail(file:file).id(file.id).accessibilityHidden(true)
+            } else if let media = preview?.media {
+                SymbolTile(item:PackLibrary.packs.entry(media),edge:36)
+                    .id(media.mediaKey + media["preview_url"].string).accessibilityHidden(true)
             }
         }.padding(.vertical,7).padding(.leading,11).padding(.trailing,15)
             .foregroundStyle(swatch.ink)
@@ -78,7 +123,7 @@ struct Quote:View {
             .overlay(alignment:.leading) {
                 Capsule().fill(swatch.quoteRule.color)
                     .frame(width:3).padding(.vertical,3)
-            }.clipShape(RoundedRectangle(cornerRadius:9))
+            }.clipShape(RoundedRectangle(cornerRadius:9)).accessibilityElement(children:.combine)
     }
 }
 
@@ -141,11 +186,12 @@ struct MessageRow:View {
                     }.buttonStyle(.plain).disabled(forwarded["chat_id"].int == 0)
                 }
                 if row["reply_to_id"].int > 0 {
+                    let detail = MessageExcerpt(reply,fallback:ui("Сообщение удалено"))
                     Button { client.jump(reply.id) } label: {
                         Quote(sender:reply.present ? reply["sender"].string : ui("Ответ"),
-                              excerpt:reply.present ? reply.synopsis : ui("Сообщение удалено"),
-                              swatch:client.palette.quote(row.mine))
+                              excerpt:detail.text,swatch:client.palette.quote(row.mine),preview:detail)
                     }.buttonStyle(.plain).disabled(!reply.present)
+                        .accessibilityHint(ui("Перейти к сообщению"))
                 }
                 if !row.attachments.isEmpty { MediaStrip(row:row,limit:min(420,limit-26)) }
                 if row["media"].present { StickerMessage(media:row["media"]) }
@@ -276,7 +322,9 @@ private struct BubbleActions:View {
         Divider()
         if client.current.writable {
             action(ui("Ответить"),"arrowshape.turn.up.left") { client.reply(row) }
-            if !row["body"].string.isEmpty { action(ui("Выбрать цитату"),"text.quote") { client.panel = .quote(row) } }
+            if !row["body"].string.isEmpty && !row.attachments.contains(where:{ $0["spoiler"].flag }) {
+                action(ui("Выбрать цитату"),"text.quote") { client.panel = .quote(row) }
+            }
         }
         action(ui("Копировать"),"doc.on.doc") { client.copy(row.selectableText) }
         action(ui("Переслать"),"arrowshape.turn.up.right") { client.panel = .forward([row]) }
