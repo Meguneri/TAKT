@@ -58,6 +58,8 @@ fn main() {
             "private_mls_encrypt",
             "private_mls_process",
             "private_mls_acknowledge",
+            "private_review_available",
+            "private_review_command",
             "private_relay_create_mailbox",
             "private_relay_put",
             "private_relay_get",

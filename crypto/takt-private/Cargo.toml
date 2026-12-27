@@ -1,0 +1,18 @@
+[package]
+name = "takt-private"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Local, opt-in MLS room client for Takt native review builds"
+
+[dependencies]
+takt-mls = { path = "../takt-mls" }
+aes-gcm = "0.10"
+argon2 = "0.5"
+base64 = "0.22"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = "1"

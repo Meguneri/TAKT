@@ -164,18 +164,7 @@ pub async fn native_download_attachment(
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
         let scope = api.download_scope().ok_or("Authentication required")?;
-        #[cfg(not(target_os = "android"))]
-        let directory = app
-            .path()
-            .download_dir()
-            .map_err(|_| "Downloads folder is unavailable")?;
-        #[cfg(target_os = "android")]
-        let directory = app
-            .path()
-            .app_cache_dir()
-            .map_err(|_| "Download cache is unavailable")?
-            .join("takt-downloads");
-        fs::create_dir_all(&directory).map_err(|_| "Cannot create download folder")?;
+        let directory = destination(&app)?;
         let mut response = match (attachment_id, wallpaper_ticket.as_deref()) {
             (Some(id), None) => api.download_response(id)?,
             (None, Some(ticket)) => api.wallpaper_response(ticket)?,
@@ -232,31 +221,7 @@ pub async fn native_download_attachment(
         } else {
             safe_file_name(&file_name)
         };
-        #[cfg(not(target_os = "android"))]
-        let result = {
-            let path = publish_file(temporary, &directory, &file_name)
-                .map_err(|_| "Cannot publish the downloaded file")?;
-            DownloadResult {
-                file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
-                mime,
-                handoff_id: None,
-            }
-        };
-        #[cfg(target_os = "android")]
-        let result = {
-            use base64::Engine as _;
-            let mut random = [0u8; 32];
-            getrandom::fill(&mut random).map_err(|_| "Cannot prepare download handoff")?;
-            let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
-            temporary
-                .persist_noclobber(directory.join(format!("{id}.download")))
-                .map_err(|_| "Cannot finish download handoff")?;
-            DownloadResult {
-                file_name,
-                mime,
-                handoff_id: Some(id),
-            }
-        };
+        let result = finish_download(temporary, &directory, file_name, mime)?;
         let _ = on_progress.send(DownloadProgress {
             received,
             total: Some(received),
@@ -265,6 +230,117 @@ pub async fn native_download_attachment(
     })
     .await
     .map_err(|_| "Download worker stopped".to_owned())?
+}
+
+fn destination(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(not(target_os = "android"))]
+    let directory = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Downloads folder is unavailable")?;
+    #[cfg(target_os = "android")]
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Download cache is unavailable")?
+        .join("takt-downloads");
+    fs::create_dir_all(&directory).map_err(|_| "Cannot create download folder")?;
+    Ok(directory)
+}
+fn finish_download(
+    temporary: tempfile::NamedTempFile,
+    directory: &Path,
+    file_name: String,
+    mime: String,
+) -> Result<DownloadResult, String> {
+    #[cfg(not(target_os = "android"))]
+    let result = {
+        let path = publish_file(temporary, directory, &file_name)
+            .map_err(|_| "Cannot publish the downloaded file")?;
+        DownloadResult {
+            file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            mime,
+            handoff_id: None,
+        }
+    };
+    #[cfg(target_os = "android")]
+    let result = {
+        use base64::Engine as _;
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(|_| "Cannot prepare download handoff")?;
+        let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+        temporary
+            .persist_noclobber(directory.join(format!("{id}.download")))
+            .map_err(|_| "Cannot finish download handoff")?;
+        DownloadResult {
+            file_name,
+            mime,
+            handoff_id: Some(id),
+        }
+    };
+    Ok(result)
+}
+
+/// Only called after an explicit private-file or encrypted backup export.
+/// Never open received documents or allow executable extensions by default.
+#[cfg(feature = "private-review")]
+pub(crate) fn export_private(
+    app: &tauri::AppHandle,
+    name: &str,
+    encoded: &str,
+    archive: bool,
+) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let mut file_name = if archive {
+        "Takt-history.taktbackup".to_owned()
+    } else {
+        safe_file_name(name)
+    };
+    if !archive {
+        let ext = file_name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(
+            ext.as_str(),
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "mp3"
+                | "ogg"
+                | "mp4"
+                | "webm"
+                | "txt"
+                | "pdf"
+        ) {
+            file_name.push_str(".bin");
+        }
+    }
+    let data = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| "invalid")?,
+    );
+    let directory = destination(app).map_err(|_| "storage")?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".takt-download-")
+        .suffix(".part")
+        .tempfile_in(&directory)
+        .map_err(|_| "storage")?;
+    temporary
+        .write_all(&data)
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|_| "storage")?;
+    let result = finish_download(
+        temporary,
+        &directory,
+        file_name,
+        "application/octet-stream".to_owned(),
+    )
+    .map_err(|_| "storage")?;
+    serde_json::to_value(result).map_err(|_| "storage".to_owned())
 }
 
 #[cfg(test)]

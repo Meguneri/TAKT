@@ -97,6 +97,7 @@ mod macos_notification;
 mod notification_sound;
 mod private_mls;
 mod private_relay;
+mod private_review;
 mod private_vault;
 use native_api::{native_cache_stats, native_transport_token, NativeApi};
 use private_mls::{
@@ -478,6 +479,7 @@ pub fn run() {
         .manage(native_api)
         .manage(native_request::NativeRequests::default())
         .manage(private_relay)
+        .manage(private_review::PrivateReview::default())
         .manage(PrivateMls::default())
         .manage(PrivateVault::default())
         .setup(move |app| {
@@ -543,6 +545,8 @@ pub fn run() {
             private_mls_encrypt,
             private_mls_process,
             private_mls_acknowledge,
+            private_review::private_review_available,
+            private_review::private_review_command,
             private_relay_create_mailbox,
             private_relay_put,
             private_relay_get,

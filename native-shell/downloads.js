@@ -5,7 +5,29 @@
   // Android's document chooser can handle only one destination at a
   // time. Fetches stay parallel, only their final OS handoffs wait here.
   let publication = Promise.resolve();
+  const finish = async (result, current = () => true) => {
+      if (result.handoffId) {
+        const previous = publication;
+        let release;
+        publication = new Promise(resolve => { release = resolve; });
+        await previous;
+        try {
+          if (!current()) return {status:'cancelled', fileName:result.fileName};
+          if (!window.TaktDownloads?.publish?.(result.handoffId, result.fileName, result.mime)) throw new Error('Download destination unavailable');
+          const deadline = Date.now() + 10 * 60 * 1000;
+          while (true) {
+            const status = window.TaktDownloads.takeStatus(result.handoffId);
+            if (status === 'saved' || status === 'cancelled') return { status, fileName: result.fileName };
+            if (status !== 'pending') throw new Error('Download could not be saved');
+            if (Date.now() >= deadline) throw new Error('Download destination timed out');
+            await new Promise((resolve) => window.setTimeout(resolve, 500));
+          }
+        } finally { release(); }
+      }
+      return { status: 'saved', fileName: result.fileName };
+  };
   window.TaktNativeDownloads = {
+    finish,
     async saveStickerPng(blob, fileName) {
       if (typeof window.TaktDownloads?.saveStickerPng !== 'function') return null;
       if (blob.type !== 'image/png' || blob.size > 2 * 1024 * 1024) throw new Error('Invalid sticker export');
@@ -37,25 +59,7 @@
       const progress = new Channel();
       progress.onmessage = (value) => onProgress?.(value);
       const result = await invoke('native_download_attachment', { ...source, fileName, onProgress: progress });
-      if (result.handoffId) {
-        const previous = publication;
-        let release;
-        publication = new Promise(resolve => { release = resolve; });
-        await previous;
-        try {
-          if (!current()) return {status:'cancelled', fileName:result.fileName};
-          if (!window.TaktDownloads?.publish?.(result.handoffId, result.fileName, result.mime)) throw new Error('Download destination unavailable');
-          const deadline = Date.now() + 10 * 60 * 1000;
-          while (true) {
-            const status = window.TaktDownloads.takeStatus(result.handoffId);
-            if (status === 'saved' || status === 'cancelled') return { status, fileName: result.fileName };
-            if (status !== 'pending') throw new Error('Download could not be saved');
-            if (Date.now() >= deadline) throw new Error('Download destination timed out');
-            await new Promise((resolve) => window.setTimeout(resolve, 500));
-          }
-        } finally { release(); }
-      }
-      return { status: 'saved', fileName: result.fileName };
+      return finish(result, current);
     },
   };
 })();

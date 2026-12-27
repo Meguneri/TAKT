@@ -54,3 +54,10 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[features]
+private-review = ["dep:takt-private"]
+
+[dependencies.takt-private]
+path = "../crypto/takt-private"
+optional = true

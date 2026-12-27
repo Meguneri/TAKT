@@ -5297,6 +5297,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "takt-mls",
+ "takt-private",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
@@ -5320,6 +5321,21 @@ dependencies = [
  "openmls_traits",
  "tls_codec",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "takt-private"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "takt-mls",
+ "zeroize",
 ]
 
 [[package]]

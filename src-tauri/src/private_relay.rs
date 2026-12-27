@@ -84,6 +84,8 @@ impl PrivateRelay {
         }
         let client = Client::builder()
             .redirect(Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(12))
             .build()
             .map_err(|error| format!("initialize private relay: {error}"))?;
         Ok(Self { origin, client })
@@ -381,6 +383,58 @@ pub async fn private_relay_delete(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(feature = "private-review")]
+impl takt_private::Relay for PrivateRelay {
+    fn register(&self) -> takt_private::Result<takt_private::Mailbox> {
+        let m = self
+            .create_mailbox()
+            .map_err(|_| takt_private::Error::Offline)?;
+        Ok(takt_private::Mailbox {
+            id: m.mailbox_id,
+            read: m.read_capability,
+            write: m.write_capability,
+        })
+    }
+    fn upload(
+        &self,
+        mailbox: &str,
+        write: &str,
+        frame: &takt_private::Envelope,
+    ) -> takt_private::Result<()> {
+        self.put(mailbox, write, &frame.id, &frame.ciphertext, frame.size)
+            .map(|_| ())
+            .map_err(|_| takt_private::Error::Offline)
+    }
+    fn page(
+        &self,
+        mailbox: &str,
+        read: &str,
+        after: u64,
+    ) -> takt_private::Result<Vec<(u64, takt_private::Envelope)>> {
+        let page = self
+            .get(mailbox, read, after)
+            .map_err(|_| takt_private::Error::Offline)?;
+        Ok(page
+            .envelopes
+            .into_iter()
+            .map(|e| {
+                (
+                    e.sequence,
+                    takt_private::Envelope {
+                        id: e.envelope_id,
+                        ciphertext: e.ciphertext,
+                        size: e.padded_size,
+                    },
+                )
+            })
+            .collect())
+    }
+    fn erase(&self, mailbox: &str, read: &str, envelope: &str) -> takt_private::Result<()> {
+        self.delete(mailbox, read, envelope)
+            .map_err(|_| takt_private::Error::Offline)
+    }
 }
 
 #[cfg(test)]
