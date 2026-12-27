@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
 import {resolveAuditPython} from './audit-python.mjs';
 import {observeSpoilerClick,settleAuditLayout} from './audit-layout-settled.mjs';
+import {capturePreviewValidation} from './audit-preview-cache.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',new Date().toISOString().replaceAll(':','-')));
@@ -690,6 +691,7 @@ try {
   await page.screenshot({path:resolve(output,`${name}-media.png`)});
   // A new document has no decoded-image map: prove the authenticated browser
   // cache supplies already-seen previews without downloading the bytes again.
+  const validatePreviews=capturePreviewValidation(cdp);
   await page.reload({waitUntil:'load'});
   // Measure the warm chat open, as on the cold-open probe above. A document
   // load event can precede async session/state boot; waiting for its card
@@ -705,13 +707,13 @@ try {
   media.warmAllPreviewsMs=Date.now()-warmStarted;
   media.warmPreviewRequests=await page.evaluate(()=>performance.getEntriesByType('resource')
     .filter(entry=>/\/api\/attachments\/\d+\?preview=/.test(entry.name))
-    .map(entry=>({bytes:entry.transferSize,encoded:entry.encodedBodySize,decoded:entry.decodedBodySize})));
-  assert.ok(media.warmPreviewRequests.length>0,'Warm load did not request cached previews');
+    .map(entry=>({url:new URL(entry.name).pathname+new URL(entry.name).search,
+      bytes:entry.transferSize,encoded:entry.encodedBodySize,decoded:entry.decodedBodySize})));
   // Resource Timing specifies 0 for local cache and 300 for a validated cached
   // response. A downloaded nonempty body reports encodedBodySize + 300 instead.
   // Reload may revalidate; the cached image bytes must still not be downloaded.
   // https://www.w3.org/TR/resource-timing/#dom-performanceresourcetiming-transfersize
-  assert.ok(media.warmPreviewRequests.every(entry=>entry.decoded>0&&entry.encoded>0&&(entry.bytes===0||entry.bytes===300)),'Warm previews downloaded bytes again');
+  await validatePreviews(media.requests,media.warmPreviewRequests);
   assert.ok(media.warmPreviewsMs<1200,`Warm preview render was delayed: ${media.warmPreviewsMs}ms`);
   await page.locator('.message-area .message-media-open').first().click();
   await page.waitForFunction(()=>{const image=document.querySelector('[data-media-viewer-image]');return image.complete&&Math.max(image.naturalWidth,image.naturalHeight)>960;},null,{timeout:45000});
