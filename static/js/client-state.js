@@ -10,7 +10,7 @@ window.TaktClientState = ({
   startupCache, flushDeferredChatNotifications, confirmReadWhileComposing, composerSendLocks, composerKey, localComposerDrafts,
   messageInput, applyDraft, syncAppearanceFromState, syncAttentionIndicator, syncAppBadge, syncTabNotification,
   chatMessageNotificationAllowed, messageSummaryText, appIconUrl, tr, switchView, syncCurrentUserUI, checkNativeAppUpdate,
-  settingsDialog, readConversationViewport, showIncomingCall, refreshHeaderStatus, isConversationCacheOwner, scheduleConversationWarm,
+  settingsDialog, reconcileConversationAccess, readConversationViewport, showIncomingCall, refreshHeaderStatus, isConversationCacheOwner, scheduleConversationWarm,
 }) => {
   const captureCurrentList = (state, view = getView()) => {
     if (!state) return null;
@@ -111,7 +111,9 @@ window.TaktClientState = ({
       if (session.serverState?.current_user?.id) resetDownloadStatus?.();
       closeDisputeAnalysis();
     }
+    const previous = session.serverState;
     session.serverState = nextState;
+    reconcileConversationAccess?.(previous, nextState);
     void startupCache?.save(nextState).catch(() => {});
     void flushDeferredChatNotifications();
     if (acknowledgeVisibleChat) void confirmReadWhileComposing(acknowledgeVisibleChat);

@@ -161,7 +161,7 @@ window.TaktMessengerConversations = (runtime) => {
   });
 
   return {
-    switchView, clearConversationViewCache, openChat, messageAuthorKey, isLoadingEarlier, messageSignature,
+    switchView, clearConversationViewCache, suspendConversationWarm, openChat, messageAuthorKey, isLoadingEarlier, messageSignature,
     isMessageGroupStartAfterRow, syncMessageRowState, messageRow, compareMessagesChronologically, appendConversationDateDivider,
     rememberConversation, renderMessages, messageBodyElement, navigateToChat, jumpToReplySource, closeReadInboxItems,
     syncActiveConversationCard, discardConversationView, syncPinnedMessages, mergeLatestChatSummary,

@@ -8,6 +8,30 @@ window.TaktGroupModeration = ({
   const moderationList = app.querySelector('[data-moderation-list]');
   const moderationCount = app.querySelector('[data-moderation-count]');
   const inviteList = app.querySelector('[data-invite-list]');
+  const waiting = app.querySelector('[data-join-requests]');
+
+  const renderRequests = (requests = []) => {
+    if (!waiting) return;
+    waiting.hidden = !requests.length;
+    waiting.replaceChildren();
+    if (!requests.length) return;
+    waiting.append(make('strong', '', tr('Заявки на вступление', 'Join requests') + ' · ' + requests.length));
+    for (const applicant of requests) {
+      const row = make('article', 'join-request');
+      const identity = make('div');
+      identity.append(make('strong', '', applicant.display_name), make('small', '', '@' + applicant.username));
+      row.append(identity);
+      for (const [action, label] of [['approve', tr('Принять', 'Approve')], ['decline', tr('Отклонить', 'Decline')]]) {
+        const button = make('button', action === 'approve' ? 'approve' : '', label);
+        button.type = 'button';
+        button.dataset.memberAction = action;
+        button.dataset.requestId = applicant.id;
+        button.setAttribute('aria-label', label + ' @' + applicant.username);
+        row.append(button);
+      }
+      waiting.append(row);
+    }
+  };
 
   const reportReasonLabel = (reason) => ({
     spam: tr('Спам', 'Spam'),
@@ -17,6 +41,7 @@ window.TaktGroupModeration = ({
   }[reason] || reason);
 
   const renderGroupModeration = (payload) => {
+    renderRequests(payload.requests);
     const reports = payload.reports || [];
     const invites = payload.invites || [];
     moderationCount.hidden = !reports.length;
@@ -72,8 +97,9 @@ window.TaktGroupModeration = ({
     const group = getGroupContext();
     if (!group || groupModeration.hidden) return;
     const request = ++refreshRequest;
-    const stillOpen = () => getGroupContext() === group && request === refreshRequest;
+    const stillOpen = () => getGroupContext() === group && !groupModeration.hidden && request === refreshRequest;
     if (renderedGroup !== group) {
+      renderRequests();
       moderationList.replaceChildren(make('p', 'moderation-empty', tr('Загружаем жалобы…', 'Loading reports…')));
       moderationCount.hidden = true;
       inviteList.replaceChildren();

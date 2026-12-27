@@ -2,6 +2,26 @@ import XCTest
 @testable import TaktCore
 
 final class RuntimeTests: XCTestCase {
+    func testCallSignalsAndExpiration() throws {
+        let session:Value = ["id":.text(UUID().uuidString),"chat_id":4,"initiator_id":7,"mode":"audio",
+                             "created_at":"2026-12-20T20:15:00+00:00","status":"ringing"]
+        let link = try XCTUnwrap(CallLink(session))
+        XCTAssertFalse(link.expired(at:link.created.addingTimeInterval(59)))
+        XCTAssertTrue(link.expired(at:link.created.addingTimeInterval(60)))
+        XCTAssertNil(CallLink(session.updated(["id":"../account"])))
+        for item in [CallSignal.offer("v=0"),.answer("v=0"),.candidate("candidate:test",0,"a"),.restart] {
+            XCTAssertEqual(CallSignal(item.payload),item)
+        }
+        XCTAssertNil(CallSignal(["type":"answer","description":["type":"offer","sdp":"v=0"]]))
+        XCTAssertNil(CallSignal(["type":"candidate","candidate":["candidate":"candidate:0","sdpMLineIndex":-1]]))
+        XCTAssertNil(Route(["urls":"turn:relay.invalid:3478"]))
+        XCTAssertNil(Route(["urls":"turn:me@relay.invalid","username":"a","credential":"b"]))
+        XCTAssertNil(Route(["urls":"https://relay.invalid"]))
+        XCTAssertNil(Route(["urls":["stun:relay.invalid","turn:relay.invalid"]]))
+        XCTAssertNotNil(Route(["urls":"stun:stun.l.google.com:19302"]))
+        XCTAssertNotNil(Route(["urls":["turn:relay.invalid:3478?transport=udp","turns:relay.invalid:5349?transport=tcp"],
+                               "username":"temporary","credential":"temporary"]))
+    }
     func testInlineIconsRespectLiteralCode() {
         let text = "Фото :takt_nox_wave: :hots_malfurion_hi: ` :takt_nox_wave: `"
         let pieces = RichText.runs(text).flatMap(RichText.inline)

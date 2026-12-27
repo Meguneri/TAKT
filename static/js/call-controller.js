@@ -138,6 +138,82 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     if (!call.id) throw new Error('Call not created');
     return requestJson(`/api/calls/${call.id}/signals`, { method: 'POST', body: JSON.stringify(payload) });
   };
+  const stopRinging = (call) => {
+    window.clearTimeout(call.ringTimer);
+    call.ringTimer = 0;
+  };
+  const watchRinging = (call, data) => {
+    const ttl = Math.min(120, Math.max(15, Number(data.ring_timeout) || 60)) * 1000;
+    const start = Date.parse(data.created_at);
+    const left = !Number.isFinite(start) ? ttl : Math.min(ttl, start + ttl - Date.now());
+    stopRinging(call);
+    call.ringTimer = window.setTimeout(() => {
+      if (!callIsCurrent(call) || call.connected) return;
+      void endCurrentCall('ended');
+    }, Math.max(100, left));
+  };
+  const configureRoutes = async (call, peer, force = false) => {
+    if (!call.ice_routes || typeof peer.setConfiguration !== 'function') return;
+    if (!force && call.routesReady && (!call.routeExpiry || call.routeExpiry > Date.now() + 90000)) return;
+    const config = await waitForClientOperation(requestJson(`/api/calls/${call.id}/ice`), 10000);
+    requireCurrentCall(call);
+    if (!Array.isArray(config.ice_servers)) throw new Error(tr('Не удалось настроить звонок', 'Could not configure call'));
+    peer.setConfiguration({ ...(peer.getConfiguration?.() || {}), iceServers: config.ice_servers });
+    call.routesReady = true;
+    call.routeExpiry = Number(config.expires_at || 0) * 1000;
+  };
+  const connected = (call) => {
+    stopRinging(call);
+    window.clearTimeout(call.reconnectTimer);
+    call.reconnectTimer = 0;
+    call.reconnectCount = 0;
+    call.restartDescription = null;
+    call.connected = true;
+    callStatus.textContent = tr('Соединение установлено', 'Connected');
+  };
+  const restartConnection = async (call, requested = false) => {
+    if (!callIsCurrent(call) || call.preparing || !call.mediaReady || call.restarting) return;
+    const peer = callState.rtcPeer;
+    if (!peer || !peer.remoteDescription || (!requested && peer.connectionState === 'connected')) return;
+    const initiator = call.initiator_id === callState.serverState?.current_user?.id;
+    if (requested && !initiator) return;
+    if (requested && Date.now() - (call.lastRestart || 0) < 3000) return;
+    call.restarting = true;
+    call.lastRestart = Date.now();
+    try {
+      await configureRoutes(call, peer);
+      requireCurrentCall(call);
+      if (initiator) {
+        // Only the original caller offers. Reuse an offer whose POST was lost.
+        if (!call.restartDescription) {
+          if (peer.signalingState && peer.signalingState !== 'stable') return;
+          const offer = await peer.createOffer({ iceRestart: true });
+          requireCurrentCall(call);
+          await peer.setLocalDescription(offer);
+          requireCurrentCall(call);
+          call.restartDescription = peer.localDescription;
+        }
+        await sendCallSignal({ type: 'offer', description: call.restartDescription }, call);
+      } else {
+        await sendCallSignal({ type: 'restart' }, call);
+      }
+    } finally { call.restarting = false; }
+  };
+  const scheduleReconnect = (call, delay) => {
+    if (!callIsCurrent(call) || call.reconnectTimer) return;
+    callStatus.textContent = tr('Восстанавливаем связь…', 'Reconnecting…');
+    if ((call.reconnectCount || 0) >= 4) {
+      callStatus.textContent = tr('Связь прервана. Проверьте сеть и повторите звонок.', 'Connection lost. Check your network and retry the call.');
+      return;
+    }
+    call.reconnectTimer = window.setTimeout(async () => {
+      call.reconnectTimer = 0;
+      if (!callIsCurrent(call) || callState.rtcPeer?.connectionState === 'connected') return;
+      call.reconnectCount = (call.reconnectCount || 0) + 1;
+      try { await restartConnection(call); } catch { /* Bounded retry when network returns. */ }
+      if (callIsCurrent(call) && callState.rtcPeer?.connectionState !== 'connected') scheduleReconnect(call, 5500);
+    }, delay);
+  };
   const createRtcPeer = async (mode, call = callState.currentCall) => {
     const stream = await acquireCallMedia(call, { audio: true, video: mode === 'video' });
     if (!callIsCurrent(call)) { stopCallStream(stream); requireCurrentCall(call); }
@@ -156,9 +232,18 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     });
     peer.addEventListener('connectionstatechange', () => {
       if (!callIsCurrent(call)) return;
-      if (peer.connectionState === 'connected') callStatus.textContent = tr('Соединение установлено', 'Connected');
-      if (['failed', 'disconnected'].includes(peer.connectionState)) callStatus.textContent = tr('Соединение прервано. Если связь не вернётся, повторите звонок.', 'Connection lost. If it does not return, retry the call.');
+      if (peer.connectionState === 'connected') connected(call);
+      if (['failed', 'disconnected'].includes(peer.connectionState)) scheduleReconnect(call, peer.connectionState === 'failed' ? 250 : 3000);
     });
+    call.resumeNetwork = () => {
+      if (!callIsCurrent(call)) return;
+      void pollCallSignals(call);
+      if (['failed', 'disconnected'].includes(peer.connectionState)) {
+        call.reconnectCount = 0;
+        scheduleReconnect(call, 250);
+      }
+    };
+    window.addEventListener?.('online', call.resumeNetwork);
     call.mediaReady = true; syncCallControls(); void refreshCallDevices(call);
     return peer;
   };
@@ -174,20 +259,47 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     const payload = signal.payload || {}, peer = callState.rtcPeer;
     if (!peer) return;
     if (payload.type === 'offer') {
-      if (!peer.remoteDescription) await peer.setRemoteDescription(payload.description);
-      requireCurrentCall(call);
-      if (!peer.localDescription) { const answer = await peer.createAnswer(); requireCurrentCall(call); await peer.setLocalDescription(answer); }
+      const offer = String(payload.description?.sdp || '');
+      if (!peer.remoteDescription || call.appliedOffer !== offer) {
+        if (call.appliedOffer != null) await configureRoutes(call, peer);
+        requireCurrentCall(call);
+        await peer.setRemoteDescription(payload.description);
+        requireCurrentCall(call);
+        call.appliedOffer = offer;
+        call.pendingAnswer = true;
+      }
+      if (call.pendingAnswer || !peer.localDescription) {
+        const answer = await peer.createAnswer();
+        requireCurrentCall(call);
+        await peer.setLocalDescription(answer);
+        requireCurrentCall(call);
+        call.pendingAnswer = false;
+      }
       requireCurrentCall(call);
       await sendCallSignal({ type: 'answer', description: peer.localDescription }, call);
       requireCurrentCall(call);
-      await requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
+      if (!call.accepted) {
+        await requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
+        requireCurrentCall(call);
+        stopRinging(call);
+        call.accepted = true;
+      }
       requireCurrentCall(call); await flushIceCandidates(call, peer);
     } else if (payload.type === 'answer') {
-      if (!peer.remoteDescription) await peer.setRemoteDescription(payload.description);
+      const answer = String(payload.description?.sdp || '');
+      if (!peer.remoteDescription || (answer !== call.appliedAnswer && call.restartDescription)) {
+        await peer.setRemoteDescription(payload.description);
+        requireCurrentCall(call);
+        call.appliedAnswer = answer;
+        call.restartDescription = null;
+        stopRinging(call);
+      }
       requireCurrentCall(call); await flushIceCandidates(call, peer);
+    } else if (payload.type === 'restart') {
+      await restartConnection(call, true);
     } else if (payload.type === 'candidate' && payload.candidate) {
       if (peer.remoteDescription) { try { await peer.addIceCandidate(payload.candidate); } catch {} }
-      else callState.pendingIceCandidates.push(payload.candidate);
+      else if (callState.pendingIceCandidates.length < 128) callState.pendingIceCandidates.push(payload.candidate);
     }
   };
   const pollCallSignals = async (call = callState.currentCall) => {
@@ -196,6 +308,10 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     try {
       const state = await requestJson(`/api/calls/${call.id}`);
       if (!callIsCurrent(call)) return;
+      if (state.call.status === 'active') {
+        if (!call.mediaReady && !call.preparing) { cleanupCall(tr('Отвечено на другом устройстве', 'Answered on another device')); return; }
+        stopRinging(call);
+      }
       if (['ended', 'declined'].includes(state.call.status)) { cleanupCall(state.call.status === 'declined' ? tr('Звонок отклонён', 'Call declined') : tr('Звонок завершён', 'Call ended')); return; }
       if (call.mediaReady && !call.preparing) {
         const signals = await requestJson(`/api/calls/${call.id}/signals?after=${callState.lastSignalId}`);
@@ -205,10 +321,15 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
           callState.lastSignalId = Math.max(callState.lastSignalId, Number(signal.id));
         }
       }
-    } catch { /* Retry from the last successfully applied signal. */ }
+    } catch (error) {
+      if (callIsCurrent(call) && [401, 403, 404, 410].includes(error?.status)) {
+        cleanupCall(tr('Звонок недоступен', 'Call unavailable'));
+      }
+    }
     finally {
       call.polling = false;
-      if (callIsCurrent(call)) callState.signalTimer = window.setTimeout(() => void pollCallSignals(call), 800);
+      if (callIsCurrent(call)) callState.signalTimer = window.setTimeout(() => void pollCallSignals(call),
+        callState.rtcPeer?.connectionState === 'connected' ? 6000 : 800);
     }
   };
   const startOutgoingCall = async (mode) => {
@@ -225,6 +346,9 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
         if (callState.serverState?.current_user?.id === call.initiator_id) void requestJson(`/api/calls/${call.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'ended' }) }).catch(() => {});
         return;
       }
+      call.ice_routes = data.call.ice_routes === true;
+      watchRinging(call, data.call);
+      await configureRoutes(call, peer); requireCurrentCall(call);
       const offer = await peer.createOffer(); requireCurrentCall(call); await peer.setLocalDescription(offer);
       requireCurrentCall(call); await sendCallSignal({ type: 'offer', description: peer.localDescription }, call);
       requireCurrentCall(call); call.preparing = false;
@@ -235,6 +359,7 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     if (callState.currentCall || dismissedCallIds.has(incoming.id)) return;
     const call = callState.currentCall = { ...incoming };
     callState.lastSignalId = 0; callState.pendingIceCandidates = [];
+    watchRinging(call, incoming);
     configureCallDialog(call, true); showCallDeviceError(); void pollCallSignals(call);
   };
   const acceptIncomingCall = async () => {
@@ -242,7 +367,8 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     if (!call || call.preparing || call.mediaReady) return;
     call.preparing = true; configureCallDialog(call);
     try {
-      await createRtcPeer(call.mode, call); requireCurrentCall(call);
+      const peer = await createRtcPeer(call.mode, call); requireCurrentCall(call);
+      await configureRoutes(call, peer); requireCurrentCall(call);
       call.preparing = false; callStatus.textContent = tr('Подключение…', 'Connecting…'); void pollCallSignals(call);
     } catch (error) { if (callIsCurrent(call)) { await endCurrentCall('declined'); showToast(error.message); } }
   };
@@ -250,6 +376,11 @@ window.TaktCallController = ({ state: callState, app, headerName, headerAvatar, 
     if (callState.currentCall?.id) {
       dismissedCallIds.add(callState.currentCall.id);
       if (dismissedCallIds.size > 100) dismissedCallIds.delete(dismissedCallIds.values().next().value);
+    }
+    if (callState.currentCall) {
+      stopRinging(callState.currentCall);
+      window.clearTimeout(callState.currentCall.reconnectTimer);
+      window.removeEventListener?.('online', callState.currentCall.resumeNetwork);
     }
     callState.currentCall = null;
     window.clearTimeout(callState.signalTimer); callState.signalTimer = 0;

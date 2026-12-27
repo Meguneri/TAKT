@@ -219,11 +219,11 @@ window.TaktMessengerDialogs = (runtime) => {
     getLocale, make, tr, formatTime, openAppDialog, closeFloatingMenus, requestJson,
   });
 
-  const { openGroup, updateMember, createInvite, leaveGroup, bindGroupMembers, getOpenGroupContext } = window.TaktGroupMembers({
+  const { openGroup, updateMember, createInvite, leaveGroup, bindGroupMembers, getOpenGroupContext, syncGroupPolicy } = window.TaktGroupMembers({
     app, groupDialog, memberList, memberAddForm, groupModeration, getChatId: getActiveChatId,
     getSessionGeneration, getNavigationEpoch,
     getUserId, clearActiveChat: () => { navigation.activeChatId = null; },
-    closeFloatingMenus, openAppDialog, loadGroupModeration, make, makeAvatar, tr, showToast, requestJson,
+    closeFloatingMenus, openAppDialog, loadGroupModeration, make, makeAvatar, tr, showToast, requestJson, requestAppConfirmation,
     loadState: (render) => runtime.account.loadState(render), bootAuthenticated: (...args) => runtime.account.bootAuthenticated(...args),
   });
 
@@ -249,7 +249,7 @@ window.TaktMessengerDialogs = (runtime) => {
     getPeerWriteChatId, togglePeerBlock, closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu,
     moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, canSaveMessage, syncSavedAction, saveMessage, copyMessageToClipboard,
     updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, positionPopover,
-    openSummary, openGroup, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
+    openSummary, openGroup, syncGroupPolicy, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
     configureCallDialog, toggleCallTrack, startOutgoingCall, acceptIncomingCall, pressMobileMessage,
     cancelPendingMobileMessageTap, forwardToChat, toggleReaction, handleMessageTap, handleReportAction,
     handleInviteAction, updateMember, endSession, addPinterestToDraft, closeSearch, startRecording, addPerson,

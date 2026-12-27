@@ -1,0 +1,461 @@
+import SwiftUI
+import AppKit
+import TaktCore
+
+extension Value {
+    var feedRowKey:String { self["id"].string }
+    var isGroup:Bool { kind == "group" && !isFeed && !isSaved }
+    var detailLine:String {
+        if isSaved { return "Личные заметки" }
+        if isFeed { return "Лента" }
+        if isGroup { return "Участников · \(self["member_count"].int)" }
+        if self["peer_deleted"].flag { return "Аккаунт удалён" }
+        if self["blocked_by_me"].flag { return "Заблокирован" }
+        if self["online"].flag { return "В сети" }
+        if let date = self["last_seen"].string.taktDate { return "В сети " + date.formatted(.relative(presentation:.named)) }
+        let username = self.first("peer_username","username")
+        return username.isEmpty ? "" : "@"+username
+    }
+    var person:Value {
+        if kind == "direct" && !isSaved {
+            return updated(["id":self["peer_user_id"],"display_name":self["title"],"username":self["peer_username"],
+                            "bio":self["peer_bio"],"chat_id":.integer(id)])
+        }
+        if self["sender_id"].int > 0 {
+            return updated(["id":self["sender_id"],"display_name":self["sender"],"title":self["sender"]])
+        }
+        return self
+    }
+    func stamp(_ key:String) -> String {
+        guard let d = self[key].string.taktDate else { return "" }
+        if Calendar.current.isDateInToday(d) { return d.formatted(date:.omitted,time:.shortened) }
+        return d.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+@MainActor extension MacClient {
+    var palette: Palette { settings.palette }
+    func mainInfo(_ row:Value) {
+        if row.isGroup { panel = .members(row.id) }
+        else if row.isFeed { panel = .feeds }
+        else if row.isSaved { panel = .shared(row.id) }
+        else { panel = .profile(row.person) }
+    }
+    func update(_ path:String, method:Method = .post, payload:Value = [:], success:String = "", reload:Bool = false) {
+        let chatID = selected
+        perform { [self] in
+            try await api.send(path,method,payload)
+            try await refresh()
+            if reload && selected == chatID { try await loadPage(at:.latest) }
+            if !success.isEmpty { show(success) }
+        }
+    }
+    func trash(_ row:Value) {
+        confirm("В корзину?",detail:row.title,button:"Переместить") { [weak self] in
+            self?.update("chats/\(row.id)/trash",success:"Диалог в корзине")
+        }
+    }
+}
+
+struct Portrait: View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    var size:CGFloat = 36
+    var online = false
+    @State private var picture:NSImage?
+    @State private var displayed = ""
+    private var key:String { row.avatarPath?.key ?? "" }
+    var body:some View {
+        let tone = [0x347275,0x66569a,0x405ca1,0x97556a,0x426756][max(0,row.authorID)%5]
+        ZStack {
+            Circle().fill(LinearGradient(colors:[Pigment(tone).color, Pigment(tone).mixed(.init(0x090d19),0.28).color],startPoint:.topLeading,endPoint:.bottomTrailing))
+            if row.isSaved { Image(systemName:"star.fill").foregroundStyle(.white) }
+            else if let picture, displayed == key && !key.isEmpty {
+                Image(nsImage:picture).resizable().scaledToFill()
+            } else {
+                Text(verbatim:row.monogram).font(.system(size:size * 0.36,weight:.semibold,design:.rounded))
+                    .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.55)
+            }
+        }
+        .frame(width:size,height:size).clipShape(Circle())
+        .overlay(Circle().stroke(.white.opacity(0.14)))
+        .overlay(alignment:.bottomTrailing) {
+            if online && row["online"].flag {
+                Circle().fill(.mint).frame(width:11,height:11).overlay(Circle().stroke(client.palette.panel,lineWidth:2))
+            }
+        }
+        .task(id:key) {
+            let original = key
+            picture = nil
+            if original.isEmpty { return }
+            let result = await client.media.portrait(row)
+            guard !Task.isCancelled else { return }
+            displayed = original
+            picture = result
+        }.accessibilityHidden(true)
+    }
+}
+
+struct Glyph:View {
+    let symbol:String
+    let label:String
+    let action:()->Void
+    init(_ symbol:String,_ label:String,action:@escaping ()->Void) {
+        self.symbol = symbol
+        self.label = label
+        self.action = action
+    }
+    @State private var over = false
+    var body:some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:15,weight:.medium)).frame(width:32,height:32)
+                .background(.primary.opacity(over ? 0.1 : 0),in:RoundedRectangle(cornerRadius:10))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label).help(label).onHover { over = $0 }
+    }
+}
+
+struct MainWindow:View {
+    @ObservedObject var client:MacClient
+    @EnvironmentObject var app:AppState
+    var body:some View {
+        let palette = client.palette
+        HStack(spacing:0) {
+            NavigationRail().frame(width:72)
+            Divider()
+            HSplitView {
+                Sidebar().frame(minWidth:236,idealWidth:306,maxWidth:460)
+                ConversationPane().frame(minWidth:486,maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }.background(palette.canvas).foregroundStyle(palette.ink)
+        .overlay(alignment:.topTrailing) { CallSurface(call:client.call) }
+        .overlay(alignment:.top) { MainNotice(client:client) }
+        .sheet(item:$client.panel) { panel in
+            PanelScreen(panel:panel)
+                .environmentObject(app).environmentObject(client)
+                .modifier(ConfirmAction(client:client,inside:true))
+                .overlay(alignment:.top) { MainNotice(client:client) }
+                .tint(palette.primary)
+        }
+        .modifier(ConfirmAction(client:client,inside:false))
+        .environmentObject(client)
+        .preferredColorScheme(palette.base.light ? .light : .dark)
+        .tint(palette.primary)
+        .environment(\.openURL,OpenURLAction { url in client.follow(url); return .handled })
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { _ in client.visibility(false) }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didDeminiaturizeNotification)) { _ in client.visibility(NSApp.isActive) }
+        .onChange(of:client.panel?.id) { _,panel in client.setChatVisible(panel == nil && client.selected > 0) }
+    }
+}
+
+private struct MainNotice:View {
+    @ObservedObject var client:MacClient
+    var body:some View {
+        if !client.notice.isEmpty {
+            Text(verbatim:client.notice).font(.callout).lineLimit(4).padding(.horizontal,16).padding(.vertical,9)
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)).frame(maxWidth:450)
+                .padding(.top,9).allowsHitTesting(false).accessibilityAddTraits(.isStaticText)
+        }
+    }
+}
+
+private struct ConfirmAction:ViewModifier {
+    @ObservedObject var client:MacClient
+    let inside:Bool
+    func body(content:Content) -> some View {
+        content.alert(item:Binding(get:{ inside == (client.panel != nil) ? client.confirmation : nil },
+                                   set:{ client.confirmation = $0 })) { item in
+            Alert(title:Text(item.title),message:Text(item.detail),
+                  primaryButton:.default(Text(item.button),action:item.perform),secondaryButton:.cancel(Text("Отмена")))
+        }
+    }
+}
+
+private struct NavigationRail:View {
+    @EnvironmentObject var client:MacClient
+    var body:some View {
+        let p = client.palette
+        VStack(spacing:9) {
+            TaktMark().frame(width:43,height:43).padding(.bottom,12)
+            ForEach(Destination.allCases) { tab in
+                let current = client.destination == tab
+                Button { client.destination = tab } label: {
+                    VStack(spacing:6) {
+                        Image(systemName:tab.symbol).font(.system(size:17,weight:.medium))
+                        Text(tab.name).font(.system(size:10,weight:.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }.frame(width:62,height:54)
+                        .background(current ? p.primary.opacity(0.14) : Color.clear,in:RoundedRectangle(cornerRadius:14))
+                        .foregroundStyle(current ? p.primary : p.muted).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(tab.name)
+                    .accessibilityAddTraits(current ? .isSelected : [])
+            }
+            Spacer()
+            Glyph("pin.circle","Pinterest") { client.panel = .web(URL(string:"https://www.pinterest.com/")!) }
+            Glyph("questionmark.circle","Справка и поддержка") { client.panel = .help }
+            Glyph("gearshape","Настройки") { client.panel = .settings(.appearance) }
+            Button { client.panel = .settings(.account) } label: {
+                Portrait(row:client.account,size:36)
+            }.buttonStyle(.plain).help(client.account.title).accessibilityLabel("Мой профиль")
+        }.padding(.top,14).padding(.bottom,18)
+    }
+}
+
+struct ChatActions:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    var body:some View {
+        Button("Искать в переписке",systemImage:"magnifyingglass") { client.panel = .search(row.id) }
+        Button("Материалы",systemImage:"photo.on.rectangle") { client.panel = .shared(row.id) }
+        Button("Сводка",systemImage:"list.bullet.rectangle") { client.panel = .summary(row.id) }
+        Button("Закреплённые",systemImage:"pin") { client.panel = .pins(row.id) }
+        if !row.isSaved {
+            Divider()
+            Button("Уведомления",systemImage:"bell") { client.panel = .notifications(row.id) }
+            Button("Отметить непрочитанным",systemImage:"envelope.badge") { client.update("chats/\(row.id)/unread") }
+            if row.isGroup { Button("Участники и приглашения",systemImage:"person.2") { client.panel = .members(row.id) } }
+            if row.isFeed { Button("Ленты",systemImage:"newspaper") { client.panel = .feeds } }
+            if row.kind == "direct" {
+                Button("Профиль",systemImage:"person.crop.circle") { client.mainInfo(row) }
+                Button("В корзину",systemImage:"trash",role:.destructive) { client.trash(row) }
+            }
+        }
+    }
+}
+
+private struct Sidebar:View {
+    @EnvironmentObject var client:MacClient
+    @State private var search = ""
+    @State private var inboxFilter = "active"
+    @State private var unread = false
+    @FocusState private var focused:Bool
+    private var rows:[Value] {
+        let source:[Value]
+        switch client.destination {
+        case .chats: source = client.chats.filter { !$0.isSaved && !$0.isFeed }
+        case .groups: source = client.chats.filter(\.isGroup)
+        case .feeds: source = client.chats.filter(\.isFeed)
+        case .inbox: source = client.inbox.filter { $0["status"].string == inboxFilter }
+        case .calls: source = client.calls
+        }
+        return source.filter {
+            (!unread || $0["unread_count"].int > 0 || $0["attention_count"].int > 0)
+            && (search.trimmed.isEmpty || [$0.title,$0.synopsis,$0.first("peer_username","sender","username")].contains {
+                $0.localizedCaseInsensitiveContains(search.trimmed)
+            })
+        }
+    }
+    var body:some View {
+        let tab = client.destination, filtered = rows, p = client.palette
+        VStack(spacing:12) {
+            HStack(spacing:5) {
+                Text(tab.name).font(.system(size:21,weight:.bold,design:.rounded))
+                Spacer()
+                if tab == .chats || tab == .groups || tab == .feeds {
+                    Glyph(unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle","Только непрочитанные") { unread.toggle() }
+                    Glyph("plus","Добавить") {
+                        client.panel = tab == .feeds ? .feeds : .create(tab == .groups)
+                    }
+                }
+                Glyph("magnifyingglass","Поиск по сообщениям") { client.panel = .search(0) }
+            }
+            HStack {
+                Image(systemName:"magnifyingglass")
+                TextField("Быстрый поиск",text:$search).textFieldStyle(.plain).focused($focused)
+                if !search.isEmpty { Button { search = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain) }
+            }.font(.callout).padding(9).foregroundStyle(p.muted).background(p.panel,in:RoundedRectangle(cornerRadius:11))
+            if tab == .inbox {
+                Picker("Статус",selection:$inboxFilter) {
+                    Text("В работе").tag("active")
+                    Text("Позже").tag("later")
+                }.labelsHidden().pickerStyle(.segmented)
+            }
+            if tab == .chats && client.savedID > 0 {
+                Button { client.enter(client.savedID) } label: {
+                    HStack {
+                        Image(systemName:"star.fill").foregroundStyle(p.primary)
+                        Text("Избранное").fontWeight(.semibold)
+                        Spacer()
+                        Image(systemName:"chevron.right").font(.caption2)
+                    }.padding(.horizontal,13).padding(.vertical,10)
+                        .background(p.primary.opacity(client.selected == client.savedID ? 0.18 : 0.08),in:RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(.plain)
+            }
+            if filtered.isEmpty {
+                Spacer()
+                ContentUnavailableView(search.isEmpty ? "Здесь пока пусто" : "Ничего не найдено",systemImage:tab.symbol)
+                if tab == .feeds { Button("Каталог лент") { client.panel = .feeds } }
+                if !search.isEmpty { Button("Искать везде") { client.panel = .search(0) } }
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing:4) {
+                        ForEach(filtered,id:\.feedRowKey) { row in SidebarRow(row:row,tab:tab) }
+                    }
+                }.scrollIndicators(.automatic)
+            }
+            if client.phase == .offline {
+                HStack {
+                    Label("Нет связи",systemImage:"wifi.slash")
+                    Spacer()
+                    Button("Повторить") { client.perform { try await client.refresh() } }
+                }.font(.caption)
+            }
+        }.padding(.horizontal,12).padding(.vertical,14)
+            .onChange(of:tab) { _,_ in search = ""; unread = false }
+            .onChange(of:client.searchFocus) { _,_ in focused = true }
+    }
+}
+
+
+private struct SidebarRow:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    let tab:Destination
+    @State private var over = false
+    var chatID:Int { tab == .inbox || tab == .calls ? row["chat_id"].int : row.id }
+    var chat:Value { tab == .inbox || tab == .calls ? client.chats.first { $0.id == chatID } ?? row : row }
+    var line:String {
+        if tab == .calls {
+            let incoming = row["initiator_id"].int != client.account.id
+            let direction = row["status"].string == "missed" ? "Пропущенный" : (incoming ? "Входящий" : "Исходящий")
+            return direction + (row["mode"].string == "video" ? " видеозвонок" : " звонок")
+        }
+        if tab == .inbox { return row["note"].string.nilIfEmpty ?? row.synopsis }
+        if let pending = client.pending.drafts[chatID], !pending.text.empty || !pending.files.isEmpty {
+            return "Черновик · " + (RichText.preview(pending.text.body).nilIfEmpty ?? "Вложение")
+        }
+        if client.selected == chatID && !client.typing.isEmpty { return client.typing }
+        let own = row["last_sender_id"].int == client.account.id
+        let sender = own ? "Вы · " : (row.isGroup && !row["last_sender"].string.isEmpty ? row["last_sender"].string + " · " : "")
+        return sender + (row.synopsis.nilIfEmpty ?? "Начните переписку")
+    }
+    var body:some View {
+        let chosen = client.selected == chatID, p = client.palette
+        let count = row["unread_count"].int
+        Button { client.enter(chatID,message:row["message_id"].int) } label: {
+            HStack(spacing:10) {
+                Portrait(row:chat,size:41,online:true)
+                VStack(alignment:.leading,spacing:6) {
+                    HStack(spacing:4) {
+                        Text(verbatim:row.title).font(.system(size:14,weight:.semibold)).lineLimit(1)
+                        if row["muted"].flag { Image(systemName:"bell.slash.fill").font(.caption2).foregroundStyle(p.muted) }
+                        Spacer(minLength:3)
+                        Text(row.stamp(tab == .calls ? "created_at" : "updated_at")).font(.caption2).foregroundStyle(p.muted)
+                    }
+                    HStack(spacing:6) {
+                        Text(verbatim:line).lineLimit(2).font(.callout).foregroundStyle(p.muted)
+                        Spacer(minLength:0)
+                        if count > 0 {
+                            Text("\(count)").font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(p.accent.ink).padding(.horizontal,6).frame(minWidth:20,minHeight:20)
+                                .background(row["muted"].flag ? p.muted : p.primary,in:Capsule())
+                        }
+                        if tab == .inbox && row["remind_at"].present {
+                            Text(row.stamp("remind_at")).font(.caption2).foregroundStyle(p.primary)
+                        }
+                    }
+                }
+            }.padding(10).frame(maxWidth:.infinity,minHeight:68,alignment:.leading)
+                .background(chosen ? p.primary.opacity(0.13) : (over ? p.ink.opacity(0.06) : Color.clear),in:RoundedRectangle(cornerRadius:15))
+                .overlay(alignment:.leading) {
+                    if chosen { Capsule().fill(p.primary).frame(width:3,height:30) }
+                }.contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { over = $0 }
+            .contextMenu {
+                if tab == .inbox {
+                    Button("Выполнено",systemImage:"checkmark") { client.update("inbox/\(row.id)",method:.patch,payload:["status":"done"]) }
+                    Button("Вернуть в работу",systemImage:"arrow.uturn.backward") { client.update("inbox/\(row.id)",method:.patch,payload:["status":"active"]) }
+                    Button("Напомнить позже",systemImage:"clock") { client.panel = .later(row) }
+                } else if tab == .calls {
+                    Button("Перезвонить",systemImage:"phone") { client.call.start(chat,video:row["mode"].string == "video") }
+                } else { ChatActions(row:row) }
+            }
+    }
+}
+
+private struct ConversationPane:View {
+    @EnvironmentObject var client:MacClient
+    var body:some View {
+        ZStack {
+            TaktBackdrop()
+            if client.selected > 0 {
+                VStack(spacing:0) {
+                    ConversationTop()
+                    Divider()
+                    MessageList().id(client.selected)
+                    if !client.typing.isEmpty {
+                        Text(verbatim:client.typing).font(.caption.bold()).foregroundStyle(client.palette.primary)
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
+                    }
+                    if client.selectedMessages.isEmpty {
+                        if client.current.writable { Composer().id(client.selected) }
+                        else if client.current.isFeed {
+                            Button("Управление лентами") { client.panel = .feeds }.padding()
+                        } else if client.current.readOnly {
+                            Label("В этой группе вам доступно только чтение",systemImage:"eye").font(.callout).padding(14)
+                        } else {
+                            Button("Открыть профиль") { client.mainInfo(client.current) }.padding()
+                        }
+                    } else { SelectionBar() }
+                }.onAppear { client.setChatVisible(true) }.onDisappear { client.setChatVisible(false) }
+            } else {
+                VStack(spacing:14) {
+                    TaktMark().frame(width:72,height:72)
+                    Text("Такт").font(.system(size:30,weight:.bold,design:.rounded))
+                    Text("Выберите диалог в боковом меню").font(.callout).foregroundStyle(.secondary)
+                    Button("Новая переписка") { client.panel = .create(false) }.buttonStyle(.borderedProminent)
+                }.padding(28).background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
+            }
+        }.clipped()
+    }
+}
+
+private struct ConversationTop:View {
+    @EnvironmentObject var client:MacClient
+    @State private var index = 0
+    var body:some View {
+        let row = client.current, p = client.palette, pins = client.chat.pins
+        VStack(spacing:0) {
+            HStack(spacing:10) {
+                Button { client.mainInfo(row) } label: {
+                    HStack(spacing:11) {
+                        Portrait(row:row,size:41,online:true)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(verbatim:row.title).font(.headline).lineLimit(1)
+                            Text(verbatim:row.detailLine).font(.caption).foregroundStyle(p.muted).lineLimit(1)
+                        }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Spacer(minLength:0)
+                if row.kind == "direct" && !row.isSaved && row.writable && !row["test_companion"].flag {
+                    Glyph("phone","Позвонить") { client.call.start(row,video:false) }
+                    Glyph("video","Видеозвонок") { client.call.start(row,video:true) }
+                }
+                Glyph("magnifyingglass","Искать в переписке") { client.panel = .search(row.id) }
+                if !row.isSaved { Glyph(row["muted"].flag ? "bell.slash" : "bell","Уведомления") { client.panel = .notifications(row.id) } }
+                Menu { ChatActions(row:row) } label: {
+                    Image(systemName:"ellipsis").font(.system(size:17,weight:.medium)).frame(width:30,height:30)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Действия с чатом")
+            }.padding(.horizontal,19).padding(.vertical,12)
+            if !pins.isEmpty {
+                let pin = pins[index % pins.count]
+                HStack {
+                    Button {
+                        client.jump(pin.id)
+                        index = (index+1)%pins.count
+                    } label: {
+                        HStack(spacing:10) {
+                            Image(systemName:"pin.fill").foregroundStyle(p.primary)
+                            Text("Закреплено · \(pins.count)").bold().foregroundStyle(p.primary)
+                            Text(verbatim:pin.synopsis).foregroundStyle(p.muted).lineLimit(1)
+                            Spacer(minLength:0)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Glyph("list.bullet","Все закреплённые") { client.panel = .pins(row.id) }
+                }.padding(.leading,12).padding(.trailing,6).padding(.vertical,2)
+                    .font(.caption).background(p.ink.opacity(0.04),in:RoundedRectangle(cornerRadius:10))
+                    .padding(.horizontal,14).padding(.bottom,10)
+            }
+        }.background(p.canvas.opacity(0.88)).onChange(of:client.selected) { _,_ in index = 0 }
+    }
+}

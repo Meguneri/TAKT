@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const moduleText = name => readFileSync(new URL('../static/js/' + name + '.js', import.meta.url), 'utf8');
+const account = id => ({ current_user: { id }, receipt: 'client-v1' });
+const event = (id, sender = 2) => ({ id, kind: 'message', payload: { sender_id: sender, message_id: id } });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function requests(storage = new Map()) {
+  const timers = new Map(), calls = [];
+  const session = { serverState: account(1), startupViewGeneration: 1, csrfToken: 'device' };
+  let nextTimer = 0, fail = false;
+  const window = {
+    setTimeout(run, ms) { timers.set(++nextTimer, { run, ms }); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const localStorage = {
+    getItem: key => storage.get(key),
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+  const fetch = async (url, options) => {
+    if (url.startsWith('/api/chats/')) return Response.json({ messages: [
+      { id: 20, sender_id: 2 }, { id: 21, mine: true, sender_id: 1 }, { id: 22, delivered_at: 'sent', sender_id: 2 },
+      { id: 23, provisional: true, sender_id: 2 },
+    ] });
+    assert.equal(url, '/api/delivery');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('X-CSRF-Token'), 'device');
+    calls.push(JSON.parse(options.body).message_ids);
+    if (fail) throw new Error('offline');
+    return Response.json({ ok: true });
+  };
+  vm.runInNewContext(moduleText('client-requests'), {
+    window, fetch, localStorage, Headers, FormData, AbortController, DOMException, navigator: { onLine: true },
+  });
+  const client = window.TaktClientRequests({ session, getDevicePublicKey: () => null,
+    waitForClientOperation: promise => promise, tr: label => label });
+  const fire = async () => {
+    const [id, timer] = timers.entries().next().value;
+    timers.delete(id);
+    timer.run();
+    await tick();
+    return timer.ms;
+  };
+  return { ...client, session, calls, fire, timers, storage, fail: value => { fail = value; } };
+}
+
+test('receipt batches contain only real incoming messages and survive a failed POST and restart', async () => {
+  const device = requests();
+  const partial = event(9);
+  partial.payload.requires_history = true;
+  device.deliveryReceipts.events([event(1), event(1), event(3, 1), partial, { kind: 'chat', payload: { message_id: 6 } }]);
+  await device.requestJson('/api/chats/1/messages?peek=1&before=25');
+  device.fail(true);
+  await device.fire();
+  assert.deepEqual(device.calls, [[1, 20]]);
+  assert.equal(device.timers.size, 1);
+  const restart = requests(device.storage);
+  restart.deliveryReceipts.resume();
+  await restart.fire();
+  assert.deepEqual(restart.calls, [[1, 20]]);
+  assert.equal(restart.storage.size, 0);
+  assert.equal(restart.timers.size, 0);
+});
+
+test('queued acknowledgements retry, split at 100, and cannot follow a session change', async () => {
+  const device = requests();
+  device.deliveryReceipts.events(Array.from({ length: 107 }, (_, i) => event(i + 1)));
+  device.fail(true);
+  await device.fire();
+  device.fail(false);
+  assert.ok(await device.fire() >= 500);
+  assert.deepEqual(device.calls.map(batch => batch.length), [100, 100, 7]);
+  device.deliveryReceipts.events([event(200)]);
+  device.session.serverState = account(3);
+  device.session.startupViewGeneration++;
+  await device.fire();
+  assert.equal(device.calls.length, 3);
+  assert.equal(device.timers.size, 0);
+});
+
+test('stale cursor only moves after a successful snapshot and history recovery, then drains each page once', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('realtime-transport'), { window, AbortController, navigator: { onLine: true }, document: {} });
+  const realtime = { realtimeCursor: 2, realtimeRetryMs: 500 };
+  const after = [], handled = [], confirmed = [];
+  let retry = true;
+  const requestJson = async url => {
+    if (after.length > 8) { realtime.realtimeRunning = false; return {}; } const query = new URL(url, 'http://localhost').searchParams;
+    if (query.get('receipt') !== 'client-v1') { realtime.realtimeRunning = false; return {}; }
+    const cursor = Number(query.get('after'));
+    after.push(cursor);
+    if (cursor < 10) return { receipt: 'client-v1', resync_required: true, events: [event(3)], cursor: 8, latest_cursor: 10 };
+    if (cursor === 10) return { receipt: 'client-v1', events: [event(11)], cursor: 11, latest_cursor: 12 };
+    if (cursor === 11) return { receipt: 'client-v1', events: [event(12)], cursor: 12, latest_cursor: 12 };
+    realtime.realtimeRunning = false;
+    return {};
+  };
+  const { startRealtime } = window.TaktRealtimeTransport({
+    realtime, getState: () => account(1), isStartupPending: () => false, requestJson,
+    waitForClientOperation: promise => promise, wait: async () => {}, schedulePoll() {}, poll() {},
+    recordOperationalMetric() {},
+    recoverRealtime: async () => {
+      if (retry) { retry = false; throw new Error('history unavailable'); }
+      return 10;
+    },
+    handleRealtimeEvents: async events => { handled.push(...events.map(e => e.id)); },
+    deliveryReceipts: { resume() {}, events: events => confirmed.push(...events.map(e => e.id)) },
+  });
+  startRealtime();
+  await tick();
+  assert.deepEqual(after, [2, 2, 10, 11, 12]);
+  assert.deepEqual(handled, [11, 12]);
+  assert.deepEqual(confirmed, handled);
+  assert.equal(realtime.realtimeCursor, 12);
+});
+
+test('replacement history walks backwards to its anchor, with no stale rows, gaps or duplicates', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('conversation-history') + moduleText('conversation-lifecycle'), { window });
+  const { mergeHistoryPage } = window.TaktConversationHistory({});
+  const page = (first, last) => ({ chat: { id: 42 }, next_before: first > 1 ? first : null,
+    messages: Array.from({ length: 1 + last - first }, (_, i) => ({ id: i + first })) });
+  const before = [];
+  const replacement = await window.TaktRecoveryHistory(page(161, 240), 35, async cursor => {
+    before.push(cursor);
+    return page(cursor - 80, cursor);
+  }, mergeHistoryPage);
+  assert.deepEqual(before, [161, 81]);
+  assert.deepEqual(Array.from(replacement.messages, m => m.id), Array.from({ length: 240 }, (_, i) => i + 1));
+  assert.equal(replacement.next_before, null);
+  await assert.rejects(window.TaktRecoveryHistory(page(161, 240), 1, async () => page(161, 240), mergeHistoryPage));
+  const bounded = await window.TaktRecoveryHistory(page(921, 1000), 1,
+    async cursor => page(cursor - 80, cursor - 1), mergeHistoryPage);
+  assert.equal(bounded.messages.length, 480);
+  assert.equal(bounded.next_before, 521);
+});
+
+test('gap recovery invalidates untrusted snapshots, not drafts, and rejects failed active history', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('realtime-sync'), { window });
+  const cached = new Map([[11, { messages: [{ id: 7 }] }], [12, { messages: [{ id: 8 }] }]]);
+  const drafts = new Map([[11, 'unfinished']]);
+  const groups = [], discarded = [], opened = [], dirty = new Set();
+  const state = { ...account(1), event_cursor: 500, replay_floor: 410, chats: [{ id: 11, kind: 'group' }] };
+  let loaded = false;
+  const { recoverRealtime } = window.TaktRealtimeRecovery({
+    app: { classList: { contains: () => true } }, navigation: { historyNavigationEpoch: 3 },
+    getActiveChatId: () => 11, getRenderedChatId: () => 11,
+    getSessionGeneration: () => 1, getState: () => state,
+    conversationCache: cached, conversationDirty: dirty, remoteTypingByChat: new Map(),
+    localComposerDrafts: drafts, discardConversationView: id => discarded.push(id),
+    invalidatePeerProfilePages() {}, suspendConversationWarm() {},
+    syncGroupPolicy: (...args) => groups.push(args),
+    loadState: async () => state,
+    openChat: async (...args) => { opened.push(args); return loaded && { chat: { id: 11 }, messages: [] }; },
+  });
+  await assert.rejects(recoverRealtime(410, () => true));
+  assert.equal(opened[0][4], 0);
+  assert.equal(opened[0][5].oldest, 7);
+  assert.equal(cached.size, 0);
+  assert.ok(discarded.includes(12));
+  assert.equal(drafts.get(11), 'unfinished');
+  loaded = true;
+  assert.equal(await recoverRealtime(410, () => true), 500);
+  assert.deepEqual(groups.at(-1), [11, 'resync']);
+});

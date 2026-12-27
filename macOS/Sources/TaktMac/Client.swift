@@ -1,0 +1,253 @@
+import SwiftUI
+import AppKit
+import Combine
+import TaktCore
+import Sparkle
+import UserNotifications
+
+enum Destination: Hashable, CaseIterable, Identifiable {
+    case chats, groups, feeds, inbox, calls
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .chats: return "Чаты"
+        case .groups: return "Группы"
+        case .feeds: return "Ленты"
+        case .inbox: return "Входящие"
+        case .calls: return "Звонки"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .chats: return "bubble.left.and.bubble.right"
+        case .groups: return "person.2"
+        case .feeds: return "newspaper"
+        case .inbox: return "tray"
+        case .calls: return "phone"
+        }
+    }
+}
+
+enum Panel: Identifiable {
+    case settings(SettingsPage), search(Int), create(Bool), profile(Value), members(Int), feeds
+    case shared(Int), pins(Int), notifications(Int), summary(Int), later(Value), forward([Value])
+    case emoji, report(Value), analysis([Value]), viewer([Value],Int), help, transcript(Value)
+    case web(URL), sharedLink(String), stickers, reactions(Value), edit(Value), quote(Value)
+    case reports(Bool), admin
+    #if PRIVATE_REVIEW
+    case privateRooms
+    #endif
+    var id: String { String(describing:Mirror(reflecting:self).children.first?.label ?? label) }
+    private var label: String {
+        switch self {
+        case .emoji: return "emoji"
+        case .help: return "help"
+        case .feeds: return "feeds"
+        case .stickers: return "stickers"
+        case .admin: return "admin"
+        #if PRIVATE_REVIEW
+        case .privateRooms: return "private"
+        #endif
+        default: return "sheet"
+        }
+    }
+}
+
+@MainActor final class MacClient: Workspace, ObservableObject {
+    weak var coordinator: AppState?
+    let vault: Vault
+    let media: MediaStore
+    let call = CallController()
+    let settings: Preferences
+    let recorder = VoiceMemo()
+    @Published var destination: Destination = .chats
+    @Published var panel: Panel?
+    @Published var editingID = 0
+    @Published var selectedMessages = Set<Int>()
+    @Published var scrollTarget: Int?
+    @Published var searchFocus = 0
+    @Published var composerFocus = 0
+    @Published var zoom: Double = 1
+    @Published var editingText = ""
+    @Published var atTail = true
+    @Published var starred = Set<Int>()
+    @Published var favorites:[Value] = []
+    var favoritesReady = false
+    var favoriteChanges = Set<String>()
+    @Published var downloads:[String:Int] = [:]
+    @Published var artInfo: Value = .none
+    @Published var confirmation: Confirmation?
+    private var observations = Set<AnyCancellable>()
+    private var notified = Set<Int>()
+    private var lastUnread = -1
+    private var isForeground = true
+
+    struct Confirmation: Identifiable {
+        let id = UUID()
+        let title: String
+        let detail: String
+        let button: String
+        let perform: () -> Void
+    }
+
+    init(api:TaktAPI,vault:Vault,user:Int,coordinator:AppState) {
+        self.coordinator = coordinator
+        self.vault = vault
+        media = MediaStore(api:api,vault:vault)
+        settings = Preferences(owner:user)
+        super.init(api:api,disk:vault)
+        zoom = settings.zoom
+        call.attach(self)
+        for stream in [settings.objectWillChange,call.objectWillChange,recorder.objectWillChange] {
+            stream.sink { [weak self] _ in self?.objectWillChange.send() }.store(in:&observations)
+        }
+    }
+    override func changed() {
+        objectWillChange.send()
+        if unread != lastUnread && coordinator?.client === self {
+            lastUnread = unread
+            NSApp.dockTile.badgeLabel = unread > 0 ? String(unread) : nil
+        }
+    }
+    override func accessChanged(_ chatID:Int) {
+        recorder.cancel()
+        selectedMessages = []
+        editingID = 0
+        editingText = ""
+        scrollTarget = nil
+        panel = nil
+        confirmation = nil
+    }
+    override func appearanceChanged(_ next:Value) { settings.matchRemote(next) }
+    override func authenticated() {
+        settings.matchRemote(state["appearance"])
+        perform { [self] in _ = try await media.limit(settings.storageLimit*1024*1024) }
+        perform { [weak self] in try await self?.refreshSecurity() }
+    }
+    override func received(_ notification: Notice) {
+        guard !isForeground, coordinator?.client === self, notification.id > 0, settings.notifications,
+              notified.insert(notification.id).inserted else { return }
+        if notified.count > 1024 { notified = [notification.id] }
+        let content = UNMutableNotificationContent()
+        content.title = settings.privateBanners ? "Такт" : notification.name
+        content.body = settings.privateBanners ? "Новое сообщение" : String(notification.text.prefix(240))
+        content.userInfo = ["chat":notification.chat,"message":notification.id,"account":account.id]
+        content.threadIdentifier = "channel-\(account.id)-\(notification.chat)"
+        if settings.sound { content.sound = settings.bannerSound }
+        let request = UNNotificationRequest(identifier:"\(account.id)-\(notification.id)",content:content,trigger:nil)
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+    override func incomingCall(_ value: Value) {
+        if phase != .ended { call.incoming(value) }
+    }
+    override func receivedSignal(_ event: Value) { call.consume(event) }
+    override func signedOut(revoked: Bool) {
+        recorder.cancel()
+        call.reset()
+        panel = nil
+        selectedMessages = []
+        confirmation = nil
+        let local = vault
+        Task { [weak self] in
+            try? await self?.waitForWrites()
+            await local.close()
+        }
+        coordinator?.disconnected(self,revoked:revoked)
+    }
+    func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+        let token = generation
+        Task { [weak self] in
+            guard let self, generation == token, phase != .ended else { return }
+            do { try await operation() }
+            catch { if token == generation { handle(error) } }
+        }
+    }
+    func enter(_ chatID: Int, message: Int = 0) {
+        guard chatID > 0 else { return }
+        recorder.cancel()
+        selectedMessages = []
+        editingID = 0
+        editingText = ""
+        panel = nil
+        destination = .chats
+        scrollTarget = message == 0 ? nil : message
+        atTail = message == 0
+        openChat(chatID,focus:message)
+        composerFocus += 1
+    }
+    func jump(_ id: Int) {
+        guard id > 0 else { return }
+        panel = nil
+        if chat.messages.contains(where: { $0.id == id }) { scrollTarget = id }
+        else { enter(selected,message:id) }
+    }
+    func react(_ row: Value, emoji: String) {
+        guard !current.readOnly else { show("Вам доступно только чтение"); return }
+        let existing = row["reactions"].items.first { $0["emoji"].string == emoji }
+        perform { [self] in
+            _ = try await api.react(to:row.id,emoji:emoji,active:!(existing?["mine"].flag ?? false))
+            try await reloadVisible(row)
+        }
+    }
+    func reloadVisible(_ row: Value) async throws {
+        guard selected == row["chat_id"].int else { return }
+        try await loadPage(at:chat.newer == nil ? .latest : .focus(row.id))
+    }
+    func reply(_ row: Value, excerpt: String = "") {
+        guard row["chat_id"].int == selected else { return }
+        var text = composer.text
+        text.replyingTo = row.id
+        text.excerpt = excerpt
+        updateDraft(text)
+        composerFocus += 1
+    }
+    func saved(_ row: Value) {
+        guard savedID > 0 else { return }
+        perform { [self] in
+            let key = "messages/\(row.id)/saved"
+            let copy = try await api.send(key)["copy_id"].int
+            if copy > 0 {
+                try await api.send(key,.delete,["copy_id":.integer(copy)])
+                starred.remove(row.id)
+                show("Убрано из «Избранного»")
+            } else {
+                try enqueue(Outgoing(owner:account.id,chat:savedID,forward:row.id))
+                starred.insert(row.id)
+                show("Добавлено в «Избранное»")
+            }
+        }
+    }
+    func confirm(_ title:String, detail:String, button:String, then:@escaping () -> Void) {
+        confirmation = Confirmation(title:title,detail:detail,button:button,perform:then)
+    }
+    func visibility(_ on: Bool) {
+        isForeground = on
+        setActive(on)
+        if on {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            if atTail, let id = chat.lastReadCandidate {
+                Task { [weak self] in await self?.readVisible(through:id) }
+            }
+        }
+    }
+    func resize(_ amount: Double) {
+        zoom = min(2,max(0.85,amount == 0 ? 1 : zoom + amount))
+        settings.zoom = zoom
+    }
+}
+
+@MainActor final class UpdateCenter: ObservableObject {
+    private let controller: SPUStandardUpdaterController?
+    init() {
+        if Bundle.main.object(forInfoDictionaryKey:"SUPublicEDKey") as? String != nil,
+           Bundle.main.object(forInfoDictionaryKey:"SUFeedURL") as? String != nil {
+            controller = SPUStandardUpdaterController(startingUpdater:true,updaterDelegate:nil,userDriverDelegate:nil)
+        } else { controller = nil }
+    }
+    var configured: Bool { controller != nil }
+    func check() { controller?.checkForUpdates(nil) }
+    var automatic: Bool {
+        get { controller?.updater.automaticallyChecksForUpdates ?? false }
+        set { controller?.updater.automaticallyChecksForUpdates = newValue; objectWillChange.send() }
+    }
+}

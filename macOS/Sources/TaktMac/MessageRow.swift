@@ -1,0 +1,321 @@
+import SwiftUI
+import TaktCore
+
+private struct ChatText:View {
+    @EnvironmentObject var client:MacClient
+    let source:String
+    let surface:Pigment
+    @State private var revealed = false
+    @State private var runs:[RichText.Run] = []
+    private var formatted:Text {
+        var result = Text(verbatim:"")
+        var masked = false
+        for run in runs {
+            if run.styles.contains(.hidden) && !revealed {
+                guard !masked else { continue }
+                masked = true
+                var conceal = AttributedString(" ▰▰▰ ")
+                conceal.link = URL(string:"takt-reveal://local")
+                result = result + Text(conceal)
+                continue
+            }
+            masked = false
+            let code = run.styles.contains(.code) || run.styles.contains(.pre)
+            if run.styles.contains(.quote) { result = result + Text(verbatim:"│ ") }
+            for piece in RichText.inline(run) {
+                if piece.isToken, let entry = PackLibrary.packs.lookup[piece.text],
+                   let symbol = PackLibrary.picture(entry)?.copy() as? NSImage {
+                    symbol.size = NSSize(width:18*client.zoom,height:18*client.zoom)
+                    result = result + Text(Image(nsImage:symbol)).baselineOffset(-3*client.zoom)
+                    continue
+                }
+                var part = AttributedString(piece.text)
+                var font:Font = .system(size:(code ? 13 : 14)*client.zoom,design:code ? .monospaced : .default)
+                if run.styles.contains(.strong) { font = font.bold() }
+                if run.styles.contains(.italic) { font = font.italic() }
+                part.font = font
+                if code { part.backgroundColor = surface.ink.opacity(0.12) }
+                if run.styles.contains(.strike) { part.strikethroughStyle = .single }
+                if run.styles.contains(.underline) { part.underlineStyle = .single }
+                if run.styles.contains(.quote) { part.foregroundColor = surface.ink.opacity(0.86) }
+                if let link = run.link { part.link = link }
+                result = result + Text(part)
+            }
+        }
+        return result
+    }
+    var body:some View {
+        formatted
+            .font(.system(size:14*client.zoom)).lineSpacing(2.5).textSelection(.enabled)
+            .lineLimit(nil).fixedSize(horizontal:false,vertical:true)
+            .tint(surface.light ? Pigment(0x174769).color : Pigment(0xb2edff).color)
+            .environment(\.openURL,OpenURLAction { url in
+                if url.scheme == "takt-reveal" { revealed = true }
+                else { client.follow(url) }
+                return .handled
+            })
+            .onChange(of:source,initial:true) { _,next in
+                revealed = false
+                runs = RichText.runs(next)
+            }
+    }
+}
+
+struct Quote:View {
+    let sender:String
+    let excerpt:String
+    let swatch:Pigment
+    var body:some View {
+        HStack(spacing:9) {
+            Image(systemName:"arrowshape.turn.up.left").font(.caption2)
+            VStack(alignment:.leading,spacing:3) {
+                Text(verbatim:sender).font(.caption.bold()).lineLimit(1)
+                Text(verbatim:excerpt).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
+            }
+        }.padding(.vertical,7).padding(.leading,11).padding(.trailing,15)
+            .foregroundStyle(swatch.ink)
+            .background(swatch.color,in:RoundedRectangle(cornerRadius:9))
+            .overlay(alignment:.leading) {
+                Capsule().fill(swatch.light ? Pigment(0x13587a).color : Pigment(0x98eff7).color)
+                    .frame(width:3).padding(.vertical,3)
+            }.clipShape(RoundedRectangle(cornerRadius:9))
+    }
+}
+
+struct MessageRow:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    let first:Bool
+    let limit:CGFloat
+    let highlighted:Bool
+    @State private var hover = false
+    @State private var actions = false
+    var body:some View {
+        let selected = client.selectedMessages.contains(row.id), p = client.palette
+        HStack(alignment:.top,spacing:9) {
+            if !client.selectedMessages.isEmpty && !row.deleted {
+                Button { client.toggle(row) } label: {
+                    Image(systemName:selected ? "checkmark.circle.fill" : "circle").font(.title3)
+                }.buttonStyle(.plain).frame(height:33)
+            }
+            Group {
+                if first {
+                    Button { client.panel = .profile(row.person) } label: {
+                        Portrait(row:row,size:33)
+                    }.buttonStyle(.plain).help(row["sender"].string).accessibilityLabel(row["sender"].string)
+                } else { Color.clear }
+            }.frame(width:33,height:33)
+            VStack(alignment:.leading,spacing:3) {
+                bubble(p.swatch(row.mine))
+                if !row["reactions"].items.isEmpty && !row.deleted { ReactionChips(row:row) }
+            }.frame(maxWidth:limit,alignment:.leading)
+            if !row.deleted {
+                Button { actions.toggle() } label: {
+                    Image(systemName:"ellipsis").frame(width:26,height:28).background(.thinMaterial,in:Circle())
+                }.buttonStyle(.plain).help("Действия").accessibilityLabel("Действия")
+                    .opacity(hover || actions ? 1 : 0)
+                    .popover(isPresented:$actions,arrowEdge:.trailing) { BubbleActions(row:row,popup:true,close:{ actions = false }) }
+            }
+            Spacer(minLength:0)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+            .background((highlighted || selected) ? p.primary.opacity(0.19) : Color.clear,in:RoundedRectangle(cornerRadius:14))
+            .onHover { hover = $0 }
+    }
+    private func bubble(_ surface:Pigment) -> some View {
+        let reply = row["reply"], forwarded = row["forward"]
+        return VStack(alignment:.leading,spacing:6) {
+            if client.current.isGroup && first && !row.mine {
+                Button { client.panel = .profile(row.person) } label: {
+                    Text(verbatim:row["sender"].string).font(.caption.bold()).lineLimit(1)
+                }.buttonStyle(.plain)
+            }
+            if row.deleted {
+                Text("Сообщение удалено").font(.callout.italic()).opacity(0.8)
+            } else {
+                if forwarded.present {
+                    Button {
+                        if forwarded["chat_id"].int > 0 { client.enter(forwarded["chat_id"].int,message:forwarded.id) }
+                    } label: {
+                        Label("От \(forwarded["sender"].string)",systemImage:"arrowshape.turn.up.right")
+                            .font(.caption.weight(.medium)).lineLimit(1)
+                    }.buttonStyle(.plain).disabled(forwarded["chat_id"].int == 0)
+                }
+                if row["reply_to_id"].int > 0 {
+                    Button { client.jump(reply.id) } label: {
+                        Quote(sender:reply.present ? reply["sender"].string : "Ответ",
+                              excerpt:reply.present ? reply.synopsis : "Сообщение удалено",
+                              swatch:client.palette.quote(row.mine))
+                    }.buttonStyle(.plain).disabled(!reply.present)
+                }
+                if !row.attachments.isEmpty { MediaStrip(row:row,limit:min(420,limit-26)) }
+                if row["media"].present { StickerMessage(media:row["media"]) }
+                if !row["body"].string.isEmpty && !row["media"].present {
+                    ChatText(source:row["body"].string,surface:surface)
+                    if row["body"].string.contains("https://") { LinkCards(source:row["body"].string) }
+                }
+                if !row["transcript"].string.isEmpty {
+                    Button("Расшифровка",systemImage:"text.alignleft") { client.panel = .transcript(row) }.buttonStyle(.plain).font(.caption)
+                }
+            }
+            Stamp(row:row)
+        }.padding(.horizontal,12).padding(.vertical,8)
+            .foregroundStyle(surface.ink)
+            .background(surface.color,in:UnevenRoundedRectangle(topLeadingRadius:first ? 4 : 13,bottomLeadingRadius:13,bottomTrailingRadius:15,topTrailingRadius:15))
+            .overlay(RoundedRectangle(cornerRadius:13).stroke(surface.ink.opacity(0.08)))
+            .contentShape(Rectangle())
+            .contextMenu { if !row.deleted { BubbleActions(row:row,popup:false,close:{}) } }
+            .onTapGesture(count:2) { if !row.deleted && client.current.writable { client.reply(row) } }
+            .accessibilityElement(children:.contain)
+            .accessibilityLabel(row["sender"].string)
+    }
+}
+
+private struct Stamp:View {
+    let row:Value
+    var body:some View {
+        HStack(spacing:4) {
+            if row["edited_at"].present { Text("изм.") }
+            Text(row["created_at"].string.taktDate?.formatted(date:.omitted,time:.shortened) ?? "")
+            if row.mine {
+                let read = row["read_at"].present, delivered = row["delivered_at"].present
+                Image(systemName:read ? "envelope.open" : delivered ? "envelope.fill" : "envelope")
+                    .accessibilityLabel(read ? "Прочитано" : delivered ? "Доставлено" : "Отправлено")
+            }
+        }.font(.system(size:10,weight:.medium).monospacedDigit()).opacity(0.78)
+    }
+}
+
+private struct ReactionChips:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    var body:some View {
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:51,maximum:70),spacing:4)],alignment:.leading,spacing:4) {
+            ForEach(row["reactions"].items,id:\.emoji) { reaction in
+                Button { client.react(row,emoji:reaction.emoji) } label: {
+                    HStack(spacing:4) {
+                        Text(verbatim:reaction.emoji)
+                        Text("\(reaction["count"].int)").font(.caption.weight(.medium))
+                    }.padding(.horizontal,7).padding(.vertical,4)
+                        .background(reaction["mine"].flag ? client.palette.primary.opacity(0.28) : client.palette.panel,in:Capsule())
+                }.buttonStyle(.plain).help(reaction["users"].items.map(\.title).joined(separator:", "))
+                    .contextMenu { Button("Кто отреагировал") { client.panel = .reactions(row) } }
+            }
+        }.frame(width:CGFloat(min(5,row["reactions"].items.count))*60)
+    }
+}
+
+extension Value {
+    var emoji:String { self["emoji"].string }
+    var selectableText:String { self["body"].string.nilIfEmpty ?? self["transcript"].string.nilIfEmpty ?? synopsis }
+}
+@MainActor extension MacClient {
+    func toggle(_ row:Value) {
+        if !selectedMessages.insert(row.id).inserted { selectedMessages.remove(row.id) }
+    }
+    func deleteMessages(_ items:[Value]) {
+        let token = selected
+        confirm("Удалить сообщения?",detail:"Для всех участников · \(items.count)",button:"Удалить") { [weak self] in
+            guard let self else { return }
+            self.perform { [self] in
+                for item in items where item.mine {
+                    try await api.send("messages/\(item.id)",.delete)
+                    selectedMessages.remove(item.id)
+                }
+                if token == selected, let first = items.first { try await reloadVisible(first) }
+                try await refresh()
+            }
+        }
+    }
+}
+
+private struct BubbleActions:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    let popup:Bool
+    let close:()->Void
+    static let reactions = ["❤️","👍","😂","🔥","👎","🌚","🥰","👏","😮","😢","🙏","🎯","🙌","🤝","🗑️"]
+    private var pinned:Bool { client.chat.pins.contains { $0.id == row.id } }
+    private var starred:Bool { client.starred.contains(row.id) }
+    var body:some View {
+        if popup {
+            VStack(alignment:.leading,spacing:5) {
+                HStack(spacing:11) {
+                    ForEach(Self.reactions.prefix(4),id:\.self) { emoji in
+                        Button(emoji) { close(); client.react(row,emoji:emoji) }
+                            .font(.system(size:19)).frame(width:41,height:37).background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                    }
+                }.frame(maxWidth:.infinity)
+                controls
+            }.padding(11).buttonStyle(.plain).frame(width:246)
+        } else {
+            ControlGroup {
+                ForEach(Self.reactions.prefix(4),id:\.self) { emoji in Button(emoji) { client.react(row,emoji:emoji) } }
+            }.controlGroupStyle(.compactMenu)
+            controls
+        }
+    }
+    @ViewBuilder private var controls:some View {
+        Menu {
+            ForEach(Self.reactions,id:\.self) { emoji in Button(emoji) { close(); client.react(row,emoji:emoji) } }
+        } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
+        if !row["reactions"].items.isEmpty {
+            action("Кто отреагировал","person.2") { client.panel = .reactions(row) }
+        }
+        Divider()
+        if client.current.writable {
+            action("Ответить","arrowshape.turn.up.left") { client.reply(row) }
+            if !row["body"].string.isEmpty { action("Выбрать цитату","text.quote") { client.panel = .quote(row) } }
+        }
+        action("Копировать","doc.on.doc") { client.copy(row.selectableText) }
+        action("Переслать","arrowshape.turn.up.right") { client.panel = .forward([row]) }
+        if !client.current.isSaved {
+            action(starred ? "Убрать из избранного" : "В избранное",starred ? "star.fill" : "star") { client.saved(row) }
+        }
+        if row.mine && !row["media"].present { action("Изменить","pencil") { client.panel = .edit(row) } }
+        Divider()
+        if client.current.writable {
+            action(pinned ? "Открепить" : "Закрепить",pinned ? "pin.slash" : "pin") {
+                let next = !pinned
+                client.perform {
+                    _ = try await client.api.setPinned(row.id,on:next)
+                    try await client.reloadVisible(row)
+                }
+            }
+        }
+        action("Напомнить позже","clock") { client.panel = .later(row) }
+        action("Выбрать","checkmark.circle") { client.toggle(row) }
+        if !row["body"].string.isEmpty { action("Разобрать с ИИ","sparkles") { client.panel = .analysis([row]) } }
+        if row.mine {
+            action("Удалить","trash",danger:true) { client.deleteMessages([row]) }
+        } else if !client.current.isFeed {
+            action("Пожаловаться","flag",danger:true) { client.panel = .report(row) }
+        }
+    }
+    private func action(_ label:String,_ icon:String,danger:Bool = false,operation:@escaping ()->Void) -> some View {
+        Button(role:danger ? .destructive : nil) {
+            close()
+            operation()
+        } label: {
+            Label(label,systemImage:icon).frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.horizontal,popup ? 5 : 0).frame(minHeight:popup ? 25 : 0).contentShape(Rectangle())
+        }
+    }
+}
+
+struct SelectionBar:View {
+    @EnvironmentObject var client:MacClient
+    var body:some View {
+        let items = client.chat.messages.filter { client.selectedMessages.contains($0.id) && !$0.deleted }
+        HStack {
+            Text("Выбрано · \(items.count)").bold()
+            Spacer()
+            Group {
+                Glyph("doc.on.doc","Копировать") { client.copy(items.map(\.selectableText).joined(separator:"\n")) }
+                Glyph("arrowshape.turn.up.right","Переслать") { client.panel = .forward(items) }
+                Glyph("sparkles","Разобрать с ИИ") { client.panel = .analysis(items) }
+                if items.allSatisfy(\.mine) { Glyph("trash","Удалить") { client.deleteMessages(items) } }
+            }.disabled(items.isEmpty)
+            Glyph("xmark","Снять выделение") { client.selectedMessages = [] }
+        }.padding(12).background(client.palette.panel)
+    }
+}

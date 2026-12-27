@@ -445,6 +445,11 @@ window.TaktConversationMenus = ({
     menuReplySelection = selectedReplyFragment(message);
     const chat = getState()?.chats?.find((item) => Number(item.id) === Number(getActiveChatId()));
     const readOnly = Boolean(chat?.read_only || chat?.feed_key);
+    const restricted = chat?.current_role === 'restricted';
+    picker.hidden = restricted;
+    reactionMenu.hidden = restricted;
+    const desktopReactions = actions.querySelector('.desktop-reactions');
+    if (desktopReactions) desktopReactions.hidden = restricted;
     for (const choice of messageMenu.querySelectorAll('[data-message-reaction], [data-quick-reaction]')) {
       const emoji = choice.dataset.messageReaction || choice.dataset.quickReaction;
       const mine = Boolean(message.reactions?.some(reaction => reaction.emoji === emoji && reaction.mine));
@@ -459,8 +464,8 @@ window.TaktConversationMenus = ({
       saveAction.hidden = !canSaveMessage(message);
       if (!saveAction.hidden) void syncSavedAction(message, saveAction);
     }
-    messageMenu.querySelector('[data-edit-own-message]').hidden = !isEditableOwnMessage(message);
-    messageMenu.querySelector('[data-delete-own-message]').hidden = !message.mine;
+    messageMenu.querySelector('[data-edit-own-message]').hidden = restricted || !isEditableOwnMessage(message);
+    messageMenu.querySelector('[data-delete-own-message]').hidden = restricted || !message.mine;
     messageMenu.querySelector('[data-report-message]').hidden = message.mine || message.kind === 'system' || Boolean(message.reported);
     const pinAction = messageMenu.querySelector('[data-menu-pin-label]');
     if (pinAction) pinAction.hidden = readOnly;

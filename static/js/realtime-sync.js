@@ -1,6 +1,74 @@
 (() => {
 'use strict';
 
+// Recovery invalidates server-owned snapshots only. Optimistic messages,
+// the persistent outbox and unsaved composer drafts keep their own lifetime.
+window.TaktRealtimeRecovery = ({
+  app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
+  conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
+  invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, clearRestrictedHistory, scheduleRealtimeRefresh,
+}) => {
+  const invalidate = id => {
+    conversationCache.delete(id);
+    conversationDirty.add(id);
+    remoteTypingByChat.delete(id);
+    discardConversationView(id);
+    invalidatePeerProfilePages(id);
+  };
+  const reconcileConversationAccess = (previous, next) => {
+    if (!previous?.chats || previous.current_user?.id !== next.current_user?.id) return;
+    const allowed = new Map(next.chats.map(chat => [Number(chat.id), chat]));
+    const missed = Number(previous.event_cursor || 0) < Number(next.replay_floor || 0);
+    let suspended = false;
+    for (const old of previous.chats) {
+      const id = Number(old.id);
+      const chat = allowed.get(id);
+      const restricted = !chat || Number(old.history_after || 0) !== Number(chat.history_after || 0);
+      if (!restricted && (!missed || !conversationCache.has(id))) continue;
+      if (!suspended) { suspendConversationWarm(); suspended = true; }
+      invalidate(id);
+      if (restricted && (id === Number(getRenderedChatId()) || id === Number(getActiveChatId()))) {
+        ++navigation.chatRequestToken;
+        ++navigation.historyNavigationEpoch;
+        clearRestrictedHistory();
+        if (chat) scheduleRealtimeRefresh(true, false);
+      }
+    }
+  };
+  const recoverRealtime = async (floor, running) => {
+    const generation = getSessionGeneration();
+    const user = getState()?.current_user?.id;
+    const current = () => running() && getSessionGeneration() === generation && getState()?.current_user?.id === user;
+    const previous = Number(getActiveChatId());
+    const oldest = conversationCache.get(previous)?.messages?.find(m => !m.provisional && m.id > 0)?.id;
+    const state = await loadState(true);
+    if (!current()) return;
+    const cursor = Number(state?.event_cursor);
+    if (state?.current_user?.id !== user || !Number.isSafeInteger(cursor) || cursor < floor
+        || !Array.isArray(state.chats)) throw new Error('Incomplete realtime snapshot');
+    if (navigation.chatNavigationToken) throw new Error('Conversation navigation in progress');
+    suspendConversationWarm();
+    ++navigation.historyNavigationEpoch;
+    for (const id of conversationCache.keys()) invalidate(id);
+    remoteTypingByChat.clear();
+    const activeId = Number(getActiveChatId());
+    const active = state.chats.find(chat => Number(chat.id) === activeId);
+    if (active) {
+      if (active.kind === 'group') syncGroupPolicy?.(activeId, 'resync');
+      const result = await openChat(activeId, true, app.classList.contains('chat-open'), false, 0,
+        { current, oldest: previous === activeId ? oldest : 0 });
+      if (!current()) return;
+      if (Number(getActiveChatId()) === activeId && Number(result?.chat?.id) !== activeId) {
+        throw new Error('Conversation was not recovered');
+      }
+    }
+    // Do not jump to the newest cursor from any concurrent state request.
+    // Messages committed while history was loading still have to be processed.
+    return cursor;
+  };
+  return { recoverRealtime, reconcileConversationAccess };
+};
+
 window.TaktRealtimeSync = ({
   app, tr, session, navigation, packagedDesktop, packagedMac, quietInForeground, getState, getActiveChatId, getRenderedChatId,
   getSessionGeneration, getView, getCall, getPinnedMessages, isPinterestActive, presenceSurfaceActive, nativeFcmBridge, mobileLayoutPreference,
@@ -12,7 +80,7 @@ window.TaktRealtimeSync = ({
   openChat, loadState, resumeStartupSession, invalidatePeerProfilePages, refreshHeaderStatus, syncChatCardStatus, scheduleTypingExpiry,
   conversationCanMarkRead, nativeNotificationsSupported, nativeFcmSupported, messageSummaryText, showNativeNotification,
   desktopNativeSoundSupported, playNativeNotificationSound, playSound, animateBrandMessage, pollCallSignals,
-  retryVisibleImages, scheduleOutboxFlush, checkConnection,
+  retryVisibleImages, scheduleOutboxFlush, checkConnection, deliveryReceipts, syncGroupPolicy, suspendConversationWarm,
 }) => {
   const realtime = {
     realtimeCursor: 0,
@@ -83,10 +151,23 @@ window.TaktRealtimeSync = ({
     persistConversationSnapshot, renderMessages, conversationCanMarkRead, confirmReadWhileComposing, scheduleRealtimeRefresh,
     nativeNotificationsSupported, nativeFcmSupported, messageSummaryText, showNativeNotification, playSound,
     playIncomingRealtimeSound, animateBrandMessage,
-    pollCallSignals, applyRealtimeMessagePreview,
+    pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy,
+  });
+
+  const { recoverRealtime, reconcileConversationAccess } = window.TaktRealtimeRecovery({
+    app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
+    conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
+    invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, scheduleRealtimeRefresh,
+    clearRestrictedHistory() {
+      releaseObservedMedia(messageArea);
+      messagesById.clear();
+      messageArea.replaceChildren();
+      syncPinnedMessages([]);
+    },
   });
 
   const { startRealtime, restartRealtime, flushCatchupNotification } = window.TaktRealtimeTransport({
+    deliveryReceipts, recoverRealtime,
     realtime, packagedDesktop, packagedMac, requestJson, waitForClientOperation, wait, handleRealtimeEvents,
     recordOperationalMetric, getState, isStartupPending: () => session.cachedStartupPending,
     schedulePoll: () => schedulePoll(), poll: () => poll(),
@@ -101,7 +182,7 @@ window.TaktRealtimeSync = ({
     realtime, remoteTypingByChat, syncAppBadge, syncTabNotification, syncNativeVisibleConversation, syncFeedNotificationControl,
     chatMessageNotificationAllowed, applyChatNotificationMode, preserveAcknowledgedNotificationModes, flushDeferredChatNotifications,
     acknowledgeConversationRead, confirmReadWhileComposing, preserveAcknowledgedReads, resetReadActivity, forgetAcknowledgedRead,
-    removeConversationMessage, scheduleRealtimeRefresh, startRealtime, restartRealtime,
+    removeConversationMessage, scheduleRealtimeRefresh, startRealtime, restartRealtime, reconcileConversationAccess,
     poll, schedulePoll, suspendForegroundSync, resumeForegroundSync,
   };
 };

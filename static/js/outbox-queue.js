@@ -86,6 +86,11 @@ window.TaktOutboxQueue = ({
         pendingSendsByChat.set(item.chatId, (pendingSendsByChat.get(item.chatId) || 0) + 1);
         let response;
         try {
+          const chat = getState()?.chats?.find(chat => Number(chat.id) === Number(item.chatId));
+          if (chat?.current_role === 'restricted') {
+            throw Object.assign(new Error(tr('В этой группе вам доступно только чтение.', 'This group is read only.')),
+              {status:403, code:'CHAT_RESTRICTED'});
+          }
           response = await sendOutboxItem(item);
         } catch (error) {
           if (!ownsSession()) return;

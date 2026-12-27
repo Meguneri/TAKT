@@ -13,7 +13,7 @@ window.TaktMessengerData = (runtime) => {
     chatNotificationSettings, chatNotificationTitle, chatNotificationMode, openAppDialog,
   } = runtime.context;
   const {
-    showToast, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds,
+    showToast, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, deliveryReceipts, retryAfterSeconds,
     canReachServer, playSound, getDevicePublicKey, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
     releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd,
     normalizedImageFile, prepareVideoThumbnail, retainMessageMedia, hasHotsEmoji, stopTyping, openStandaloneMedia,
@@ -110,7 +110,7 @@ window.TaktMessengerData = (runtime) => {
     realtime, remoteTypingByChat, syncAppBadge, syncTabNotification, syncNativeVisibleConversation, syncFeedNotificationControl,
     chatMessageNotificationAllowed, applyChatNotificationMode, preserveAcknowledgedNotificationModes, flushDeferredChatNotifications,
     acknowledgeConversationRead, confirmReadWhileComposing, preserveAcknowledgedReads, resetReadActivity, forgetAcknowledgedRead,
-    removeConversationMessage, scheduleRealtimeRefresh, startRealtime, restartRealtime,
+    removeConversationMessage, scheduleRealtimeRefresh, startRealtime, restartRealtime, reconcileConversationAccess,
     poll, schedulePoll, suspendForegroundSync, resumeForegroundSync,
   } = window.TaktRealtimeSync({
     app, tr, session, navigation, packagedDesktop, packagedMac, quietInForeground, getState, getActiveChatId, getRenderedChatId,
@@ -118,7 +118,9 @@ window.TaktMessengerData = (runtime) => {
     isPinterestActive: () => runtime.dialogs.isPinterestActive(), presenceSurfaceActive, nativeFcmBridge, mobileLayoutPreference,
     conversationCache, conversationDirty, messagesById, pinnedMessageIds, manuallyUnreadChats, messageArea, list,
     localComposerDrafts, composerSendLocks, pendingSendsByChat, composerKey, composerDraftEventIsCurrent, applyDraft,
-    requestJson, waitForClientOperation, wait: (delay) => wait(delay), recordOperationalMetric, cancelStartupJson,
+    requestJson, deliveryReceipts, waitForClientOperation, wait: (delay) => wait(delay), recordOperationalMetric, cancelStartupJson,
+    syncGroupPolicy: (...args) => runtime.dialogs?.syncGroupPolicy?.(...args),
+    suspendConversationWarm: () => runtime.conversations.suspendConversationWarm(),
     getCommittedEventCursor: () => runtime.account.getCommittedEventCursor(), getStateRequestSequence: () => runtime.account.getStateRequestSequence(),
     closeReadInboxItems: (...args) => runtime.conversations.closeReadInboxItems(...args), syncActiveConversationCard: (...args) => runtime.conversations.syncActiveConversationCard(...args),
     markInlineMessageDraftDeleted: (...args) => runtime.dialogs.markInlineMessageDraftDeleted(...args),
@@ -147,7 +149,7 @@ window.TaktMessengerData = (runtime) => {
     });
 
   return {
-    syncTabNotification, dismissMobileKeyboard, syncNativeVisibleConversation, confirmReadWhileComposing,
+    syncTabNotification, dismissMobileKeyboard, syncNativeVisibleConversation, confirmReadWhileComposing, reconcileConversationAccess,
     persistMediaDimensions, deletePersistedMediaDimensions, enqueueOutboxItem, scheduleOutboxFlush, poll,
     restartRealtime, remoteTypingByChat, syncAppBadge, syncFeedNotificationControl, applyOutboxOperations,
     optimisticMessagesByChat, failedSendsByChat, persistConversationSnapshot, clearReply, renderComposerAttachments,

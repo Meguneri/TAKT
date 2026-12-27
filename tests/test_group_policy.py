@@ -79,6 +79,10 @@ def test_pending_join_authorized_once_and_stale_decisions_rejected(group):
     queue = owner.get(path + "/moderation").json
     assert len(queue["requests"]) == 1 and queue["requests"][0]["username"] == "third"
     assert queue["invites"][0]["use_count"] == 0
+    admin_chat = next(c for c in owner.get("/api/state").json["chats"] if c["title"] == "Private")
+    peer_chat = next(c for c in peer.get("/api/state").json["chats"] if c["title"] == "Private")
+    assert admin_chat["pending_requests"] == 1
+    assert peer_chat.get("pending_requests") is None
     request = f"{path}/requests/{queue['requests'][0]['id']}"
     assert peer.patch(request, json={"action": "approve"}).status_code == 403
     assert owner.patch(request, json={"action": "decline"}).status_code == 200

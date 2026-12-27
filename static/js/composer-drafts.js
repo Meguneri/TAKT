@@ -140,7 +140,10 @@ window.TaktComposerDrafts = ({
     composerAttachmentDrafts.clear(); localComposerDrafts.clear();
     for (const record of merged.values()) {
       if (Number(getState()?.current_user?.id) !== userId || token !== composerRestoreToken) return;
-      if (!getState().chats.some((chat) => Number(chat.id) === record.chatId)) continue;
+      const chat = getState().chats.find((item) => Number(item.id) === record.chatId);
+      if (!chat || chat.current_role === 'restricted') continue;
+      if (record.reply?.id <= chat.history_after) record.reply = null;
+      if (record.editingDraft?.reply?.id <= chat.history_after) record.editingDraft.reply = null;
       localComposerDrafts.set(record.key, record);
       if (record.pendingItems) await finishComposerTransfer(record);
       const restored = localComposerDrafts.get(record.key);
@@ -182,6 +185,8 @@ window.TaktComposerDrafts = ({
       const sync = previous.catch(() => {}).then(async () => {
         if (Number(getState()?.current_user?.id) !== snapshot.userId || localComposerDrafts.get(snapshot.key)?.revision !== snapshot.revision
             || localComposerDrafts.get(snapshot.key)?.pendingItems || composerSendLocks.has(snapshot.key)) return;
+        const chat = getState()?.chats?.find(item => Number(item.id) === snapshot.chatId);
+        if (chat?.current_role === 'restricted' || snapshot.reply?.id <= chat?.history_after) return;
         const empty = !snapshot.body.trim() && !snapshot.reply?.id;
         await enqueueOutboxOperation({ key: `draft-${snapshot.userId}-${snapshot.chatId}`, chatId: snapshot.chatId,
           method: empty ? 'DELETE' : 'PUT', url: `/api/chats/${snapshot.chatId}/draft`, operation: 'draft',
@@ -219,12 +224,14 @@ window.TaktComposerDrafts = ({
   const applyDraft = (chatId) => {
     const local = localComposerDrafts.get(composerKey(chatId));
     const remote = (getState()?.drafts || []).find((item) => item.chat_id === chatId);
-    const draft = local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
+    const chat = getState()?.chats?.find(item => Number(item.id) === Number(chatId));
+    const draft = chat?.current_role === 'restricted' ? null
+      : local && (local.dirty || local.pendingItems || local.attachments?.length) ? local.editingDraft || local : remote;
     applyingComposerDraft = true;
     try {
       messageInput.richEditor?.setOwner(`${Number(getState()?.current_user?.id)}:${Number(chatId)}`);
       messageInput.value = draft?.body || '';
-      if (draft?.reply) {
+      if (draft?.reply && !(draft.reply.id <= chat?.history_after)) {
         const source = (conversationCache.get(Number(chatId))?.messages || []).find(message => Number(message.id) === Number(draft.reply.id));
         showReplyTarget({...draft.reply, ...source, quote: draft.reply.quote || ''}, false);
       } else clearReply();

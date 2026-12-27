@@ -42,7 +42,9 @@ window.TaktComposerControls = ({
     composer?.classList?.toggle('is-read-only', readOnly);
     if (feedNotice) {
       if (feedNotice.hidden !== !readOnly) feedNotice.hidden = !readOnly;
-      const notice = chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
+      const notice = chat?.current_role === 'restricted'
+        ? tr('В этой группе вам доступно только чтение.', 'You can only read messages in this group.')
+        : chat?.peer_deleted ? tr('Собеседник удалил аккаунт. История переписки сохранена.', 'This account was deleted. Your conversation history is preserved.')
         : tr('В этой ленте публикуются только автоматические подборки.', 'Only automated posts appear in this feed.');
       if (feedNotice.textContent !== notice) feedNotice.textContent = notice;
     }

@@ -147,7 +147,7 @@ window.TaktMessengerShell = (runtime) => {
     poll: () => runtime.data.poll(), restartRealtime: () => runtime.data.restartRealtime(),
   });
 
-  const { requestJson, requestPasswordChange, requestStartupJson, cancelStartupJson, retryAfterSeconds } = window.TaktClientRequests({
+  const { requestJson, deliveryReceipts, requestPasswordChange, requestStartupJson, cancelStartupJson, retryAfterSeconds } = window.TaktClientRequests({
     session, tr, app, authError, deviceId, deviceLabel, getDevicePublicKey, waitForClientOperation,
     setAuthMode: (mode) => runtime.account.setAuthMode(mode), showAuth: () => runtime.account.showAuth(), wait: (delay) => wait(delay),
   });
@@ -159,7 +159,7 @@ window.TaktMessengerShell = (runtime) => {
 
   return {
     showToast, syncNativeUpdateUI, renderConnectionState, getConnectionState, syncSoundControl, mediaPicker,
-    renderMediaPicker, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds,
+    renderMediaPicker, openClientDatabase, waitForClientOperation, indexedRequest, requestJson, deliveryReceipts, retryAfterSeconds,
     canReachServer, playSound, getDevicePublicKey, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl,
     releaseOutboxPreview, prepareOutboxPreviewFrames, releaseObservedMedia, captureSendMotion, animateMessage, scrollConversationToEnd,
     normalizedImageFile, prepareVideoThumbnail, retainMessageMedia, hasHotsEmoji, stopTyping, openStandaloneMedia,

@@ -26,7 +26,8 @@ window.TaktConversationStorage = ({
 
   const conversationSnapshotKey = (userId, chatId) => `${Number(userId)}:${Number(chatId)}`;
   const persistConversationSnapshot = async (payload) => {
-    const userId = Number(getState()?.current_user?.id);
+    const state = getState();
+    const userId = Number(state?.current_user?.id);
     const chatId = Number(payload?.chat?.id);
     if (!userId || !chatId) return;
     if (payload.messages.length > 500) {
@@ -38,6 +39,8 @@ window.TaktConversationStorage = ({
     const transaction = database.transaction('snapshots', 'readwrite');
     transaction.objectStore('snapshots').put({
       key: conversationSnapshotKey(userId, chatId), userId, chatId,
+      eventCursor: Number(state.event_cursor || 0),
+      historyAfter: Number(state.chats?.find(chat => Number(chat.id) === chatId)?.history_after || 0),
       payload, updatedAt: Date.now(),
     });
     await new Promise((resolve) => {
@@ -87,7 +90,9 @@ window.TaktConversationStorage = ({
     const chatIds = new Set((chats || []).map((chat) => Number(chat.id)));
     const eligible = (record) => record && chatIds.has(Number(record.chatId))
       && Number(record.payload?.chat?.id) === Number(record.chatId)
-      && getState().chats.some((chat) => Number(chat.id) === Number(record.chatId))
+      && Number(record.eventCursor || 0) >= Number(getState().replay_floor || 0)
+      && getState().chats.some((chat) => Number(chat.id) === Number(record.chatId)
+        && Number(record.historyAfter || 0) === Number(chat.history_after || 0))
       && !conversationCache.has(Number(record.chatId)) && !conversationDirty.has(Number(record.chatId));
     const restoreSnapshot = (record) => {
       if (current() && eligible(record) && conversationCache.size < conversationCacheLimit) {

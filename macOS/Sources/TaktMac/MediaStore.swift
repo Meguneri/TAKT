@@ -1,0 +1,201 @@
+import CoreServices
+import SwiftUI
+import AppKit
+import CryptoKit
+import TaktCore
+import UniformTypeIdentifiers
+import ImageIO
+
+enum Visuals {
+    static func image(_ data:Data, limit:Int = 2048) -> NSImage? {
+        guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData,nil),
+              let raw = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let w = raw[kCGImagePropertyPixelWidth] as? Int, let h = raw[kCGImagePropertyPixelHeight] as? Int,
+              (1...32000).contains(w), (1...32000).contains(h), w*h <= 100_000_000 else { return nil }
+        let settings:[CFString:Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,
+            kCGImageSourceThumbnailMaxPixelSize:limit,kCGImageSourceShouldCacheImmediately:true
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source,0,settings as CFDictionary) else { return nil }
+        return NSImage(cgImage:cg,size:NSSize(width:cg.width,height:cg.height))
+    }
+    static func bundled(_ filename:String) -> NSImage? {
+        guard !filename.contains("/"), let url = Bundle.main.url(forResource:filename,withExtension:nil) else { return nil }
+        return NSImage(contentsOf:url)
+    }
+    static func data(_ url:URL, maximum:Int = 64 * 1024 * 1024) async throws -> Data {
+        let params = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+        guard params.isRegularFile == true, params.isSymbolicLink != true, let n = params.fileSize, n > 0, n <= maximum
+        else { throw ServiceError("Выберите непустой файл до \(maximum/1024/1024) МБ") }
+        let bytes = try Data(contentsOf:url)
+        guard bytes.count <= maximum else { throw ServiceError("Файл изменился при чтении") }
+        return bytes
+    }
+    static func key(_ value:String) -> String {
+        SHA256.hash(data:Data(value.utf8)).map { String(format:"%02x",$0) }.joined()
+    }
+}
+
+actor MediaStore {
+    let api:TaktAPI
+    let vault:Vault
+    private let images = NSCache<NSString,NSImage>()
+    private var loading:[String:Task<Data,Error>] = [:]
+    private var generation = 0
+    private var additions = 0
+    private var cap = 512*1024*1024
+    init(api:TaktAPI,vault:Vault) {
+        self.api = api
+        self.vault = vault
+        images.totalCostLimit = 72 * 1024 * 1024
+        images.countLimit = 190
+    }
+    func flush() async throws {
+        generation += 1
+        images.removeAllObjects()
+        try await vault.clearMedia()
+    }
+    func limit(_ bytes:Int) async throws -> Int {
+        cap = max(0,bytes)
+        return try await vault.mediaSize(limit:cap)
+    }
+    private func get(_ key:String,path:String,query:[String:String],playback:(Value,MediaVariant)? = nil) async throws -> Data {
+        let cacheKey = "media-" + key
+        if let hit = try? await vault.read(cacheKey) { return hit }
+        if let task = loading[key] { return try await task.value }
+        let token = generation
+        let task = Task { [api] in
+            if let (file,variant) = playback { return try await api.rendition(file,variant:variant) }
+            return try await api.bytes(path,query:query)
+        }
+        loading[key] = task
+        defer { loading[key] = nil }
+        let value = try await task.value
+        if token == generation, cap > 0, value.count <= min(cap,32*1024*1024) {
+            try? await vault.write(value,to:cacheKey)
+            additions += value.count
+            if additions >= min(cap/8,16*1024*1024) {
+                additions = 0
+                _ = try? await vault.mediaSize(limit:cap)
+            }
+        }
+        return value
+    }
+    private func decode(_ data:Data,key:String,limit:Int) -> NSImage? {
+        guard let picture = Visuals.image(data,limit:limit) else { return nil }
+        images.setObject(picture,forKey:key as NSString,cost:Int(picture.size.width * picture.size.height * 4))
+        return picture
+    }
+    func portrait(_ profile:Value) async -> NSImage? {
+        guard let request = profile.avatarPath else { return nil }
+        if let picture = images.object(forKey:request.key as NSString) { return picture }
+        guard let data = try? await get(request.key,path:request.path,query:["v":request.version]) else { return nil }
+        return decode(data,key:request.key,limit:384)
+    }
+    func picture(_ file:Value,variant:String = "thumb") async throws -> NSImage {
+        let key = "a-\(file.id)-\(variant)"
+        if let image = images.object(forKey:key as NSString) { return image }
+        guard file.id > 0, ["thumb","display","full","timeline","original"].contains(variant) else { throw ServiceError("Файл недоступен") }
+        let query = variant == "original" ? [:] : ["preview":variant]
+        let data:Data
+        do {
+            data = try await get(key,path:"attachments/\(file.id)",query:query)
+        } catch let issue as ServiceError where [404,415,422,503].contains(issue.status) && variant != "original" && file.imageFile {
+            return try await picture(file,variant:"original")
+        }
+        guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError("Формат изображения не поддерживается") }
+        return picture
+    }
+    func playback(_ file:Value,quality:String) async throws -> Data {
+        guard file.id > 0 else { throw ServiceError("Запись недоступна") }
+        guard let option = MediaVariant(rawValue:quality) else { throw ServiceError("Недоступное качество") }
+        return try await get("play-\(file.id)-\(option.rawValue)",path:"attachments/\(file.id)",query:[:],playback:(file,option))
+    }
+    func wallpaper(_ slot:Int) async throws -> (Value,NSImage) {
+        let result = try await api.send("appearance/aestryon",query:["layout":"desktop","slot":String(slot)])
+        guard let content = Data(base64Encoded:result["image"].string), let image = Visuals.image(content,limit:4096)
+        else { throw ServiceError("Не удалось загрузить иллюстрацию") }
+        try? await vault.write(content,to:"media-wallpaper")
+        return (result.updated(["image":.none]),image)
+    }
+}
+
+extension Value {
+    var imageFile:Bool { self["content_type"].string.hasPrefix("image/") || ["photo","image"].contains(kind) }
+    var videoFile:Bool { self["content_type"].string.hasPrefix("video/") || kind == "video" }
+    var audioFile:Bool { self["content_type"].string.hasPrefix("audio/") || kind == "voice" }
+    var safeName:String {
+        let candidate = first("name","title","original_name").split(whereSeparator:{ $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        let safe = candidate.filter { !$0.isNewline && !$0.isBidiControl && !$0.isASCIIControl }
+        return safe.hasPrefix(".") || safe.isEmpty ? "Файл-\(id)" : String(safe.prefix(180))
+    }
+    var prettySize:String { ByteCountFormatter.string(fromByteCount:Int64(self["size"].int),countStyle:.file) }
+}
+private extension Character {
+    var isBidiControl:Bool { unicodeScalars.contains { $0.properties.isBidiControl } }
+    var isASCIIControl:Bool { unicodeScalars.contains { $0.value < 32 || $0.value == 127 } }
+}
+
+@MainActor extension MacClient {
+    func copy(_ text:String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text,forType:.string)
+    }
+    func exportFile(name:String,data:Data) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try data.write(to:url,options:.atomic) }
+            catch { show("Не удалось сохранить файл") }
+        }
+    }
+    func download(_ media:Value,path:String? = nil) {
+        let key = path ?? "attachments/\(media.id)"
+        guard downloads[key] == nil else { return }
+        let sheet = NSSavePanel()
+        sheet.nameFieldStringValue = media.safeName
+        guard sheet.runModal() == .OK, let url = sheet.url else { return }
+        downloads[key] = 0
+        perform { [self] in
+            defer { downloads[key] = nil }
+            let bytes = try await api.bytes(key,query:path == nil ? ["download":"1"] : [:]) { [weak self] amount in
+                Task { @MainActor in
+                    if self?.downloads[key] != nil { self?.downloads[key] = amount }
+                }
+            }
+            if path == nil && media["size"].int > 0 && media["size"].int != bytes.count {
+                throw ServiceError("Размер файла изменился. Скачайте его повторно.")
+            }
+            try await Task.detached(priority:.utility) {
+                try bytes.write(to:url,options:.atomic)
+                var target = url, values = URLResourceValues()
+                values.quarantineProperties = [kLSQuarantineTypeKey as String:kLSQuarantineTypeOtherDownload as String,
+                                               kLSQuarantineAgentNameKey as String:"Такт"]
+                try target.setResourceValues(values)
+            }.value
+        }
+    }
+    func follow(_ url:URL) {
+        if let key = LinkPolicy.invite(url) { panel = .sharedLink(key); return }
+        guard let link = LinkPolicy.external(url.absoluteString) else { show("Не удалось открыть ссылку"); return }
+        confirm("Открыть ссылку в браузере?",detail:String(link.absoluteString.prefix(800)),button:"Открыть") {
+            NSWorkspace.shared.open(link)
+        }
+    }
+}
+
+struct DownloadButton:View {
+    @EnvironmentObject var client:MacClient
+    let file:Value
+    var path:String? = nil
+    var body:some View {
+        let key = path ?? "attachments/\(file.id)"
+        Button { client.download(file,path:path) } label: {
+            if let value = client.downloads[key] {
+                Text("\(value)%").font(.caption2.monospacedDigit()).frame(width:36,height:30)
+            } else {
+                Image(systemName:"arrow.down.to.line").frame(width:36,height:30)
+            }
+        }.buttonStyle(.plain).help("Сохранить как…").accessibilityLabel("Сохранить файл")
+    }
+}

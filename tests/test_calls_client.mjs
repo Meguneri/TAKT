@@ -184,3 +184,64 @@ test('a hung replaceTrack closes the call and releases both sources before a lat
   assert.ok(stream.getTracks().every((item) => item.stops === 1)); assert.equal(next.stops, 1);
   pending.resolve(); await tick(); assert.equal(h.c.currentCall, null);
 });
+
+test('server ICE configuration is applied before the offer and ringing stops on timeout', async () => {
+  const h = harness(), sent = [], proto = h.c.RTCPeerConnection.prototype;
+  proto.setConfiguration = function(data) { this.applied = data.iceServers; };
+  proto.createOffer = async function() {
+    assert.equal(this.applied[0].urls[0], 'turn:relay.invalid:3478');
+    return { type:'offer', sdp:'v=0' };
+  };
+  h.c.requestJson = async (url, options) => {
+    if (url.endsWith('/ice')) return { ice_servers:[{ urls:['turn:relay.invalid:3478'] }] };
+    if (url.endsWith('/calls')) return { call:{ id:'access', ice_routes:true, ring_timeout:60 } };
+    if (options) sent.push(JSON.parse(options.body));
+    return url.includes('/signals') ? { signals:[] } : {call:{status:'ringing'}};
+  };
+  await h.api.startOutgoingCall('video'); await tick();
+  assert.equal(sent[0].type,'offer');
+  h.timers.get(h.c.currentCall.ringTimer)(); await tick();
+  assert.equal(h.c.currentCall,null);
+  assert.equal(sent.at(-1).status,'ended');
+  assert.equal(h.peers[0].closed,true);
+  assert.equal(h.timers.size,0);
+});
+test('only the caller offers after interruptions and the same peer processes a second answer', async () => {
+  const h = harness(), {call,peer} = ready(h);
+  peer.remoteDescription = {type:'answer',sdp:'first'};
+  peer.signalingState = 'stable';
+  const requests = [];
+  h.c.requestJson = async (url, init) => { requests.push([url,JSON.parse(init.body)]); return {}; };
+  peer.createOffer = async opts => {
+    assert.equal(opts.iceRestart,true); return {type:'offer',sdp:'second'};
+  };
+  await h.api.processSignal({payload:{type:'restart'}},call);
+  await h.api.processSignal({payload:{type:'restart'}},call);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0][0],'/api/calls/one/signals');
+  assert.equal(requests[0][1].description.sdp,'second');
+  await h.api.processSignal({payload:{type:'answer',description:{type:'answer',sdp:'reply-2'}}},call);
+  assert.equal(peer.remoteDescription.sdp,'reply-2');
+  assert.equal(call.restartDescription,null);
+  assert.equal(h.peers.length,1);
+});
+test('an ICE restart uses the new offer without repeatedly accepting the same call', async () => {
+  const h = harness(), {call,peer} = ready(h);
+  call.initiator_id = 2;
+  for (const id of ['first','second','second']) {
+    await h.api.processSignal({payload:{type:'offer',description:{type:'offer',sdp:id}}},call);
+  }
+  assert.equal(peer.answers,2);
+  assert.equal(peer.remoteSets,2);
+  assert.equal(h.requests.filter(item=>item.options.method==='PATCH').length,1);
+  assert.equal(h.requests.filter(item=>item.options.method==='POST').length,3);
+});
+test('answered on another device closes the pending dialog without sending a decline', async () => {
+  const h = harness();
+  h.c.requestJson = async (_,init) => { assert.equal(init,undefined); return {call:{status:'active'}}; };
+  h.api.showIncomingCall({id:'elsewhere',initiator_id:2});
+  await tick();
+  assert.equal(h.c.currentCall,null);
+  assert.equal(h.c.callDialog.open,false);
+  assert.equal(h.timers.size,0);
+});

@@ -11,7 +11,7 @@ window.TaktRealtimeEventRouter = ({
   applyDraft, removeConversationMessage, syncPinnedMessages, applyRealtimeReceipt, persistConversationSnapshot,
   renderMessages, conversationCanMarkRead, confirmReadWhileComposing, scheduleRealtimeRefresh, nativeNotificationsSupported,
   nativeFcmSupported, messageSummaryText, showNativeNotification, playSound, playIncomingRealtimeSound,
-  animateBrandMessage, pollCallSignals, applyRealtimeMessagePreview,
+  animateBrandMessage, pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy,
 }) => {
   const findCurrentChat = (chatId) => getState()?.chats?.find((chat) => Number(chat.id) === chatId);
   const handleRealtimeEvents = async (events, { deferNotification = false, previousNotification = null, notificationOnly = false } = {}) => {
@@ -37,6 +37,7 @@ window.TaktRealtimeEventRouter = ({
     const previewChats = new Set();
     const invalidatedProfiles = new Set();
     const typingChats = new Set();
+    const changedGroups = new Map();
     let refreshState = false;
     let refreshConversation = false;
     let callSignal = false;
@@ -120,6 +121,9 @@ window.TaktRealtimeEventRouter = ({
         // for every keystroke saved on this or another device.
         continue;
       }
+      if (event.kind === 'chat' && ['group-members', 'group-policy', 'group-requests', 'access-revoked'].includes(event.payload?.action)) {
+        changedGroups.set(Number(event.chat_id), event.payload.action);
+      }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
         removeConversationMessage(event.chat_id, event.payload.message_id);
       }
@@ -167,6 +171,7 @@ window.TaktRealtimeEventRouter = ({
         refreshConversation = true;
       }
     }
+    for (const [id, action] of changedGroups) syncGroupPolicy?.(id, action);
     if (typingChats.size) {
       if (typingChats.has(Number(getChatId()))) refreshHeaderStatus();
       if (getView() === 'chats') for (const chatId of typingChats) syncChatCardStatus(chatId);

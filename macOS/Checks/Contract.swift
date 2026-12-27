@@ -34,6 +34,32 @@ actor MemoryStorage: LocalStorage {
     }
 
     #if DEBUG
+    static func exerciseCalls(first:TaktAPI,second:TaktAPI,chat:Int) async throws {
+        let link = try await first.dial(chat,video:true)
+        let view = try await second.state()["incoming_call"]
+        try require(CallLink(view)?.id == link.id,"Incoming video call")
+        _ = try await second.callRoutes(link)
+        let offer = CallSignal.offer("v=0")
+        try await first.signal(link,offer)
+        let one = try await second.signals(link,after:0)
+        try require(one.count == 1 && CallSignal(one[0]["payload"]) == offer,"Video offer")
+        try await first.signal(link,.candidate("candidate:fixture",0,"s"))
+        let secondPage = try await second.signals(link,after:one[0].id)
+        try require(secondPage.count == 1 && secondPage[0].id > one[0].id,"Candidate cursor")
+        try await second.signal(link,.answer("v=0"))
+        try await second.callStatus(link,"active")
+        try require(try await first.checkCall(link).status == "active","Accepted call")
+        try await second.signal(link,.restart)
+        let answers = try await first.signals(link,after:0)
+        try require(answers.count == 2 && CallSignal(answers[1]["payload"]) == .restart,"Restart without redial")
+        try await first.callStatus(link,"ended")
+        try require(try await second.checkCall(link).ended,"Terminal call")
+        do {
+            try await second.callStatus(link,"active")
+            throw ServiceError("Call unexpectedly reopened")
+        } catch let error as ServiceError where error.status == 409 {}
+        print("Two-account call signaling, cursor, restart request and termination OK")
+    }
     static func checkSettings(admin:TaktAPI,user:TaktAPI,avatar:Data) async throws {
         let record = try await user.send("profile",.patch,["display_name":"Маргарита","bio":"Маяк"])
         try require(record["user"]["bio"].string == "Маяк","Profile")
@@ -121,6 +147,7 @@ actor MemoryStorage: LocalStorage {
         try require(try await first.setPinned(sent.id,on:true).count == 1,"Pin")
         try require(try await first.setPinned(sent.id,on:false).isEmpty,"Unpin")
         let image = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        try await exerciseCalls(first:first,second:second,chat:chat)
         try await checkSettings(admin:first,user:second,avatar:image)
         let files = (1...2).map { LocalUpload(name:"Маяк \($0).png",mime:"image/png",spoiler:$0==1) }
         let album = Outgoing(owner:me,chat:chat,draft:Draft("Снимки",replyingTo:response.id),uploads:files)

@@ -1,0 +1,286 @@
+import SwiftUI
+import AppKit
+import UserNotifications
+import TaktCore
+
+private final class SessionSlot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var session: DeviceSession
+    private var active = false
+    init(_ session: DeviceSession) { self.session = session }
+    func receive(_ value: DeviceSession) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { try Keys.saveSession(value) }
+        session = value
+    }
+    func install() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try Keys.saveSession(session)
+        active = true
+    }
+    func retire() {
+        lock.lock()
+        defer { lock.unlock() }
+        active = false
+    }
+}
+
+@MainActor final class AppState: ObservableObject {
+    @Published var client: MacClient?
+    @Published var capabilities: Value = .none
+    @Published var signingIn = false
+    @Published var launchNotice = ""
+    @Published var starting = true
+    @Published var loading = false
+    @Published var deepLink: URL?
+    let updates = UpdateCenter()
+    private var currentSlot: SessionSlot?
+    private var candidate = TaktAPI()
+    private var slot = SessionSlot(DeviceSession())
+    private var started = false
+    private var entering = false
+    private var attempt = 0
+    private var pendingNotification: [String:Int]?
+    var loginAPI: TaktAPI { candidate }
+
+    private func prepare(_ device: DeviceSession = DeviceSession()) {
+        attempt += 1
+        slot = SessionSlot(device)
+        candidate = TaktAPI(credentials:device,persist:{ [slot] session in try slot.receive(session) })
+    }
+
+    func start() async {
+        guard !started else { return }
+        started = true
+        await launch()
+    }
+    func launch() async {
+        guard !entering else { return }
+        entering = true
+        defer { entering = false; starting = false }
+        launchNotice = ""
+        do {
+            if let previous = try Keys.loadSession(), previous.owner > 0 {
+                prepare(previous)
+                try await connect(user:previous.owner)
+            } else { try await loginScreen() }
+        } catch {
+            launchNotice = (error as? ServiceError)?.detail ?? "Не удалось восстановить сеанс. Проверьте соединение."
+        }
+    }
+    private func loginScreen() async throws {
+        prepare()
+        signingIn = true
+        capabilities = .none
+        capabilities = try await candidate.send("session")
+    }
+    func requestSwitch() async {
+        guard !loading else { return }
+        do {
+            try await client?.waitForWrites()
+            client?.panel = nil
+            client?.recorder.cancel()
+            client?.visibility(false)
+            launchNotice = ""
+            try await loginScreen()
+        } catch { launchNotice = error.localizedDescription }
+    }
+    func cancelSwitch() {
+        guard client != nil, !loading else { return }
+        attempt += 1
+        let expired = candidate
+        Task { await expired.invalidate() }
+        signingIn = false
+        launchNotice = ""
+        client?.visibility(NSApp.isActive)
+    }
+
+    func submit(_ mode: AccessMode, form: AccessForm) async throws {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        let token = attempt
+        let result = try await candidate.authorize(mode,form:form)
+        guard token == attempt else { return }
+        do { try await connect(user:result["user"].id) }
+        catch {
+            let expired = candidate
+            Task { try? await expired.send("auth/logout",.post,[:]); await expired.invalidate() }
+            prepare()
+            throw error
+        }
+    }
+    private func connect(user: Int) async throws {
+        let token = attempt
+        let vault = try Vault(owner:user)
+        let next = MacClient(api:candidate,vault:vault,user:user,coordinator:self)
+        try await next.boot()
+        guard token == attempt else { next.finish(revoked:false); return }
+        if next.phase == .ended || next.phase == .login {
+            try Keys.forget("active-session")
+            try await loginScreen()
+            launchNotice = "Сеанс завершён. Войдите снова."
+            return
+        }
+        let old = client, previous = currentSlot
+        previous?.retire()
+        do { try slot.install() }
+        catch {
+            next.finish(revoked:false)
+            try previous?.install()
+            throw error
+        }
+        currentSlot = slot
+        client = next
+        signingIn = false
+        launchNotice = ""
+        if let old {
+            old.coordinator = nil
+            old.finish(revoked:false)
+        }
+        next.visibility(NSApp.isActive)
+        NSApp.dockTile.badgeLabel = next.unread > 0 ? String(next.unread) : nil
+        if let pendingNotification { openNotification(pendingNotification) }
+        if let url = deepLink { route(url) }
+    }
+
+    func signOut() {
+        guard let active = client else { return }
+        active.confirm("Выйти из Такта?",detail:"Для повторного входа потребуется пароль или другой способ входа.",button:"Выйти") {
+            active.perform {
+                try await active.waitForWrites()
+                try await active.api.send("auth/logout",.post,[:])
+                active.finish(revoked:false)
+            }
+        }
+    }
+    func disconnected(_ departing: MacClient, revoked: Bool) {
+        guard client === departing else { return }
+        currentSlot?.retire()
+        currentSlot = nil
+        client = nil
+        NSApp.dockTile.badgeLabel = nil
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        do { try Keys.forget("active-session") }
+        catch { launchNotice = error.localizedDescription; return }
+        launchNotice = revoked ? "Сеанс завершён на другом устройстве." : ""
+        Task { [weak self] in try? await self?.loginScreen() }
+    }
+    func openNotification(_ payload: [String:Int]) {
+        guard let client else { pendingNotification = payload; return }
+        pendingNotification = nil
+        guard !signingIn, payload["account"] == client.account.id, let chat = payload["chat"] else { return }
+        NSApp.activate(ignoringOtherApps:true)
+        NSApp.windows.first(where:{ $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        client.enter(chat,message:payload["message"] ?? 0)
+    }
+    func route(_ link: URL) {
+        guard let client, !signingIn else { deepLink = link; return }
+        deepLink = nil
+        if let token = LinkPolicy.invite(link) { client.panel = .sharedLink(token) }
+    }
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    weak var state: AppState?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        if !flag { NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil) }
+        return true
+    }
+    func applicationDidBecomeActive(_ notification: Notification) { state?.client?.visibility(true) }
+    func applicationDidResignActive(_ notification: Notification) { state?.client?.visibility(false) }
+    func applicationWillHide(_ notification: Notification) { state?.client?.visibility(false) }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let client = state?.client else { return .terminateNow }
+        Task {
+            do {
+                try await client.waitForWrites()
+                sender.reply(toApplicationShouldTerminate:true)
+            } catch {
+                client.show("Черновик пока не сохранён. Проверьте место на диске.")
+                sender.reply(toApplicationShouldTerminate:false)
+            }
+        }
+        return .terminateLater
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let values = response.notification.request.content.userInfo
+        let info = ["account":values["account"] as? Int ?? 0, "chat":values["chat"] as? Int ?? 0,
+                    "message":values["message"] as? Int ?? 0]
+        Task { @MainActor [weak self] in self?.state?.openNotification(info) }
+        completionHandler()
+    }
+}
+
+@main struct TaktApplication: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var app = AppState()
+    var body: some Scene {
+        Window("Такт",id:"takt-main") {
+            Group {
+                if app.starting {
+                    ProgressView("Открываем Такт…").padding()
+                } else if app.signingIn {
+                    SignInView(app:app)
+                } else if let client = app.client {
+                    MainWindow(client:client)
+                        .id(ObjectIdentifier(client))
+                        .environmentObject(client)
+                        .environmentObject(app)
+                        .environment(\.locale,Locale(identifier:client.settings.language))
+                } else {
+                    ContentUnavailableView {
+                        Label("Сеанс не открыт",systemImage:"network.slash")
+                    } description: {
+                        Text(app.launchNotice)
+                    } actions: {
+                        Button("Повторить") { Task { await app.launch() } }
+                    }
+                }
+            }
+            .frame(minWidth:860,minHeight:560)
+            .task { delegate.state = app; await app.start() }
+            .onOpenURL { app.route($0) }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width:1280,height:820)
+        .commands { TaktCommands(app:app) }
+    }
+}
+
+struct TaktCommands: Commands {
+    @ObservedObject var app: AppState
+    var body: some Commands {
+        CommandGroup(after:.appInfo) {
+            Button("Проверить обновления…") { app.updates.check() }.disabled(!app.updates.configured)
+        }
+        CommandGroup(replacing:.appSettings) {
+            Button("Настройки…") { app.client?.panel = .settings(.appearance) }.keyboardShortcut(",")
+                .disabled(app.client == nil || app.signingIn)
+        }
+        CommandGroup(after:.toolbar) {
+            Button("Увеличить текст") { app.client?.resize(0.1) }.keyboardShortcut("+")
+            Button("Уменьшить текст") { app.client?.resize(-0.1) }.keyboardShortcut("-")
+            Button("Исходный размер") { app.client?.resize(0) }.keyboardShortcut("0")
+        }
+        CommandMenu("Переписка") {
+            Group {
+                Button("Новый диалог") { app.client?.panel = .create(false) }.keyboardShortcut("n")
+                Button("Новая группа") { app.client?.panel = .create(true) }.keyboardShortcut("n",modifiers:[.command,.shift])
+                Button("Искать в диалоге") { app.client?.panel = .search(app.client?.selected ?? 0) }.keyboardShortcut("f")
+                Button("Искать везде") { app.client?.panel = .search(0) }.keyboardShortcut("f",modifiers:[.command,.shift])
+                Button("Избранное") { if let client = app.client { client.enter(client.savedID) } }.keyboardShortcut("s",modifiers:[.command,.shift])
+                Button("Перейти к сообщению") { app.client?.composerFocus += 1 }.keyboardShortcut("l")
+                Divider()
+                Button("Сменить аккаунт") { Task { await app.requestSwitch() } }
+                Button("Выйти из аккаунта") { app.signOut() }
+            }.disabled(app.client == nil || app.signingIn)
+        }
+    }
+}

@@ -1,0 +1,325 @@
+import SwiftUI
+import TaktCore
+
+private enum ConsolePage:String,CaseIterable,Identifiable {
+    case overview,queue,registrations,log
+    var id:String { rawValue }
+    var title:String {
+        switch self {
+        case .overview: return "Обзор"
+        case .queue: return "Обращения"
+        case .registrations: return "Регистрации"
+        case .log: return "Журнал"
+        }
+    }
+}
+private let caseKinds = ["account":"Аккаунт","message":"Сообщение","bug":"Ошибка","complaint":"Жалоба"]
+private let statusTexts = ["open":"Новое","in_progress":"В работе","done":"Завершено","submitted":"Создано",
+                           "dismissed":"Отклонено","removed":"Удалено","reviewed":"Проверено"]
+
+private func caseTime(_ row:Value) -> String {
+    row["created_at"].string.taktDate?.formatted(date:.abbreviated,time:.shortened) ?? ""
+}
+
+struct AdminPanel:View {
+    @EnvironmentObject var client:MacClient
+    @State private var page:ConsolePage = .overview
+    @State private var kind = ""
+    @State private var status = ""
+    @State private var stats:Value = .none
+    @State private var rows:[Value] = []
+    @State private var more = false
+    @State private var working = false
+    @State private var issue = ""
+    @State private var token = UUID()
+    @State private var refresh = UUID()
+    private var requestKey:String { page.rawValue+"-"+kind+"-"+status+"-"+refresh.uuidString }
+    var body:some View {
+        if client.latestSecurity["admin"].flag {
+            VStack(alignment:.leading,spacing:14) {
+                HStack {
+                    Picker("Раздел",selection:$page) {
+                        ForEach(ConsolePage.allCases) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Glyph("arrow.clockwise","Обновить") { refresh = UUID() }
+                }
+                if page == .queue {
+                    HStack {
+                        Picker("Тип",selection:$kind) {
+                            Text("Все категории").tag("")
+                            ForEach(caseKinds.keys.sorted(),id:\.self) { Text(caseKinds[$0] ?? "").tag($0) }
+                        }
+                        Picker("Статус",selection:$status) {
+                            Text("Все статусы").tag("")
+                            ForEach(["open","in_progress","done"],id:\.self) { Text(statusTexts[$0] ?? "").tag($0) }
+                        }
+                    }
+                }
+                if !issue.isEmpty { Text(issue).foregroundStyle(.secondary).textSelection(.enabled) }
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:14) {
+                        if page == .overview {
+                            if stats.present { Metrics(data:stats) }
+                        } else if rows.isEmpty && !working && issue.isEmpty { EmptyList("Пока нет записей") }
+                        else {
+                            ForEach(rows.indices,id:\.self) { index in
+                                let item = rows[index]
+                                switch page {
+                                case .queue:
+                                    AdminCase(row:item) { refresh = UUID() }
+                                        .id("\(item["source"].string)-\(item.id)-\(item["status"].string)")
+                                case .registrations:
+                                    VStack(alignment:.leading,spacing:4) {
+                                        Text("@"+item["username"].string).fontWeight(.semibold)
+                                        Text(verbatim:["method","source","country"].map { item[$0].string }.filter { !$0.isEmpty }.joined(separator:" · "))
+                                        Text(caseTime(item)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                case .log: LogItem(row:item)
+                                case .overview: EmptyView()
+                                }
+                                Divider()
+                            }
+                            if more && !working { Button("Загрузить ещё") { Task { await load(next:true) } } }
+                        }
+                        if working { ProgressView().controlSize(.small) }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,6)
+                }.id(requestKey)
+            }.task(id:requestKey) { await load(next:false) }
+                .onDisappear { stats = .none; rows = []; token = UUID() }
+                .privacySensitive()
+        } else { EmptyList("Требуются права администратора") }
+    }
+    @MainActor private func load(next:Bool) async {
+        guard client.latestSecurity["admin"].flag else { return }
+        let ticket = UUID()
+        token = ticket
+        if !next { stats = .none; rows = []; more = false }
+        issue = ""
+        working = true
+        defer { if ticket == token { working = false } }
+        do {
+            var query:[String:String] = [:]
+            if page != .overview { query["offset"] = String(rows.count) }
+            if page == .queue { query["status"] = status; query["kind"] = kind }
+            let value = try await client.api.send("admin/"+page.rawValue,query:query)
+            guard token == ticket, !Task.isCancelled else { return }
+            if page == .overview { stats = value }
+            else { rows += value["items"].items; more = value["more"].flag }
+        } catch {
+            guard token == ticket, !Task.isCancelled else { return }
+            if let problem = error as? ServiceError, [401,403].contains(problem.status) {
+                rows = []; stats = .none; more = false
+                try? await client.refreshSecurity()
+                client.handle(error)
+            }
+            issue = error.localizedDescription
+        }
+    }
+}
+
+private struct Metrics:View {
+    @EnvironmentObject var client:MacClient
+    let data:Value
+    private var users:Value { data["users"] }
+    var body:some View {
+        let series = data["daily"].items
+        let most = max(1,series.map { $0["messages"].int }.max() ?? 0)
+        VStack(alignment:.leading,spacing:14) {
+            if let instant = data["as_of"].string.taktDate {
+                Text(instant.formatted(date:.long,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing:10) {
+                amount("В сети",users["online"].int)
+                amount("Активны за сутки",users["active_24h"].int)
+                amount("Всего",users["total"].int)
+            }
+            Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:8) {
+                GridRow { Text("Активны за 7 дней"); Text(users["active_7d"].string) }
+                GridRow { Text("Активны за 30 дней"); Text(users["active_30d"].string) }
+                GridRow { Text("Регистрации за сутки"); Text(data["registrations_24h"].string) }
+                GridRow { Text("Сообщения за сутки"); Text(data["messages_24h"].string) }
+                GridRow { Text("Новые обращения"); Text(data["queue"]["open"].string) }
+                GridRow { Text("В работе"); Text(data["queue"]["in_progress"].string) }
+            }.monospacedDigit()
+            Divider()
+            Text("Последние 7 дней · UTC").font(.headline)
+            Grid(alignment:.leading,horizontalSpacing:12,verticalSpacing:8) {
+                GridRow { Text("День"); Text("Сообщения"); Color.clear.frame(height:1); Text("Регистрации") }
+                    .foregroundStyle(.secondary).font(.caption)
+                ForEach(series.indices,id:\.self) { index in
+                    let row = series[index]
+                    GridRow {
+                        Text(verbatim:String(row["date"].string.suffix(5)))
+                        Text(row["messages"].string)
+                        GeometryReader { box in
+                            Capsule().fill(client.palette.primary)
+                                .frame(width:box.size.width*CGFloat(row["messages"].int)/CGFloat(most))
+                        }.frame(minWidth:48,height:7).accessibilityHidden(true)
+                        Text(row["registrations"].string)
+                    }
+                }
+            }.monospacedDigit()
+            Text("Активность считается по уникальным аккаунтам. Тестовые собеседники и ленты исключены.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func amount(_ key:String,_ number:Int) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(number,format:.number).font(.system(size:26,weight:.bold,design:.rounded))
+            Text(key).font(.caption).foregroundStyle(.secondary)
+        }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+            .background(client.palette.primary.opacity(0.09),in:RoundedRectangle(cornerRadius:12))
+    }
+}
+
+private struct LogItem: View {
+    let row:Value
+    var body:some View {
+        VStack(alignment:.leading,spacing:5) {
+            let action = statusTexts[row["action"].string] ?? row["action"].string
+            let source = row["source"].string == "message" ? "Сообщение" : "Обращение"
+            Text("\(source) №\(row["case_id"].int) · \(action)").font(.headline)
+            Text("@"+row["actor"].string+" · "+caseTime(row)).font(.caption).foregroundStyle(.secondary)
+            if !row["note"].string.isEmpty { Text(verbatim:row["note"].string).textSelection(.enabled) }
+        }
+    }
+}
+
+private struct AdminCase:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    let changed:()->Void
+    @State private var status = "open"
+    @State private var note = ""
+    @State private var screenshot:NSImage?
+    @State private var entries:[Value] = []
+    @State private var more = false
+    @State private var pending = false
+    @State private var expanded = false
+    @State private var errorText = ""
+    private var source:String { row["source"].string }
+    private var message:Bool { source == "message" }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text("\(caseKinds[row.kind] ?? row.kind) №\(row.id)").font(.headline)
+                Text(statusTexts[row["status"].string] ?? row["status"].string)
+                    .font(.caption).padding(.horizontal,9).padding(.vertical,4)
+                    .background(client.palette.primary.opacity(0.14),in:Capsule())
+                Spacer()
+                Text(caseTime(row)).font(.caption).foregroundStyle(.secondary)
+            }
+            let subject = row["subject"].string
+            Text("@"+row["reporter"].string+(subject.isEmpty ? "" : " → @"+subject)).textSelection(.enabled)
+            if !row["reason"].string.isEmpty { Text(row["reason"].string).font(.caption).foregroundStyle(.secondary) }
+            if message { Evidence(row:row) }
+            Text(verbatim:row["details"].string).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            if !row["platform"].string.isEmpty {
+                Text(row["platform"].string+" "+row["version"].string).font(.caption).foregroundStyle(.secondary)
+            }
+            if !row["resolution"].string.isEmpty { Text(verbatim:row["resolution"].string).textSelection(.enabled) }
+            if !message && row["has_image"].flag {
+                if let screenshot {
+                    Image(nsImage:screenshot).resizable().scaledToFit().accessibilityLabel("Снимок экрана")
+                    Button("Скрыть снимок") { self.screenshot = nil }
+                } else { Button("Показать снимок") { showImage() }.disabled(pending) }
+            }
+            DisclosureGroup("Обработка и история",isExpanded:$expanded) {
+                VStack(alignment:.leading,spacing:8) {
+                    if !message || row["status"].string != "done" {
+                        Picker("Статус",selection:$status) {
+                            Text("Новое").tag("open")
+                            Text("В работе").tag("in_progress")
+                            if !message { Text("Завершено").tag("done") }
+                        }
+                        TextField("Заметка для команды",text:$note,axis:.vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)
+                        HStack {
+                            Button("Сохранить") { save() }
+                                .disabled(pending || note.unicodeScalars.count > 1500 ||
+                                          (status == row["status"].string && note.trimmed.isEmpty))
+                            if message && client.latestSecurity["service_moderator"].flag {
+                                Button("Перейти к модерации") { client.panel = .reports(true) }
+                            }
+                        }
+                    }
+                    ForEach(entries.indices,id:\.self) { index in LogItem(row:entries[index]) }
+                    if more { Button("Ещё записи") { Task { await history(next:true) } }.disabled(pending) }
+                }.padding(.top,8).task { await history(next:false) }
+            }
+            if !errorText.isEmpty { Text(errorText).foregroundStyle(.secondary) }
+        }.onAppear { status = row["status"].string }
+    }
+    private func showImage() {
+        pending = true
+        Task {
+            defer { pending = false }
+            do {
+                let bytes = try await client.api.bytes("admin/screenshots/\(row.id)")
+                guard bytes.count < 6*1024*1024, let image = NSImage(data:bytes) else { throw ServiceError("Снимок недоступен") }
+                screenshot = image
+            } catch { errorText = error.localizedDescription }
+        }
+    }
+    private func save() {
+        guard source == "message" || source == "support" else { return }
+        pending = true
+        let body:Value = ["previous":row["status"],"status":.text(status),"note":.text(note.trimmed)]
+        Task {
+            defer { pending = false }
+            do {
+                try await client.api.send("admin/queue/\(source)/\(row.id)",.patch,body)
+                note = ""
+                changed()
+            } catch { errorText = error.localizedDescription }
+        }
+    }
+    private func history(next:Bool) async {
+        pending = true
+        defer { pending = false }
+        do {
+            let q = ["source":source,"case_id":String(row.id),"offset":String(next ? entries.count : 0)]
+            let data = try await client.api.send("admin/log",query:q)
+            if !next { entries = [] }
+            entries += data["items"].items
+            more = data["more"].flag
+        } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+    }
+}
+
+// Show only what the moderation API disclosed at the time of the report.
+// Never follow a link from the reported content or load the surrounding chat.
+private struct Evidence:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    private var media:Value { row["message"]["media"] }
+    private var localSticker:NSImage? {
+        guard media["provider"].string == "takt",
+              let fragment = URLComponents(string:media["url"].string)?.fragment,
+              let sticker = PackLibrary.packs.lookup["hots-"+fragment] else { return nil }
+        return PackLibrary.picture(sticker)
+    }
+    var body:some View {
+        let original = row["message"]
+        let attachments = original["attachments"].items
+        VStack(alignment:.leading,spacing:6) {
+            if original["status"].string != "original" {
+                Text("Сохранённый фрагмент жалобы. Исходное сообщение изменено или недоступно.")
+                    .foregroundStyle(.secondary).font(.caption)
+            }
+            if media.present {
+                if let localSticker { Image(nsImage:localSticker).resizable().scaledToFit().frame(width:112,height:112) }
+                Text(verbatim:media["title"].string)
+            } else {
+                Text(verbatim:original["body"].string.nilIfEmpty ?? row["excerpt"].string)
+                    .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            }
+            ForEach(attachments.indices,id:\.self) { index in
+                let info = attachments[index]
+                let size = ByteCountFormatter.string(fromByteCount:Int64(info["size"].int),countStyle:.file)
+                Label("\(info["name"].string) · \(info["mime_type"].string) · \(size)",systemImage:"paperclip")
+                    .font(.caption).textSelection(.enabled)
+            }
+        }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            .background(client.palette.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:12))
+    }
+}

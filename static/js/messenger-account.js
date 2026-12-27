@@ -108,6 +108,7 @@ window.TaktMessengerAccount = (runtime) => {
   const { loadState, resetStateSynchronization, invalidateStateRequests,
     getStateRequestSequence, getCommittedEventCursor } = window.TaktClientState({
     session, navigation, realtime, getView, getLocale, getInboxFilter,
+    reconcileConversationAccess: (...args) => runtime.data.reconcileConversationAccess(...args),
     getCall: () => callState.currentCall, hasBackgroundPush: () => notificationDevice.enabled, invalidateRecordingOwner: () => { ui.recordingOwnerEpoch += 1; },
     resetSharedContext: () => resetSharedContext(), cancelVoiceRecording: () => cancelVoiceRecording(),
     resetReadActivity, chatPanel, remoteTypingByChat, typingIndicatorLabel, requestStartupJson, clearConversationViewCache,

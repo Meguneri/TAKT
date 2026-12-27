@@ -438,6 +438,12 @@ test('feed composer is read-only and ordinary Android input stays enabled during
   assert.equal(context.sendButton.disabled, true);
   assert.equal(notice.hidden, false);
   assert.equal(classes.has('is-read-only'), true);
+  context.serverState.chats.push({id:9, kind:'group', read_only:true, current_role:'restricted'});
+  context.activeChatId = 9;
+  context.sync();
+  assert.equal(context.messageInput.disabled, true);
+  assert.equal(context.sendButton.disabled, true);
+  assert.match(notice.textContent, /только чтение/);
   context.activeChatId = 8;
   context.sync();
   assert.equal(context.messageInput.disabled, false, 'Sending must keep the ordinary mobile textarea mounted and enabled');

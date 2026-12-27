@@ -1,6 +1,24 @@
 (() => {
 'use strict';
 
+// Restore a continuous server window without splicing an obsolete cache
+// onto the current tail. Older pages remain reachable via next_before.
+// Six 80-row pages fit within the existing 500-message snapshot limit.
+window.TaktRecoveryHistory = async (latest, oldest, readBefore, mergeHistoryPage) => {
+  let result = latest;
+  for (let count = 1; count < 6 && oldest && result.next_before > oldest; count++) {
+    const before = Number(result.next_before);
+    const page = await readBefore(before);
+    if (page?.chat?.id !== latest.chat.id || !Array.isArray(page.messages)
+        || (page.next_before && Number(page.next_before) >= before)) {
+      throw new Error('Invalid history boundary');
+    }
+    const { messages } = mergeHistoryPage(result, page);
+    result = { ...latest, messages, next_before: page.next_before };
+  }
+  return result;
+};
+
 window.TaktConversationLifecycle = ({
   navigation, getState, getView, closeDisputeAnalysis, syncMessageMap, app, list, messageArea, chatPanel, typingIndicatorLabel, messageInput,
   conversationJumpBottom, pinnedListDialog, conversationCache, conversationDirty, messagesById, manuallyUnreadChats,
@@ -139,7 +157,7 @@ window.TaktConversationLifecycle = ({
     else finish();
   };
 
-  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined) => {
+  const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined, recovery = null) => {
     const openStarted = Date.now();
     if (!chatId) return;
     if (!userInitiated && navigation.chatNavigationToken) return;
@@ -150,7 +168,7 @@ window.TaktConversationLifecycle = ({
       syncMessageMap?.();
     }
     if (focusMessageId == null) focusMessageId = userInitiated ? 0 : (conversationCache.get(chatId)?.focus_message_id || 0);
-    const shouldMarkRead = () => !focusMessageId && conversationCanMarkRead(chatId)
+    const shouldMarkRead = () => !recovery && !focusMessageId && conversationCanMarkRead(chatId)
       && (userInitiated || !manuallyUnreadChats.has(chatId));
     const previousChatId = navigation.activeChatId;
     const chatChanged = Number(navigation.renderedChatId) !== chatId;
@@ -256,7 +274,7 @@ window.TaktConversationLifecycle = ({
       const cachedBeforeRequest = !focusMessageId ? conversationCache.get(chatId) : null;
       const newestCachedId = latestConfirmedMessageId(cachedBeforeRequest?.messages);
       const expectedLatestId = Number(visibleChat?.last_message_id || 0);
-      const canFetchDelta = newestCachedId > 0 && expectedLatestId > newestCachedId
+      const canFetchDelta = !recovery && newestCachedId > 0 && expectedLatestId > newestCachedId
         && !conversationDirty.has(chatId) && !cachedBeforeRequest?.focus_message_id;
       let payload = null;
       if (canFetchDelta) {
@@ -270,9 +288,19 @@ window.TaktConversationLifecycle = ({
       }
       if (!payload) payload = await requestStartupJson(`${requestBase}&limit=80${readQuery}${focusMessageId ? `&focus=${focusMessageId}` : ''}`).then(confirmHistoryRead);
       if (requestToken !== navigation.chatRequestToken) return;
+      if (recovery) {
+        const current = () => recovery.current() && requestToken === navigation.chatRequestToken;
+        if (!current()) return;
+        if (Number(payload?.chat?.id) !== chatId || !Array.isArray(payload.messages)) throw new Error('Missing history');
+        payload = await window.TaktRecoveryHistory(payload, recovery.oldest, before => {
+          if (!current()) throw new DOMException('History superseded', 'AbortError');
+          return requestStartupJson(`${requestBase}&before=${before}&limit=80`);
+        }, mergeHistoryPage);
+        if (!current()) return;
+      }
       navigation.activeChatId = chatId;
       chatPanel.classList.remove('has-no-chat');
-      if ((preserveScroll || displayedCachedConversation) && !focusMessageId) {
+      if (!recovery && (preserveScroll || displayedCachedConversation) && !focusMessageId) {
         if (!stateChat) stateChat = getState()?.chats.find((chat) => Number(chat.id) === chatId);
         const current = conversationCache.get(chatId);
         if (current && (current !== cachedBeforeRequest
@@ -288,7 +316,7 @@ window.TaktConversationLifecycle = ({
       if (chatChanged) pinnedHistorySettled = true;
       syncOpenChatChrome(payload.chat, { markRead, readThrough: readStartedThrough });
       renderMessages(payload, focusMessageId ? preserveScroll : displayedCachedConversation || preserveScroll, chatChanged && !displayedCachedConversation);
-      if (!focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
+      if (!recovery && !focusMessageId && conversationCanMarkRead(chatId)) void confirmReadWhileComposing(chatId);
       measureOpen(displayedCachedConversation ? 'warm' : 'cold');
       if (chatChanged) void warmPeerProfilePreview(chatId);
       if (chatChanged && reveal) recordUiMetric('chat_open_ms', 'history', Date.now() - openStarted);

@@ -21,6 +21,9 @@ window.TaktConversationPresence = ({
       const noun = members % 100 >= 11 && members % 100 <= 14 ? 'участников'
         : last === 1 ? 'участник' : last >= 2 && last <= 4 ? 'участника' : 'участников';
       const size = members + ' ' + tr(noun, members === 1 ? 'member' : 'members');
+      if (chat.current_role === 'admin' && chat.pending_requests > 0) {
+        return tr('Заявки', 'Requests') + ' · ' + Number(chat.pending_requests) + ' · ' + size;
+      }
       return online > 0 ? online + ' ' + tr('в сети', 'online') + ' · ' + size : size;
     }
     if (chat.online) return tr('в сети', 'online');
@@ -155,10 +158,12 @@ window.TaktConversationPresence = ({
     profileTrigger.disabled = Boolean(chat.saved || chat.feed_key);
     profileTrigger.setAttribute('aria-label', chat.saved
       ? tr('Избранное', 'Saved Messages')
+      : chat.kind === 'group' ? tr('Открыть профиль группы', 'Open group profile')
       : tr('Открыть профиль собеседника', 'Open contact profile'));
-    app.querySelector('[data-action="call"]').hidden = Boolean(chat.saved || chat.feed_key);
+    const callsHidden = Boolean(chat.saved || chat.feed_key || chat.kind === 'group' || chat.read_only);
+    app.querySelector('[data-action="call"]').hidden = callsHidden;
     syncFeedNotificationControl(chat);
-    headerMenu.querySelector('[data-action="video-call"]').hidden = Boolean(chat.saved || chat.feed_key);
+    headerMenu.querySelector('[data-action="video-call"]').hidden = callsHidden;
     headerMenu.querySelector('[data-action="summary"]').hidden = Boolean(chat.saved);
     if (!stateChat || Number(stateChat.id) !== Number(getChatId())) {
       const presenceChat = stateChat || chat;
@@ -166,7 +171,14 @@ window.TaktConversationPresence = ({
       headerStatus.textContent = formatPresence(presenceChat);
     }
     refreshHeaderStatus();
-    app.querySelector('[data-group-action]').hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
+    const groupAction = app.querySelector('[data-group-action]');
+    groupAction.hidden = chat.kind !== 'group' || Boolean(chat.feed_key);
+    if (!groupAction.hidden) {
+      const group = stateChat || chat;
+      groupAction.textContent = group.current_role === 'admin' && group.pending_requests > 0
+        ? tr('Участники и заявки', 'Members and requests') + ' · ' + Number(group.pending_requests)
+        : tr('Участники', 'Members');
+    }
     chatPanel.setAttribute('aria-label', `${tr('Переписка', 'Conversation')}: ${chat.title}`);
   };
 

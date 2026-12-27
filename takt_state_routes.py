@@ -48,6 +48,11 @@ def register_state_routes(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
                    cm.role AS current_role, cm.history_after,
+                   CASE WHEN cm.role='admin' AND c.kind='group' AND c.feed_key IS NULL THEN (
+                       SELECT COUNT(*) FROM group_join_requests r JOIN chat_invites i ON i.token=r.token
+                       WHERE r.chat_id=c.id AND i.revoked_at IS NULL
+                         AND i.expires_at>strftime('%Y-%m-%dT%H:%M:%S+00:00','now')
+                   ) END AS pending_requests,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,

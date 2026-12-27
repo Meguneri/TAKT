@@ -1,9 +1,84 @@
 (() => {
 'use strict';
 
+// Queue only ids received by this verified account. Receipt writes can be
+// retried independently of rendering, notifications and the event cursor.
+const createDeliveryReceipts = (session, requestJson, waitForClientOperation) => {
+  let queue;
+  const valid = id => Number.isSafeInteger(id) && id > 0;
+  const user = () => !session.cachedStartupPending && session.serverState?.receipt === 'client-v1'
+    ? Number(session.serverState.current_user?.id) : 0;
+  const current = task => task === queue && task.generation === session.startupViewGeneration && task.userId === user();
+  const restore = key => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(ids)) return ids.filter(valid);
+    } catch { /* Private browsing can restrict storage. Keep the in-memory queue. */ }
+    return [];
+  };
+  const save = (task, acknowledged = []) => {
+    // Other windows may have received a different page in the meantime.
+    for (const id of restore(task.key)) task.ids.add(id);
+    for (const id of acknowledged) task.ids.delete(id);
+    try {
+      if (task.ids.size) localStorage.setItem(task.key, JSON.stringify([...task.ids]));
+      else localStorage.removeItem(task.key);
+    } catch { /* The pending set stays live for the current session. */ }
+  };
+  const schedule = (task, delay) => {
+    if (task.timer || task.busy || !task.ids.size || !current(task)) return;
+    task.timer = window.setTimeout(async () => {
+      task.timer = 0;
+      task.busy = true;
+      try {
+        while (current(task) && task.ids.size) {
+          const message_ids = [...task.ids].slice(0, 100);
+          const controller = new AbortController();
+          const result = await waitForClientOperation(requestJson('/api/delivery', {
+            method: 'POST', signal: controller.signal, body: JSON.stringify({ message_ids }),
+          }), 15000, () => controller.abort());
+          if (!current(task)) return;
+          if (result?.ok !== true) throw new Error('Missing delivery confirmation');
+          save(task, message_ids);
+          task.retry = 1000;
+        }
+      } catch (error) {
+        task.busy = false;
+        const delay = Math.max(task.retry + Math.round(Math.random() * 250), (error.retryAfter || 0) * 1000);
+        task.retry = Math.min(task.retry * 2, 60000);
+        schedule(task, delay);
+      } finally { task.busy = false; }
+    }, delay);
+  };
+  const enqueue = (messages = []) => {
+    const userId = user();
+    if (!valid(userId)) return;
+    if (!queue || !current(queue)) {
+      if (queue?.timer) window.clearTimeout(queue.timer);
+      const key = 'takt.delivery.v1.' + userId;
+      queue = { key, userId, generation: session.startupViewGeneration, ids: new Set(restore(key)), retry: 1000 };
+    }
+    const before = queue.ids.size;
+    for (const item of messages) {
+      if (!item || item.requires_history || item.provisional || item.mine || item.delivered_at || item.read_at) continue;
+      if (!valid(item.sender_id) || item.sender_id === userId || !valid(item.id)) continue;
+      queue.ids.add(item.id);
+    }
+    if (queue.ids.size !== before) save(queue);
+    schedule(queue, 70);
+  };
+  return {
+    resume: () => enqueue(),
+    history: enqueue,
+    events: events => enqueue(events.filter(e => e.kind === 'message' && e.payload)
+      .map(e => ({ ...e.payload, id: e.payload.message_id }))),
+  };
+};
+
 window.TaktClientRequests = ({
   session, tr, app, authError, deviceId, deviceLabel, getDevicePublicKey, setAuthMode, showAuth, waitForClientOperation, wait,
 }) => {
+  const deliveryReceipts = createDeliveryReceipts(session, (...args) => requestJson(...args), waitForClientOperation);
   // A 429 tells us exactly how long to wait. Without it the retry budget burns in
   // milliseconds while the server window is still closed.
   const retryAfterSeconds = (value) => {
@@ -73,6 +148,9 @@ window.TaktClientRequests = ({
       error.retryAfter = retryAfterSeconds(data.retry_after ?? response.headers.get('Retry-After'));
       throw error;
     }
+    if (session.serverState?.receipt === 'client-v1' && /^\/api\/chats\/\d+\/messages(?:\?|$)/.test(url) && Array.isArray(data?.messages)) {
+      deliveryReceipts.history(data.messages);
+    }
     return data;
   };
 
@@ -131,6 +209,6 @@ window.TaktClientRequests = ({
     throw lastError;
   };
 
-  return { requestJson, requestPasswordChange, requestStartupJson, cancelStartupJson, retryAfterSeconds };
+  return { requestJson, deliveryReceipts, requestPasswordChange, requestStartupJson, cancelStartupJson, retryAfterSeconds };
 };
 })();

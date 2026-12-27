@@ -183,6 +183,8 @@ window.TaktInlineMessageEdit = ({
 
   const isEditableOwnMessage = (message) => Boolean(
     message?.mine && !message.pending && !message.failed && !message.deleted
+      && !getState()?.chats?.some(chat => chat.current_role === 'restricted'
+        && Number(chat.id) === Number(message.chat_id || getActiveChatId()))
       && message.kind !== 'system' && message.kind !== 'voice' && !Boolean(message.media)
       && String(message.body || '').trim(),
   );

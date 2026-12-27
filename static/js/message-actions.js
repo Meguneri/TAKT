@@ -7,11 +7,13 @@ window.TaktMessageActions = ({
   removeConversationMessage, closeFloatingMenus, requestJson, rememberConversation, syncPinnedMessages,
   previewableAttachmentKind, attachmentViewUrl, tr, showToast, reportForm, reportError, openAppDialog, reportDialog,
 }) => {
+  const restricted = chatId => getState()?.chats?.some(chat =>
+    Number(chat.id) === Number(chatId) && chat.current_role === 'restricted');
   const toggleReaction = async (messageId, emoji) => {
     const generation = getSessionGeneration();
     const chatId = getChatId();
     const current = messagesById.get(String(messageId));
-    if (!current) return;
+    if (!current || restricted(chatId)) return;
     const active = !current.reactions?.some(reaction => reaction.emoji === emoji && reaction.mine);
     const optimistic = withReactionState(current, emoji, active, getState()?.current_user);
     messagesById.set(String(messageId), optimistic);
@@ -41,7 +43,7 @@ window.TaktMessageActions = ({
     const generation = getSessionGeneration();
     const messageId = Number(message?.id);
     const chatId = Number(message?.chat_id || getChatId());
-    if (!messageId || !chatId || message?.deleted) return;
+    if (!messageId || !chatId || message?.deleted || restricted(chatId)) return;
     const mutation = { url: `/api/messages/${messageId}/pin`, method: pinned ? 'PUT' : 'DELETE' };
     closeFloatingMenus();
     if (!pinned) {
@@ -65,7 +67,7 @@ window.TaktMessageActions = ({
   const deleteSelectedMessage = async () => {
     const selectedMessage = getMenuMessage();
     const generation = getSessionGeneration();
-    if (!selectedMessage?.mine) return;
+    if (!selectedMessage?.mine || restricted(getChatId())) return;
     const id = Number(selectedMessage.id); const chatId = Number(getChatId());
     closeFloatingMenus();
     const confirmed = await requestAppConfirmation({
@@ -75,7 +77,7 @@ window.TaktMessageActions = ({
     });
     if (!confirmed || generation !== getSessionGeneration() || Number(getChatId()) !== chatId) return;
     const currentMessage = messagesById.get(String(id));
-    if (!currentMessage?.mine || currentMessage.deleted) return;
+    if (!currentMessage?.mine || currentMessage.deleted || restricted(chatId)) return;
     removeConversationMessage(chatId, id);
     await enqueueOutboxOperation({ key: `delete-${id}`, chatId, method: 'DELETE', url: `/api/messages/${id}`, operation: 'delete' });
   };

@@ -402,7 +402,18 @@ window.TaktClientSession = ({
     void resumeStartupSession().then(async () => {
       const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
       if (invite && session.serverState) {
-        try { const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' }); history.replaceState(null, '', '/'); await loadState(false); switchView('spaces'); await navigateToChat(data.chat.id); showToast(tr('Вы присоединились к группе', 'You joined the group')); }
+        try {
+          const data = await requestJson(`/api/invites/${invite}/join`, { method: 'POST' });
+          history.replaceState(null, '', '/');
+          if (data.pending) {
+            showToast(tr('Заявка отправлена. Группа появится после одобрения.', 'Request sent. The group will appear after approval.'));
+          } else {
+            await loadState(false);
+            switchView('spaces');
+            await navigateToChat(data.chat.id);
+            showToast(tr('Вы присоединились к группе', 'You joined the group'));
+          }
+        }
         catch (error) { showToast(error.message); }
       }
       const linkedChat = Number(location.hash.match(/^#chat=(\d+)$/)?.[1] || 0);
