@@ -205,10 +205,17 @@ impl Client {
         }
         let mut blocked = BTreeSet::new();
         let mut delivered = BTreeSet::new();
-        for pending in self.get(id)?.outbox.iter().take(64) {
+        // Bound network attempts, not queue positions. A full mailbox can
+        // occupy the first 64 positions while another device is online.
+        let mut uploads_left = 64;
+        for pending in &self.get(id)?.outbox {
+            if uploads_left == 0 {
+                break;
+            }
             if blocked.contains(&pending.recipient) {
                 continue;
             }
+            uploads_left -= 1;
             if relay
                 .upload(&pending.route.id, &pending.route.write, &pending.frame)
                 .is_err()

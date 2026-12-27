@@ -585,3 +585,76 @@ fn opaque_invalid_input_never_mutates_another_room() {
     assert_eq!(b.view(&other, "").unwrap(), before);
     assert_eq!(b.get(&id).unwrap().messages.len(), 1);
 }
+
+#[test]
+fn missing_epoch_is_deferred_across_restart_and_requires_a_fresh_comparison() {
+    let dir = temp();
+    let s = Server::default();
+    let (mut a, mut b, id) = pair(&dir, &s);
+    let initial = b.get(&id).unwrap().comparison.clone();
+    let mailbox = b.get(&id).unwrap().inbox.route.clone();
+    a.rotate(&id).unwrap();
+    a.act(&id, &eid(30), post(SENTINEL)).unwrap();
+    assert_eq!(a.sync(&id, &s).unwrap().sent, 3);
+    // The relay delays the commit. It has already acknowledged the delivery
+    // to the owner, who no longer has those entries in the local outbox.
+    let delayed = s
+        .inboxes
+        .borrow_mut()
+        .get_mut(&mailbox.id)
+        .unwrap()
+        .frames
+        .remove(0)
+        .1;
+    let pending = b.sync(&id, &s).unwrap();
+    assert_eq!((pending.applied, pending.deferred), (0, 2));
+    assert!(b.get(&id).unwrap().messages.is_empty());
+    let latest = a.get(&id).unwrap().comparison.clone();
+    assert_eq!(b.verify(&id, &latest), Err(Error::Unverified));
+    drop(b);
+    let mut b = open(&dir, "b");
+    assert_eq!(b.sync(&id, &s).unwrap().deferred, 2);
+    let write = s.inboxes.borrow()[&mailbox.id].write.clone();
+    s.upload(&mailbox.id, &write, &delayed).unwrap();
+    assert_eq!(b.sync(&id, &s).unwrap().applied, 1);
+    assert_eq!(b.sync(&id, &s).unwrap().deferred, 1);
+    assert!(!b.get(&id).unwrap().verified);
+    assert!(b.get(&id).unwrap().messages.is_empty());
+    assert_eq!(b.verify(&id, &initial), Err(Error::Unverified));
+    b.verify(&id, &latest).unwrap();
+    s.lost_erase.set(true);
+    assert!(b.sync(&id, &s).unwrap().offline);
+    drop(b);
+    let mut b = open(&dir, "b");
+    assert_eq!(b.sync(&id, &s).unwrap().retried, 1);
+    assert_eq!(b.get(&id).unwrap().messages.len(), 1);
+    assert_eq!(b.get(&id).unwrap().messages[0].text, SENTINEL);
+    assert!(s.inboxes.borrow()[&mailbox.id].frames.is_empty());
+}
+
+#[test]
+fn a_blocked_device_with_a_long_queue_cannot_starve_a_different_recipient() {
+    let dir = temp();
+    let s = Server::default();
+    let (mut a, b, id) = pair(&dir, &s);
+    let mut c = new(&dir, "c");
+    invite(&mut a, &mut c, &id, "Ещё одно устройство", &s);
+    let unavailable = b.get(&id).unwrap().inbox.route.id.clone();
+    let available = c.get(&id).unwrap().inbox.route.id.clone();
+    let held = s.inboxes.borrow_mut().remove(&unavailable).unwrap();
+    for i in 1..=66 {
+        a.act(&id, &eid(i), post(&format!("delayed {i}"))).unwrap();
+        let report = a.sync(&id, &s).unwrap();
+        assert!(report.offline && report.more);
+        assert_eq!(
+            report.sent, 1,
+            "missing delivery to the online recipient at {i}"
+        );
+    }
+    assert_eq!(s.inboxes.borrow()[&available].frames.len(), 66);
+    assert_eq!(a.get(&id).unwrap().outbox.len(), 66);
+    s.inboxes.borrow_mut().insert(unavailable, held);
+    assert_eq!(a.sync(&id, &s).unwrap().sent, 64);
+    assert_eq!(a.sync(&id, &s).unwrap().sent, 2);
+    assert!(a.get(&id).unwrap().outbox.is_empty());
+}
