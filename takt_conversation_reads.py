@@ -195,7 +195,7 @@ def register_conversation_reads(
                 return conversation_response({"ok": True})
         chat = connection.execute(
             """SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
-                      cm.role AS current_role,cm.history_after
+                      cm.role AS current_role,cm.history_after,cm.events_after
                FROM chats c JOIN chat_members cm ON c.id=cm.chat_id WHERE c.id=? AND cm.user_id=?
                AND cm.trashed_at IS NULL AND cm.removed_at IS NULL""", (chat_id, user_id)
         ).fetchone()

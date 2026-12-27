@@ -15,7 +15,7 @@ from takt_chat_summaries import chat_for_user
 
 def _membership(connection, chat_id, user_id):
     return connection.execute(
-        """SELECT c.id, c.title, c.kind, cm.role, cm.history_after, p.owner_id, p.approval_required, p.history
+        """SELECT c.id, c.title, c.kind, c.feed_key, cm.role, cm.history_after, p.owner_id, p.approval_required, p.history
            FROM chat_members cm JOIN chats c ON c.id=cm.chat_id
            LEFT JOIN group_policy p ON p.chat_id=c.id AND c.kind='group' AND c.feed_key IS NULL
            WHERE cm.chat_id=? AND cm.user_id=? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL""",
@@ -291,9 +291,11 @@ def register_group_routes(
         user_id, connection = int(current_user_id()), get_db()
         connection.execute("BEGIN IMMEDIATE")
         actor = _membership(connection, chat_id, user_id)
-        if not actor or not actor["owner_id"]:
+        # A group without an admin on 0.8.209 has no policy to migrate.
+        # Its members may still leave, without inheriting management rights.
+        if not actor or actor["kind"] != "group" or actor["feed_key"] is not None:
             return jsonify({"error": "Группа не найдена"}), 404
-        if member_id != user_id and (actor["role"] != "admin" or actor["owner_id"] == member_id):
+        if member_id != user_id and (not actor["owner_id"] or actor["role"] != "admin" or actor["owner_id"] == member_id):
             return jsonify({"error": "Нельзя удалить этого участника"}), 403
         target = connection.execute(
             "SELECT role FROM chat_members WHERE chat_id=? AND user_id=? AND removed_at IS NULL", (chat_id, member_id)

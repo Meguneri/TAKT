@@ -47,7 +47,7 @@ def register_state_routes(
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
-                   cm.role AS current_role, cm.history_after,
+                   cm.role AS current_role, cm.history_after, cm.events_after,
                    CASE WHEN cm.role='admin' AND c.kind='group' AND c.feed_key IS NULL THEN (
                        SELECT COUNT(*) FROM group_join_requests r JOIN chat_invites i ON i.token=r.token
                        WHERE r.chat_id=c.id AND i.revoked_at IS NULL

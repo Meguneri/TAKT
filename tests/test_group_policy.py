@@ -1,5 +1,6 @@
 """Access checks for the VPS group policy, including legacy clients and re-entry."""
 import io
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -30,6 +31,67 @@ def group(tmp_path):
 
 def invite(owner, path):
     return "/api/invites/" + owner.post(path + "/invites").json["token"] + "/join"
+
+
+def test_group_creation_and_reentry_refresh_membership_even_with_full_history(group):
+    owner, peer, _, path = group
+    chat_id = int(path.rsplit("/", 1)[-1])
+    created = peer.get("/api/events?wait=0").json["events"]
+    assert any(e["chat_id"] == chat_id and e["payload"].get("action") == "group-members" for e in created)
+    def membership():
+        summary = next(c for c in peer.get("/api/state").json["chats"] if c["id"] == chat_id)
+        history = peer.get(path + "/messages").json["chat"]
+        assert summary["history_after"] == history["history_after"] == 0
+        assert summary["events_after"] == history["events_after"]
+        return summary["events_after"]
+    first = membership()
+    url = invite(owner, path)
+    assert peer.post(url).json["chat"]["events_after"] == first
+    assert peer.delete(f"{path}/members/{peer.uid}").status_code == 200
+    rejoined = peer.post(url).json["chat"]
+    assert membership() == rejoined["events_after"] > first
+    events = peer.get("/api/events?wait=0").json["events"]
+    group_events = [e for e in events if e["chat_id"] == chat_id]
+    assert group_events and all(e["id"] > first and e["payload"]["action"] == "group-members" for e in group_events)
+
+
+def test_migrate_v47_keeps_legacy_admin_roles_history_and_explicit_transfer(tmp_path):
+    config = {"DEMO_MODE": True, "BACKUP_FOLDER": str(tmp_path / "backups")}
+    application = make_test_app(tmp_path, **config)
+    database = application.config["DATABASE"]
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TABLE group_policy")
+        db.execute("DROP TABLE group_join_requests")
+        db.execute("DROP TABLE group_exclusions")
+        db.execute("ALTER TABLE chat_members DROP COLUMN history_after")
+        db.execute("ALTER TABLE chat_members DROP COLUMN events_after")
+        db.execute("DELETE FROM schema_migrations WHERE version>=48")
+        db.execute("PRAGMA user_version=47")
+        db.execute("UPDATE chat_members SET trashed_at='old' WHERE chat_id=3 AND user_id=1")
+        db.execute("UPDATE chat_members SET role='member' WHERE chat_id=4")
+        db.execute("UPDATE chat_members SET removed_at='old' WHERE chat_id=5 AND user_id=1")
+        original = db.execute("SELECT chat_id,user_id,role,trashed_at,removed_at FROM chat_members ORDER BY rowid").fetchall()
+    application = make_test_app(tmp_path, **config)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT chat_id,user_id,role,trashed_at,removed_at FROM chat_members ORDER BY rowid").fetchall() == original
+        assert db.execute("SELECT chat_id,owner_id,history,approval_required FROM group_policy ORDER BY chat_id").fetchall() == [
+            (2, 1, "full", 0), (3, 4, "full", 0),
+        ]
+        assert db.execute("SELECT MAX(history_after),MAX(events_after) FROM chat_members").fetchone() == (0, 0)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    admin = application.test_client()
+    login = admin.post("/api/auth/login", json={"username": "sergey", "password": "demo12345"})
+    admin.environ_base["HTTP_X_CSRF_TOKEN"] = login.json["csrf_token"]
+    assert admin.get("/api/chats/3/messages").json["messages"]
+    assert admin.patch("/api/chats/3/group-policy", json={"history": "from_join"}).status_code == 200
+    assert admin.post("/api/chats/3/transfer", json={"user_id": 2}).status_code == 200
+    assert admin.delete("/api/chats/5/members/1").status_code == 403
+    assert admin.post("/api/chats/5/invites").status_code == 403
+    assert admin.delete("/api/chats/5/members/4").status_code == 200
+    make_test_app(tmp_path, **config)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT owner_id,history FROM group_policy WHERE chat_id=3").fetchone() == (2, "from_join")
+    assert len(list((tmp_path / "backups").glob("pre-migration-v47-*.sqlite3"))) == 1
 
 
 def test_owner_protected_transfer_members_and_idempotent_invites(group):

@@ -125,7 +125,7 @@ def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int
     if result["kind"] == "group" and not result.get("feed_key"):
         if "current_role" not in result:
             membership = connection.execute(
-                "SELECT role AS current_role,history_after FROM chat_members WHERE chat_id=? AND user_id=? AND removed_at IS NULL",
+                "SELECT role AS current_role,history_after,events_after FROM chat_members WHERE chat_id=? AND user_id=? AND removed_at IS NULL",
                 (result["id"], user_id),
             ).fetchone()
             if membership:

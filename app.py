@@ -1371,8 +1371,8 @@ def init_database(app: Flask) -> None:
             seed_database(connection)
         else:
             remove_test_companion_from_production(connection)
-        # Existing groups keep their history. Their first remaining admin
-        # becomes owner. The creator was inserted first, even for equal dates.
+        # Prefer a visible admin, then insertion order (the creator came
+        # first). Never promote ordinary members of a legacy orphaned group.
         connection.execute("""
             INSERT INTO group_policy(chat_id, owner_id)
             SELECT c.id, cm.user_id FROM chats c JOIN chat_members cm ON cm.rowid = (
@@ -3922,12 +3922,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         cursor = connection.execute("INSERT INTO chats (title, kind, avatar, accent, created_at) VALUES (?, ?, ?, 'blue', ?)", (title, kind, avatar, created_at))
         chat_id = int(cursor.lastrowid)
         member_ids = [user_id, *[int(row["id"]) for row in rows]]
+        # Like later admissions, give the first members a shared event floor.
+        # In particular an SQLite chat id may have belonged to a deleted group.
+        events_after = connection.execute("SELECT COALESCE(MAX(id),0) FROM realtime_events").fetchone()[0] if kind == "group" else 0
         connection.executemany(
-            "INSERT INTO chat_members (chat_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)",
-            [(chat_id, member, "admin" if member == user_id else "member", created_at) for member in member_ids],
+            "INSERT INTO chat_members (chat_id, user_id, role, joined_at, events_after) VALUES (?, ?, ?, ?, ?)",
+            [(chat_id, member, "admin" if member == user_id else "member", created_at, events_after) for member in member_ids],
         )
         if kind == "group":
             connection.execute("INSERT INTO group_policy(chat_id,owner_id) VALUES(?,?)", (chat_id, user_id))
+            emit_chat_event(connection, chat_id, "chat", {"action": "group-members"}, excluded_user_id=user_id)
         connection.commit()
         chat = connection.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
         return jsonify({"chat": chat_for_user(connection, chat, user_id), "existing": False}), 201
