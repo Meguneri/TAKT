@@ -672,3 +672,25 @@ test('a costly measured history keeps a full viewport while limiting the next pr
     assert.equal(h.area.scrollTop,50000-height);
   }
 });
+
+test('only a measured live edge at the current width can trim excess rows above the viewport',()=>{
+  const tail=(change=()=>{})=>{
+    const h=jumpHarness({total:500,limit:36,start:0,cost:8,top:49300,height:700});
+    h.area.clientWidth=390;
+    Object.assign(h.state,{width:390,typicalHeight:72,rowSpacing:100});
+    change(h);
+    h.schedule();h.frame();h.flush();
+    assert.equal(h.area.scrollTop,49300);
+    assert.equal(h.state.end,500);
+    return h.state.end-h.state.start;
+  };
+  const full=Math.ceil(700/40)+2;
+  const measured=tail();
+  assert.ok(measured>=15 && measured<full,'a measured tail keeps over two screens of rows');
+  assert.equal(tail(h=>h.state.heights.delete('493')),full,'unknown height');
+  assert.equal(tail(h=>h.area.clientWidth=680),full,'a changed viewport invalidates the estimate');
+  assert.equal(tail(h=>{
+    for(let i=480;i<=500;i++)h.state.heights.set(String(i),40);
+    h.state.heights.set('500',1600);
+  }),full,'a single very tall photo must not collapse the reserve for short replies');
+});

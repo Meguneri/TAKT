@@ -173,6 +173,21 @@ window.TaktConversationWindow = ({
     ? Math.min(maximum, Math.max(4, Math.floor(16 / state.recentRowCost)))
     : maximum;
 
+  const measuredEndRows = (state, maximum) => {
+    // Keep a full viewport of measured history above the visible tail.
+    // One tall photo must not stand in for an entire screen of short replies.
+    if (!state.width || state.width !== messageArea.clientWidth) return maximum;
+    const viewport = messageArea.clientHeight;
+    let remaining = viewport + Math.max(600, viewport);
+    for (let count = 1; count < maximum && count <= state.messages.length; count++) {
+      const height = state.heights.get(String(state.messages[state.messages.length - count].id));
+      if (!(height > 0)) return maximum;
+      remaining -= Math.min(150, height);
+      if (remaining <= 0) return count + 1;
+    }
+    return maximum;
+  };
+
   const updateConversationWindow = (frameTime) => {
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
@@ -217,7 +232,7 @@ window.TaktConversationWindow = ({
     if (spacing) {
       // A burst of one-line replies may follow a long run of daily messages.
       // Keep enough rows at the live edge even if the older ones were tall.
-      const liveRows = newest ? Math.ceil(messageArea.clientHeight / 40) + 2 : 0;
+      const liveRows = newest ? measuredEndRows(state, Math.ceil(messageArea.clientHeight / 40) + 2) : 0;
       capacity = Math.min(capacity, Math.max(liveRows, visible + (oldest ? 3 : 2 * increment)));
     } else if (adaptive) {
       capacity = Math.min(capacity, oldest
