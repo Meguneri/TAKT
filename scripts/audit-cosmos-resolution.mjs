@@ -189,7 +189,9 @@ try {
         }
         await page.locator('[data-action="mobile-back"]').click();await page.waitForTimeout(350);
         await page.locator('.mobile-settings-button').click();
+        await page.locator('[data-settings-dialog][open] [data-settings-page="appearance"]:visible').click();
         const chooser=page.locator('[data-wallpaper-settings] select');
+        await chooser.waitFor({state:'visible'});
         await chooser.click();
         await page.locator('.app-choice-dialog[open]').waitFor();
         await page.screenshot({path:resolve(output,'mobile-themed-choice.png')});
