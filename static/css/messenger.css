@@ -1479,6 +1479,9 @@ body.media-viewer-open { overscroll-behavior: none; }
 .member-add input { min-width: 0; flex: 1; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--text); background: var(--surface-solid); }
 .member-add button { padding: 0 13px; border: 0; border-radius: 11px; color: white; background: var(--blue); cursor: pointer; font-weight: 700; }
 .group-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 15px; }
+.group-shell .dialog-header > div { min-width: 0; overflow-wrap: anywhere; }
+.group-shell .dialog-header > button { flex-shrink: 0; }
+.group-shell .member-controls { scroll-margin-block: 12px; }
 .group-shell :is(.member-list, .member-row, .group-policy, .join-requests, .join-request, .invite-list, .moderation-list) { min-width: 0; overflow-wrap: anywhere; }
 .group-shell .member-list { grid-template-columns: minmax(0, 1fr); margin-top: 14px; }
 .group-shell .member-row { flex-wrap: wrap; }
@@ -1508,6 +1511,9 @@ body.media-viewer-open { overscroll-behavior: none; }
   .group-shell .member-controls button { flex-basis: 100%; }
   .join-request > div { flex-basis: 100%; }
   .join-request button { flex: 1 1 auto; }
+}
+@media (max-width: 380px) {
+  .group-shell .member-add { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 .group-moderation { display: grid; gap: 16px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
 .group-moderation > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

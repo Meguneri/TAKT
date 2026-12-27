@@ -209,7 +209,7 @@ window.TaktMessengerDialogs = (runtime) => {
     closeFloatingMenus, make, tr, iconMarkup, showToast,
   });
 
-  const { loadGroupModeration, handleReportAction, handleInviteAction } = window.TaktGroupModeration({
+  const { loadGroupModeration, resetGroupModeration, handleReportAction, handleInviteAction } = window.TaktGroupModeration({
     app, groupModeration, getGroupContext: () => getOpenGroupContext(), getLocale,
     make, tr, formatTime, requestJson, openChat, showToast,
   });
@@ -223,7 +223,7 @@ window.TaktMessengerDialogs = (runtime) => {
     app, groupDialog, memberList, memberAddForm, groupModeration, getChatId: getActiveChatId,
     getSessionGeneration, getNavigationEpoch,
     getUserId, clearActiveChat: () => { navigation.activeChatId = null; },
-    closeFloatingMenus, openAppDialog, loadGroupModeration, make, makeAvatar, tr, showToast, requestJson, requestAppConfirmation,
+    closeFloatingMenus, openAppDialog, loadGroupModeration, resetGroupModeration, make, makeAvatar, tr, showToast, requestJson, requestAppConfirmation,
     loadState: (render) => runtime.account.loadState(render), bootAuthenticated: (...args) => runtime.account.bootAuthenticated(...args),
   });
 

@@ -174,7 +174,8 @@ window.TaktAvatars = ({
       if (visible(media)) loadYoutubePreview(media);
     });
   };
-  const makeAvatar = (className, value, fallback = '?') => setAvatar(make('div', className), value, fallback);
+  const makeAvatar = (className, value, fallback = '?', expectedUserId = 0) =>
+    setAvatar(make('div', className), value, fallback, expectedUserId);
 
   const captureListAvatars = (cardSelector) => {
     const retained = new Map();

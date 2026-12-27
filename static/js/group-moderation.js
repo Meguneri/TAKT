@@ -93,6 +93,15 @@ window.TaktGroupModeration = ({
 
   let renderedGroup = null;
   let refreshRequest = 0;
+  const resetGroupModeration = () => {
+    ++refreshRequest;
+    renderedGroup = null;
+    renderRequests();
+    moderationList.replaceChildren();
+    inviteList.replaceChildren();
+    moderationCount.hidden = true;
+    moderationCount.textContent = '';
+  };
   const loadGroupModeration = async () => {
     const group = getGroupContext();
     if (!group || groupModeration.hidden) return;
@@ -111,13 +120,15 @@ window.TaktGroupModeration = ({
         renderedGroup = group;
       }
     } catch (error) {
-      if (stillOpen()) moderationList.replaceChildren(make('p', 'form-error', error.message));
+      if (!stillOpen()) return;
+      if (error.status === 403 || error.status === 404) resetGroupModeration();
+      moderationList.replaceChildren(make('p', 'form-error', error.message));
     }
   };
 
   const handleReportAction = async (button) => {
     const group = getGroupContext();
-    if (!group || button.disabled) return;
+    if (!group || groupModeration.hidden || button.disabled) return;
     const reportId = Number(button.dataset.reportId);
     const action = button.dataset.reportAction;
     if (action === 'remove_message' && !window.confirm(tr('Скрыть сообщение для всех участников группы?', 'Hide the message for everyone in the group?'))) return;
@@ -136,7 +147,7 @@ window.TaktGroupModeration = ({
 
   const handleInviteAction = async (button) => {
     const group = getGroupContext();
-    if (!group || button.disabled) return;
+    if (!group || groupModeration.hidden || button.disabled) return;
     if (button.dataset.inviteAction === 'copy') {
       try {
         await navigator.clipboard.writeText(button.dataset.inviteUrl);
@@ -158,6 +169,6 @@ window.TaktGroupModeration = ({
     } finally { button.disabled = false; }
   };
 
-  return { loadGroupModeration, handleReportAction, handleInviteAction };
+  return { loadGroupModeration, resetGroupModeration, handleReportAction, handleInviteAction };
 };
 })();

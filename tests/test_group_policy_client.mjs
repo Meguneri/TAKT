@@ -34,14 +34,17 @@ test('group policy fits phone and desktop, respects the active role and handles 
         const member = (id, role) => ({id, role, username:'long_name_' + 'u'.repeat(22) + id,
           display_name: 'ОченьДлинноеИмяУчастникаБезПробелов' + id});
         const payload = window.membersPayload = {
-          chat: {title:'План выходных', id:8}, current_role:'admin', group_policy:policy,
+          chat: {title:'ПланВыходных'.repeat(6), id:8}, current_role:'admin', group_policy:policy,
           members:[member(1, 'admin'), member(2, 'member')],
         };
         const requests = [{...member(3, 'member'), user_id:3, id:42}];
         window.mutations = [];
+        window.epoch = 1;
         window.allowTransfer = false;
         const requestJson = async (path, options) => {
-          if (!options) return path.endsWith('/moderation') ? {requests, reports:[], invites:[]} : payload;
+          if (!options) return path.endsWith('/moderation') ? {requests, reports:[], invites:[
+            {token:'test',url:'/#invite=test',expires_at:'2099-04-11T01:00:00Z'}
+          ]} : payload;
           const body = JSON.parse(options.body || '{}');
           window.mutations.push({path, ...body});
           if (path.endsWith('group-policy')) Object.assign(policy, body);
@@ -62,8 +65,9 @@ test('group policy fits phone and desktop, respects the active role and handles 
         const moderation = window.TaktGroupModeration({...shared, getGroupContext: () => ui.getOpenGroupContext()});
         const ui = window.groups = window.TaktGroupMembers({...shared, groupDialog: dialog,
           memberList:document.querySelector('[data-member-list]'), memberAddForm:document.querySelector('[data-member-add-form]'),
-          getChatId: () => 8, getUserId: () => 1, getSessionGeneration: () => 1, getNavigationEpoch: () => 1,
+          getChatId: () => 8, getUserId: () => 1, getSessionGeneration: () => 1, getNavigationEpoch: () => window.epoch,
           openAppDialog: d => d.showModal(), closeFloatingMenus() {}, loadGroupModeration:moderation.loadGroupModeration,
+          resetGroupModeration: moderation.resetGroupModeration,
           loadState:async () => {}, requestAppConfirmation:async () => window.allowTransfer,
         });
         dialog.addEventListener('click',event => {
@@ -75,6 +79,9 @@ test('group policy fits phone and desktop, respects the active role and handles 
       });
       const action = name => page.locator('[data-member-action="'+name+'"]').first();
       assert.equal(await page.locator('[data-group-policy]').isVisible(), true);
+      assert.equal(await page.locator('[data-invite-action="copy"]').isVisible(), true);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.group-shell, #group-title, .join-request, .invite-item')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1)), true);
       await page.locator('[data-group-policy] summary').click();
       await page.locator('[data-group-history]').uncheck();
       await action('approve').click();
@@ -100,9 +107,11 @@ test('group policy fits phone and desktop, respects the active role and handles 
       ]);
       assert.equal(await page.locator('[data-group-policy]').isVisible(), false);
       await page.evaluate(async () => {
+        window.epoch++;
         window.membersPayload.current_role='restricted';
-        await window.groups.syncGroupPolicy(8, 'group-members');
+        await window.groups.syncGroupPolicy(8, 'resync');
       });
+      assert.equal(await page.locator('[data-invite-action]').count(), 0);
       for (const selector of ['[data-member-action]', '[data-group-moderation]', '[data-member-add-form]', '[data-join-requests]']) {
         assert.equal(await page.locator(selector).first().isVisible(), false, selector);
       }

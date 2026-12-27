@@ -74,6 +74,11 @@ test('group member responses stay with the group that initiated the request', as
   await removal;
   assert.equal(requests.length, 3, 'A late removal does not refetch a different open chat');
   assert.deepEqual(notices, []);
+  const revokedOpen = ui.openGroup();
+  await ui.syncGroupPolicy(7, 'access-revoked');
+  requests.at(-1).resolve(payload(7, 'Ранее доступная группа'));
+  await revokedOpen;
+  assert.equal(dialog.open, false, 'Access was revoked before the member list arrived');
 });
 
 test('moderation keeps rendered content during refresh and drops a previous group response', async () => {

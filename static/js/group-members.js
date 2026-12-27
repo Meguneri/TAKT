@@ -3,7 +3,7 @@
 
 window.TaktGroupMembers = ({
   app, groupDialog, memberList, memberAddForm, groupModeration, getChatId, getSessionGeneration, getNavigationEpoch,
-  getUserId, clearActiveChat, closeFloatingMenus, openAppDialog, loadGroupModeration, make, makeAvatar, tr, showToast,
+  getUserId, clearActiveChat, closeFloatingMenus, openAppDialog, loadGroupModeration, resetGroupModeration, make, makeAvatar, tr, showToast,
   requestJson, requestAppConfirmation, loadState, bootAuthenticated,
 }) => {
   const title = app.querySelector('#group-title');
@@ -87,6 +87,11 @@ window.TaktGroupMembers = ({
     memberAddForm.hidden = !canManage;
     inviteButton.hidden = !canManage;
     groupModeration.hidden = !canManage;
+    if (!canManage) {
+      resetGroupModeration?.();
+      errorBox.hidden = true;
+      memberAddForm.reset();
+    }
     if (waiting && (!canManage || !policy)) {
       waiting.hidden = true;
       waiting.replaceChildren();
@@ -98,7 +103,7 @@ window.TaktGroupMembers = ({
       const ownsGroup = Number(member.id) === Number(policy?.owner_id);
       const role = roleLabel(member.role, ownsGroup);
       description.append(make('strong', '', member.display_name), make('small', '', '@' + member.username + ' · ' + role));
-      row.append(makeAvatar('avatar avatar-blue', member.avatar, member.display_name), description);
+      row.append(makeAvatar('avatar avatar-blue', member.avatar, member.display_name, member.id), description);
       if (!canManage || member.id === getUserId() || ownsGroup) return row;
       const promote = member.role === 'member';
       const roleButton = memberButton(member, 'role', promote ? tr('Сделать администратором', 'Make admin')
@@ -128,12 +133,21 @@ window.TaktGroupMembers = ({
   };
 
   const syncGroupPolicy = async (chatId, action) => {
-    const scope = owner;
-    if (!scope || scope.chatId !== Number(chatId)) return;
+    if (opening?.chatId === Number(chatId) && action === 'access-revoked') opening = null;
+    if (!owner || owner.chatId !== Number(chatId)) return;
     if (action === 'access-revoked') {
       if (groupDialog.open) groupDialog.close();
       return;
     }
+    if (action === 'resync' && groupDialog.open && owner.chatId === Number(getChatId())
+        && owner.generation === getSessionGeneration() && owner.epoch !== getNavigationEpoch()) {
+      // History recovery advances the navigation epoch without switching
+      // chats. Supersede all old callbacks, including moderation responses.
+      owner = { ...owner, epoch: getNavigationEpoch() };
+      addButton.disabled = false;
+      resetGroupModeration?.();
+    }
+    const scope = owner;
     if (!isCurrent(scope)) return;
     if (action === 'group-requests') return loadGroupModeration();
     const revision = ++scope.revision;
@@ -183,6 +197,7 @@ window.TaktGroupMembers = ({
       }
       controls.hidden = !opening;
       button.setAttribute('aria-expanded', String(opening));
+      if (opening) controls.scrollIntoView({block: 'nearest'});
       return;
     }
     const deciding = action === 'approve' || action === 'decline';
@@ -193,7 +208,8 @@ window.TaktGroupMembers = ({
     const transfer = action === 'transfer';
     if (!deciding && !transfer && action !== 'role' && action !== 'remove') return;
     const role = button.dataset.memberRole;
-    button.disabled = true;
+    const controls = deciding ? button.parentElement.querySelectorAll('button') : [button];
+    for (const control of controls) control.disabled = true;
     try {
       if (transfer || (action === 'remove' && scope.payload.group_policy)) {
         const accepted = await requestAppConfirmation({
@@ -219,9 +235,11 @@ window.TaktGroupMembers = ({
       else renderMembers(payload);
       if (isCurrent(scope)) await loadState(false);
     } catch (error) {
-      if (isCurrent(scope)) showToast(error.message);
+      if (!isCurrent(scope)) return;
+      showToast(error.message);
+      if ([403, 404, 409].includes(error.status)) await syncGroupPolicy(scope.chatId, 'group-members');
     } finally {
-      button.disabled = false;
+      for (const control of controls) control.disabled = false;
     }
   };
 
@@ -251,15 +269,20 @@ window.TaktGroupMembers = ({
 
   const createInvite = async (button) => {
     const scope = owner;
-    if (!isCurrent(scope) || button.disabled) return;
+    if (!isCurrent(scope) || button.disabled || scope.payload.current_role !== 'admin') return;
     button.disabled = true;
     try {
       const data = await requestJson(`/api/chats/${scope.chatId}/invites`, { method: 'POST' });
       if (!isCurrent(scope)) return;
-      await navigator.clipboard.writeText(`${location.origin}${data.url}`);
+      void loadGroupModeration();
+      try { await navigator.clipboard.writeText(`${location.origin}${data.url}`); }
+      catch {
+        if (isCurrent(scope)) showToast(tr('Ссылка создана. Скопируйте её в разделе приглашений.',
+          'Link created. Copy it in the invites section.'));
+        return;
+      }
       if (!isCurrent(scope)) return;
       showToast(tr('Приглашение скопировано', 'Invite link copied'));
-      void loadGroupModeration();
     } catch (error) {
       if (isCurrent(scope)) showToast(error.message);
     } finally {
@@ -305,6 +328,7 @@ window.TaktGroupMembers = ({
     groupDialog.addEventListener('close', () => {
       if (groupDialog.open) return;
       owner = null;
+      resetGroupModeration?.();
       memberList.replaceChildren();
       memberAddForm.reset();
       renderPolicy(null, false);
