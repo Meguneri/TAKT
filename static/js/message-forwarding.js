@@ -9,6 +9,7 @@ window.TaktMessageForwarding = ({
   const forwardPreview = app.querySelector('[data-forward-preview]');
   const forwardList = app.querySelector('[data-forward-list]');
   let forwardMessage = null;
+  const forwardAdmissions = new Map();
   const saving = new Set();
   // A single menu and a single viewer button are reused across conversations.
   // Bind the visible action to the copy the user actually saw, not to an
@@ -53,9 +54,12 @@ window.TaktMessageForwarding = ({
     paint(button, binding, false);
   };
 
-  const forwardCopy = (sourceId, chatId) => requestJson(`/api/messages/${sourceId}/forward`, {
-    method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
-  });
+  const forwardCopy = (sourceId, chatId, eventsAfter) => {
+    const admission = eventsAfter == null ? '' : '?events_after=' + eventsAfter;
+    return requestJson(`/api/messages/${sourceId}/forward` + admission, {
+      method: 'POST', body: JSON.stringify({ chat_id: Number(chatId), client_id: crypto.randomUUID() }),
+    });
+  };
 
   const savedDestination = (message) => {
     if (!Number.isSafeInteger(message?.id) || message.id <= 0 || message.kind === 'system'
@@ -122,8 +126,10 @@ window.TaktMessageForwarding = ({
       ? (message.media.kind === 'sticker' ? tr('Стикер', 'Sticker') : 'GIF')
       : message.attachment?.name || message.body || tr('Сообщение', 'Message');
     forwardList.replaceChildren();
+    forwardAdmissions.clear();
     for (const chat of getState()?.chats || []) {
       if (chat.read_only || chat.feed_key) continue;
+      if (chat.kind === 'group') forwardAdmissions.set(Number(chat.id), Number(chat.events_after || 0));
       const button = make('button', 'forward-chat');
       button.type = 'button'; button.dataset.forwardChatId = chat.id;
       if (chat.kind === 'direct' && (chat.blocked_by_me || chat.blocked_me)) button.disabled = true;
@@ -139,7 +145,7 @@ window.TaktMessageForwarding = ({
     const sourceId = forwardMessage.id;
     forwardList.querySelectorAll('button').forEach((button) => { button.disabled = true; });
     try {
-      await forwardCopy(sourceId, chatId);
+      await forwardCopy(sourceId, chatId, forwardAdmissions.get(Number(chatId)));
       closeForwardDialog();
       await loadState(true);
       await navigateToChat(Number(chatId));
@@ -153,6 +159,7 @@ window.TaktMessageForwarding = ({
   const closeForwardDialog = () => {
     forwardDialog.close();
     forwardMessage = null;
+    forwardAdmissions.clear();
   };
 
   return { openForwardDialog, closeForwardDialog, forwardToChat, canSaveMessage, saveMessage, syncSavedAction };

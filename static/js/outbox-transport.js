@@ -51,7 +51,8 @@ window.TaktOutboxTransport = ({
       };
       request.addEventListener('loadend', () => window.clearTimeout(idleTimer));
       activeUploadRequests.set(item.clientId, request);
-      request.open('POST', `/api/chats/${item.chatId}/attachments`);
+      const admission = item.eventsAfter == null ? '' : '?events_after=' + Number(item.eventsAfter);
+      request.open('POST', `/api/chats/${item.chatId}/attachments` + admission);
       request.responseType = 'json'; request.withCredentials = true;
       const { csrfToken, devicePublicKey } = getUploadCredentials();
       if (csrfToken) request.setRequestHeader('X-CSRF-Token', csrfToken);
@@ -74,6 +75,7 @@ window.TaktOutboxTransport = ({
         else {
           const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded'));
           error.status = request.status;
+          error.code = data.code || '';
           error.retryAfter = retryAfterSeconds(data.retry_after ?? request.getResponseHeader('Retry-After'));
           reject(error);
         }
@@ -129,12 +131,14 @@ window.TaktOutboxTransport = ({
   };
   const sendOutboxItem = async (item, ownsItem = () => true) => {
     const ownsSession = () => ownsItem() && !isSessionPaused() && Number(item.userId) === Number(getUserId());
+    const target = url => item.eventsAfter == null ? url
+      : url + (url.includes('?') ? '&' : '?') + 'events_after=' + Number(item.eventsAfter);
     const requireOwner = () => {
       if (!ownsSession()) { const error = new Error('Outbox session changed'); error.cancelled = true; throw error; }
     };
     requireOwner();
     if (item.type === 'operation') {
-      return requestOutboxJson(item.url, {
+      return requestOutboxJson(target(item.url), {
         method: item.method,
         body: item.payload === undefined ? undefined : JSON.stringify(item.payload),
       });
@@ -189,7 +193,7 @@ window.TaktOutboxTransport = ({
     const body = item.type === 'media'
       ? { ...item.mediaPayload, client_id: item.clientId }
       : { body: item.body, reply_to_id: item.reply?.id || null, reply_quote: item.reply?.quote || '', client_id: item.clientId };
-    return requestOutboxJson(`/api/chats/${item.chatId}/${endpoint}`, { method: 'POST', body: JSON.stringify(body) });
+    return requestOutboxJson(target(`/api/chats/${item.chatId}/${endpoint}`), { method: 'POST', body: JSON.stringify(body) });
   };
 
   return { preparedComposerUploadBlobs, requestOutboxJson, sendOutboxItem };

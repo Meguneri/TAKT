@@ -53,8 +53,9 @@ test('a slow disk keeps the in-flight write and only the newest queued snapshot'
 });
 test('cache restores display state, without credentials, live calls or an authoritative cursor', async () => {
   const { cache } = harness();
-  await cache.save(state(1));
+  await cache.save({ ...state(1), replay_floor: 230 });
   const saved = await cache.load();
+  assert.equal(saved.replay_floor, 230, 'previously expired history stays hidden during offline startup');
   assert.equal(saved.current_user.id, 1); assert.equal(saved.chats[0].last_message, 'hello');
   assert.equal(saved.drafts[0].body, 'unsent'); assert.equal(saved.csrf_token, undefined);
   assert.equal(saved.current_user.secret, undefined); assert.equal(saved.event_cursor, 0);

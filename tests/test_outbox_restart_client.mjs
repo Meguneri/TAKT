@@ -311,3 +311,18 @@ test('rejoining a group cannot send an old queue or restore a quoted draft from 
   assert.deepEqual(h.sent, ['current']);
   assert.ok(h.stored.has('prior'), 'Local work is preserved');
 });
+
+test('a rejected old admission stops the lane, retains local work and refreshes group access', async () => {
+  let refreshes = 0;
+  const h = boot([item({ clientId: 'prior', eventsAfter: 0 }), item({ clientId: 'next', eventsAfter: 0 })], {
+    sendFailure: Object.assign(new Error('stale admission'), { status: 409, code: 'CHAT_MEMBERSHIP_CHANGED' }),
+    refresh: async () => { refreshes++; h.context.serverState.chats[0].events_after = 77; },
+  });
+  h.context.serverState.chats = [{ id: 7, kind: 'group', events_after: 0 }];
+  await h.flushOutbox();
+  await h.flushOutbox();
+  assert.equal(refreshes, 1);
+  assert.deepEqual(h.sent, ['prior']);
+  assert.equal(h.stored.size, 2);
+  assert.equal(h.stored.get('prior').autoRetry, false);
+});

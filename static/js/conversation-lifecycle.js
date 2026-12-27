@@ -4,12 +4,16 @@
 // Restore a continuous server window without splicing an obsolete cache
 // onto the current tail. Older pages remain reachable via next_before.
 // Six 80-row pages fit within the existing 500-message snapshot limit.
-window.TaktRecoveryHistory = async (latest, oldest, readBefore, mergeHistoryPage) => {
+window.TaktRecoveryHistory = async (latest, oldest, readBefore, mergeHistoryPage, unread = 0) => {
   const validBoundary = page => page.next_before == null || (Number.isSafeInteger(page.next_before)
     && page.next_before > 0 && page.next_before === page.messages[0]?.id);
   if (!validBoundary(latest)) throw new Error('Invalid latest history boundary');
   let result = latest;
-  for (let count = 1; count < 6 && oldest && result.next_before > oldest; count++) {
+  for (let count = 1; count < 6 && result.next_before; count++) {
+    // An evicted view can have no anchor. Recover the incoming unread window
+    // as well, accounting for our own sends between received messages.
+    if ((!oldest || result.next_before <= oldest)
+        && (!unread || result.messages.filter(message => !message.mine).length >= unread)) break;
     const before = Number(result.next_before);
     const page = await readBefore(before);
     if (page?.chat?.id !== latest.chat.id || !Array.isArray(page.messages)
@@ -165,7 +169,7 @@ window.TaktConversationLifecycle = ({
   const openChat = async (chatId, preserveScroll = false, reveal = true, userInitiated = false, focusMessageId = undefined, recovery = null) => {
     const openStarted = Date.now();
     if (!chatId) return;
-    if (!userInitiated && navigation.chatNavigationToken) return;
+    if (!userInitiated && (navigation.chatNavigationToken || (!recovery && navigation.recoveringHistory?.()))) return;
     chatPanel.finishClose?.();
     chatId = Number(chatId);
     if (Number(navigation.activeChatId) !== chatId) {
@@ -300,7 +304,7 @@ window.TaktConversationLifecycle = ({
         payload = await window.TaktRecoveryHistory(payload, recovery.oldest, before => {
           if (!current()) throw new DOMException('History superseded', 'AbortError');
           return requestStartupJson(`${requestBase}&before=${before}&limit=80`);
-        }, mergeHistoryPage);
+        }, mergeHistoryPage, recovery.unread);
         if (!current()) return;
       }
       navigation.activeChatId = chatId;

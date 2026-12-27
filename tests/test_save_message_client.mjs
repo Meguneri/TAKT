@@ -212,3 +212,12 @@ test('an open viewer recovers from a save made on a second device without deleti
   assert.ok(h.calls.some(c => c[0] === '/api/messages/31/saved?copy_id=92' && c[1] === 'DELETE'));
   assert.equal(button.labels['aria-pressed'], 'false');
 });
+
+test('a forward uses the target group admission shown in the selection dialog', async () => {
+  const h = fixture();
+  h.state.chats.push({ id: 9, kind: 'group', events_after: 40 });
+  h.openForwardDialog(message);
+  h.state.chats.at(-1).events_after = 53;
+  await h.forwardToChat(9);
+  assert.ok(h.calls.some(call => call[0] === '/api/messages/31/forward?events_after=40' && call[2]?.chat_id === 9));
+});

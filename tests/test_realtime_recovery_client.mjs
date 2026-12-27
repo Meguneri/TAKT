@@ -137,6 +137,9 @@ test('replacement history walks backwards to its anchor, with no stale rows, gap
     async cursor => page(cursor - 80, cursor - 1), mergeHistoryPage);
   assert.equal(bounded.messages.length, 480);
   assert.equal(bounded.next_before, 521);
+  const unanchored = await window.TaktRecoveryHistory(page(161, 240), 0,
+    async cursor => page(cursor - 80, cursor - 1), mergeHistoryPage, 173);
+  assert.equal(unanchored.messages.length, 240);
 });
 
 test('gap recovery invalidates untrusted snapshots, not drafts, and rejects failed active history', async () => {
@@ -147,18 +150,31 @@ test('gap recovery invalidates untrusted snapshots, not drafts, and rejects fail
   const groups = [], discarded = [], opened = [], dirty = new Set();
   const state = { ...account(1), event_cursor: 500, replay_floor: 410, chats: [{ id: 11, kind: 'group' }] };
   let loaded = false;
-  const { recoverRealtime } = window.TaktRealtimeRecovery({
-    app: { classList: { contains: () => true } }, navigation: { historyNavigationEpoch: 3 },
+  const navigation = { historyNavigationEpoch: 3 };
+  vm.runInNewContext(moduleText('conversation-lifecycle'), { window });
+  const lifecycle = window.TaktConversationLifecycle({ navigation });
+  const { recoverRealtime, reconcileConversationAccess } = window.TaktRealtimeRecovery({
+    app: { classList: { contains: () => true } }, navigation,
     getActiveChatId: () => 11, getRenderedChatId: () => 11,
     getSessionGeneration: () => 1, getState: () => state,
     conversationCache: cached, conversationDirty: dirty, remoteTypingByChat: new Map(),
     localComposerDrafts: drafts, discardConversationView: id => discarded.push(id),
     invalidatePeerProfilePages() {}, suspendConversationWarm() {},
     syncGroupPolicy: (...args) => groups.push(args),
-    loadState: async () => state,
+    loadState: async () => {
+      assert.equal(navigation.recoveringHistory(), true);
+      // A completed draft flush would otherwise start a read=1 request and
+      // invalidate the token used to recover older pages.
+      assert.equal(await lifecycle.openChat(11, true, true), undefined);
+      return state;
+    },
     openChat: async (...args) => { opened.push(args); return loaded && { chat: { id: 11 }, messages: [] }; },
   });
+  // /state can win the race against an older /events long poll.
+  reconcileConversationAccess({ ...state, event_cursor: 20 }, state);
+  assert.equal(cached.has(11), false);
   await assert.rejects(recoverRealtime(410, () => true));
+  assert.equal(navigation.recoveringHistory, null);
   assert.equal(opened[0][4], 0);
   assert.equal(opened[0][5].oldest, 7);
   assert.equal(cached.size, 0);
@@ -166,6 +182,7 @@ test('gap recovery invalidates untrusted snapshots, not drafts, and rejects fail
   assert.equal(drafts.get(11), 'unfinished');
   loaded = true;
   assert.equal(await recoverRealtime(410, () => true), 500);
+  assert.equal(navigation.recoveringHistory, null);
   assert.equal(opened[1][5].oldest, 7, 'a failed first page must not lose the reading anchor');
   assert.deepEqual(groups.at(-1), [11, 'resync']);
 });
@@ -273,4 +290,37 @@ test('a delayed file read cannot borrow credentials after an account change', as
   session = false;
   await assert.rejects(task, error => error.cancelled);
   assert.equal(started, false);
+});
+
+test('group uploads, text, media and draft operations send the queued admission, including zero', async () => {
+  const window = { setTimeout() {}, clearTimeout() {} }, routes = [];
+  class Upload {
+    upload = { addEventListener() {} };
+    status = 201;
+    response = { message: { id: 12 } };
+    open(method, url) { routes.push([method, url]); }
+    setRequestHeader() {}
+    addEventListener(name, fn) { this[name] = fn; }
+    send() { this.load(); this.loadend(); }
+  }
+  vm.runInNewContext(moduleText('outbox-transport'), {
+    window, Blob, File, FormData, AbortController, navigator: { userAgent: '' }, XMLHttpRequest: Upload,
+  });
+  const { sendOutboxItem } = window.TaktOutboxTransport({
+    isSessionPaused: () => false, getUserId: () => 1, cancelledUploadIds: new Set(), activeUploadRequests: new Map(),
+    requestJson: async (url, options) => routes.push([options.method, url]),
+    waitForClientOperation: task => task, renderOutboxItem() {}, getUploadCredentials: () => ({}),
+  });
+  const item = { userId: 1, chatId: 7, clientId: 'id', eventsAfter: 22 };
+  await sendOutboxItem({ ...item, type: 'attachment', file: new Blob(), fileName: 'sample.png' });
+  await sendOutboxItem({ ...item, type: 'text' });
+  await sendOutboxItem({ ...item, type: 'media', eventsAfter: 0 });
+  await sendOutboxItem({ ...item, type: 'operation', method: 'DELETE', url: '/api/chats/7/draft' });
+  await sendOutboxItem({ ...item, type: 'operation', method: 'PUT', url: '/api/chats/7/draft' });
+  await sendOutboxItem({ ...item, type: 'text', eventsAfter: undefined });
+  assert.deepEqual(routes, [
+    ['POST', '/api/chats/7/attachments?events_after=22'], ['POST', '/api/chats/7/messages?events_after=22'],
+    ['POST', '/api/chats/7/media?events_after=0'], ['DELETE', '/api/chats/7/draft?events_after=22'],
+    ['PUT', '/api/chats/7/draft?events_after=22'], ['POST', '/api/chats/7/messages'],
+  ]);
 });

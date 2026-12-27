@@ -32,7 +32,9 @@ window.TaktConversationStorage = ({
     if (!userId || !chatId) return;
     const historyAfter = Number(payload.chat.history_after || 0);
     const eventsAfter = Number(payload.chat.events_after || 0);
-    const eventCursor = Number(state.event_cursor || 0);
+    // A preview can be appended to an old disk window while /state is
+    // already newer. Only a history fetch can replace that window's cursor.
+    const eventCursor = Number(payload.snapshotCursor ?? state.event_cursor ?? 0);
     const allowed = () => {
       const current = getState();
       const chat = current?.chats?.find(item => Number(item.id) === chatId);

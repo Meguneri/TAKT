@@ -25,12 +25,34 @@ def restricted_response() -> tuple[Response, int]:
     return jsonify({"error": "В этой группе вам доступно только чтение", "code": "CHAT_RESTRICTED"}), 403
 
 
-def write_denial(connection, chat_id, user_id, missing="Диалог не найден"):
-    if require_write(connection, chat_id, user_id):
-        return None
-    if require_membership(connection, chat_id, user_id):
+def membership_write_denial(member, *, allow_restricted=False):
+    """Match the admission captured by a queued write, including version zero.
+
+    Older clients omit the parameter. Authoritative callers pass a membership
+    read inside the same writer transaction as the mutation.
+    """
+    versions = request.args.getlist("events_after")
+    if versions:
+        raw = versions[0]
+        if (len(versions) != 1 or not 1 <= len(raw) <= 16 or not raw.isascii()
+                or not raw.isdecimal() or int(raw) >= 2**53):
+            return jsonify({"error": "Некорректная версия участия", "code": "INVALID_EVENTS_AFTER"}), 400
+        if int(raw) != member["events_after"]:
+            return jsonify({"error": "Вы вступили в группу заново. Откройте её ещё раз.",
+                            "code": "CHAT_MEMBERSHIP_CHANGED"}), 409
+    if not allow_restricted and member["role"] == "restricted":
         return restricted_response()
-    return jsonify({"error": missing}), 404
+    return None
+
+
+def write_denial(connection, chat_id, user_id, missing="Диалог не найден", *, allow_restricted=False):
+    member = connection.execute(
+        """SELECT role, events_after FROM chat_members WHERE chat_id=? AND user_id=?
+           AND trashed_at IS NULL AND removed_at IS NULL""", (chat_id, user_id)
+    ).fetchone()
+    if not member:
+        return jsonify({"error": missing}), 404
+    return membership_write_denial(member, allow_restricted=allow_restricted)
 
 
 def require_group_admin(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:

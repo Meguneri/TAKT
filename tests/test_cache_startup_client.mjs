@@ -152,3 +152,29 @@ test('disk history must match the account, replay floor and current membership i
     assert.equal(h.context.conversationCache.has(7), valid, JSON.stringify(record));
   }
 });
+
+test('a preview cannot relabel expired history and a late database open cannot cross memberships', async () => {
+  const window = {}, database = deferred(), writes = [];
+  vm.runInNewContext(source, { window });
+  window.indexedDB = {};
+  const chat = { id: 7, history_after: 3, events_after: 18 };
+  const state = { current_user: { id: 1 }, chats: [chat], event_cursor: 900, replay_floor: 240 };
+  const { persistConversationSnapshot } = window.TaktConversationStorage({
+    getState: () => state, openClientDatabase: () => database.promise, conversationCacheLimit: 6,
+    indexedRequest: async () => 1,
+  });
+  const old = { chat, messages: [{ id: 4 }], snapshotCursor: 182 };
+  await persistConversationSnapshot(old);
+  const pending = persistConversationSnapshot({ ...old, snapshotCursor: 241 });
+  state.chats = [{ ...chat, events_after: 89 }];
+  database.resolve({ transaction: () => ({
+    objectStore: () => ({ put: row => writes.push(row), index: () => ({ count: () => 1 }) }),
+    addEventListener: (type, done) => { if (type === 'complete') done(); },
+  }) });
+  await pending;
+  assert.equal(writes.length, 0);
+  await persistConversationSnapshot({ chat: state.chats[0], messages: [{ id: 5 }] });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].eventCursor, 900);
+  assert.equal(writes[0].eventsAfter, 89);
+});

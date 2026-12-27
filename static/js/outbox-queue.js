@@ -97,6 +97,7 @@ window.TaktOutboxQueue = ({
       let activeUploads = 0;
       const send = async (item) => {
         const ownsItem = () => ownsSession() && belongsToMembership(item);
+        bindMembership(item);
         item.status = 'sending'; item.progress = ['attachment', 'album'].includes(item.type) ? Number(item.progress || 0) : 0;
         await putOutboxItem(item, false);
         if (!ownsItem()) return;
@@ -119,6 +120,17 @@ window.TaktOutboxQueue = ({
           item.attempts = Number(item.attempts || 0) + 1;
           const retryable = transientOutboxError(error);
           item.autoRetry = retryable;
+          if (error.code === 'CHAT_MEMBERSHIP_CHANGED') {
+            // The server saw a rejoin before this tab received its state.
+            // Retain unsent work locally and refresh access before any retry.
+            item.status = 'failed'; item.error = error.message; item.autoRetry = false;
+            await putOutboxItem(item, false);
+            if (!ownsItem()) return;
+            removeOutboxVisual(item); removeOutboxOperation(item); releaseOutboxPreview(item.clientId);
+            blockedChats.add(item.chatId); changed = true;
+            showToast(error.message);
+            return;
+          }
           if (item.type === 'operation' && !retryable) {
             await deleteOutboxItem(item, false);
             if (!ownsItem()) return;

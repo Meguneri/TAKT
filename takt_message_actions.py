@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from flask import Flask, Response, jsonify, request
 
-from takt_chat_access import blocked_response, feed_write_response, require_membership, restricted_response, write_denial
+from takt_chat_access import blocked_response, feed_write_response, membership_write_denial, write_denial
 from takt_message_content import MESSAGE_TEXT_MAX_CHARACTERS, provider_media_from_body
 from takt_message_rows import message_select, pinned_messages_for_chat, reply_error, serialize_message
 
@@ -16,7 +16,7 @@ def _accessible_message(connection, message_id, user_id, *, include_body=False):
     # large message bodies through Python for pins, reactions or reminders.
     body = ", m.body" if include_body else ""
     return connection.execute(
-        f"""SELECT m.chat_id, m.sender_id, m.deleted_at, member.role{body}
+        f"""SELECT m.chat_id, m.sender_id, m.deleted_at, member.role, member.events_after{body}
             FROM messages m JOIN chat_members member ON member.chat_id=m.chat_id
             WHERE m.id=? AND member.user_id=? AND m.id>member.history_after AND member.trashed_at IS NULL AND member.removed_at IS NULL""",
         (message_id, user_id),
@@ -66,8 +66,8 @@ def register_message_actions(
         body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
         connection.execute("BEGIN IMMEDIATE")
         current = _accessible_message(connection, message_id, user_id, include_body=True)
-        if current and current["role"] == "restricted":
-            return restricted_response()
+        if current and (denied := membership_write_denial(current)):
+            return denied
         if not current or int(current["sender_id"]) != user_id:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if current["deleted_at"]:
@@ -91,8 +91,8 @@ def register_message_actions(
         user_id, connection = int(current_user_id()), get_db()
         connection.execute("BEGIN IMMEDIATE")
         message = _accessible_message(connection, message_id, user_id)
-        if message and message["role"] == "restricted":
-            return restricted_response()
+        if message and (denied := membership_write_denial(message)):
+            return denied
         if not message:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if readonly := feed_write_response(connection, int(message["chat_id"])):
@@ -187,8 +187,8 @@ def register_message_actions(
         user_id, connection = int(current_user_id()), get_db()
         connection.execute("BEGIN IMMEDIATE")
         current = _accessible_message(connection, message_id, user_id)
-        if current and current["role"] == "restricted":
-            return restricted_response()
+        if current and (denied := membership_write_denial(current)):
+            return denied
         if not current or int(current["sender_id"]) != user_id:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if not current["deleted_at"]:
@@ -252,8 +252,8 @@ def register_message_actions(
         payload = request.get_json(silent=True) or {}
         connection.execute("BEGIN IMMEDIATE")
         message = _accessible_message(connection, message_id, user_id)
-        if message and message["role"] == "restricted":
-            return restricted_response()
+        if message and (denied := membership_write_denial(message)):
+            return denied
         if not message or message["deleted_at"]:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if blocked := blocked_response(connection, int(message["chat_id"]), user_id):
@@ -376,9 +376,9 @@ def register_message_actions(
         if session_credentials_revoked(connection, user_id):
             connection.rollback()
             return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        if not require_membership(connection, chat_id, user_id):
+        if denied := write_denial(connection, chat_id, user_id, allow_restricted=True):
             connection.rollback()
-            return jsonify({"error": "Диалог не найден"}), 404
+            return denied
         connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
         event_cursor = emit_draft_event(connection, user_id, chat_id)
         connection.commit()

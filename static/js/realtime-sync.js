@@ -5,10 +5,21 @@
 // the persistent outbox and unsaved composer drafts keep their own lifetime.
 window.TaktRealtimeRecovery = ({
   app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
-  conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
+  conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm, messagesById,
   invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, clearRestrictedHistory, scheduleRealtimeRefresh, discardAccess,
 }) => {
   let recoveryAnchor;
+  const rememberAnchor = (chatId, generation, user) => {
+    // A draft flush or poll may receive the new replay floor before the
+    // long poll returns. Keep one id, never the expired history itself.
+    if (recoveryAnchor?.user === user && recoveryAnchor.generation === generation
+        && recoveryAnchor.chatId === chatId && recoveryAnchor.oldest) return recoveryAnchor;
+    const confirmed = message => !message.provisional && Number.isSafeInteger(message.id) && message.id > 0;
+    const oldest = conversationCache.get(chatId)?.messages?.find(confirmed)?.id
+      || (chatId === Number(getRenderedChatId()) && messagesById && [...messagesById.values()].find(confirmed)?.id);
+    recoveryAnchor = { user, generation, chatId, oldest };
+    return recoveryAnchor;
+  };
   const invalidate = id => {
     conversationCache.delete(id);
     conversationDirty.add(id);
@@ -46,22 +57,16 @@ window.TaktRealtimeRecovery = ({
       // snapshot's own boundary to avoid discarding a fresh offline window.
       const cached = conversationCache.get(id);
       if (!cached || Number(cached.snapshotCursor ?? previous.event_cursor ?? 0) >= Number(next.replay_floor || 0)) continue;
+      if (id === Number(getActiveChatId())) rememberAnchor(id, getSessionGeneration(), next.current_user.id);
       if (!suspended) { suspendConversationWarm(); suspended = true; }
       invalidate(id);
     }
   };
-  const recoverRealtime = async (floor, running) => {
-    const generation = getSessionGeneration();
-    const user = getState()?.current_user?.id;
-    const current = () => running() && getSessionGeneration() === generation && getState()?.current_user?.id === user;
+  const replaceHistory = async (floor, current, generation, user) => {
     const previous = Number(getActiveChatId());
-    const oldest = conversationCache.get(previous)?.messages?.find(m => !m.provisional && m.id > 0)?.id;
     // Failed history requests have already invalidated the old cache. Keep
     // only its scroll anchor across retries for this session and conversation.
-    if (recoveryAnchor?.user !== user || recoveryAnchor?.generation !== generation || recoveryAnchor?.chatId !== previous) {
-      recoveryAnchor = { user, generation, chatId: previous, oldest };
-    }
-    const anchor = recoveryAnchor;
+    const anchor = rememberAnchor(previous, generation, user);
     const state = await loadState(true);
     if (!current()) return;
     const cursor = Number(state?.event_cursor);
@@ -77,7 +82,8 @@ window.TaktRealtimeRecovery = ({
     if (active) {
       if (active.kind === 'group') syncGroupPolicy?.(activeId, 'resync');
       const result = await openChat(activeId, true, app.classList.contains('chat-open'), false, 0,
-        { current, oldest: previous === activeId && recoveryAnchor === anchor ? anchor.oldest : 0 });
+        { current, oldest: previous === activeId && recoveryAnchor === anchor ? anchor.oldest : 0,
+          unread: Number(active.unread_count || 0) });
       if (!current()) return;
       if (Number(getActiveChatId()) === activeId && Number(result?.chat?.id) !== activeId) {
         throw new Error('Conversation was not recovered');
@@ -87,6 +93,18 @@ window.TaktRealtimeRecovery = ({
     // Messages committed while history was loading still have to be processed.
     if (recoveryAnchor === anchor) recoveryAnchor = null;
     return cursor;
+  };
+  const recoverRealtime = async (floor, running) => {
+    const generation = getSessionGeneration();
+    const user = getState()?.current_user?.id;
+    const current = () => running() && getSessionGeneration() === generation && getState()?.current_user?.id === user;
+    // A poll or draft write may finish mid-recovery. Its normal read=1
+    // refresh must not pre-acknowledge the missing range or cancel paging.
+    navigation.recoveringHistory = current;
+    try { return await replaceHistory(floor, current, generation, user); }
+    finally {
+      if (navigation.recoveringHistory === current) navigation.recoveringHistory = null;
+    }
   };
   return { recoverRealtime, reconcileConversationAccess, revokeConversationAccess };
 };
@@ -178,7 +196,7 @@ window.TaktRealtimeSync = ({
 
   const { recoverRealtime, reconcileConversationAccess, revokeConversationAccess } = window.TaktRealtimeRecovery({
     app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
-    conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
+    conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm, messagesById,
     invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, scheduleRealtimeRefresh,
     discardAccess(id) {
       discardAccess?.(id);
