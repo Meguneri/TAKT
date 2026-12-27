@@ -1,0 +1,177 @@
+import Foundation
+
+public enum NotificationPolicy {
+    public static func allow(chat: Value, payload: Value, settings: Value, now: Date = Date()) -> Bool {
+        let mode = chat["notification_mode"].string.nilIfEmpty ?? (chat.isFeed ? "muted" : "all")
+        guard chat.id > 0, !chat["muted"].flag, mode != "muted",
+              mode != "mentions" || payload["mentioned"].flag else { return false }
+        guard settings["quiet_enabled"].flag else { return true }
+        var calendar = Calendar(identifier:.gregorian)
+        calendar.timeZone = TimeZone(identifier:settings["timezone"].string) ?? .current
+        let time = String(format:"%02d:%02d",calendar.component(.hour,from:now),calendar.component(.minute,from:now))
+        let start = settings["quiet_start"].string
+        let end = settings["quiet_end"].string
+        if start == end { return false }
+        return start < end ? time < start || time >= end : time < start && time >= end
+    }
+}
+
+extension Workspace {
+    func startLoops() {
+        guard pollJob == nil, account.id > 0, phase != .ended else { return }
+        let token = epoch
+        pulseJob = Task { [weak self] in
+            while !Task.isCancelled {
+                if let runtime = self, runtime.epoch == token {
+                    if runtime.phase == .ready {
+                        await runtime.heartbeat()
+                        runtime.flush()
+                    }
+                } else { return }
+                try? await Task.sleep(nanoseconds:20_000_000_000)
+            }
+        }
+        pollJob = Task { [weak self] in
+            var wait = 1
+            while !Task.isCancelled {
+                guard let runtime = self, runtime.epoch == token else { return }
+                do {
+                    if runtime.phase == .offline {
+                        let result = try await runtime.api.send("session")
+                        guard runtime.epoch == token else { return }
+                        guard result["authenticated"].flag, result["user"].id == runtime.account.id else {
+                            runtime.finish(revoked:true)
+                            return
+                        }
+                        runtime.session = result
+                        try await runtime.refresh()
+                        guard runtime.epoch == token else { return }
+                        runtime.phase = .ready
+                        runtime.changed()
+                        if runtime.selected > 0 { try await runtime.loadPage(at:.latest) }
+                        runtime.flush()
+                        await runtime.heartbeat()
+                    }
+                    try await runtime.syncOnce()
+                    wait = 1
+                } catch {
+                    if Task.isCancelled || runtime.epoch != token { return }
+                    if (error as? ServiceError)?.status == 401 {
+                        runtime.finish(revoked:true)
+                        return
+                    }
+                    if runtime.phase != .offline { runtime.phase = .offline; runtime.changed() }
+                    let delay = max(wait, (error as? ServiceError)?.retryAfter ?? 0)
+                    try? await Task.sleep(nanoseconds:UInt64(min(900,delay)) * 1_000_000_000)
+                    wait = min(45,wait * 2)
+                }
+            }
+        }
+        flush()
+    }
+
+    public func setActive(_ value: Bool) {
+        guard phase != .ended, active != value else { return }
+        active = value
+        if !value { stopTyping() }
+        else { flush() }
+        Task { [weak self] in await self?.heartbeat() }
+        changed()
+    }
+    func heartbeat() async {
+        guard phase == .ready else { return }
+        do {
+            let info = try await api.postPresence(presenceID,active:active)
+            if info["login_alert"].present && info["login_alert"] != .bool(false) {
+                show("Новый вход в аккаунт. Проверьте активные сеансы.")
+            }
+        } catch { handle(error) }
+    }
+
+    func syncOnce(seconds: Int = 20) async throws {
+        let token = epoch, start = cursor
+        let page = try await api.poll(start,seconds:seconds)
+        guard token == epoch, start == cursor else { return }
+        let events = page["events"].items
+        if page["reset"].flag || page["resync"].flag || page["cursor"].int < start {
+            try await refresh()
+            guard token == epoch else { return }
+            if selected > 0 { try await loadPage(at:.latest) }
+            cursor = state["event_cursor"].int
+            return
+        }
+        var needState = false, needPage = false
+        var notices: [(Int,Value)] = []
+        for event in events {
+            let target = event["chat_id"].int, payload = event["payload"]
+            let action = payload["action"].string
+            switch event.kind {
+            case "typing":
+                if target == selected && payload["user_id"].int != account.id {
+                    typingExpiry?.cancel()
+                    typing = payload["typing"].flag ? payload["name"].string : ""
+                    if !typing.isEmpty {
+                        typingExpiry = Task { [weak self] in
+                            try? await Task.sleep(nanoseconds:5_000_000_000)
+                            guard !Task.isCancelled else { return }
+                            self?.typing = ""
+                            self?.changed()
+                        }
+                    }
+                    changed()
+                }
+            case "message", "chat", "read", "delivery":
+                needState = true
+                if target == selected && target > 0 {
+                    if event.kind == "message" { typing = "" }
+                    needPage = needPage || (chat.newer == nil && !loading)
+                }
+                if (event.kind == "message" || action == "reaction-notification") &&
+                    payload["sender_id"].int != account.id { notices.append((target,payload)) }
+            case "call", "signal", "call-signal":
+                receivedSignal(event)
+                needState = needState || event.kind == "call"
+            default: needState = true
+            }
+        }
+        if needState { try await refresh() }
+        guard token == epoch else { return }
+        if needPage && selected > 0 && !loading { try await loadPage(at:.latest) }
+        guard token == epoch else { return }
+        if !notices.isEmpty && !active {
+            // Read once per batch. With unknown preferences, suppress the banner.
+            if let prefs = try? await api.send("notifications/settings")["settings"], epoch == token && !active {
+                for (id,payload) in notices.suffix(3) {
+                    guard let item = chats.first(where: { $0.id == id }),
+                          NotificationPolicy.allow(chat:item,payload:payload,settings:prefs) else { continue }
+                    received(Notice(id:payload["message_id"].int,chat:id,user:payload["sender_id"].int,
+                        name:payload["sender"].string.nilIfEmpty ?? item.title,
+                        text:payload["body"].string.nilIfEmpty ?? "Новое сообщение",mention:payload["mentioned"].flag))
+                }
+            }
+        }
+        cursor = page["cursor"].int
+    }
+
+    func stopTyping() {
+        editExpiry?.cancel()
+        guard typingSentTo > 0 else { return }
+        let target = typingSentTo
+        typingSentTo = 0
+        lastTyping = .distantPast
+        Task { [api] in try? await api.typing(in:target,active:false) }
+    }
+    func notifyTyping() {
+        guard phase == .ready, active, selected > 0, current.writable else { return }
+        if Date().timeIntervalSince(lastTyping) >= 2.5 {
+            typingSentTo = selected
+            lastTyping = Date()
+            Task { [api, selected] in try? await api.typing(in:selected,active:true) }
+        }
+        editExpiry?.cancel()
+        editExpiry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds:3_500_000_000)
+            if !Task.isCancelled { self?.stopTyping() }
+        }
+    }
+}

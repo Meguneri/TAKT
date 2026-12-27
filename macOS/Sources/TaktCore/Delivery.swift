@@ -1,0 +1,167 @@
+import Foundation
+
+extension Workspace {
+    // Every draft revision and outbox entry goes through the same ordering
+    // point. Never begin a network send until the exact client ID is durable.
+    @discardableResult
+    func saveDelivery() -> Task<Void,Error> {
+        revision += 1
+        let value = pending, previous = saveJob
+        let task = Task.detached(priority:.utility) { [disk] in
+            _ = try? await previous?.value
+            let bytes = try JSONEncoder().encode(value)
+            try await disk.write(bytes,to:"delivery")
+        }
+        saveJob = task
+        return task
+    }
+    public func waitForWrites() async throws { try await saveJob?.value }
+    public func updateDraft(_ value: Draft, files: [LocalUpload]? = nil, announce: Bool = false) {
+        let key = selected
+        guard key > 0, current.writable, account.id > 0 else { return }
+        let old = composer
+        let new = LocalDraft(value,files:files ?? old.files)
+        guard new.text != old.text || new.files != old.files else { return }
+        pending.edit(chat:key,draft:new)
+        saveDelivery()
+        changed()
+        if announce {
+            if value.body.trimmed.isEmpty { stopTyping() }
+            else { notifyTyping() }
+        }
+        scheduleDraft(key)
+    }
+    func scheduleDraft(_ key: Int) {
+        draftJobs[key]?.cancel()
+        draftJobs[key] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds:600_000_000)
+            guard let self, !Task.isCancelled else { return }
+            draftJobs[key] = nil
+            await syncDraft(key)
+        }
+    }
+    func syncDraft(_ key: Int) async {
+        guard phase == .ready, let initial = pending.drafts[key], initial.dirty,
+              draftSyncing.insert(key).inserted else { return }
+        defer {
+            draftSyncing.remove(key)
+            if initial.revision != pending.drafts[key]?.revision, pending.drafts[key]?.dirty == true { scheduleDraft(key) }
+        }
+        do {
+            try await waitForWrites()
+            guard phase == .ready, pending.drafts[key]?.revision == initial.revision else { return }
+            try await api.draft(key,initial.text)
+            guard phase != .ended else { return }
+            pending.completeDraft(chat:key,revision:initial.revision)
+            saveDelivery()
+        } catch { handle(error) }
+    }
+    public func stage(_ file: LocalUpload, bytes: Data, for chatID: Int) async throws {
+        let token = epoch
+        guard !bytes.isEmpty, bytes.count <= 100 * 1024 * 1024,
+              composer.files.count < 20, selected == chatID, current.writable else {
+            throw ServiceError("Можно прикрепить до 20 файлов по 100 МБ")
+        }
+        let key = "blob-" + file.id
+        try await disk.write(bytes,to:key)
+        guard token == epoch, selected == chatID, composer.files.count < 20 else {
+            try? await disk.write(nil,to:key)
+            throw CancellationError()
+        }
+        updateDraft(composer.text,files:composer.files + [file])
+        try await waitForWrites()
+    }
+    public func unstage(_ file: LocalUpload) async throws {
+        guard composer.files.contains(where: { $0.id == file.id }) else { return }
+        updateDraft(composer.text,files:composer.files.filter { $0.id != file.id })
+        try await waitForWrites()
+        try? await disk.write(nil,to:"blob-" + file.id)
+    }
+    public func enqueue(_ item: Outgoing, draftRevision: String? = nil) throws {
+        guard phase == .ready || phase == .offline, account.id > 0,
+              let destination = chats.first(where: { $0.id == item.chat }), destination.writable else {
+            throw ServiceError("Этот диалог недоступен для отправки")
+        }
+        try pending.enqueue(item,clearing:draftRevision)
+        saveDelivery()
+        if draftRevision != nil { stopTyping(); scheduleDraft(item.chat) }
+        changed()
+        flush()
+    }
+    public func sendComposer() {
+        let initial = composer
+        do {
+            let item = Outgoing(owner:account.id,chat:selected,draft:initial.text,uploads:initial.files)
+            try enqueue(item,draftRevision:initial.revision)
+        } catch { handle(error) }
+    }
+    public func retryPending(_ id: String) {
+        pending.retry(id:id)
+        saveDelivery()
+        changed()
+        flush()
+    }
+    public func removePending(id: String) async throws {
+        guard !sending.contains(id), let item = pending.items.first(where: { $0.id == id }) else { return }
+        pending.remove(id:id)
+        changed()
+        try await saveDelivery().value
+        for file in item.uploads { try? await disk.write(nil,to:"blob-" + file.id) }
+    }
+    public func flush() {
+        guard phase == .ready, flushJob == nil else { return }
+        retryJob?.cancel()
+        for (key, draft) in pending.drafts where draft.dirty && draftJobs[key] == nil && !draftSyncing.contains(key) {
+            scheduleDraft(key)
+        }
+        guard !pending.items.isEmpty else { return }
+        flushJob = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                flushJob = nil
+                if phase == .ready, let next = pending.items.filter({$0.error == nil}).compactMap(\.nextAttempt).min() {
+                    let delay = min(600,max(1,next.timeIntervalSinceNow))
+                    retryJob = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds:UInt64(delay * 1_000_000_000))
+                        if !Task.isCancelled { self?.flush() }
+                    }
+                }
+            }
+            while phase == .ready && !Task.isCancelled, let item = pending.ready().first {
+                sending.insert(item.id)
+                changed()
+                do {
+                    try await waitForWrites()
+                    let message = try await api.sendMessage(item,load:{ [disk] file in
+                        guard let bytes = try await disk.read("blob-" + file.id) else {
+                            throw ServiceError("Не удалось открыть вложение")
+                        }
+                        return bytes
+                    },progress:{ [weak self] n,total in
+                        await self?.markProgress(item.id,n * 100 / total)
+                    })
+                    guard item.owner == account.id else { return }
+                    if selected == item.chat { chat.replace(message) }
+                    sending.remove(item.id)
+                    transfer[item.id] = nil
+                    try await removePending(id:item.id)
+                    saveSnapshot()
+                    if pending.ready().isEmpty { try await refresh() }
+                } catch {
+                    sending.remove(item.id)
+                    transfer[item.id] = nil
+                    guard item.owner == account.id, !Task.isCancelled else { return }
+                    pending.fail(id:item.id,error)
+                    saveDelivery()
+                    handle(error)
+                    changed()
+                }
+            }
+        }
+    }
+    func markProgress(_ key: String, _ value: Int) {
+        guard sending.contains(key) else { return }
+        transfer[key] = value
+        changed()
+    }
+}
