@@ -105,12 +105,22 @@ def test_single_snapshot_is_independent_and_restores_everything(store,tmp_path):
     kept,=folder.glob('*.takt-backup.zip')
     assert set(folder.iterdir())=={kept,folder/'operator-note'}
     assert kept.stat().st_nlink==1 and kept.stat().st_mode & 0o077==0
+    # The ordinary CLI has stricter Unix file-type checks than inspect_backup.
+    # Exercise a real restore into a second, entirely empty store.
+    cli=tmp_path/'standard-restore'
+    cli.mkdir()
+    standard=backup.tm.verify_backup(kept)
+    assert standard['database_user_version']==47 and standard['upload_count']==4
+    proof=backup.tm.restore_backup(kept,cli/'takt.sqlite3',cli/'uploads',confirm_app_stopped=True)
+    assert proof['pre_restore_backup'] is None
     verified=backup.inspect_backup(kept,scratch=tmp_path,expected=result['sha256'],restore=True)
     assert verified['database_user_version']==47
     restored=Path(verified['recovered'])
     for name in (store/'uploads').rglob('*'):
         if name.is_file():
             assert (restored/name.relative_to(store)).read_bytes()==name.read_bytes()
+            assert (cli/name.relative_to(store)).read_bytes()==name.read_bytes()
+    assert (cli/'takt.sqlite3').read_bytes()==(restored/'takt.sqlite3').read_bytes()
     with closing(sqlite3.connect(restored/'takt.sqlite3')) as db:
         assert db.execute('SELECT body FROM messages').fetchone()==('private text 47',)
     with zipfile.ZipFile(kept) as z:
@@ -344,6 +354,40 @@ def test_47_host_daily_two_releases_shared_parent_and_two_schema_copies(store,tm
     assert backup.inspect_backup(kept,scratch=tmp_path,expected=result['sha256'])['database_user_version']==47
     again=rotation.run(store,'prepare')
     assert again['kept']==1 and again['removed']==0 and again['sha256']==result['sha256']
+
+
+def test_standard_verifier_failure_keeps_both_linked_recovery_points(store,monkeypatch):
+    folder=store/'backups'
+    before=untouched(store)
+    plan=rotation.run(store,'prepare')
+    old=next(folder.glob('pre-deploy-*.parts'))
+    fresh=next(folder.glob('bridge-*.parts'))
+    def stop(path,*,scratch):
+        assert path.name=='archive.partial' and scratch==folder
+        raise backup.tm.MaintenanceError('unsupported')
+    with monkeypatch.context() as patch:
+        patch.setattr(backup.tm,'verify_backup',stop)
+        with pytest.raises(backup.InvalidBackup,match='standard_restore_incompatible'):
+            rotation.run(store,'apply',plan['plan'])
+    assert untouched(store)==before
+    assert (old/'parent.zip').samefile(fresh/'parent.zip')
+    assert not list(folder.glob('takt-single-*.zip'))
+    assert rotation.run(store,'apply',plan['plan'])['kept']==1
+
+
+def test_competing_snapshot_during_publication_preserves_older_points(store,monkeypatch):
+    folder=store/'backups'
+    plan=rotation.run(store,'prepare')
+    old=next(folder.glob('pre-deploy-*.parts'))
+    fresh=next(folder.glob('bridge-*.parts'))
+    other=folder/'daily-20261227T231100Z-11f67a90.takt-backup.zip'
+    def meanwhile(step):
+        if step=='standalone_verified':
+            archive(other,store/'takt.sqlite3')
+    monkeypatch.setattr(rotation,'status',meanwhile)
+    with pytest.raises(backup.InvalidBackup,match='store_changed'):
+        rotation.run(store,'apply',plan['plan'])
+    assert other.is_file() and (old/'parent.zip').samefile(fresh/'parent.zip')
 
 
 @pytest.mark.parametrize('name',['daily-family.takt-backup.zip','daily-20261219T214417Z-manual.takt-backup.zip',

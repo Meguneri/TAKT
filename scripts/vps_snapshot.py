@@ -19,7 +19,7 @@ import secrets
 import sqlite3
 import stat
 import time
-from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
 import takt_backup as backup
 from takt_backup import require
@@ -200,6 +200,15 @@ def path_members(path):
             yield records, source.read('manifest.json')
 
 
+def regular_member(name):
+    # ZipFile.open(str, 'w') sets 0600 without S_IFREG. The standard restore
+    # command correctly rejects such entries, even when their digests match.
+    member = ZipInfo(name, datetime.now(timezone.utc).timetuple()[:6])
+    member.create_system = 3
+    member.external_attr = (stat.S_IFREG | 0o600) << 16
+    return member
+
+
 def write_restored(archive, trial, record):
     name, length, digest = record
     path = trial/('takt.sqlite3' if name == 'database.sqlite3' else name)
@@ -207,7 +216,7 @@ def write_restored(archive, trial, record):
     require(info[5] == 1 and info[2] == length and backup.real_path(path) == path, 'changed_recovery')
     require(available(trial) > RESERVE + length + 4*MIB, 'repack_space')
     h = hashlib.sha256()
-    with path.open('rb') as source, archive.open(name, 'w', force_zip64=True) as output:
+    with path.open('rb') as source, archive.open(regular_member(name), 'w', force_zip64=True) as output:
         while chunk := source.read(MIB):
             h.update(chunk)
             output.write(chunk)
@@ -229,7 +238,7 @@ def compact(folder, point, verified):
     with path_members(point) as (records, manifest):
         with backup.private_file(pending) as output:
             with ZipFile(output, 'w', compression=ZIP_STORED, allowZip64=True) as archive:
-                archive.writestr('manifest.json', manifest, compress_type=ZIP_DEFLATED)
+                archive.writestr(regular_member('manifest.json'), manifest, compress_type=ZIP_DEFLATED)
                 for record in records:
                     write_restored(archive, trial, record)
             output.flush()
@@ -396,6 +405,18 @@ def retire(folder, store):
     synced(folder)
 
 
+def check_standard_restore(path, folder, proof):
+    # Exercise the same verifier as takt-data restore before the last names of
+    # the split copies can be retired. /tmp may be a small container tmpfs.
+    require(available(folder) > RESERVE + proof['database_bytes'], 'standard_restore_space')
+    try:
+        result = backup.tm.verify_backup(path, scratch=folder)
+    except backup.tm.MaintenanceError:
+        raise backup.InvalidBackup('standard_restore_incompatible') from None
+    fields = ('database_user_version', 'database_bytes', 'upload_count', 'upload_bytes')
+    require(all(result[k] == proof[k] for k in fields), 'standard_restore_mismatch')
+
+
 def finish(data, identity, ready, action, token):
     folder = data/'backups'
     journal = folder/JOURNAL
@@ -423,6 +444,9 @@ def finish(data, identity, ready, action, token):
         return dict(resume=True, restored=True, removed=0, plan=ready['plan'], sha256=proof['sha256'],
                     can_compact=True, free_mib=available(folder)//MIB)
     require(token == ready['plan'] and source_identity(data) == identity, 'changed_source')
+    status('checking_standard_restore')
+    check_standard_restore(saved, folder, proof)
+    require(fingerprint(saved, folder.stat().st_dev) == info, 'final_changed')
     if not exists:
         os.link(pending, target, follow_symlinks=False)
         synced(folder)
@@ -431,6 +455,14 @@ def finish(data, identity, ready, action, token):
         synced(stage)
     require(fingerprint(target, folder.stat().st_dev)[:4] == info[:4], 'final_changed')
     status('standalone_verified')
+    # A second writer may have created a new recovery point during the
+    # readback. Interrupted retirement can leave a subset of approved names.
+    known = set(ready['store']['points']) | {target.name, JOURNAL}
+    extras = [p.name for p in folder.iterdir() if p.name not in known]
+    require(len(extras) == ready['store']['unknown'] and not any(
+        name.endswith(('.takt-backup.zip', '.takt-backup.parts')) or SNAP.fullmatch(name)
+        for name in extras), 'store_changed')
+    require(source_identity(data) == identity, 'changed_active_data')
     retire(folder, ready['store'])
     only = inspect_store(folder, ready['schema'])
     require(only['points'] == {target.name:'full'}, 'unexpected_inventory')

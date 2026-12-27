@@ -252,12 +252,14 @@ def _manifest_file(entry: object, expected_prefix: str = "") -> tuple[str, int, 
     return path, size, digest
 
 
-def verify_backup(archive_path: Path) -> dict[str, object]:
+def verify_backup(archive_path: Path, *, scratch: Path | None = None) -> dict[str, object]:
     archive_path = archive_path.resolve()
     if not archive_path.is_file():
         raise MaintenanceError(f"Backup archive is missing: {archive_path}")
     try:
-        with zipfile.ZipFile(archive_path, "r") as archive, tempfile.TemporaryDirectory(prefix="takt-verify-") as temporary_dir:
+        with zipfile.ZipFile(archive_path, "r") as archive, tempfile.TemporaryDirectory(
+            prefix="takt-verify-", dir=scratch
+        ) as temporary_dir:
             manifest, info_by_name = _load_manifest(archive)
             database_entry = manifest.get("database")
             database_path, database_size, database_digest = _manifest_file(database_entry)
