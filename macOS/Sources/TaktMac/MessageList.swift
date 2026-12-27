@@ -33,6 +33,9 @@ struct MessageList:View {
 
     var body:some View {
         GeometryReader { area in
+            let wide = MessageLayout.showsTimeMarks(window:window,conversationWidth:area.size.width)
+            let marks = wide ? MessageLayout.timeMarks(client.chat.messages,in:client.current,height:area.size.height) : []
+            let gutter:CGFloat = marks.isEmpty ? 0 : 88
             ScrollViewReader { proxy in
                 ZStack(alignment:.trailing) {
                     ScrollView {
@@ -42,7 +45,7 @@ struct MessageList:View {
                             // Indices and neighbours must come from the same snapshot.
                             let timeline = client.chat
                             ForEach(Array(timeline.messages.enumerated()),id:\.element.id) { index,row in
-                                entry(row,index,in:timeline,width:area.size.width).id(row.id).background(Bounds(id:row.id))
+                                entry(row,index,in:timeline,width:area.size.width-gutter).id(row.id).background(Bounds(id:row.id))
                             }
                             if let token = client.chat.newer { more(token,proxy) }
                             if timeline.newer == nil {
@@ -53,7 +56,7 @@ struct MessageList:View {
                                 }
                             }
                             Color.clear.frame(height:1).id(-1).background(Bounds(id:-1))
-                        }.padding(.leading,17).padding(.trailing,38).padding(.vertical,14)
+                        }.padding(.leading,17).padding(.trailing,38+gutter).padding(.vertical,14)
                             .frame(maxWidth:.infinity,minHeight:area.size.height,alignment:.bottomLeading)
                     }.coordinateSpace(name:"takt-history").defaultScrollAnchor(.bottom)
                         .onPreferenceChange(Positions.self) { rects in
@@ -86,8 +89,8 @@ struct MessageList:View {
                         ProgressView().controlSize(.small).padding(8).background(.regularMaterial,in:Circle())
                             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(10)
                     }
-                    if MessageLayout.showsTimeMarks(window:window,conversationWidth:area.size.width) {
-                        TimeMarks(rows:client.chat.messages,visible:visible,height:area.size.height).padding(.trailing,9)
+                    if !marks.isEmpty {
+                        TimeMarks(points:marks,visible:visible,height:area.size.height).padding(.trailing,9)
                     }
                     if !client.atTail || client.chat.newer != nil {
                         Button {
@@ -201,25 +204,41 @@ struct MessageList:View {
 
 private struct TimeMarks:View {
     @EnvironmentObject var client:MacClient
-    let rows:[Value]
+    let points:[MessageLayout.TimeMark]
     let visible:Set<Int>
     let height:CGFloat
-    private var subset:[Value] {
-        guard rows.count > 12, height > 156 else { return [] }
-        let limit = min(32,max(4,Int((height-88)/12)))
-        let count = min(rows.count,limit)
-        return (0..<count).map { rows[$0 * (rows.count-1) / (count-1)] }
-    }
+    @State private var hover = 0
+    @FocusState private var focused:Int?
     var body:some View {
+        let session = client.generation, source = client.current
+        let step = min(26,(height-108)/CGFloat(max(1,points.count)))
         VStack(alignment:.trailing,spacing:0) {
-            ForEach(subset,id:\.id) { row in
-                let active = visible.contains(row.id)
-                Button { client.jump(row.id) } label: {
-                    Capsule().fill(row.mine ? client.palette.primary : client.palette.ink)
-                        .opacity(active ? 0.96 : 0.28).frame(width:active ? 15 : (row.mine ? 10 : 6),height:active ? 3 : 2)
-                        .frame(width:19,height:12,alignment:.trailing).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("\(row.stamp("created_at"))  \(row.synopsis.prefix(40))")
-                    .accessibilityLabel(ui("Перейти к %@", row.stamp("created_at")))
+            ForEach(points) { point in
+                let active = hover == point.id || focused == point.id
+                let showTime = active || point.id == points.first?.id || point.id == points.last?.id
+                let label = ui("Перейти к %@", point.date.formatted(date:.abbreviated,time:.shortened))
+                Button {
+                    guard session == client.generation, source.sameAdmission(as:client.current),
+                          client.selected == source.id, client.chat.chatID == source.id,
+                          client.chat.messages.contains(where:{ $0.id == point.id && !$0.deleted }) else { return }
+                    client.jump(point.id)
+                } label: {
+                    HStack(spacing:7) {
+                        if showTime {
+                            Text(point.date,style:.time).font(.system(size:11).monospacedDigit())
+                                .foregroundStyle(client.palette.ink).lineLimit(1).minimumScaleFactor(0.85)
+                        }
+                        Capsule().fill(point.mine ? client.palette.primary : client.palette.ink)
+                            .opacity(active || visible.contains(point.id) ? 1 : 0.68).frame(width:point.length,height:4)
+                    }.padding(.horizontal,4).frame(width:108,height:step,alignment:.trailing)
+                        .background(showTime ? client.palette.panel : Color.clear,in:RoundedRectangle(cornerRadius:7))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+                    .focused($focused,equals:point.id)
+                    .onHover { inside in
+                        if inside { hover = point.id }
+                        else if hover == point.id { hover = 0 }
+                    }
             }
         }.accessibilityElement(children:.contain).accessibilityLabel("Переход по времени")
     }

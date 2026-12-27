@@ -36,6 +36,33 @@ final class MessageLayoutTests:XCTestCase {
         XCTAssertFalse(MessageLayout.showsTimeMarks(window:.init(width:1300,height:560),conversationWidth:760))
     }
 
+    func testTimeMarksSampleBothEndsOfLoadedHistoryWithoutTextPreviews() {
+        let rows:[Value] = (1...21).map {
+            ["id":.integer($0),"chat_id":1,"created_at":"2024-05-02T12:00:00Z","body":"Hi"]
+        }
+        let marks = MessageLayout.timeMarks(rows,in:direct,height:400)
+        XCTAssertEqual(marks.map(\.id),Array(stride(from:1,through:21,by:2)))
+        XCTAssertEqual(marks.first?.length,11)
+        XCTAssertTrue(MessageLayout.timeMarks(Array(rows.prefix(3)),in:direct,height:400).isEmpty)
+        XCTAssertEqual(MessageLayout.timeMarks(Array(rows.prefix(4)),in:direct,height:400).count,4)
+        XCTAssertTrue(MessageLayout.timeMarks(rows,in:direct.updated(["feed_key":"updates"]),height:400).isEmpty)
+        XCTAssertTrue(MessageLayout.timeMarks(rows,in:direct,height:120).isEmpty)
+        XCTAssertEqual(MessageLayout.timeMarks(rows,in:direct,height:180).map(\.id),[1,8,14,21])
+    }
+
+    func testTimeMarksSkipOtherChatsAndUnavailableTargets() {
+        let row:Value = ["chat_id":1,"created_at":"2024-05-02T12:00:00Z"]
+        let patches:[Value] = [["id":1,"deleted":true],["id":2,"mine":true,"attachment":["id":4]],
+                               ["id":3,"pending":true],["id":4,"failed":true],["id":5,"provisional":true],
+                               ["id":6,"chat_id":2],["id":7,"created_at":"invalid"],["id":8,"body":"Here"]]
+        let rows = patches.map { row.updated($0) }
+        let marks = MessageLayout.timeMarks(rows,in:direct,height:460)
+        XCTAssertEqual(marks.map(\.id),[2,8])
+        XCTAssertEqual(marks.first?.mine,true)
+        XCTAssertEqual(marks.first?.length,32)
+        XCTAssertTrue(MessageLayout.timeMarks(Array(rows.dropLast()),in:direct,height:460).isEmpty)
+    }
+
     func testPortraitRunsFollowLocalDaysAndFiveMinuteLimit() {
         var calendar = Calendar(identifier:.gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT:7200)!

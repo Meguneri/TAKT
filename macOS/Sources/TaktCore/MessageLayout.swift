@@ -51,4 +51,30 @@ public struct MessageLayout:Sendable {
     public static func showsTimeMarks(window:CGSize,conversationWidth:CGFloat) -> Bool {
         window.width >= 1100 && window.height >= 570 && conversationWidth >= 660
     }
+
+    public struct TimeMark:Identifiable,Sendable {
+        public let id:Int
+        public let date:Date
+        public let mine:Bool
+        public let length:CGFloat
+    }
+
+    /// Only sample the loaded slice. A mark never stores a message or its text.
+    public static func timeMarks(_ rows:[Value],in chat:Value,height:CGFloat) -> [TimeMark] {
+        guard chat.id > 0, !chat.isFeed, rows.count >= 4, height >= 156 else { return [] }
+        let count = min(rows.count,Int(min(11,(height-108)/18)))
+        guard count >= 2 else { return [] }
+        var points:[TimeMark] = []
+        for k in 0..<count {
+            let index = Int((Double(k * (rows.count-1))/Double(count-1)).rounded())
+            let row = rows[index]
+            guard row.id > 0, row["chat_id"].int == chat.id, !row.deleted,
+                  !row["pending"].flag, !row["failed"].flag, !row["provisional"].flag,
+                  let date = row["created_at"].string.taktDate else { continue }
+            let width = row.attachments.isEmpty && !row["media"].present
+                ? 10 + (row["body"].string.utf16.prefix(66).count+1)/3 : 32
+            points.append(TimeMark(id:row.id,date:date,mine:row.mine,length:CGFloat(width)))
+        }
+        return points.count > 1 ? points : []
+    }
 }
