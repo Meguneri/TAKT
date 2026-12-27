@@ -2491,10 +2491,10 @@ def compressed_static_bytes(content: bytes) -> bytes:
 
 class TaktSessionInterface(SecureCookieSessionInterface):
     def should_set_cookie(self, app: Flask, session) -> bool:
-        # A delayed background response still has its request's old cookie.
-        # Only explicit session changes and a verified session renewal may
-        # refresh cookies on API responses.
-        if request.path.startswith("/api/") and not session.modified and not getattr(g, "renew_session_cookie", False):
+        # A late shell, asset or API response must neither reissue an old
+        # session nor change the Vary: Cookie key of private cached previews.
+        # Keep explicit changes and the verified renewal in /api/session.
+        if not session.modified and not getattr(g, "renew_session_cookie", False):
             return False
         return super().should_set_cookie(app, session)
 

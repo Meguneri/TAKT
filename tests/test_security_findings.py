@@ -274,7 +274,10 @@ def test_background_api_cannot_reissue_an_old_cookie_after_password_rotation(tmp
     client = application.test_client()
     token = demo_login(client)
     old_cookie = client.get_cookie('session').value
-    assert not client.get('/api/state').headers.getlist('Set-Cookie')
+    for path in ('/', '/messenger?source=native', '/static/icons/favicon.svg', '/api/state'):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert not response.headers.getlist('Set-Cookie'), path
     assert client.get('/api/session').headers.getlist('Set-Cookie')
 
     rotated = client.post('/api/account/password', headers=auth_headers(token),
@@ -288,4 +291,45 @@ def test_background_api_cannot_reissue_an_old_cookie_after_password_rotation(tmp
     assert stale.status_code == 401
     assert not stale.headers.getlist('Set-Cookie')
     assert not old_client.get('/api/session').headers.getlist('Set-Cookie')
+    assert not old_client.get('/').headers.getlist('Set-Cookie')
     assert client.get('/api/state').status_code == 200
+
+
+def test_private_thumbnail_stays_bound_to_a_live_authorized_session(tmp_path):
+    from PIL import Image
+
+    application = make_test_app(tmp_path)
+    browser = application.test_client()
+    device = 'private-poster-device'
+    token = demo_login(browser, device)
+    picture = io.BytesIO()
+    Image.new('RGB', (120, 80), 'teal').save(picture, 'PNG')
+    picture.seek(0)
+    sent = browser.post('/api/chats/1/attachments', headers=auth_headers(token),
+                        data={'kind': 'file', 'file': (picture, 'poster.png')})
+    assert sent.status_code == 201
+    url = sent.get_json()['message']['attachment']['url'] + '?preview=thumb'
+    response = browser.get(url)
+    assert response.status_code == 200
+    assert response.cache_control.private and 'Cookie' in response.vary
+    assert not response.headers.getlist('Set-Cookie')
+    assert browser.get('/api/session').headers.getlist('Set-Cookie')
+    old_cookie = browser.get_cookie('session').value
+
+    # A shared browser can still have the original ETag in its HTTP cache.
+    # Check access before evaluating it for either a revoked or a new account.
+    conditional = {'If-None-Match': response.headers['ETag']}
+    assert browser.get(url, headers=conditional).status_code == 304
+    assert browser.delete('/api/sessions/' + device, headers=auth_headers(token)).status_code == 200
+    assert browser.get(url, headers=conditional).status_code == 401
+    assert not browser.get('/api/session').headers.getlist('Set-Cookie')
+    switched = browser.post('/api/auth/login', json={'username': 'mama', 'password': 'demo12345'})
+    assert switched.status_code == 200
+    assert browser.get_cookie('session').value != old_cookie
+    assert browser.get(url, headers=conditional).status_code == 404
+
+    # Every still-signed session is outside its configured lifetime.
+    application.config['PERMANENT_SESSION_LIFETIME'] = -1
+    assert browser.get(url, headers=conditional).status_code == 401
+    assert not browser.get('/').headers.getlist('Set-Cookie')
+    assert not browser.get('/api/session').headers.getlist('Set-Cookie')
