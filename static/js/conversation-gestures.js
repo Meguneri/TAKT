@@ -32,7 +32,7 @@ const classifyConversationSwipe = ({ mode, dx, dy }) => {
   return null;
 };
 window.TaktConversationGestures = ({
-  app, messageArea, chatPanel, mobileLayoutPreference, getActiveChatId, canReplyInChat, replyToRow,
+  app, messageArea, chatPanel, listPanel, mobileLayoutPreference, getActiveChatId, canReplyInChat, replyToRow,
   releaseConversationEnd, pressMobileMessage, cancelPendingMobileMessageTap, closeActiveConversation, make, iconMarkup,
 }) => {
   let messagePointerGesture = null;
@@ -52,14 +52,22 @@ window.TaktConversationGestures = ({
     row.style.removeProperty('--message-reply-progress');
     row.style.removeProperty('--message-reply-swipe-x');
   };
+  const paintBackSwipe = (gesture) => {
+    const width = window.innerWidth;
+    const offset = Math.min(Math.max(0, gesture.dx), width * .72);
+    listPanel.style.setProperty('--chat-back-progress', String(offset / width));
+    chatPanel.style.setProperty('--chat-back-swipe-x', `${offset}px`);
+  };
   const resetConversationSwipe = () => {
     const gesture = conversationSwipeGesture;
     if (!gesture) return;
     try { messageArea.releasePointerCapture?.(gesture.pointerId); } catch {}
-    clearReplySwipe(gesture.row);
-    app.classList.remove('is-chat-back-swiping');
-    app.style.removeProperty('--chat-back-progress');
-    chatPanel.style.removeProperty('--chat-back-swipe-x');
+    if (gesture.direction === 'back') {
+      if (gesture.frame != null) window.cancelAnimationFrame(gesture.frame);
+      app.classList.remove('is-chat-back-swiping');
+      listPanel.style.removeProperty('--chat-back-progress');
+      chatPanel.style.removeProperty('--chat-back-swipe-x');
+    } else clearReplySwipe(gesture.row);
     conversationSwipeGesture = null;
   };
 
@@ -108,6 +116,7 @@ window.TaktConversationGestures = ({
       const fromEdge = event.clientX <= 32;
       if (!fromEdge && ((row && !availableRow) || blockingConversationSwipeControl(event.target))) return;
       const canReply = availableRow && !fromEdge && canReplyInChat(chatId);
+      if (conversationSwipeGesture) resetConversationSwipe();
       conversationSwipeGesture = {
         pointerId: event.pointerId, mode: canReply ? 'message' : 'back', row: availableRow,
         x: event.clientX, y: event.clientY, dx: 0, dy: 0, active: false,
@@ -125,7 +134,8 @@ window.TaktConversationGestures = ({
       gesture.dy = event.clientY - gesture.y;
       const horizontal = Math.abs(gesture.dx);
       const vertical = Math.abs(gesture.dy);
-      if (!gesture.active) {
+      const starting = !gesture.active;
+      if (starting) {
         if (Math.max(horizontal, vertical) < 9) return;
         const allowedDirection = gesture.dx > 0 || (gesture.dx < 0 && gesture.mode === 'message');
         if (horizontal <= vertical * swipeDirectionRatio || !allowedDirection) {
@@ -138,8 +148,6 @@ window.TaktConversationGestures = ({
       event.preventDefault();
       if (messagePointerGesture?.row === gesture.row) messagePointerGesture.moved = true;
       if (gesture.direction === 'reply') {
-        app.classList.remove('is-chat-back-swiping');
-        chatPanel.style.removeProperty('--chat-back-swipe-x');
         const replyDistance = Math.max(0, -gesture.dx);
         const offset = -Math.min(72, replyDistance * .72);
         if (!gesture.row.querySelector('.message-reply-indicator')) {
@@ -152,12 +160,16 @@ window.TaktConversationGestures = ({
         gesture.row.classList.toggle('is-reply-ready', replyDistance >= 54);
         gesture.row.style.setProperty('--message-reply-progress', String(Math.min(1, replyDistance / 54)));
         gesture.row.style.setProperty('--message-reply-swipe-x', `${offset}px`);
-      } else {
-        clearReplySwipe(gesture.row);
-        const offset = Math.min(Math.max(0, gesture.dx), window.innerWidth * .72);
+      } else if (starting) {
+        // Reveal the list immediately. Further samples only need one paint
+        // per frame, while the release decision always uses the latest dx.
+        paintBackSwipe(gesture);
         app.classList.add('is-chat-back-swiping');
-        app.style.setProperty('--chat-back-progress', String(offset / window.innerWidth));
-        chatPanel.style.setProperty('--chat-back-swipe-x', `${offset}px`);
+      } else if (gesture.frame == null) {
+        gesture.frame = window.requestAnimationFrame(() => {
+          gesture.frame = null;
+          paintBackSwipe(gesture);
+        });
       }
     }, { passive: false });
     messageArea.addEventListener('pointerup', (event) => {
@@ -166,12 +178,13 @@ window.TaktConversationGestures = ({
       const candidate = gesture.active ? classifyConversationSwipe(gesture) : null;
       const action = candidate === gesture.direction ? candidate : null;
       const row = gesture.row;
+      const swipeLimit = action === 'back' ? window.innerWidth * .72 : 0;
       resetConversationSwipe();
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
       if (action === 'back') {
-        closeActiveConversation(Math.min(gesture.dx, window.innerWidth * .72));
+        closeActiveConversation(Math.min(gesture.dx, swipeLimit));
         return;
       }
       replyToRow(row);

@@ -463,34 +463,78 @@ test('a covered mobile list retains its reading position through a cancelled swi
       <main class="messenger-app"><div class="app-shell">
         <aside class="nav-rail"></aside>
         <section class="list-panel" style="height:320px"><div class="inbox-list">
-          ${Array.from({length:30},(_,i)=>`<button class="view-card" style="height:72px;min-height:72px;display:block;width:100%">${i}</button>`).join('')}
+          ${Array.from({length:30},(_,i)=>`<button class="view-card" style="font-size:1rem;min-height:72px;display:block;width:100%">Переписка номер ${i}</button>`).join('')}
         </div></section>
-        <article class="chat-panel"></article>
+        <article class="chat-panel"><div class="message-area" style="font-size:1rem">Сообщение</div></article>
       </div></main></html>`);
-    const state = await page.evaluate(async () => {
-      const app=document.querySelector('.messenger-app'),panel=document.querySelector('.list-panel');
-      const list=panel.querySelector('.inbox-list');
+    for (const name of ['mobile-layout','conversation-gestures']) {
+      await page.addScriptTag({content:readFileSync(new URL(`../static/js/${name}.js`,import.meta.url),'utf8')});
+    }
+    const states = await page.evaluate(async () => {
+      const app=document.querySelector('.messenger-app'), listPanel=document.querySelector('.list-panel');
+      const chatPanel=app.querySelector('.chat-panel'), messageArea=app.querySelector('.message-area');
+      const list=listPanel.querySelector('.inbox-list'), navRail=app.querySelector('.nav-rail');
+      const mobileLayoutPreference=matchMedia('(max-width:820px), (pointer:coarse) and (max-height:520px)');
+      const {setChatPanelOpen}=window.TaktMobileLayout({
+        app, listPanel, chatPanel, navRail, list, mobileLayoutPreference, syncNativeVisibleConversation() {},
+      });
+      const closed=[];
+      window.TaktConversationGestures({
+        app, listPanel, chatPanel, messageArea, mobileLayoutPreference, getActiveChatId:()=>1,
+        releaseConversationEnd() {}, cancelPendingMobileMessageTap() {},
+        closeActiveConversation(offset) { closed.push(offset); setChatPanelOpen(false); },
+      }).bindConversationGestures();
+      const pointer=(type, dx=0)=>messageArea.dispatchEvent(new PointerEvent(type,{
+        pointerId:1, pointerType:'touch', clientX:12+dx, clientY:150, isPrimary:true, bubbles:true, cancelable:true,
+      }));
       const paint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-      const hidden=()=>getComputedStyle(panel).contentVisibility==='hidden';
-      const position=()=>list.scrollTop;
-      list.scrollTop=413;
-      await paint();
-      const before=position();
-      app.classList.add('chat-open');
-      panel.inert=true;
-      await paint();
-      const covered=hidden();
-      app.classList.add('is-chat-back-swiping');
-      const swiping=hidden(),revealed=position();
-      app.classList.remove('is-chat-back-swiping');
-      await paint();
-      const cancelled=hidden();
-      app.classList.remove('chat-open');
-      panel.inert=false;
-      await paint();
-      return {before,covered,swiping,revealed,cancelled,back:position(),inactive:panel.inert || hidden()};
+      const hidden=()=>getComputedStyle(listPanel).contentVisibility==='hidden';
+      const clean=()=>!app.classList.contains('is-chat-back-swiping')
+        && !listPanel.style.getPropertyValue('--chat-back-progress')
+        && !chatPanel.style.getPropertyValue('--chat-back-swipe-x');
+      const reveal=()=>{
+        const style=getComputedStyle(listPanel);
+        const right=style.clipPath.match(/^inset\(0px ([\d.]+)px/)?.[1];
+        const transform=getComputedStyle(chatPanel).transform;
+        return {
+          visible:!hidden() && style.visibility==='visible', inert:listPanel.inert, top:list.scrollTop,
+          clip:right ? Math.round(innerWidth-Number(right)) : 0,
+          x:transform==='none' ? 0 : new DOMMatrixReadOnly(transform).m41,
+          leaked:Boolean(getComputedStyle(messageArea).getPropertyValue('--chat-back-progress')),
+        };
+      };
+      const result=[];
+      for (const size of [16,28]) {
+        document.documentElement.style.fontSize=size+'px';
+        list.scrollTop=413;
+        await paint();
+        const before=list.scrollTop;
+        setChatPanelOpen(true);
+        await paint();
+        const covered=hidden();
+        pointer('pointerdown'); pointer('pointermove',24);
+        const first=reveal();
+        pointer('pointermove',96); pointer('pointercancel');
+        await paint();
+        const aborted=clean() && hidden()===covered;
+        pointer('pointerdown'); pointer('pointermove',24); pointer('pointermove',96);
+        await paint();
+        const tracking=reveal();
+        pointer('pointercancel');
+        await paint();
+        const cancelled=clean() && hidden()===covered;
+        pointer('pointerdown'); pointer('pointermove',24); pointer('pointermove',104); pointer('pointerup',104);
+        const offset=closed.shift() ?? null, immediate=clean() && !hidden() && !listPanel.inert;
+        if (!mobileLayoutPreference.matches) setChatPanelOpen(false);
+        await paint();
+        result.push({size:parseFloat(getComputedStyle(list.firstElementChild).fontSize),before,covered,first,aborted,
+          tracking,cancelled,offset,immediate,back:list.scrollTop,active:clean() && !listPanel.inert && !hidden()});
+      }
+      return result;
     });
-    assert.deepEqual(state,{before:413,covered:touch,swiping:false,revealed:413,cancelled:touch,back:413,inactive:false},String(width));
+    const reveal=dx=>({visible:true,inert:touch,top:413,clip:touch?dx:0,x:touch?dx:0,leaked:false});
+    assert.deepEqual(states,[16,28].map(size=>({size,before:413,covered:touch,first:reveal(24),aborted:true,
+      tracking:reveal(96),cancelled:true,offset:touch?104:null,immediate:true,back:413,active:true})),String(width));
     await page.close();
   }
 });

@@ -7,7 +7,7 @@ window.TaktMessengerBindings = (runtime) => {
     ui, notificationsDialog, getSessionGeneration, session, navigation, getView, conversationCache, messagesById,
     messageInput, peerProfileDialog, attachmentPopover, chatCardMenu, manuallyUnreadChats, pinnedMessageIds,
     pinnedListDialog, pinnedMessageBar, headerMenu, groupDialog, callState, callDialog, messageArea, chatPanel,
-    mobileLayoutPreference, getActiveChatId, make, list, fileInput, mobileThemeChoices, messageColorChoices,
+    mobileLayoutPreference, getActiveChatId, make, list, listPanel, fileInput, mobileThemeChoices, messageColorChoices,
     launcherIconChoices, getUserId, topAppDialog, authDialog, bindBackdropDismissal, messageMenu, themeControl,
     mediaViewer, themePicker, initialTheme, initialMessageColor, packagedMac,
   } = runtime.context;
@@ -145,7 +145,7 @@ window.TaktMessengerBindings = (runtime) => {
   });
 
   const { bindConversationGestures, isSwipeGeneratedPreviewClick, allowsMobileMessageTap } = window.TaktConversationGestures({
-    app, messageArea, chatPanel, mobileLayoutPreference, getActiveChatId,
+    app, messageArea, chatPanel, listPanel, mobileLayoutPreference, getActiveChatId,
     canReplyInChat: (chatId) => {
       const chat = session.serverState?.chats?.find((item) => Number(item.id) === Number(chatId));
       return !chat?.read_only && !chat?.feed_key;

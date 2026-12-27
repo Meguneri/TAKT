@@ -71,7 +71,7 @@ function conversationGestureHarness({ mobile = true, rowClasses = [], readOnly =
   area.append(row); row.append(stack); stack.append(quote); quote.append(quoteCopy); quoteCopy.append(quoteText);
   const message = { id: 42, body: 'Reply to the source', reply: { id: 17, body: 'Earlier message' } };
   const context = vm.createContext({
-    messageArea: area, app: element('main', ['chat-open']), chatPanel: element('section'),
+    messageArea: area, app: element('main', ['chat-open']), chatPanel: element('section'), listPanel: element('section'),
     mobileLayoutPreference: { matches: mobile }, getActiveChatId: () => 7,
     canReplyInChat: () => !readOnly, window: { innerWidth: mobile ? 390 : 1280 },
     replyToRow: row => { if (row?.dataset.messageId === '42') replied.push(message); },
@@ -200,6 +200,49 @@ test('a back swipe from the screen edge can start over an interactive control', 
   h.emit('pointerup', control, { clientX: 120 });
   assert.deepEqual(h.closed, [100]);
   assert.deepEqual(h.replied, []);
+});
+
+test('back swipes coalesce samples after immediate reveal and never paint a cancelled or released frame', () => {
+  const { context, emit, row, closed } = conversationGestureHarness();
+  const { window, listPanel, app } = context;
+  const frames = new Map(), progress = [];
+  let next = 0;
+  window.requestAnimationFrame = callback => { frames.set(next, callback); return next++; };
+  window.cancelAnimationFrame = id => frames.delete(id);
+  listPanel.style.setProperty = (name, value) => {
+    assert.equal(name, '--chat-back-progress');
+    progress.push(Number(value));
+  };
+  app.style.setProperty = () => assert.fail('Back progress must not invalidate the entire app');
+  const start = () => emit('pointerdown', row, {clientX: 10});
+  const move = dx => emit('pointermove', row, {clientX: 10 + dx});
+  start();
+  move(20);
+  move(75);
+  move(100);
+  assert.deepEqual(progress, [20 / 390]);
+  assert.equal(frames.size, 1);
+  emit('pointercancel');
+  assert.equal(frames.size, 0);
+  start();
+  move(24);
+  move(50);
+  move(143);
+  assert.equal(frames.size, 1);
+  for (const callback of frames.values()) callback();
+  frames.clear();
+  assert.deepEqual(progress, [20 / 390, 24 / 390, 143 / 390]);
+  move(28);
+  emit('pointerup');
+  assert.equal(frames.size, 0);
+  assert.deepEqual(closed, [], 'Reversing before release cancels the back action');
+  start();
+  move(20);
+  move(370);
+  emit('pointerup');
+  assert.equal(frames.size, 0);
+  assert.deepEqual(closed, [390 * .72]);
+  assert.equal(app.classList.contains('is-chat-back-swiping'), false);
 });
 
 test('short or cancelled reply quote swipes restore the row without triggering an action', () => {
