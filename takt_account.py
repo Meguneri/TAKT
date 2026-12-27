@@ -14,6 +14,7 @@ from pathlib import Path
 from flask import jsonify, request, session
 import takt_identity
 import takt_admin
+from takt_group_routes import leave_admin_role
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -214,12 +215,16 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
         orphaned = db.execute('''SELECT c.id,c.title FROM chats c JOIN chat_members mine ON mine.chat_id=c.id
             WHERE c.kind='group' AND mine.user_id=? AND mine.role='admin' AND mine.removed_at IS NULL
               AND EXISTS(SELECT 1 FROM chat_members peer WHERE peer.chat_id=c.id AND peer.user_id!=? AND peer.removed_at IS NULL)
-              AND NOT EXISTS(SELECT 1 FROM chat_members admin WHERE admin.chat_id=c.id AND admin.user_id!=? AND admin.role='admin' AND admin.removed_at IS NULL)''',
+              AND NOT EXISTS(SELECT 1 FROM chat_members admin WHERE admin.chat_id=c.id AND admin.user_id!=? AND admin.role='admin' AND admin.removed_at IS NULL AND admin.trashed_at IS NULL)''',
             (user_id, user_id, user_id)).fetchall()
         if orphaned:
             db.rollback()
             return private_response({'error': 'Сначала назначьте другого администратора в своих группах', 'code': 'GROUP_ADMIN_REQUIRED',
                                      'chats': [dict(row) for row in orphaned]}, 409)
+        for group in db.execute("SELECT chat_id FROM group_policy WHERE owner_id=?", (user_id,)).fetchall():
+            if not leave_admin_role(db, group[0], user_id, now, leaving=True):
+                db.rollback()
+                return private_response({'error': 'Сначала передайте группу', 'code': 'GROUP_ADMIN_REQUIRED'}, 409)
         chats = [row[0] for row in db.execute('SELECT chat_id FROM chat_members WHERE user_id=?', (user_id,))]
         avatar = db.execute('SELECT storage_key FROM profile_avatars WHERE user_id=?', (user_id,)).fetchone()
         active_calls = db.execute('''SELECT call.id,call.chat_id FROM calls call JOIN chats chat ON chat.id=call.chat_id
@@ -251,6 +256,9 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
             db.execute(f'DELETE FROM {table} WHERE user_id=?', (user_id,))
         db.execute('DELETE FROM user_blocks WHERE blocker_id=? OR blocked_id=?', (user_id, user_id))
         db.execute('UPDATE chat_invites SET revoked_at=?,revoked_by=? WHERE created_by=? AND revoked_at IS NULL', (now, user_id, user_id))
+        db.execute('DELETE FROM group_join_requests WHERE user_id=? OR token IN (SELECT token FROM chat_invites WHERE created_by=?)',
+                   (user_id, user_id))
+        db.execute('DELETE FROM group_exclusions WHERE user_id=?', (user_id,))
         db.execute('UPDATE chat_members SET removed_at=? WHERE user_id=?', (now, user_id))
         db.execute('DELETE FROM push_deliveries WHERE user_id=?', (user_id,))
         db.execute("DELETE FROM login_protection WHERE user_id=?", (user_id,))

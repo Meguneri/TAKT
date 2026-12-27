@@ -45,7 +45,7 @@ def register_search_routes(app: Flask, *, login_required, current_user_id, get_d
             return jsonify({"query": query, "results": [], "next_before": None})
         normalized = takt_search.normalize(query)
         tokens = re.findall(r"[\w]+", normalized, re.UNICODE)
-        where = ["m.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ? AND trashed_at IS NULL AND removed_at IS NULL)", "m.deleted_at IS NULL"]
+        where = ["m.deleted_at IS NULL"]
         parameters: list[Any] = [user_id]
         if not request_supports_feeds() and not chat_id:
             where.append("m.chat_id IN (SELECT id FROM chats WHERE feed_key IS NULL)")

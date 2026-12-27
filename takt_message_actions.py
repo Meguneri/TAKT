@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from flask import Flask, Response, jsonify, request
 
-from takt_chat_access import blocked_response, feed_write_response, require_membership
+from takt_chat_access import blocked_response, feed_write_response, require_membership, restricted_response, write_denial
 from takt_message_content import MESSAGE_TEXT_MAX_CHARACTERS, provider_media_from_body
 from takt_message_rows import message_select, pinned_messages_for_chat, reply_error, serialize_message
 
@@ -16,9 +16,9 @@ def _accessible_message(connection, message_id, user_id, *, include_body=False):
     # large message bodies through Python for pins, reactions or reminders.
     body = ", m.body" if include_body else ""
     return connection.execute(
-        f"""SELECT m.chat_id, m.sender_id, m.deleted_at{body}
+        f"""SELECT m.chat_id, m.sender_id, m.deleted_at, member.role{body}
             FROM messages m JOIN chat_members member ON member.chat_id=m.chat_id
-            WHERE m.id=? AND member.user_id=? AND member.trashed_at IS NULL AND member.removed_at IS NULL""",
+            WHERE m.id=? AND member.user_id=? AND m.id>member.history_after AND member.trashed_at IS NULL AND member.removed_at IS NULL""",
         (message_id, user_id),
     ).fetchone()
 
@@ -63,20 +63,25 @@ def register_message_actions(
     @csrf_required
     def api_edit_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
+        connection.execute("BEGIN IMMEDIATE")
         current = _accessible_message(connection, message_id, user_id, include_body=True)
+        if current and current["role"] == "restricted":
+            return restricted_response()
         if not current or int(current["sender_id"]) != user_id:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if current["deleted_at"]:
             return jsonify({"error": "Удалённое сообщение нельзя изменить"}), 409
         if provider_media_from_body(str(current["body"] or "")):
             return jsonify({"error": "GIF и стикеры нельзя изменить как текст"}), 409
-        body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
         if not 1 <= len(body) <= MESSAGE_TEXT_MAX_CHARACTERS:
             return jsonify({"error": "Текст должен содержать от 1 до 12000 символов"}), 400
         connection.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, utc_now(), message_id))
         emit_chat_event(connection, int(current["chat_id"]), "chat", {"action": "message-edited", "message_id": message_id})
         connection.commit()
-        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        row = connection.execute(message_select("m.id = ?"), (user_id, message_id)).fetchone()
+        if not row:
+            return jsonify({"error": "Сообщение не найдено"}), 404
         return jsonify({"message": serialize_message(row, user_id)})
 
     @app.route("/api/messages/<int:message_id>/pin", methods=["PUT", "DELETE"])
@@ -84,7 +89,10 @@ def register_message_actions(
     @csrf_required
     def api_pin_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        connection.execute("BEGIN IMMEDIATE")
         message = _accessible_message(connection, message_id, user_id)
+        if message and message["role"] == "restricted":
+            return restricted_response()
         if not message:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if readonly := feed_write_response(connection, int(message["chat_id"])):
@@ -177,7 +185,10 @@ def register_message_actions(
     @csrf_required
     def api_delete_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        connection.execute("BEGIN IMMEDIATE")
         current = _accessible_message(connection, message_id, user_id)
+        if current and current["role"] == "restricted":
+            return restricted_response()
         if not current or int(current["sender_id"]) != user_id:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if not current["deleted_at"]:
@@ -190,12 +201,14 @@ def register_message_actions(
     @csrf_required
     def api_report_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        connection.execute("BEGIN IMMEDIATE")
         message = connection.execute(
             """
             SELECT messages.id, messages.chat_id, messages.sender_id, messages.body,
                    messages.kind, messages.deleted_at
             FROM messages JOIN chat_members membership ON membership.chat_id = messages.chat_id
-            WHERE messages.id = ? AND membership.user_id = ?
+            WHERE messages.id = ? AND membership.user_id = ? AND messages.id>membership.history_after
               AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
             """,
             (message_id, user_id),
@@ -204,7 +217,6 @@ def register_message_actions(
             return jsonify({"error": "Сообщение не найдено"}), 404
         if int(message["sender_id"]) == user_id or message["kind"] == "system":
             return jsonify({"error": "На это сообщение нельзя пожаловаться"}), 409
-        payload = request.get_json(silent=True) or {}
         reason = str(payload.get("reason", "")).strip().lower()
         details = str(payload.get("details", "")).strip()
         if reason not in {"spam", "scam", "harassment", "other"}:
@@ -237,12 +249,15 @@ def register_message_actions(
     @csrf_required
     def api_toggle_reaction(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        connection.execute("BEGIN IMMEDIATE")
         message = _accessible_message(connection, message_id, user_id)
+        if message and message["role"] == "restricted":
+            return restricted_response()
         if not message or message["deleted_at"]:
             return jsonify({"error": "Сообщение не найдено"}), 404
         if blocked := blocked_response(connection, int(message["chat_id"]), user_id):
             return blocked
-        payload = request.get_json(silent=True) or {}
         emoji = str(payload.get("emoji", ""))
         if emoji not in {"❤️", "👎", "👍", "🌚", "🔥", "🥰", "👏", "😂", "😮", "😢", "🙏", "🎯", "🙌", "🤝", "🗑️"}:
             return jsonify({"error": "Эта реакция недоступна"}), 400
@@ -263,7 +278,9 @@ def register_message_actions(
         emit_chat_event(connection, int(message["chat_id"]), "chat", {"action": "reaction", "message_id": message_id})
         connection.commit()
         start_push_queue(app.config, wake=True)
-        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        row = connection.execute(message_select("m.id = ?"), (user_id, message_id)).fetchone()
+        if not row:
+            return jsonify({"error": "Сообщение не найдено"}), 404
         return jsonify({"message": serialize_message(row, user_id)})
 
     @app.post("/api/messages/<int:message_id>/later")
@@ -271,15 +288,15 @@ def register_message_actions(
     @csrf_required
     def api_postpone_message(message_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        payload = request.get_json(silent=True) or {}
+        connection.execute("BEGIN IMMEDIATE")
         message = _accessible_message(connection, message_id, user_id)
         if not message or message["deleted_at"]:
             return jsonify({"error": "Сообщение не найдено"}), 404
-        payload = request.get_json(silent=True) or {}
         remind_at = normalize_reminder(payload.get("remind_at"))
         if not remind_at:
             return jsonify({"error": "Выберите корректное время напоминания"}), 400
         note = str(payload.get("note", "")).strip()[:500]
-        connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute(
             """SELECT id FROM inbox_items WHERE user_id=? AND chat_id=? AND message_id=?
                AND status IN ('active','later') ORDER BY id DESC LIMIT 1""",
@@ -305,8 +322,8 @@ def register_message_actions(
     @csrf_required
     def api_save_draft(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
+        if denied := write_denial(connection, chat_id, user_id):
+            return denied
         if readonly := feed_write_response(connection, chat_id):
             return readonly
         payload = request.get_json(silent=True) or {}
@@ -319,15 +336,15 @@ def register_message_actions(
         if session_credentials_revoked(connection, user_id):
             connection.rollback()
             return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
-        if not require_membership(connection, chat_id, user_id):
+        if denied := write_denial(connection, chat_id, user_id):
             connection.rollback()
-            return jsonify({"error": "Диалог не найден"}), 404
+            return denied
         if readonly := feed_write_response(connection, chat_id):
             connection.rollback()
             return readonly
         reply_to_id = payload.get("reply_to_id") if isinstance(payload.get("reply_to_id"), int) else None
         reply_quote = str(payload.get("reply_quote") or "")
-        if error := reply_error(connection, chat_id, reply_to_id or None, reply_quote,
+        if error := reply_error(connection, chat_id, reply_to_id or None, reply_quote, user_id=user_id,
                                 missing="Исходное сообщение не найдено"):
             connection.rollback()
             return jsonify({"error": error}), 400
@@ -359,6 +376,9 @@ def register_message_actions(
         if session_credentials_revoked(connection, user_id):
             connection.rollback()
             return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+        if not require_membership(connection, chat_id, user_id):
+            connection.rollback()
+            return jsonify({"error": "Диалог не найден"}), 404
         connection.execute("DELETE FROM drafts WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
         event_cursor = emit_draft_event(connection, user_id, chat_id)
         connection.commit()

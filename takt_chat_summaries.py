@@ -15,14 +15,16 @@ _DECISION = re.compile(r"решил|договор|перенос|утверд|�
 _ACTION = re.compile(r"\?|нужно|пожалуйста|пришл|проверь|ответ|подтверд|сдела", re.I)
 
 
-def extract_chat_summary(connection: sqlite3.Connection, chat_id: int) -> dict[str, Any]:
+def extract_chat_summary(connection: sqlite3.Connection, chat_id: int, user_id: int) -> dict[str, Any]:
     """Summarize the last 120 visible messages of an already authorized chat."""
     rows = connection.execute("""
         SELECT m.id, m.body, m.transcript, m.attachment_id, m.created_at, u.display_name, a.original_name
         FROM messages m JOIN users u ON u.id=m.sender_id
         LEFT JOIN attachments a ON a.id=m.attachment_id
-        WHERE m.chat_id=? AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT 120
-    """, (chat_id,))
+        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=? AND m.id>cm.history_after
+        WHERE m.chat_id=? AND m.deleted_at IS NULL AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+        ORDER BY m.id DESC LIMIT 120
+    """, (user_id, chat_id))
     decisions, actions, files = [], [], []
     source_count = other_count = 0
     # Newest first lets us stop classifying full categories. Still count
@@ -120,6 +122,15 @@ def chat_summary_batch(connection: sqlite3.Connection, chats: list[sqlite3.Row],
 
 def chat_for_user(connection: sqlite3.Connection, row: sqlite3.Row, user_id: int, summaries: dict | None = None) -> dict[str, Any]:
     result = dict(row)
+    if result["kind"] == "group" and not result.get("feed_key"):
+        if "current_role" not in result:
+            membership = connection.execute(
+                "SELECT role AS current_role,history_after FROM chat_members WHERE chat_id=? AND user_id=? AND removed_at IS NULL",
+                (result["id"], user_id),
+            ).fetchone()
+            if membership:
+                result.update(dict(membership))
+        result["read_only"] = result.get("current_role") == "restricted"
     feed = takt_feeds.FEEDS.get(result.get("feed_key"))
     if feed:
         result.update(read_only=True, source_name=feed["source_name"], source_url=feed["source_url"])

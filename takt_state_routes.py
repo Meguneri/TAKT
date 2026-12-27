@@ -32,7 +32,11 @@ def register_state_routes(
         ensure_saved_chat(connection, user_id)
         supports_feeds = request_supports_feeds()
         feeds = takt_feeds.catalog(connection, user_id) if current_app.config["FEEDS_ENABLED"] and supports_feeds else []
-        cursor_row = connection.execute("SELECT COALESCE(MAX(id), 0) AS cursor FROM realtime_events WHERE user_id = ?", (user_id,)).fetchone()
+        cursor_row = connection.execute(
+            """SELECT COALESCE(MAX(id),0) AS cursor,
+                      COALESCE((SELECT deleted_through FROM realtime_offsets WHERE user_id=?),0) AS replay_floor
+               FROM realtime_events WHERE user_id=?""", (user_id, user_id)
+        ).fetchone()
         if current_app.config["DEMO_MODE"]:
             ensure_test_companion(connection, user_id)
         reactivate_due_inbox(connection, user_id)
@@ -41,11 +45,13 @@ def register_state_routes(
         chats = connection.execute(
             """
             SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
-                   cm.role AS current_role,
+                   cm.role AS current_role, cm.history_after,
                    (SELECT COUNT(*) FROM chat_members members WHERE members.chat_id = c.id AND members.removed_at IS NULL) AS member_count,
                    m.id AS last_message_id, m.body AS last_message, m.kind AS last_kind, m.created_at AS updated_at,
                    m.sender_id AS last_sender_id, last_sender.display_name AS last_sender,
-                   m.reply_to_id AS last_reply_to_id, m.reply_quote AS last_reply_quote, last_quoted.body AS last_reply_body,
+                   last_quoted.id AS last_reply_to_id,
+                   CASE WHEN last_quoted.id IS NOT NULL THEN m.reply_quote ELSE '' END AS last_reply_quote,
+                   last_quoted.body AS last_reply_body,
                    last_quoted.deleted_at AS last_reply_deleted_at,
                    last_quoted_sender.display_name AS last_reply_sender,
                    last_sent.id AS last_sent_message_id, last_sent.read_at AS last_sent_read_at,
@@ -53,22 +59,22 @@ def register_state_routes(
                    COALESCE((
                        SELECT COUNT(*) FROM messages unread INDEXED BY idx_messages_chat_id
                        WHERE unread.chat_id = c.id AND unread.sender_id != ? AND unread.deleted_at IS NULL
-                         AND unread.id > COALESCE((
+                         AND unread.id > MAX(cm.history_after, COALESCE((
                              SELECT state.last_read_message_id FROM chat_read_state state
                              WHERE state.user_id = ? AND state.chat_id = c.id
-                         ), 0)
+                         ), 0))
                    ), 0) AS unread_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
+            LEFT JOIN messages m ON m.id = (SELECT id FROM messages INDEXED BY idx_messages_chat_created WHERE chat_id = c.id AND id>cm.history_after AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
             LEFT JOIN messages last_sent ON last_sent.id = (
                 -- Only the publisher can post to an automatic feed.
-                SELECT id FROM messages WHERE (c.feed_key IS NULL OR cm.role = 'admin')
-                  AND chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
+                SELECT id FROM messages INDEXED BY idx_messages_chat_created WHERE (c.feed_key IS NULL OR cm.role = 'admin')
+                  AND chat_id = c.id AND id>cm.history_after AND sender_id = ? AND deleted_at IS NULL
                 ORDER BY created_at DESC, id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
-            LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id
+            LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id AND last_quoted.chat_id=c.id AND last_quoted.id>cm.history_after
             LEFT JOIN users last_quoted_sender ON last_quoted_sender.id = last_quoted.sender_id
             WHERE (? OR c.feed_key IS NULL)
             ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
@@ -85,7 +91,7 @@ def register_state_routes(
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = i.message_id AND m.chat_id = i.chat_id
             LEFT JOIN users sender ON sender.id = m.sender_id
-            WHERE i.user_id = ? AND i.status IN ('active', 'later')
+            WHERE i.user_id = ? AND i.status IN ('active', 'later') AND (i.message_id IS NULL OR i.message_id>cm.history_after)
               AND (? OR c.feed_key IS NULL)
             ORDER BY CASE i.status WHEN 'active' THEN 0 ELSE 1 END, i.created_at DESC, i.id DESC
             """, (user_id, supports_feeds),
@@ -100,7 +106,8 @@ def register_state_routes(
             LEFT JOIN users sender ON sender.id = quoted.sender_id
             WHERE d.user_id = ? AND (? OR c.feed_key IS NULL) AND EXISTS (
               SELECT 1 FROM chat_members cm WHERE cm.chat_id = d.chat_id AND cm.user_id = d.user_id
-                AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+                AND cm.trashed_at IS NULL AND cm.removed_at IS NULL AND cm.role!='restricted'
+                AND (d.reply_to_id IS NULL OR (quoted.chat_id=cm.chat_id AND d.reply_to_id>cm.history_after))
             ) ORDER BY d.updated_at DESC
             """, (user_id, supports_feeds),
         ).fetchall()
@@ -115,6 +122,7 @@ def register_state_routes(
               AND membership.trashed_at IS NULL AND membership.removed_at IS NULL
             JOIN users initiator ON initiator.id = calls.initiator_id
             WHERE (? OR chats.feed_key IS NULL)
+              AND (chats.kind='direct' OR membership.events_after=0 OR calls.created_at>membership.joined_at)
             ORDER BY calls.created_at DESC LIMIT 25
             """, (user_id, supports_feeds),
         ).fetchall()
@@ -178,5 +186,7 @@ def register_state_routes(
             "calls": serialized_calls,
             "incoming_call": incoming_call,
             "session_count": session_count,
+            "receipt": "client-v1",
+            "replay_floor": int(cursor_row["replay_floor"]),
             "event_cursor": int(cursor_row["cursor"] if cursor_row else 0),
         })

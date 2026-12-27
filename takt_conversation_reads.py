@@ -71,7 +71,9 @@ def register_conversation_reads(
         if kind == "links":
             candidates = connection.execute(
                 f"""SELECT m.id, m.body FROM messages m INDEXED BY idx_messages_chat_id JOIN users u ON u.id = m.sender_id
-                    WHERE {where} ORDER BY m.id DESC LIMIT 501""", params,
+                    JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=? AND m.id>cm.history_after
+                    AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+                    WHERE {where} ORDER BY m.id DESC LIMIT 501""", (user_id, *params),
             ).fetchall()
             ids = []
             examined = 0
@@ -87,14 +89,14 @@ def register_conversation_reads(
                 placeholders = ", ".join("?" for _ in ids)
                 page = connection.execute(
                     message_select(f"{bounds} AND m.id IN ({placeholders})") + " ORDER BY m.id DESC",
-                    (*params, *ids),
+                    (user_id, *params, *ids),
                 ).fetchall()
             return conversation_response({
                 "messages": [serialize_message(row, user_id) for row in page],
                 "next_before": int(candidates[examined - 1]["id"]) if examined < len(candidates) else None,
             })
         rows = connection.execute(
-            message_select(where) + " ORDER BY m.id DESC LIMIT ?", (*params, limit + 1),
+            message_select(where) + " ORDER BY m.id DESC LIMIT ?", (user_id, *params, limit + 1),
         ).fetchall()
         page = rows[:limit]
         return conversation_response({
@@ -114,8 +116,15 @@ def register_conversation_reads(
     @login_required
     def api_messages(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
+        # Read markers and their bounds must refer to the same membership.
+        connection.execute("BEGIN IMMEDIATE" if request.args.get("read") == "1" else "BEGIN")
+        membership = connection.execute(
+            """SELECT history_after FROM chat_members WHERE chat_id=? AND user_id=?
+               AND trashed_at IS NULL AND removed_at IS NULL""", (chat_id, user_id)
+        ).fetchone()
+        if not membership:
             return jsonify({"error": "Диалог не найден"}), 404
+        floor = int(membership["history_after"])
         try:
             focus_id = int(request.args.get("focus", "0"))
             before_id = int(request.args.get("before", "0"))
@@ -135,7 +144,7 @@ def register_conversation_reads(
         except ValueError:
             return jsonify({"error": "Некорректное сообщение"}), 400
         if focus_id and not connection.execute(
-            "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL", (focus_id, chat_id)
+            "SELECT 1 FROM messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL AND id>?", (focus_id, chat_id, floor)
         ).fetchone():
             return jsonify({"error": "Сообщение больше недоступно"}), 404
         if request.args.get("read") == "1" and not focus_id and not before_id:
@@ -148,15 +157,17 @@ def register_conversation_reads(
             previous_read = connection.execute(
                 "SELECT last_read_message_id FROM chat_read_state WHERE user_id = ? AND chat_id = ?", (user_id, chat_id)
             ).fetchone()
-            latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()
+            latest = connection.execute("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ? AND id>?", (chat_id, floor)).fetchone()
             read_through = min(read_through, int(latest["id"])) if read_through is not None else int(latest["id"])
+            if read_through <= floor:
+                read_through = 0
             newly_delivered = connection.execute(
-                "SELECT created_at FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND id <= ? AND sender_id != ? AND delivered_at IS NULL",
-                (chat_id, read_through, user_id),
+                "SELECT created_at FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND id <= ? AND id>? AND sender_id != ? AND delivered_at IS NULL",
+                (chat_id, read_through, floor, user_id),
             ).fetchall()
             connection.execute(
-                "UPDATE messages INDEXED BY idx_messages_chat_id SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND sender_id != ? AND read_at IS NULL",
-                (read_at, read_at, chat_id, read_through, user_id),
+                "UPDATE messages INDEXED BY idx_messages_chat_id SET delivered_at = COALESCE(delivered_at, ?), read_at = COALESCE(read_at, ?) WHERE chat_id = ? AND id <= ? AND id>? AND sender_id != ? AND read_at IS NULL",
+                (read_at, read_at, chat_id, read_through, floor, user_id),
             )
             record_delivery_latency_batch(connection, [message["created_at"] for message in newly_delivered], read_at)
             connection.execute(
@@ -182,15 +193,22 @@ def register_conversation_reads(
                 schedule_notification_read_sync(current_app.config, user_id, chat_id, read_through)
             if request.args.get("ack") == "1" and through_value is not None and not after_id:
                 return conversation_response({"ok": True})
-        chat = connection.execute("SELECT id, title, kind, avatar, accent, muted, saved_owner_id, feed_key FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        chat = connection.execute(
+            """SELECT c.id, c.title, c.kind, c.avatar, c.accent, c.muted, c.saved_owner_id, c.feed_key,
+                      cm.role AS current_role,cm.history_after
+               FROM chats c JOIN chat_members cm ON c.id=cm.chat_id WHERE c.id=? AND cm.user_id=?
+               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL""", (chat_id, user_id)
+        ).fetchone()
+        if not chat:
+            return jsonify({"error": "Диалог не найден"}), 404
         bounds = "m.chat_id = ? AND m.deleted_at IS NULL"
         next_before = next_after = None
         if focus_id:
             older = connection.execute(
-                message_select(f"{bounds} AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 32", (chat_id, focus_id),
+                message_select(f"{bounds} AND m.id <= ?") + " ORDER BY m.id DESC LIMIT 32", (user_id, chat_id, focus_id),
             ).fetchall()
             newer = connection.execute(
-                message_select(f"{bounds} AND m.id > ?") + " ORDER BY m.id LIMIT 31", (chat_id, focus_id),
+                message_select(f"{bounds} AND m.id > ?") + " ORDER BY m.id LIMIT 31", (user_id, chat_id, focus_id),
             ).fetchall()
             rows = older[:31][::-1] + newer[:30]
             if len(older) > 31:
@@ -203,7 +221,7 @@ def register_conversation_reads(
             # latest page without building or transferring an unusable delta.
             available = connection.execute(
                 "SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?",
-                (chat_id, after_id, page_limit + 1),
+                (chat_id, max(after_id, floor), page_limit + 1),
             ).fetchall() if complete_only else []
             if len(available) > page_limit:
                 rows = []
@@ -211,15 +229,15 @@ def register_conversation_reads(
             else:
                 ahead = connection.execute(
                     message_select(f"{bounds} AND m.id > ?") + " ORDER BY m.id LIMIT ?",
-                    (chat_id, after_id, page_limit + 1),
+                    (user_id, chat_id, after_id, page_limit + 1),
                 ).fetchall()
                 more = len(ahead) > page_limit
                 rows = [] if complete_only and more else ahead[:page_limit]
                 if more:
                     next_after = int(ahead[page_limit - 1]["id"])
             if rows and connection.execute(
-                "SELECT 1 FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND deleted_at IS NULL AND id < ? LIMIT 1",
-                (chat_id, rows[0]["id"]),
+                "SELECT 1 FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = ? AND deleted_at IS NULL AND id < ? AND id>? LIMIT 1",
+                (chat_id, rows[0]["id"], floor),
             ).fetchone():
                 next_before = int(rows[0]["id"])
         else:
@@ -228,7 +246,7 @@ def register_conversation_reads(
                 bounds += " AND m.id < ?"
                 params = (chat_id, before_id, page_limit + 1)
             latest = connection.execute(
-                message_select(bounds) + " ORDER BY m.id DESC LIMIT ?", params,
+                message_select(bounds) + " ORDER BY m.id DESC LIMIT ?", (user_id, *params),
             ).fetchall()
             rows = latest[:page_limit][::-1]
             if len(latest) > page_limit:

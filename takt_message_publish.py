@@ -6,14 +6,14 @@ import sqlite3
 from flask import Flask, Response, jsonify, request
 
 import takt_hero_packs
-from takt_chat_access import blocked_response, feed_write_response, require_membership
+from takt_chat_access import blocked_response, feed_write_response, write_denial
 from takt_message_content import MESSAGE_TEXT_MAX_CHARACTERS, provider_media_body
 from takt_message_rows import message_select, reply_error, serialize_message
 
 
 def _denial(connection, chat_id, user_id, missing="Диалог не найден"):
-    if not require_membership(connection, chat_id, user_id):
-        return jsonify({"error": missing}), 404
+    if denied := write_denial(connection, chat_id, user_id, missing):
+        return denied
     return feed_write_response(connection, chat_id) or blocked_response(connection, chat_id, user_id)
 
 
@@ -26,8 +26,10 @@ def _duplicate(connection, user_id, client_id, *, forward=False):
     ).fetchone()
     if not stored:
         return None
-    row = connection.execute(message_select("m.id=?"), (stored["id"],)).fetchone()
+    row = connection.execute(message_select("m.id=?"), (user_id, stored["id"])).fetchone()
     connection.rollback()
+    if not row:
+        return jsonify({"error": "Сообщение не найдено"}), 404
     result = {"message": serialize_message(row, user_id), "duplicate": True}
     if not forward:
         result["reply"] = None
@@ -61,12 +63,16 @@ def register_message_publication(
         connection.commit()
         if companion_id is None:
             schedule_push_for_message(app.config, chat_id, message_id, user_id)
-            row = connection.execute(message_select("m.id=?"), (message_id,)).fetchone()
+            row = connection.execute(message_select("m.id=?"), (user_id, message_id)).fetchone()
+            if not row:
+                return jsonify({"error": "Сообщение не найдено"}), 404
             reply = None
         else:
-            rows = connection.execute(message_select("m.id IN (?,?)"), (message_id, companion_id))
+            rows = connection.execute(message_select("m.id IN (?,?)"), (user_id, message_id, companion_id))
             messages = {row["id"]: row for row in rows}
-            row, reply = messages[message_id], messages.get(companion_id)
+            row, reply = messages.get(message_id), messages.get(companion_id)
+            if not row:
+                return jsonify({"error": "Сообщение не найдено"}), 404
         result = {"message": serialize_message(row, user_id), "duplicate": False}
         if not forward:
             result["reply"] = serialize_message(reply, user_id) if reply else None
@@ -77,7 +83,7 @@ def register_message_publication(
             return denied
         if duplicate := _duplicate(connection, user_id, client_id):
             return duplicate
-        if error := reply_error(connection, chat_id, reply_to_id, reply_quote,
+        if error := reply_error(connection, chat_id, reply_to_id, reply_quote, user_id=user_id,
                                 missing="Исходное сообщение не найдено в этом чате"):
             connection.rollback()
             return jsonify({"error": error}), 400
@@ -127,7 +133,7 @@ def register_message_publication(
             """
             SELECT m.body, m.kind, m.attachment_id, m.transcript FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id
             WHERE m.id = ? AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-              AND m.deleted_at IS NULL AND m.kind != 'system'
+              AND m.deleted_at IS NULL AND m.kind != 'system' AND m.id>cm.history_after
             """,
             (message_id, user_id),
         ).fetchone()
@@ -146,7 +152,7 @@ def register_message_publication(
             (target_chat_id, user_id, user_id, message_id),
         ).fetchone()
         if previous:
-            row = connection.execute(message_select("m.id=?"), (previous["id"],)).fetchone()
+            row = connection.execute(message_select("m.id=?"), (user_id, previous["id"])).fetchone()
             connection.rollback()
             return jsonify({"message": serialize_message(row, user_id), "duplicate": True})
         created_at = utc_now()

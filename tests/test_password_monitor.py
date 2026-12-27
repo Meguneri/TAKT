@@ -180,7 +180,7 @@ def test_upgrade_preserves_existing_warning_and_next_password_login_activates(tm
         db.execute('PRAGMA user_version=45')
         db.execute('DELETE FROM schema_migrations WHERE version>=46')
     upgraded = make_test_app(tmp_path, DEMO_MODE=False, BREACH_CHECK=True, BACKUP_FOLDER=str(tmp_path/'backups'))
-    assert list((tmp_path/'backups').glob('pre-migration-v45-to-v47-*.sqlite3'))
+    assert list((tmp_path/'backups').glob('pre-migration-v45-to-v48-*.sqlite3'))
     with upgraded.app_context():
         db = app.get_db()
         uid = db.execute('SELECT id FROM users WHERE username=?', (USER['username'],)).fetchone()[0]

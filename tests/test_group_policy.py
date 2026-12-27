@@ -1,0 +1,212 @@
+"""Access checks for the VPS group policy, including legacy clients and re-entry."""
+import io
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+import app as module
+from test_app import image_bytes, make_test_app
+
+
+def user(app, username):
+    client = app.test_client()
+    response = client.post("/api/auth/register", json={
+        "display_name": username.capitalize(), "username": username, "password": "strong-test-password",
+    })
+    assert response.status_code == 201
+    client.environ_base["HTTP_X_CSRF_TOKEN"] = response.json["csrf_token"]
+    with client.session_transaction() as session:
+        client.uid = session["user_id"]
+    return client
+
+
+@pytest.fixture
+def group(tmp_path):
+    app = make_test_app(tmp_path, DEMO_MODE=False)
+    owner, peer, newcomer = (user(app, username) for username in ("creator", "second", "third"))
+    chat = owner.post("/api/chats", json={"kind": "group", "title": "Private", "usernames": ["second"]}).json["chat"]
+    return owner, peer, newcomer, f"/api/chats/{chat['id']}"
+
+
+def invite(owner, path):
+    return "/api/invites/" + owner.post(path + "/invites").json["token"] + "/join"
+
+
+def test_owner_protected_transfer_members_and_idempotent_invites(group):
+    owner, peer, newcomer, path = group
+    members = path + "/members"
+    assert owner.get(members).json["group_policy"] == {
+        "owner_id": owner.uid, "history": "full", "approval_required": False,
+    }
+    assert peer.post(path + "/transfer", json={"user_id": peer.uid}).status_code == 403
+    assert owner.patch(f"{members}/{peer.uid}", json={"role": "admin"}).status_code == 200
+    assert peer.patch(path + "/group-policy", json={"history": "from_join"}).status_code == 403
+    assert peer.patch(f"{members}/{owner.uid}", json={"role": "member"}).status_code == 403
+    assert peer.delete(f"{members}/{owner.uid}").status_code == 403
+    for username in ("creator", "second"):
+        added = peer.post(members, json={"username": username})
+        assert added.status_code == 200
+        assert {item["role"] for item in added.json["members"]} == {"admin"}
+    url = invite(peer, path)
+    assert newcomer.post(url).status_code == 200
+    assert newcomer.post(url).status_code == 200
+    assert owner.get(path + "/moderation").json["invites"][0]["use_count"] == 1
+    assert owner.delete(f"{members}/{newcomer.uid}").status_code == 200
+    assert newcomer.post(url).status_code == 403
+    assert newcomer.get(members).status_code == 404
+    assert owner.post(path + "/transfer", json={"user_id": newcomer.uid}).status_code == 404
+    assert owner.post(members, json={"username": "third"}).status_code == 200
+    assert newcomer.get(members).status_code == 200
+    transferred = owner.post(path + "/transfer", json={"user_id": newcomer.uid})
+    assert transferred.json["group_policy"]["owner_id"] == newcomer.uid
+    assert transferred.json["current_role"] == "admin"
+    assert newcomer.get(members).json["current_role"] == "admin"
+    assert owner.delete(f"{members}/{newcomer.uid}").status_code == 403
+    assert newcomer.delete(f"{members}/{newcomer.uid}").status_code == 200
+    assert owner.get(members).json["group_policy"]["owner_id"] == owner.uid
+
+
+def test_pending_join_authorized_once_and_stale_decisions_rejected(group):
+    owner, peer, newcomer, path = group
+    assert owner.patch(path + "/group-policy", json={"approval_required": "false"}).status_code == 400
+    assert owner.patch(path + "/group-policy", json={"history": "unknown"}).status_code == 400
+    assert owner.patch(path + "/group-policy", json={"approval_required": True}).status_code == 200
+    url = invite(owner, path)
+    for _ in range(2):
+        pending = newcomer.post(url)
+        assert pending.status_code == 202 and pending.json == {"pending": True}
+        assert newcomer.get(path + "/messages").status_code == 404
+    queue = owner.get(path + "/moderation").json
+    assert len(queue["requests"]) == 1 and queue["requests"][0]["username"] == "third"
+    assert queue["invites"][0]["use_count"] == 0
+    request = f"{path}/requests/{queue['requests'][0]['id']}"
+    assert peer.patch(request, json={"action": "approve"}).status_code == 403
+    assert owner.patch(request, json={"action": "decline"}).status_code == 200
+    assert newcomer.post(url).status_code == 202
+    assert owner.patch(request, json={"action": "approve"}).status_code == 404
+    request = f"{path}/requests/{owner.get(path + '/moderation').json['requests'][0]['id']}"
+    assert owner.delete(f"{path}/invites/{queue['invites'][0]['token']}").status_code == 200
+    assert owner.get(path + "/moderation").json["requests"] == []
+    assert owner.patch(request, json={"action": "approve"}).status_code == 404
+    assert newcomer.post(invite(owner, path)).status_code == 202
+    request = f"{path}/requests/{owner.get(path + '/moderation').json['requests'][0]['id']}"
+    assert owner.patch(request, json={"action": "approve"}).status_code == 200
+    assert newcomer.get(path + "/members").status_code == 200
+    assert owner.get(path + "/moderation").json["requests"] == []
+    assert sum(item["use_count"] for item in owner.get(path + "/moderation").json["invites"]) == 1
+
+
+def test_restricted_cannot_publish_or_recover_role_on_any_device(group):
+    owner, peer, _, path = group
+    other = peer.application.test_client()
+    login = other.post("/api/auth/login", json={"username": "second", "password": "strong-test-password"})
+    other.environ_base["HTTP_X_CSRF_TOKEN"] = login.json["csrf_token"]
+    message = peer.post(path + "/messages", json={"body": "Earlier"}).json["message"]
+    ref = f"/api/messages/{message['id']}"
+    assert other.put(path + "/draft", json={"body": "queued"}).status_code == 200
+    url = invite(owner, path)
+    assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "restricted"}).status_code == 200
+    assert other.post(url).json["chat"]["current_role"] == "restricted"
+    assert owner.post(path + "/members", json={"username": "second"}).status_code == 200
+    for client in (peer, other):
+        state = client.get("/api/state").json
+        chat = next(chat for chat in state["chats"] if chat["title"] == "Private")
+        assert chat["read_only"] and chat["current_role"] == "restricted"
+        assert all(d["chat_id"] != chat["id"] for d in state["drafts"])
+        assert client.get(path + "/messages").json["messages"][0]["body"] == "Earlier"
+        for method, endpoint, payload in (
+            ("POST", path + "/messages", {"body": "denied"}),
+            ("POST", path + "/typing", {"typing": True}),
+            ("PUT", path + "/draft", {"body": "draft"}),
+            ("POST", path + "/calls", {"mode": "audio"}),
+            ("PATCH", ref, {"body": "edit"}),
+            ("PUT", ref + "/reactions", {"emoji": "👍"}),
+            ("PUT", ref + "/pin", {}),
+            ("POST", ref + "/forward", {"chat_id": chat["id"]}),
+            ("DELETE", ref, {}),
+        ):
+            response = client.open(endpoint, method=method, json=payload)
+            assert response.status_code in (403, 404), (method, endpoint, response.status_code, response.json)
+        assert client.post(path + "/attachments", data={"file": (io.BytesIO(image_bytes()), "image.png")}).status_code in (403, 404)
+    assert peer.delete(f"{path}/members/{peer.uid}").status_code == 200
+    assert peer.post(url).json["chat"]["current_role"] == "restricted"
+    assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "member"}).status_code == 200
+    assert other.post(path + "/messages", json={"body": "ok"}).status_code == 201
+
+
+def test_history_policy_covers_previous_replies_search_attachments_and_reentry(group):
+    owner, peer, newcomer, path = group
+    chat_id = int(path.rsplit("/", 1)[-1])
+    marker = "historysecrettoken"
+    previous = owner.post(path + "/messages", json={"body": marker + " https://example.org"}).json["message"]
+    ref = f"/api/messages/{previous['id']}"
+    assert owner.put(ref + "/pin").status_code == 200
+    def upload_once():
+        return owner.post(path + "/attachments", data={"file": (io.BytesIO(image_bytes()), "image.png"),
+                                                        "client_id": "history-media"})
+    upload = upload_once()
+    retry = upload_once()
+    assert retry.status_code == 200 and retry.json["duplicate"]
+    assert retry.json["message"]["id"] == upload.json["message"]["id"]
+    media = f"/api/attachments/{upload.json['message']['attachment']['id']}"
+    policy = owner.patch(path + "/group-policy", json={"history": "from_join"})
+    assert policy.status_code == 200
+    url = invite(owner, path)
+    assert newcomer.post(url).status_code == 200
+    assert len(peer.get(path + "/messages").json["messages"]) == 2
+    assert peer.get(media).status_code == 200
+    assert newcomer.get(media).status_code == 404
+    assert newcomer.get(path + "/messages").json["messages"] == []
+    assert newcomer.get(path + "/messages?focus=" + str(previous["id"])).status_code == 404
+    assert newcomer.get(path + "/pinned").json["pinned_messages"] == []
+    for kind in ("media", "links"):
+        assert newcomer.get(path + "/shared?kind=" + kind).json["messages"] == []
+    assert newcomer.get("/api/search?q=" + marker).json["results"] == []
+    assert newcomer.post(ref + "/forward", json={"chat_id": chat_id}).status_code == 404
+    assert newcomer.put(ref + "/reactions", json={"emoji": "❤️"}).status_code == 404
+    assert newcomer.post(path + "/messages", json={"body": "new", "reply_to_id": previous["id"]}).status_code == 400
+    assert newcomer.put(path + "/draft", json={"body": "draft", "reply_to_id": previous["id"]}).status_code == 400
+    reply = owner.post(path + "/messages", json={"body": "visible", "reply_to_id": previous["id"], "reply_quote": marker})
+    assert reply.status_code == 201
+    assert owner.patch(path + "/group-policy", json={"history": "full"}).status_code == 200
+    for route in (path + "/messages", "/api/state", "/api/search?q=visible", "/api/export", "/api/events?wait=0"):
+        response = newcomer.get(route)
+        assert response.status_code == 200 and marker not in response.get_data(as_text=True), route
+    assert [m["body"] for m in newcomer.get(path + "/messages").json["messages"]] == ["visible"]
+    assert newcomer.delete(f"{path}/members/{newcomer.uid}").status_code == 200
+    assert newcomer.get(path + "/messages").status_code == 404
+    assert newcomer.post(url).status_code == 200
+    assert len(newcomer.get(path + "/messages").json["messages"]) == 3
+
+
+def test_account_retirement_reassigns_owner_without_leaving_valid_links(group):
+    owner, peer, newcomer, path = group
+    old_link = invite(owner, path)
+    retirement = {"current_password": "strong-test-password", "confirmation": "creator"}
+    assert owner.delete("/api/account", json=retirement).status_code == 409
+    assert owner.patch(f"{path}/members/{peer.uid}", json={"role": "admin"}).status_code == 200
+    assert owner.delete("/api/account", json=retirement).status_code == 200
+    assert peer.get(path + "/members").json["group_policy"]["owner_id"] == peer.uid
+    assert newcomer.post(old_link).status_code == 404
+    assert newcomer.post(invite(peer, path)).status_code == 200
+
+
+def test_concurrent_invite_joins_fill_only_one_remaining_place(group):
+    owner, peer, newcomer, path = group
+    other = user(owner.application, "fourth")
+    chat_id = int(path.rsplit("/", 1)[-1])
+    with owner.application.app_context():
+        db = module.get_db()
+        for index in range(98):
+            cursor = db.execute("INSERT INTO users(username,display_name,avatar,created_at) VALUES(?, 'User','U','now')",
+                                (f"member{index}",))
+            db.execute("INSERT INTO chat_members(chat_id,user_id,removed_at) VALUES(?,?,?)",
+                       (chat_id, cursor.lastrowid, "now" if index == 0 else None))
+        db.commit()
+    url = invite(owner, path)
+    with ThreadPoolExecutor(2) as pool:
+        statuses = list(pool.map(lambda client: client.post(url).status_code, (newcomer, other)))
+    assert sorted(statuses) == [200, 409]
+    assert peer.post(url).status_code == 200
+    assert owner.get(path + "/moderation").json["invites"][0]["use_count"] == 1
+    assert len(owner.get(path + "/members").json["members"]) == 100

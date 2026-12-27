@@ -14,12 +14,31 @@ def require_membership(connection: sqlite3.Connection, chat_id: int, user_id: in
     ).fetchone() is not None
 
 
+def require_write(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
+    return connection.execute(
+        """SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=? AND role!='restricted'
+           AND trashed_at IS NULL AND removed_at IS NULL""", (chat_id, user_id)
+    ).fetchone() is not None
+
+
+def restricted_response() -> tuple[Response, int]:
+    return jsonify({"error": "В этой группе вам доступно только чтение", "code": "CHAT_RESTRICTED"}), 403
+
+
+def write_denial(connection, chat_id, user_id, missing="Диалог не найден"):
+    if require_write(connection, chat_id, user_id):
+        return None
+    if require_membership(connection, chat_id, user_id):
+        return restricted_response()
+    return jsonify({"error": missing}), 404
+
+
 def require_group_admin(connection: sqlite3.Connection, chat_id: int, user_id: int) -> bool:
     return connection.execute(
         """
         SELECT 1 FROM chat_members members JOIN chats ON chats.id = members.chat_id
         WHERE members.chat_id = ? AND members.user_id = ? AND members.role = 'admin'
-          AND members.trashed_at IS NULL AND members.removed_at IS NULL AND chats.kind = 'group'
+          AND members.trashed_at IS NULL AND members.removed_at IS NULL AND chats.kind = 'group' AND chats.feed_key IS NULL
         """,
         (chat_id, user_id),
     ).fetchone() is not None

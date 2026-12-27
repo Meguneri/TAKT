@@ -6,6 +6,8 @@ from pathlib import Path
 from flask import Flask, Response, current_app, jsonify, make_response, request, send_file
 from werkzeug.utils import secure_filename
 
+from takt_chat_access import write_denial
+from takt_message_rows import reply_error
 from takt_media import (
     MAX_PREVIEW_BYTES,
     attachment_playback,
@@ -40,15 +42,15 @@ VISIBLE_ATTACHMENT = """
         JOIN messages m ON m.id = ma.message_id
         JOIN chat_members cm ON cm.chat_id = m.chat_id
         WHERE ma.attachment_id = a.id AND m.deleted_at IS NULL
-          AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
+          AND cm.user_id = ? AND cm.trashed_at IS NULL AND cm.removed_at IS NULL AND m.id>cm.history_after
     )
 """
 
 
 def register_attachment_routes(
     app: Flask, *, login_required, csrf_required, current_user_id, get_db,
-    require_membership, feed_write_response, blocked_response, session_credentials_revoked,
-    reply_quote_matches, message_select, serialize_message, utc_now, save_uploaded_file_once,
+    feed_write_response, blocked_response, session_credentials_revoked,
+    message_select, serialize_message, utc_now, save_uploaded_file_once,
     unlink_if_available, respond_as_test_companion, notify_chat_members, enqueue_message_push,
     emit_chat_event, schedule_push_for_message,
     message_text_limit: int, album_limit: int,
@@ -58,8 +60,8 @@ def register_attachment_routes(
     @csrf_required
     def api_upload_attachment(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
-        if not require_membership(connection, chat_id, user_id):
-            return jsonify({"error": "Диалог не найден"}), 404
+        if denied := write_denial(connection, chat_id, user_id):
+            return denied
         if readonly := feed_write_response(connection, chat_id):
             return readonly
         if blocked := blocked_response(connection, chat_id, user_id):
@@ -75,14 +77,9 @@ def register_attachment_routes(
             reply_to_id = int(reply_value) if reply_value else None
         except ValueError:
             return jsonify({"error": "Некорректное исходное сообщение"}), 400
-        if reply_to_id is not None:
-            reply = connection.execute("SELECT chat_id, body FROM messages WHERE id = ? AND deleted_at IS NULL", (reply_to_id,)).fetchone()
-            if not reply or int(reply["chat_id"]) != chat_id:
-                return jsonify({"error": "Исходное сообщение не найдено в этом чате"}), 400
-            if len(reply_quote) > message_text_limit or (reply_quote and not reply_quote_matches(reply["body"], reply_quote)):
-                return jsonify({"error": "Цитата не совпадает с исходным сообщением"}), 400
-        elif reply_quote:
-            return jsonify({"error": "Для цитаты нужно исходное сообщение"}), 400
+        if error := reply_error(connection, chat_id, reply_to_id, reply_quote, user_id=user_id,
+                                missing="Исходное сообщение не найдено в этом чате"):
+            return jsonify({"error": error}), 400
         try:
             attachment_position = int(request.form.get("position", 0))
             attachment_total = int(request.form.get("total", 1))
@@ -113,7 +110,7 @@ def register_attachment_routes(
             if existing_attachment:
                 existing = connection.execute(
                     message_select("m.id = (SELECT message_id FROM message_attachments WHERE attachment_id = ? LIMIT 1)"),
-                    (int(existing_attachment["id"]),),
+                    (user_id, int(existing_attachment["id"])),
                 ).fetchone()
                 if existing:
                     if existing["chat_id"] != chat_id or existing["client_id"] != message_client_id:
@@ -204,8 +201,11 @@ def register_attachment_routes(
 
         if retired or session_credentials_revoked(connection, user_id):
             return abort_upload((jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401))
-        if not require_membership(connection, chat_id, user_id):
-            return abort_upload((jsonify({"error": "Диалог не найден"}), 404))
+        if denied := write_denial(connection, chat_id, user_id):
+            return abort_upload(denied)
+        if error := reply_error(connection, chat_id, reply_to_id, reply_quote, user_id=user_id,
+                                missing="Исходное сообщение не найдено в этом чате"):
+            return abort_upload((jsonify({"error": error}), 400))
         if readonly := feed_write_response(connection, chat_id):
             return abort_upload(readonly)
         if blocked := blocked_response(connection, chat_id, user_id):
@@ -228,13 +228,24 @@ def register_attachment_routes(
         attachment_id = int(attachment_cursor.lastrowid) if attachment_cursor.rowcount else 0
         if not attachment_cursor.rowcount and client_id:
             stored_attachment = connection.execute(
-                "SELECT id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
+                "SELECT id,chat_id FROM attachments WHERE uploader_id = ? AND client_id = ?", (user_id, client_id)
             ).fetchone()
+            if not stored_attachment or stored_attachment["chat_id"] != chat_id:
+                return abort_upload(group_conflict())
             attachment_id = int(stored_attachment["id"])
+            if connection.execute(
+                """SELECT 1 FROM message_attachments ma JOIN messages m ON m.id=ma.message_id
+                   JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+                   WHERE ma.attachment_id=? AND m.chat_id=? AND m.id<=cm.history_after""",
+                (user_id, attachment_id, chat_id),
+            ).fetchone():
+                return abort_upload(group_conflict())
         stored_message = connection.execute(
-            "SELECT id, chat_id FROM messages WHERE sender_id = ? AND client_id = ?", (user_id, message_client_id)
+            """SELECT m.id,m.chat_id,cm.history_after FROM messages m
+               LEFT JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=m.sender_id
+               WHERE m.sender_id=? AND m.client_id=?""", (user_id, message_client_id)
         ).fetchone() if message_client_id else None
-        if stored_message and int(stored_message["chat_id"]) != chat_id:
+        if stored_message and (stored_message["chat_id"] != chat_id or stored_message["id"] <= stored_message["history_after"]):
             return abort_upload(group_conflict())
         if attachment_total > 1 and (group or not stored_message):
             staged = connection.execute(
@@ -261,7 +272,7 @@ def register_attachment_routes(
             # A staged part alone has no message to serialize. The trigger
             # publishes it only with the last part, under this same write lock.
             row = connection.execute(
-                message_select("m.sender_id=? AND m.client_id=?"), (user_id, message_client_id),
+                message_select("m.sender_id=? AND m.client_id=?"), (user_id, user_id, message_client_id),
             ).fetchone() if message_created or stored_message is not None else None
             if message_created:
                 message_id = int(row["id"])
@@ -312,7 +323,9 @@ def register_attachment_routes(
         warm_video_playback(target, content_type)
         if message_created:
             schedule_push_for_message(current_app.config, chat_id, message_id, user_id)
-        row = connection.execute(message_select("m.id = ?"), (message_id,)).fetchone()
+        row = connection.execute(message_select("m.id = ?"), (user_id, message_id)).fetchone()
+        if not row:
+            return jsonify({"error": "Сообщение не найдено"}), 404
         return jsonify({"message": serialize_message(row, user_id), "duplicate": not bool(attachment_cursor.rowcount)}), 201 if attachment_cursor.rowcount else 200
 
     @app.get("/api/attachments/<int:attachment_id>")
