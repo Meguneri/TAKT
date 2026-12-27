@@ -188,6 +188,42 @@
 .member-add input { min-width: 0; flex: 1; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--text); background: var(--surface-solid); }
 .member-add button { padding: 0 13px; border: 0; border-radius: 11px; color: white; background: var(--blue); cursor: pointer; font-weight: 700; }
 .group-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 15px; }
+.group-shell .dialog-header > div { min-width: 0; overflow-wrap: anywhere; }
+.group-shell .dialog-header > button { flex-shrink: 0; }
+.group-shell .member-controls { scroll-margin-block: 12px; }
+.group-shell :is(.member-list, .member-row, .group-policy, .join-requests, .join-request, .invite-list, .moderation-list) { min-width: 0; overflow-wrap: anywhere; }
+.group-shell .member-list { grid-template-columns: minmax(0, 1fr); margin-top: 14px; }
+.group-shell .member-row { flex-wrap: wrap; }
+.group-shell .member-row > .avatar { flex: 0 0 36px; width: 36px; height: 36px; }
+.group-shell .member-row > div:not(.avatar, .member-controls) { flex: 1 1 7rem; }
+.group-shell .member-row > .member-controls { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 6px; }
+.group-shell .member-controls button { flex: 1 1 auto; }
+.group-shell :is(.member-row, .member-add, .group-actions, .join-request) button { min-height: 36px; font-size: var(--font-caption); }
+.group-shell .member-row button[aria-expanded="true"] { background: var(--blue); color: white; }
+.group-policy, .join-requests { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; font-size: var(--font-ui); }
+.group-policy summary, .policy-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 11px 13px; cursor: pointer; }
+.group-policy summary::-webkit-details-marker { display: none; }
+.group-policy summary::after { content: ""; grid-area: 1 / 2 / 3; width: 7px; height: 7px; margin-right: 5px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+.group-policy[open] summary::after { transform: rotate(225deg); }
+.policy-option { border-top: 1px solid var(--line); }
+.policy-option input { width: 21px; height: 21px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.group-shell :is(.group-policy, .join-request) small { display: block; margin-top: 3px; color: var(--muted); font-size: var(--font-caption); line-height: 1.4; }
+.join-requests { display: grid; gap: 10px; padding: 12px; background: var(--soft-blue); }
+.join-request { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.join-request > div { flex: 1 1 160px; }
+.join-request button { border: 1px solid var(--line); cursor: pointer; padding: 6px 10px; border-radius: 9px; background: var(--surface-solid); color: var(--text); font-weight: 700; }
+.join-request .approve { background: var(--blue); color: white; }
+@media (max-width: 640px), (pointer: coarse) {
+  .group-shell :is(.member-row, .member-add, .group-actions, .join-request) button { min-height: 44px; }
+  .group-shell .member-row { gap: 7px; }
+  .group-shell .member-row > div:not(.avatar, .member-controls) { flex-basis: 5rem; }
+  .group-shell .member-controls button { flex-basis: 100%; }
+  .join-request > div { flex-basis: 100%; }
+  .join-request button { flex: 1 1 auto; }
+}
+@media (max-width: 380px) {
+  .group-shell .member-add { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
 .group-moderation { display: grid; gap: 16px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
 .group-moderation > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .group-moderation > header > div { min-width: 0; display: grid; gap: 3px; }

@@ -21,5 +21,7 @@ export async function verifyMessengerStyles() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await writeFile(output, await assembleMessengerStyles());
+  if (process.argv.length === 2) await writeFile(output, await assembleMessengerStyles());
+  else if (process.argv.length === 3 && process.argv[2] === '--check') await verifyMessengerStyles();
+  else throw new Error('Usage: node scripts/build-messenger-css.mjs [--check]');
 }
