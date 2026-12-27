@@ -339,6 +339,7 @@
 "На этом Mac уже есть приватное хранилище." = "A private vault already exists on this Mac.";
 "Нажмите на цитату" = "Click the quote";
 "Назад" = "Back";
+"Назад к материалам" = "Back to shared items";
 "Название" = "Title";
 "Название архива" = "Archive name";
 "Название группы" = "Group name";
@@ -563,6 +564,7 @@
 "Повторите фразу" = "Repeat passphrase";
 "Повторить" = "Retry";
 "Повторить доставку состава" = "Resend membership updates";
+"Повторить сохранение" = "Retry saving";
 "Подготовить запрос" = "Prepare request";
 "Подготовка записи…" = "Preparing recording…";
 "Поддержка" = "Support";
