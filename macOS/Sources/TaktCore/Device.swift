@@ -77,6 +77,11 @@ public extension NotificationPolicy {
     static func acceptsRecipient(_ recipient:Int, account:Int?, signingIn:Bool) -> Bool {
         !signingIn && recipient > 0 && recipient == account
     }
+    static func testIdentifier(for account:Int) -> String { "takt-notification-test-\(account)" }
+    static func acceptsTest(_ identifier:String, account:Int?, signingIn:Bool, enabled:Bool) -> Bool {
+        guard let account, account > 0, enabled, !signingIn else { return false }
+        return identifier == testIdentifier(for:account)
+    }
 }
 
 public extension TaktAPI {

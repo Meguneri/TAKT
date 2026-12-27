@@ -33,6 +33,7 @@ struct AdminPanel:View {
     @State private var issue = ""
     @State private var token = UUID()
     @State private var refresh = UUID()
+    @State private var edits:[String:AdminEdit] = [:]
     private var requestKey:String { page.rawValue+"-"+kind+"-"+status+"-"+refresh.uuidString }
     var body:some View {
         if client.latestSecurity["admin"].flag {
@@ -66,7 +67,7 @@ struct AdminPanel:View {
                                 let item = rows[index]
                                 switch page {
                                 case .queue:
-                                    AdminCase(row:item) { refresh = UUID() }
+                                    AdminCase(row:item,edit:edit(for:item)) { refresh = UUID() }
                                         .id("\(item["source"].string)-\(item.id)-\(item["status"].string)")
                                 case .registrations:
                                     VStack(alignment:.leading,spacing:4) {
@@ -85,9 +86,17 @@ struct AdminPanel:View {
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,6)
                 }.id(requestKey)
             }.task(id:requestKey) { await load(next:false) }
-                .onDisappear { stats = .none; rows = []; token = UUID() }
+                .onDisappear { stats = .none; rows = []; edits = [:]; token = UUID() }
                 .privacySensitive()
         } else { EmptyList(ui("Требуются права администратора")) }
+    }
+    // Refreshing a resolved report rebuilds the queue. Preserve other private
+    // drafts within this sheet, never in the account cache or in a decision.
+    private func edit(for row:Value) -> Binding<AdminEdit> {
+        let key = AdminEdit.key(row)
+        return Binding(get:{ edits[key] ?? AdminEdit(row) },set:{ draft in
+            edits[key] = draft.changed(row) ? draft : nil
+        })
     }
     @MainActor private func load(next:Bool) async {
         guard client.latestSecurity["admin"].flag else { return }
@@ -108,7 +117,7 @@ struct AdminPanel:View {
         } catch {
             guard token == ticket, !Task.isCancelled else { return }
             if let problem = error as? ServiceError, [401,403].contains(problem.status) {
-                rows = []; stats = .none; more = false
+                rows = []; stats = .none; more = false; edits = [:]
                 try? await client.refreshSecurity()
                 client.handle(error)
             }
@@ -188,9 +197,8 @@ private struct LogItem: View {
 private struct AdminCase:View {
     @EnvironmentObject var client:MacClient
     let row:Value
+    @Binding var edit:AdminEdit
     let changed:()->Void
-    @State private var status = "open"
-    @State private var note = ""
     @State private var screenshot:NSImage?
     @State private var entries:[Value] = []
     @State private var more = false
@@ -227,27 +235,31 @@ private struct AdminCase:View {
             DisclosureGroup("Обработка и история",isExpanded:$expanded) {
                 VStack(alignment:.leading,spacing:8) {
                     if !message || row["status"].string != "done" {
-                        Picker("Статус",selection:$status) {
+                        Picker("Статус",selection:$edit.status) {
                             Text("Новое").tag("open")
                             Text("В работе").tag("in_progress")
                             if !message { Text("Завершено").tag("done") }
-                        }
-                        TextField("Заметка для команды",text:$note,axis:.vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)
+                        }.disabled(pending)
+                        TextField("Заметка для команды",text:$edit.note,axis:.vertical).lineLimit(2...6)
+                            .textFieldStyle(.roundedBorder).disabled(pending)
                         HStack {
                             Button("Сохранить") { save() }
-                                .disabled(pending || note.unicodeScalars.count > 1500 ||
-                                          (status == row["status"].string && note.trimmed.isEmpty))
+                                .disabled(pending || edit.note.unicodeScalars.count > 1500 || !edit.changed(row))
                             if message && client.latestSecurity["service_moderator"].flag {
-                                Button("Перейти к модерации") { client.panel = .reports(true) }
+                                Button("Отклонить") { confirm(.dismiss) }.disabled(pending)
+                                Button("Удалить сообщение",role:.destructive) { confirm(.remove) }.disabled(pending)
                             }
                         }
+                    } else if edit.changed(row) {
+                        Text("Жалоба уже рассмотрена").foregroundStyle(.secondary)
+                        Text(verbatim:edit.note).textSelection(.enabled)
                     }
                     ForEach(entries.indices,id:\.self) { index in LogItem(row:entries[index]) }
                     if more { Button("Ещё записи") { Task { await history(next:true) } }.disabled(pending) }
                 }.padding(.top,8).task { await history(next:false) }
             }
             if !errorText.isEmpty { Text(errorText).foregroundStyle(.secondary) }
-        }.onAppear { status = row["status"].string }
+        }
     }
     private func showImage() {
         pending = true
@@ -261,16 +273,49 @@ private struct AdminCase:View {
         }
     }
     private func save() {
-        guard source == "message" || source == "support" else { return }
+        guard !pending, source == "message" || source == "support", edit.changed(row) else { return }
         pending = true
-        let body:Value = ["previous":row["status"],"status":.text(status),"note":.text(note.trimmed)]
+        errorText = ""
+        let draft = edit
+        let body:Value = ["previous":row["status"],"status":.text(draft.status),"note":.text(draft.note.trimmed)]
         Task {
             defer { pending = false }
             do {
                 try await client.api.send("admin/queue/\(source)/\(row.id)",.patch,body)
-                note = ""
+                if edit == draft { edit = AdminEdit(row) }
                 changed()
             } catch { errorText = error.localizedDescription }
+        }
+    }
+    private func confirm(_ action:AdminReview.Action) {
+        guard !pending else { return }
+        guard !edit.changed(row) else { errorText = ui("Сначала сохраните заметку или статус"); return }
+        let remove = action == .remove
+        client.confirm(remove ? ui("Удалить сообщение для всех?") : ui("Отклонить жалобу?"),
+                       detail:"№\(row.id)",button:remove ? ui("Удалить сообщение") : ui("Отклонить")) {
+            decide(action)
+        }
+    }
+    private func decide(_ action:AdminReview.Action) {
+        guard !pending, client.currentRecipient, case .admin? = client.panel else { return }
+        pending = true
+        errorText = ""
+        Task { @MainActor in
+            defer { pending = false }
+            do {
+                guard client.currentRecipient, case .admin? = client.panel else { return }
+                let review = try AdminReview(action,row:row,edit:edit,security:client.latestSecurity)
+                try await client.api.review(review)
+                changed()
+                client.perform { try await client.refresh() }
+            } catch {
+                errorText = error.localizedDescription
+                if let issue = error as? ServiceError, [401,403,404,409].contains(issue.status) {
+                    client.handle(error)
+                    changed()
+                    if issue.status == 403 { try? await client.refreshSecurity() }
+                }
+            }
         }
     }
     private func history(next:Bool) async {

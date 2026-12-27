@@ -230,6 +230,7 @@ actor MemoryStorage: LocalStorage {
         try require(!workspace.sending.isEmpty || workspace.pending.items.isEmpty,"No auto-send")
         try await workspace.waitForWrites()
         print("Durable queue, history and draft OK")
+        try await checkAdminActions(admin:first,user:second,chat:chat)
         try await first.send("auth/logout",.post,[:])
         print("First sign-out OK")
         workspace.finish(revoked:false)

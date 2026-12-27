@@ -1,12 +1,16 @@
 import SwiftUI
+import AppKit
+import Combine
 import UserNotifications
 import TaktCore
 
 struct NotificationSettings: View {
+    @EnvironmentObject var client:MacClient
     @ObservedObject var settings:Preferences
     @State private var status:UNAuthorizationStatus = .notDetermined
     @State private var preview:NSSound?
     @State private var problem = ""
+    @State private var testing = false
     private let choices = [
         ("default",ui("Системный")),("classic-v1",ui("Классика")),("crystal-v1",ui("Кристалл")),("dew-v1",ui("Роса")),
         ("drop-v1",ui("Капля")),("dusk-v1",ui("Сумерки")),("north-v1",ui("Север")),("orbit-v1",ui("Орбита")),
@@ -17,6 +21,9 @@ struct NotificationSettings: View {
             .onChange(of:settings.notifications) { _,enabled in
                 if enabled && status == .notDetermined { allow() }
             }.task { await check() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                Task { await check() }
+            }
         if settings.notifications && status == .notDetermined {
             Button("Разрешить уведомления macOS") { allow() }
         }
@@ -27,6 +34,8 @@ struct NotificationSettings: View {
                 }
             }
         }
+        Button("Отправить тест") { test() }
+            .disabled(testing || !settings.notifications || !allowed)
         if !problem.isEmpty { Text(problem).foregroundStyle(.secondary) }
         Group {
             Text("В активном окне меняется только счётчик непрочитанных.").font(.caption).foregroundStyle(.secondary)
@@ -61,7 +70,37 @@ struct NotificationSettings: View {
             } catch { problem = error.localizedDescription }
         }
     }
-    private func check() async { status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
+    private var allowed:Bool { status == .authorized || status == .provisional }
+    private func check() async {
+        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+    private func test() {
+        guard !testing, allowed, settings.notifications, client.currentRecipient else { return }
+        let owner = client.account.id
+        let identifier = NotificationPolicy.testIdentifier(for:owner)
+        problem = ""
+        testing = true
+        Task { @MainActor in
+            defer { testing = false }
+            await check()
+            guard client.currentRecipient, client.account.id == owner, settings.notifications else { return }
+            guard allowed else { problem = ui("macOS блокирует уведомления Такта"); return }
+            let content = UNMutableNotificationContent()
+            content.title = ui("Такт")
+            content.body = ui("Тестовое уведомление работает")
+            if settings.sound { content.sound = settings.bannerSound }
+            let center = UNUserNotificationCenter.current()
+            do {
+                try await center.add(UNNotificationRequest(identifier:identifier,content:content,trigger:nil))
+                guard client.currentRecipient, client.account.id == owner, settings.notifications else {
+                    center.removePendingNotificationRequests(withIdentifiers:[identifier])
+                    center.removeDeliveredNotifications(withIdentifiers:[identifier])
+                    return
+                }
+                client.show(ui("Тестовое уведомление передано macOS"))
+            } catch { problem = error.localizedDescription }
+        }
+    }
 }
 
 struct NoticeForm:View {

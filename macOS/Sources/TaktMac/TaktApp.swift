@@ -230,9 +230,25 @@ private final class SessionSlot: @unchecked Sendable {
         }
         return .terminateLater
     }
+    // Ordinary foreground messages remain badge-only. Only a user-initiated
+    // delivery check for this active account may display a banner.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let identifier = notification.request.identifier
+        Task { @MainActor [weak self] in
+            guard let state = self?.state, let client = state.client,
+                  NotificationPolicy.acceptsTest(identifier,account:client.account.id,
+                      signingIn:state.signingIn,enabled:client.settings.notifications) else {
+                completionHandler([])
+                return
+            }
+            completionHandler(client.settings.sound ? [.banner,.list,.sound] : [.banner,.list])
+        }
+    }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let values = response.notification.request.content.userInfo
+        guard values["account"] != nil else { completionHandler(); return }
         let info = ["account":values["account"] as? Int ?? 0, "chat":values["chat"] as? Int ?? 0,
                     "message":values["message"] as? Int ?? 0]
         Task { @MainActor [weak self] in self?.state?.openNotification(info) }
