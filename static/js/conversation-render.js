@@ -60,7 +60,10 @@ window.TaktConversationRender = ({
       const minLiveRows = Math.min(limit, Math.max(conversationRenderChunkSize,
         Math.ceil(messageArea.clientHeight / 40) + 2));
       const remaining = combinedMessages.length - windowStart;
-      if (remaining < minLiveRows) windowStart = Math.max(0, combinedMessages.length - minLiveRows);
+      // A single cached preview followed by the first complete page only
+      // needs the initial viewport, just like a chat opened without a cache.
+      const initialPage = cachedWindow?.messages?.length <= conversationRenderChunkSize && remaining > limit;
+      if (initialPage || remaining < minLiveRows) windowStart = Math.max(0, combinedMessages.length - minLiveRows);
       else if (remaining > limit) windowStart = combinedMessages.length - limit;
     }
     const focusedIndex = !preserveScroll && payload.focus_message_id && combinedMessages.findIndex((message) => Number(message.id) === Number(payload.focus_message_id));

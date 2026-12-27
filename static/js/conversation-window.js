@@ -82,7 +82,14 @@ window.TaktConversationWindow = ({
     const state = conversationWindows.get(chatId);
     if (!state) return;
     const width = messageArea.clientWidth;
-    if (state.width !== width) { state.heights.clear(); state.width = width; }
+    if (state.width !== width) {
+      state.heights.clear();
+      state.width = width;
+      state.rowSpacing = state.typicalHeight = 0;
+      delete state.bufferLimit;
+      delete state.prependLimit;
+      delete state.prependCount;
+    }
     const rows = [...messageArea.querySelectorAll('.message-row:not(.is-window-retained)')];
     const scale = panelScale();
     const rects = rows.map((row) => row.getBoundingClientRect());
@@ -94,15 +101,23 @@ window.TaktConversationWindow = ({
     }
     const indexes = mountedIndexes(state);
     const blocks = heightBlocks.get(state);
+    const spacing = [];
     rows.forEach((row, index) => {
       const consecutive = rows[index + 1] && indexes.get(rows[index + 1].dataset.messageId) === indexes.get(row.dataset.messageId) + 1;
       const span = (consecutive ? rects[index + 1].top : rects[index].bottom) - rects[index].top;
       const height = Math.max(1, span / scale + (consecutive ? 0 : 4));
+      if (consecutive && span > 0) spacing.push(height);
       const id = row.dataset.messageId;
       if (state.heights.get(id) === height) return;
       state.heights.set(id, height);
       if (blocks && indexes.has(id)) blocks.sums[Math.floor(indexes.get(id) / blockSize)] = 0;
     });
+    // Distances between adjacent rows include day labels and list gaps.
+    // Skip retained editors and players separated by a virtual spacer.
+    if (spacing.length >= 4) {
+      spacing.sort((a,b) => a-b);
+      state.rowSpacing = Math.min(150, Math.max(48, spacing[Math.floor(spacing.length / 4)]));
+    }
   };
 
   const conversationMessageHeight = (state, message) => state.heights.get(String(message.id))
@@ -141,12 +156,12 @@ window.TaktConversationWindow = ({
 
   // Keep enough rows for the viewport even when the last batch was costly.
   // Never walk the entire history to size a paint.
-  const viewportRows = (state, index, atEnd, maximum) => {
+  const viewportRows = (state, index, atEnd, maximum, rowSpacing) => {
     let count = 0;
     let remaining = messageArea.clientHeight;
     let i = atEnd ? state.messages.length - 1 : Math.max(0, index);
     while (remaining > 0 && count < maximum && state.messages[i]) {
-      remaining -= state.heights.get(String(state.messages[i].id)) || Math.min(72, state.typicalHeight || 52);
+      remaining -= state.heights.get(String(state.messages[i].id)) || rowSpacing || Math.min(72, state.typicalHeight || 52);
       i += atEnd ? -1 : 1;
       count++;
     }
@@ -181,14 +196,27 @@ window.TaktConversationWindow = ({
     // Keep room to prepend an entire earlier page chunk without losing the
     // viewport. Fast chats retain the usual 36/48/72-row buffer.
     const adaptive = state.typicalHeight > 0 && state.recentRowCost >= 1;
-    const visible = adaptive ? Math.ceil(messageArea.clientHeight / state.typicalHeight) + 2 : 0;
+    const spacing = adaptive && state.recentRowCost > 2 ? state.rowSpacing : 0;
+    const visible = adaptive ? Math.ceil(messageArea.clientHeight / (spacing || state.typicalHeight)) + 2 : 0;
     const guard = adaptive ? Math.ceil(600 / state.typicalHeight) + 2 : conversationRenderChunkSize;
+    // A fetched page can be merged in full without mounting 18 costly rows
+    // synchronously. Use the same paint budget for cached and fetched rows.
+    const increment = spacing ? paintBudget(state, conversationRenderChunkSize) : conversationRenderChunkSize;
     // Keep recent messages available for editing and replies at the live
     // end. At the oldest edge we only need to prefetch in one direction.
     const oldest = adaptive && top <= 140;
-    const capacity = adaptive ? Math.min(conversationRenderLimit, oldest
-      ? Math.max(conversationRenderChunkSize, visible + guard)
-      : visible + Math.max(conversationRenderChunkSize, 2 * guard)) : conversationRenderLimit;
+    const newest = adaptive && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
+    let capacity = conversationRenderLimit;
+    if (spacing) {
+      // A burst of one-line replies may follow a long run of daily messages.
+      // Keep enough rows at the live edge even if the older ones were tall.
+      const liveRows = newest ? Math.ceil(messageArea.clientHeight / 40) + 2 : 0;
+      capacity = Math.min(capacity, Math.max(liveRows, visible + (oldest ? 3 : 2 * increment)));
+    } else if (adaptive) {
+      capacity = Math.min(capacity, oldest
+        ? Math.max(conversationRenderChunkSize, visible + guard)
+        : visible + Math.max(conversationRenderChunkSize, 2 * guard));
+    }
     const leading = adaptive ? Math.max(1, Math.floor((capacity - visible) / 2)) : conversationRenderChunkSize;
     const jumped = !anchor && state.messages.length > capacity;
     const atStart = jumped && top <= 140;
@@ -216,20 +244,22 @@ window.TaktConversationWindow = ({
     const paints = state.slowRenderUntil > Date.now() ? 3 : 2;
     const slice = Math.ceil(capacity / paints);
     const budget = paintBudget(state, slice);
-    const firstPaint = budget < slice ? Math.max(budget, viewportRows(state, index, atEnd, capacity)) : slice;
+    const coverViewport = spacing > 0 || budget < slice;
+    const firstPaint = coverViewport ? Math.max(budget, viewportRows(state, index, atEnd, capacity, newest ? 0 : spacing)) : slice;
     const overlap = Math.max(0, Math.min(state.end, fullStart + capacity) - Math.max(state.start, fullStart));
     const missing = capacity - overlap;
     const needsSlices = (jumped || distantAnchor) && missing > firstPaint
       && (!overlap || missing > conversationRenderChunkSize);
-    const limit = needsSlices ? firstPaint : capacity;
+    const limit = needsSlices && capacity - firstPaint > 1 ? firstPaint : capacity;
     // Put the estimated first visible row near the top of the smaller window.
     // It must be inside both ranges so the second frame can restore the anchor.
     const lastStart = fullStart + capacity - limit;
-    const before = budget < slice ? 2 : Math.floor(limit / 4);
+    const before = coverViewport ? 2 : Math.floor(limit / 4);
     const start = atEnd ? lastStart : Math.max(fullStart, Math.min(index - before, lastStart));
     if (start === state.start && state.end === Math.min(state.messages.length, start + limit)) return;
     state.bufferLimit = capacity;
-    state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, visible + conversationRenderChunkSize));
+    state.prependCount = increment;
+    state.prependLimit = Math.min(conversationRenderLimit, Math.max(capacity, visible + increment));
     setLoadingEarlier(true);
     conversationRenderStart.set(chatId, start);
     renderMessages(conversationCache.get(chatId), true, false, limit);

@@ -33,9 +33,11 @@ window.TaktConversationTimeline = ({
     mergePendingMessagePreviews, latestConfirmedMessageId} = history;
   const paging = {historyPageRequests, historyLoadErrors, laterHistoryPageRequests, laterHistoryLoadErrors,
     conversationCache, conversationRenderStart, conversationRenderChunkSize, getNavigationEpoch, setLoadingEarlier};
+  const getPrependCount = chatId => conversationWindows.get(chatId)?.prependCount ?? conversationRenderChunkSize;
   const { syncEarlierMessagesControl, syncLaterMessagesControl, revealEarlierMessages, bindHistoryScroll } = window.TaktConversationHistoryControls({
     ...paging, messageArea, dateScrollIndicator, make, tr, getChatId: getActiveChatId, isLoadingEarlier, followsEnd,
-    loadEarlierHistory: (chatId) => loadEarlierHistory(chatId), loadLaterHistory: (chatId) => loadLaterHistory(chatId),
+    getPrependCount, loadEarlierHistory: (chatId) => loadEarlierHistory(chatId, getPrependCount),
+    loadLaterHistory: (chatId) => loadLaterHistory(chatId),
     releaseConversationEnd, captureReadingAnchor: () => captureReadingAnchor(),
     restoreReadingAnchor: (...args) => restoreReadingAnchor(...args), renderMessages: (...args) => renderMessages(...args),
     scheduleConversationWindow: () => scheduleConversationWindow(), syncConversationScrollIntent, syncConversationJumpBottom,

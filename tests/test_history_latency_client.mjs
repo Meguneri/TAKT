@@ -51,6 +51,45 @@ test('an overnight delta joins cached history only if it reaches the newest mess
   assert.equal(refreshed.messages[1].body,'new edit');
 });
 
+test('cached and fetched history use the current measured prepend count without shrinking the server page',async()=>{
+  const window={requestAnimationFrame:task=>task()};
+  vm.runInNewContext(paginationSource,{window});
+  vm.runInNewContext(readFileSync(new URL('../static/js/conversation-history-controls.js',import.meta.url),'utf8'),{window});
+  const rows=Array.from({length:80},(_,i)=>({id:i+1}));
+  const cached={messages:[{id:81}],next_before:81};
+  const starts=new Map([[7,0]]),cache=new Map([[7,cached]]);
+  const drawn=[],restored=[];
+  let request,resolve,batch=18;
+  const getPrependCount=()=>batch;
+  const options={
+    getChatId:()=>7,getActiveChatId:()=>7,getNavigationEpoch:()=>9,
+    historyPageRequests:new Map(),historyLoadErrors:new Set(),conversationCache:cache,
+    conversationRenderStart:starts,conversationRenderChunkSize:18,getPrependCount,
+    syncEarlierMessagesControl(){},setLoadingEarlier(){},isLoadingEarlier:()=>false,
+    requestStartupJson:url=>new Promise(done=>{request=url;resolve=done;}),
+    mergeHistoryPage:(current,incoming)=>({messages:[...incoming.messages,...current.messages]}),
+    captureReadingAnchor:()=>81,restoreReadingAnchor:id=>restored.push(id),releaseConversationEnd(){},
+    rememberConversation:value=>cache.set(7,value),renderMessages:value=>drawn.push([value.messages.length,starts.get(7)]),
+    messageArea:{scrollHeight:45000,scrollTop:25},
+  };
+  const {loadEarlierHistory}=window.TaktConversationPagination(options);
+  const pending=loadEarlierHistory(7,getPrependCount);
+  assert.match(request,/before=81&limit=80$/);
+  batch=4;
+  resolve({messages:rows});
+  await pending;
+  window.TaktConversationHistoryControls(options).revealEarlierMessages();
+  assert.deepEqual(drawn,[[81,76],[81,72]]);
+  assert.deepEqual(restored,[81,81]);
+  cache.set(7,cached);
+  starts.set(7,0);
+  const late=loadEarlierHistory(7,getPrependCount);
+  options.messageArea.scrollTop=900;
+  resolve({messages:rows});
+  await late;
+  assert.deepEqual(drawn.at(-1),[81,80]);
+});
+
 test('background warming does not compete with an active history request',()=>{
   const warm=cacheSource.slice(cacheSource.indexOf('  const warmConversationCache ='), cacheSource.indexOf('  const scheduleConversationWarm ='));
   assert.match(warm,/if \(getForegroundRequests\(\) > 0\) return/);

@@ -179,6 +179,29 @@ test('height calculations reuse off-screen ranges and respond to row resize, wid
   assert.equal(spacers[0],320+15000*108);
 });
 
+test('row spacing includes day dividers, skips nonadjacent protected rows and resets on resize', () => {
+  const messages = Array.from({length:30},(_,i)=>({id:i+1}));
+  const indexes = [0,1,2,3,4,15,25,28];
+  const tops = [0,122,244,372,500,2400,3600,4200];
+  const rows = indexes.map((i,k)=>({dataset:{messageId:String(i+1)},
+    getBoundingClientRect:()=>({top:tops[k],bottom:tops[k]+84})}));
+  const state = {messages,visibleIndexes:indexes,width:320,heights:new Map()};
+  const area = {clientWidth:320,querySelectorAll:()=>rows};
+  const api = window.TaktConversationWindow({messageArea:area,conversationWindows:new Map([[7,state]])});
+  api.measureConversationWindow(7);
+  assert.equal(state.typicalHeight,84);
+  assert.equal(state.rowSpacing,122);
+  assert.equal(state.heights.get('5'),88);
+  Object.assign(state,{prependLimit:12,bufferLimit:16,prependCount:4});
+  area.clientWidth=820;
+  rows.length=1;
+  api.measureConversationWindow(7);
+  assert.equal(state.rowSpacing,0);
+  assert.equal(state.prependLimit,undefined);
+  assert.equal(state.bufferLimit,undefined);
+  assert.equal(state.prependCount,undefined);
+});
+
 test('refreshing an unchanged history leaves mounted rows, controls and measured spacers alone', async () => {
   const {chromium} = await import('playwright-core');
   const {resolveAuditBrowser} = await import('../scripts/audit-python.mjs');
@@ -272,8 +295,13 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       messages.push({...messages.at(-1),id:91,body:'New arrival'});
       refresh();
       const newest = messageArea.querySelector('[data-message-id="91"] .message-body')?.textContent;
-      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, liveStable, liveAppend, fullHeight, newest};
+      delete opts.conversationWindows.get(7).bufferLimit;
+      renderMessages({chat:{id:7,kind:'direct'}, messages:messages.slice(-1)}, true);
+      refresh();
+      const initialPage = [...messageArea.querySelectorAll('.message-row')].map(row=>row.dataset.messageId);
+      return {writes:writes.length, stable, receipt, edited, atStart, atEnd, liveStable, liveAppend, fullHeight, newest,initialPage};
     });
-    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,liveStable:true,liveAppend:true,fullHeight:true,newest:'New arrival'});
+    assert.deepEqual(result, {writes:0,stable:true,receipt:'read',edited:'Edited',atStart:true,atEnd:true,liveStable:true,liveAppend:true,fullHeight:true,newest:'New arrival',
+      initialPage:Array.from({length:18},(_,i)=>String(i+74))});
   } finally { await browser.close(); }
 });

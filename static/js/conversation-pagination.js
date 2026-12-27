@@ -7,7 +7,7 @@ window.TaktConversationPagination = ({
   syncEarlierMessagesControl, syncLaterMessagesControl, requestStartupJson, mergeHistoryPage, mergeFocusedHistoryPage,
   captureReadingAnchor, restoreReadingAnchor, messageArea, rememberConversation, renderMessages, showToast, tr,
 }) => {
-  const loadEarlierHistory = async (chatId) => {
+  const loadEarlierHistory = async (chatId, getPrependCount = () => conversationRenderChunkSize) => {
     const initial = conversationCache.get(chatId);
     const epoch = getNavigationEpoch();
     if (!initial?.next_before || historyPageRequests.get(chatId)?.epoch === epoch) return;
@@ -26,7 +26,9 @@ window.TaktConversationPagination = ({
       // Capture the reading position after the request: the user may have scrolled meanwhile.
       const anchor = captureReadingAnchor(), top = messageArea.scrollTop;
       const startIndex = merged.messages.findIndex((message) => message.id === startId);
-      conversationRenderStart.set(chatId, Math.max(0, startIndex - conversationRenderChunkSize));
+      // Do not discard the lower edge if the reader left the top while waiting.
+      const prepend = top > 140 ? 0 : getPrependCount(chatId);
+      conversationRenderStart.set(chatId, Math.max(0, startIndex - prepend));
       rememberConversation(merged, { persist: false });
       setLoadingEarlier(true);
       try { renderMessages(merged, true); restoreReadingAnchor(anchor, top); }

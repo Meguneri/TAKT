@@ -500,3 +500,27 @@ test('a slow chat reduces overscan at the oldest edge but keeps recent messages 
   assert.equal(h.state.end, 500);
   assert.ok(500 - h.state.start >= 28 && 500 - h.state.start <= 36);
 });
+
+test('a costly measured history keeps a full viewport while limiting the next prepend',()=>{
+  for (const height of [600,970]) {
+    const h=jumpHarness({total:500,limit:36,start:150,cost:8,top:60,height});
+    h.state.typicalHeight=72;
+    h.state.rowSpacing=100;
+    h.state.heights.clear();
+    h.schedule();h.frame();
+    assert.equal(h.state.start,0);
+    const viewport=Math.ceil(height/100);
+    assert.ok(h.state.end>=viewport+1 && h.state.end<=viewport+3);
+    h.flush();
+    assert.equal(h.state.prependCount,4);
+    assert.ok(h.state.prependLimit>=h.state.prependCount+viewport+1);
+    assert.ok(h.state.prependLimit<18+viewport);
+    h.area.scrollTop=50000-height;
+    h.schedule();h.frame();
+    assert.equal(h.state.end,500);
+    assert.ok(h.state.end-h.state.start>=viewport);
+    h.flush();
+    assert.ok(h.state.end-h.state.start>=Math.ceil(height/40)+2);
+    assert.equal(h.area.scrollTop,50000-height);
+  }
+});

@@ -4,6 +4,7 @@
 window.TaktConversationHistoryControls = ({
   messageArea, dateScrollIndicator, make, tr, getChatId, getNavigationEpoch, historyPageRequests, historyLoadErrors,
   laterHistoryPageRequests, laterHistoryLoadErrors, conversationCache, conversationRenderStart, conversationRenderChunkSize,
+  getPrependCount = () => conversationRenderChunkSize,
   isLoadingEarlier, setLoadingEarlier, loadEarlierHistory, loadLaterHistory, releaseConversationEnd, captureReadingAnchor,
   restoreReadingAnchor, renderMessages, scheduleConversationWindow, syncConversationScrollIntent, syncConversationJumpBottom,
   syncConversationDateIndicator, scheduleConversationViewportCapture, followsEnd,
@@ -66,7 +67,7 @@ window.TaktConversationHistoryControls = ({
     const anchor = captureReadingAnchor();
     const previousHeight = messageArea.scrollHeight;
     const previousTop = messageArea.scrollTop;
-    conversationRenderStart.set(chatId, Math.max(0, currentStart - conversationRenderChunkSize));
+    conversationRenderStart.set(chatId, Math.max(0, currentStart - getPrependCount(chatId)));
     try {
       renderMessages(payload, true, false);
       restoreReadingAnchor(anchor, previousTop + Math.max(0, messageArea.scrollHeight - previousHeight));
