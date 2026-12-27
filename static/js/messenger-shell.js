@@ -107,8 +107,8 @@ window.TaktMessengerShell = (runtime) => {
 
   const { readConversationViewport, writeConversationViewport, captureConversationViewport, scheduleConversationViewportCapture,
     syncConversationJumpBottom, scrollConversationToEnd, releaseConversationEnd, stabilizeConversationEnd,
-    observeConversationGeometry, restoreStoredConversationViewport, syncConversationScrollIntent, clearConversationViewport } = window.TaktConversationViewport({
-    messageArea, conversationJumpBottom, conversationCache, motionPreference,
+    observeConversationGeometry, restoreStoredConversationViewport, syncConversationScrollIntent, hasActiveEndMotion, clearConversationViewport } = window.TaktConversationViewport({
+    messageArea, conversationJumpBottom, conversationCache, conversationWindows, motionPreference,
     getUserId,
     getActiveChatId, getRenderedChatId,
     followsEnd: () => navigation.conversationFollowsEnd, setFollowsEnd: (value) => { navigation.conversationFollowsEnd = value; },
@@ -169,7 +169,7 @@ window.TaktMessengerShell = (runtime) => {
     captureListAvatars, reuseListAvatar, makeAvatar, chatCardMediaPreview, animateCollection, playMotion,
     extractMessageLinks, firstMessageUrl, replyLinkPresentation, messageAttachmentAlbum, messageAttachment,
     providerMedia, previewableAttachmentKind, isGeneratedAlbumBody, messageLinkPreview, attachmentUploadState,
-    releaseConversationEnd, captureConversationViewport, observeFullMedia, syncConversationScrollIntent,
+    releaseConversationEnd, captureConversationViewport, observeFullMedia, syncConversationScrollIntent, hasActiveEndMotion,
     syncConversationJumpBottom, scheduleConversationViewportCapture, restoreStoredConversationViewport,
     observeConversationGeometry, animateMessages, recordUiMetric, requestStartupJson, setChatPanelOpen,
     clearConversationViewport, animateConversationClose, motionValue, animateConversation, writeConversationViewport,

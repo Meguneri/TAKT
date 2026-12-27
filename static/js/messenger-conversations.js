@@ -17,7 +17,7 @@ window.TaktMessengerConversations = (runtime) => {
     extractMessageLinks, firstMessageUrl, replyLinkPresentation, appendHotsText, hasHotsEmoji, compactMediaPreview,
     compactMessagePreviewText, messageAttachmentAlbum, messageAttachment, providerMedia, previewableAttachmentKind,
     isGeneratedAlbumBody, messageLinkPreview, attachmentUploadState, canReachServer, releaseConversationEnd,
-    captureConversationViewport, observeFullMedia, syncConversationScrollIntent, syncConversationJumpBottom,
+    captureConversationViewport, observeFullMedia, syncConversationScrollIntent, hasActiveEndMotion, syncConversationJumpBottom,
     scheduleConversationViewportCapture, retainMessageMedia, restoreStoredConversationViewport,
     scrollConversationToEnd, observeConversationGeometry, animateMessages, recordUiMetric, requestStartupJson,
     setChatPanelOpen, stopTyping, clearConversationViewport, animateConversationClose, motionValue,
@@ -112,7 +112,7 @@ window.TaktMessengerConversations = (runtime) => {
     getActiveChatId, getRenderedChatId, getNavigationEpoch, mobileLayoutPreference,
     store: {conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart, messagesById},
     viewport: {
-      releaseConversationEnd, captureConversationViewport, syncConversationScrollIntent, syncConversationJumpBottom,
+      releaseConversationEnd, captureConversationViewport, syncConversationScrollIntent, hasActiveEndMotion, syncConversationJumpBottom,
       scheduleConversationViewportCapture, restoreStoredConversationViewport, scrollConversationToEnd, observeConversationGeometry,
     },
     calendarDateKey, formatConversationDate, syncHistoryActions: (...args) => syncHistoryActions(...args), syncPinnedMessages,

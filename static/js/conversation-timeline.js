@@ -11,7 +11,7 @@ window.TaktConversationTimeline = ({
   animateMessages, recordUiMetric, requestStartupJson, showToast, persistConversationSnapshot, requestJson,
 }) => {
   const {conversationCache, conversationCacheLimit, conversationDirty, conversationWindows, conversationRenderStart, messagesById} = store;
-  const {releaseConversationEnd, captureConversationViewport, syncConversationScrollIntent, syncConversationJumpBottom,
+  const {releaseConversationEnd, captureConversationViewport, syncConversationScrollIntent, hasActiveEndMotion, syncConversationJumpBottom,
     scheduleConversationViewportCapture, restoreStoredConversationViewport, scrollConversationToEnd, observeConversationGeometry} = viewport;
   const historyPageRequests = new Map();
   const laterHistoryPageRequests = new Map();
@@ -53,7 +53,7 @@ window.TaktConversationTimeline = ({
     messageArea, conversationWindows, conversationCache, conversationRenderStart,
     conversationRenderLimit, conversationRenderChunkSize, make, renderMessages: (...args) => renderMessages(...args),
     getActiveChatId, getRenderedChatId, isClosing: () => Boolean(chatPanel.finishClose),
-    isLoadingEarlier, setLoadingEarlier, followsEnd,
+    isLoadingEarlier, setLoadingEarlier, followsEnd, hasActiveEndMotion,
   });
 
   const { renderMessages } = window.TaktConversationRender({

@@ -4,7 +4,7 @@
 window.TaktConversationWindow = ({
   messageArea, conversationWindows, conversationCache, conversationRenderStart,
   conversationRenderLimit, conversationRenderChunkSize, make, renderMessages,
-  getActiveChatId, getRenderedChatId, isLoadingEarlier, setLoadingEarlier, isClosing, followsEnd,
+  getActiveChatId, getRenderedChatId, isLoadingEarlier, setLoadingEarlier, isClosing, followsEnd, hasActiveEndMotion,
 }) => {
   let conversationWindowFrame = 0;
 
@@ -192,6 +192,9 @@ window.TaktConversationWindow = ({
     conversationWindowFrame = 0;
     const chatId = Number(getActiveChatId()), state = conversationWindows.get(chatId);
     if (!state || isLoadingEarlier() || Number(getRenderedChatId()) !== chatId || isClosing()) return;
+    // Native arrival scrolling already targets mounted rows. Recentring
+    // them here would write scrollTop and cancel the browser's animation.
+    if (state.end === state.messages.length && hasActiveEndMotion?.(chatId)) return;
     // Rows are direct children. Check only the edges that can reveal more
     // history, skipping controls, retained players and protected selections.
     const selector = '.message-row:not(.is-window-retained):not(.is-window-protected)';
@@ -242,7 +245,8 @@ window.TaktConversationWindow = ({
     const leading = adaptive ? Math.max(1, Math.floor((capacity - visible) / 2)) : conversationRenderChunkSize;
     const jumped = !anchor && state.messages.length > capacity;
     const atStart = jumped && top <= 140;
-    const atEnd = jumped && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
+    const atEnd = (jumped || (followsEnd?.() && !conversationCache.get(chatId)?.next_after))
+      && messageArea.scrollHeight - top - messageArea.clientHeight <= 2;
     let index = anchor ? (mountedIndexes(state).get(anchor.id) ?? -1) : -1;
     if (index < 0 && !atStart && !atEnd) {
       let position = messageArea.querySelector('.earlier-messages')?.offsetHeight || 0;

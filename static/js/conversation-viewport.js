@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktConversationViewport = ({
-  messageArea, conversationJumpBottom, conversationCache, motionPreference,
+  messageArea, conversationJumpBottom, conversationCache, conversationWindows, motionPreference,
   getUserId, getActiveChatId, getRenderedChatId, followsEnd, setFollowsEnd, getPendingViewport, setPendingViewport, isLoadingEarlier,
 }) => {
   let conversationEndFrame = 0;
@@ -89,7 +89,11 @@ window.TaktConversationViewport = ({
     if (conversationJumpBottom && !conversationJumpBottom.hidden) conversationJumpBottom.setAttribute('hidden', '');
     // Native smooth scrolling over hundreds of messages can take tens of
     // seconds. Keep nearby motion pleasant and make a distant jump immediate.
-    const useSmoothScroll = smooth && !motionPreference.matches && distance > 1 && distance <= messageArea.clientHeight * 2.5;
+    // A virtual tail has no stable animation target. Move to the spacer
+    // immediately and let the window replace it with the real last rows.
+    const mounted = conversationWindows?.get(chatId);
+    const useSmoothScroll = smooth && !motionPreference.matches && distance > 1 && distance <= messageArea.clientHeight * 2.5
+      && !isLoadingEarlier() && (!mounted || mounted.end === mounted.messages.length);
     window.cancelAnimationFrame(conversationEndFrame);
     if (useSmoothScroll) {
       // A later refresh can still restore the end if native scrolling stalls.
@@ -195,6 +199,6 @@ window.TaktConversationViewport = ({
 
   return { readConversationViewport, writeConversationViewport, captureConversationViewport, scheduleConversationViewportCapture,
     syncConversationJumpBottom, scrollConversationToEnd, releaseConversationEnd, stabilizeConversationEnd,
-    observeConversationGeometry, restoreStoredConversationViewport, syncConversationScrollIntent, clearConversationViewport };
+    observeConversationGeometry, restoreStoredConversationViewport, syncConversationScrollIntent, hasActiveEndMotion, clearConversationViewport };
 };
 })();

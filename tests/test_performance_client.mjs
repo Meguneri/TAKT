@@ -532,7 +532,7 @@ test('the floating date follows the current conversation without a full DOM sear
 
 // Flinging across a short page used to discard most of the target buffer
 // only to rebuild the same rows on the next animation frame.
-function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=>false, nextAfter, growth=0}) {
+function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=>false, hasActiveEndMotion, nextAfter, growth=0}) {
   const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
   const messages = Array.from({length:total}, (_, i) => ({id:i + 1}));
   const state = {start, end: start + limit, messages, recentRowCost:cost,
@@ -551,7 +551,7 @@ function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=
   const {scheduleConversationWindow: schedule}=window.TaktConversationWindow({
     messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages,next_after:nextAfter}]]),
     conversationRenderLimit:limit,conversationRenderChunkSize:18,conversationRenderStart:starts,
-    getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,followsEnd,
+    getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,followsEnd,hasActiveEndMotion,
     isLoadingEarlier:()=>loading,setLoadingEarlier:value=>{loading=value;},
     renderMessages(payload,preserve,force,count) {
       const lo=starts.get(7),hi=lo+count;
@@ -565,6 +565,18 @@ function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=
   const flush=()=>{ let left=50;while(frames.length){assert.ok(left--);frame();}assert.equal(loading,false); };
   return {schedule,frame,flush,state,area,renders,leave:()=>{chat=9;}};
 }
+
+test('window expansion cannot cancel native arrival scrolling and resumes on user input',()=>{
+  let moving=true;
+  const h=jumpHarness({total:100,limit:36,start:64,cost:0,top:6570,
+    hasActiveEndMotion:id=>id===7 && moving,followsEnd:()=>moving});
+  h.schedule();h.flush();
+  assert.deepEqual(h.renders,[]);
+  moving=false;
+  h.schedule();h.flush();
+  assert.ok(h.state.start<64);
+  assert.equal(h.area.scrollTop,6570);
+});
 
 test('replacing a bottom spacer preserves the live edge and respects a detached reading anchor',()=>{
   for (const [following,nextAfter,remaining,pinned] of [

@@ -261,7 +261,7 @@ test('chat card actions stay a compact menu and remain inside the viewport at te
   assert.equal(menu.style.top, '100px');
 });
 
-function viewportHarness({ reducedMotion = false, resizeObserver = true, getSelection } = {}) {
+function viewportHarness({ reducedMotion = false, resizeObserver = true, getSelection, conversationWindows } = {}) {
   const frames = new Map();
   const listeners = new Map();
   const saved = new Map();
@@ -290,7 +290,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true, getSele
   row.getBoundingClientRect = () => ({ top: 80 + row.layoutTop - top, bottom: 180 + row.layoutTop - top });
   rows.push(row);
   const context = vm.createContext({
-    messageArea: area,
+    messageArea: area, conversationWindows,
     sessionStorage: {
       getItem: key => saved.get(key),
       setItem(key, value) { writes++; saved.set(key, value); },
@@ -328,7 +328,7 @@ function viewportHarness({ reducedMotion = false, resizeObserver = true, getSele
       restoreStoredConversationViewport, observeConversationGeometry, readConversationViewport,
       releaseConversationEnd, scheduleConversationViewportCapture, syncConversationJumpBottom,
       syncConversationScrollIntent, clearConversationViewport } = window.TaktConversationViewport({
-      messageArea, conversationJumpBottom, conversationCache, motionPreference,
+      messageArea, conversationJumpBottom, conversationCache, conversationWindows, motionPreference,
       getUserId: () => serverState.current_user.id, getActiveChatId: () => activeChatId, getRenderedChatId: () => renderedChatId,
       followsEnd: () => conversationFollowsEnd, setFollowsEnd: value => { conversationFollowsEnd = value; },
       getPendingViewport: () => pendingConversationViewport, setPendingViewport: value => { pendingConversationViewport = value; },
@@ -1513,6 +1513,19 @@ test('receipts and row resizing preserve an in-flight scroll when an incoming re
   h.resize(); h.flush();
   assert.equal(h.area.scrollTop, 1200);
   assert.equal(h.jumpBottom.hidden, false);
+});
+
+test('a nearby return skips native animation only if the last row is still a spacer', () => {
+  for (const end of [76, 80]) {
+    const h = viewportHarness({ conversationWindows: new Map([[1, { end, messages: Array(80) }]]) });
+    h.area.scrollTop = 800;
+    h.releaseConversationEnd();
+    h.scrollConversationToEnd(true);
+    assert.equal(h.area.lastScroll?.behavior, end < 80 ? undefined : 'smooth');
+    h.area.scrollHeight += 8;
+    h.flush();
+    if (end < 80) assert.equal(h.area.scrollTop, 1408);
+  }
 });
 
 test('a distant jump reaches the end immediately instead of animating hundreds of messages', () => {
