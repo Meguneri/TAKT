@@ -827,7 +827,8 @@ try {
       }
     }
     await recoveryPage.evaluate(()=>localStorage.setItem('audit.keep-draft','keep'));
-    if (name==='mobile') await recoveryPage.locator('[data-settings-page="data"]').click();
+    // Both the desktop rail and the mobile list open a dedicated storage page.
+    await recoveryPage.locator('[data-settings-page="data"]:visible').click();
     const [cleared]=await Promise.all([
       recoveryPage.waitForResponse(response=>response.url().endsWith('/api/cache/clear')),
       recoveryPage.locator('[data-action="clear-cache"]').click(),
