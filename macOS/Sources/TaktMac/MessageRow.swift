@@ -93,7 +93,7 @@ private struct ExcerptThumbnail:View {
                 image = nil
                 let owner = client.account.id, room = client.current, generation = client.generation
                 guard owner > 0, file.id > 0, !file["spoiler"].flag, file.imageFile || file.videoFile else { return }
-                let thumb = try? await client.media.picture(file,allowOriginal:false)
+                let thumb = try? await client.media.picture(file)
                 guard !Task.isCancelled, generation == client.generation,
                       client.account.id == owner, room.sameAdmission(as:client.current) else { return }
                 image = thumb

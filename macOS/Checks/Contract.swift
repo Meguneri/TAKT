@@ -190,6 +190,15 @@ private final class CancelDownload:@unchecked Sendable {
         try require(match?.preview.source == .file && match?.preview.text == "Маяк 2.png" &&
                     match?.preview.thumbnail?.id == media.attachments[1].id,"File search matches a visible album member")
         print("File search, origin and spoiler-safe thumbnail OK")
+        let visibleID = media.attachments[1].id
+        for size in [AttachmentPreview.thumb,.display] {
+            let frame = try await size.load { requested in
+                try await second.bytes("attachments/\(visibleID)",query:requested.query)
+            }
+            try require(frame.starts(with:"RIFF".utf8) && frame.dropFirst(8).starts(with:"WEBP".utf8),
+                        "Expected a WebP preview instead of the original PNG")
+        }
+        print("Authenticated thumbnail and display preview OK")
         let photo = media.attachments[0].id
         try require(try await second.bytes("attachments/\(photo)") == image,"Attachment bytes")
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("takt-download-\(UUID()).part")

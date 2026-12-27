@@ -135,7 +135,7 @@ private struct SearchThumbnail:View {
             .accessibilityHidden(true).task(id:file.id) {
                 image = nil
                 guard !file["spoiler"].flag, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
-                let result = try? await client.media.picture(file,allowOriginal:false)
+                let result = try? await client.media.picture(file)
                 guard !Task.isCancelled, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
                 image = result
             }

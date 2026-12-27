@@ -13,15 +13,16 @@ struct MediaStrip:View {
         let origin = MediaOrigin(row,sharedChat:sharedChat,owner:client.account.id,rooms:client.chats)
         let cols = files.count >= 5 ? 3 : files.count > 1 ? 2 : 1
         let compact = cols > 1
+        let crop = AttachmentPreview.cropsToFill(files)
         let w = compact ? (limit - CGFloat(cols-1)*4) / CGFloat(cols) : min(limit,342)
         LazyVGrid(columns:Array(repeating:GridItem(.fixed(w),spacing:4),count:cols),alignment:.leading,spacing:4) {
             ForEach(Array(files.enumerated()),id:\.element.id) { index,file in
-                MediaTile(file:file,width:w,compact:compact,origin:origin) {
+                MediaTile(file:file,width:w,compact:compact,crop:crop,origin:origin) {
                     guard let origin, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
                     client.panel = .viewer(files,index,origin)
                 }
             }
-        }.frame(width:compact ? limit : w)
+        }.frame(width:compact ? limit : w).id(origin)
     }
 }
 
@@ -30,12 +31,34 @@ private struct MediaTile:View {
     let file:Value
     let width:CGFloat
     let compact:Bool
+    let crop:Bool
     let origin:MediaOrigin?
     let open:()->Void
     @State private var revealed = false
     @State private var picture:NSImage?
     @State private var unavailable = false
+    @State private var retry = 0
     var concealed:Bool { file["spoiler"].flag && !revealed }
+    var preview:AttachmentPreview { compact ? .thumb : .display }
+    @MainActor private func loadPreview() async {
+        let token = client.generation
+        guard let origin else { unavailable = true; return }
+        func current() -> Bool {
+            !Task.isCancelled && token == client.generation &&
+                origin.visible(owner:client.account.id,rooms:client.chats)
+        }
+        guard current() else { return }
+        unavailable = false
+        do {
+            let frame = try await preview.load { size in
+                guard current() else { throw CancellationError() }
+                return try await client.media.picture(file,preview:size)
+            }
+            if current() { picture = frame }
+        } catch {
+            if current() { unavailable = true }
+        }
+    }
     var height:CGFloat {
         if compact { return width }
         let x = max(1,file["width"].int), y = max(1,file["height"].int)
@@ -56,7 +79,7 @@ private struct MediaTile:View {
                         ZStack {
                             Color.black.opacity(0.17)
                             if let picture {
-                                Image(nsImage:picture).resizable().aspectRatio(contentMode:compact ? .fill : .fit)
+                                Image(nsImage:picture).resizable().aspectRatio(contentMode:crop ? .fill : .fit)
                             } else if unavailable {
                                 Image(systemName:file.videoFile ? "film" : "photo")
                             } else { ProgressView().controlSize(.small) }
@@ -68,9 +91,15 @@ private struct MediaTile:View {
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(file.safeName)
                     DownloadButton(file:file,origin:origin).foregroundStyle(.white).background(.black.opacity(0.51),in:Capsule()).padding(6)
-                }.task(id:file.id) {
-                    do { picture = try await client.media.picture(file,variant:compact ? "thumb" : "display") }
-                    catch { if !Task.isCancelled { unavailable = true } }
+                }.overlay(alignment:.topLeading) {
+                    if unavailable {
+                        Button { retry += 1 } label: {
+                            Image(systemName:"arrow.clockwise").frame(width:32,height:30)
+                        }.buttonStyle(.plain).foregroundStyle(.white).background(.black.opacity(0.55),in:Capsule())
+                            .padding(6).accessibilityLabel("Повторить")
+                    }
+                }.task(id:"\(client.generation)-\(file.id)-\(preview.rawValue)-\(retry)") {
+                    await loadPreview()
                 }
             } else if file.audioFile && !compact {
                 VoicePlayer(file:file,inlineOrigin:origin)

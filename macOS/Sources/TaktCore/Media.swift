@@ -34,6 +34,39 @@ public struct MediaOrigin:Hashable,Sendable {
     }
 }
 
+public extension Value {
+    var videoFile:Bool { self["content_type"].string.hasPrefix("video/") || kind == "video" }
+}
+
+/// A tile can only ask for a preview. Original bytes belong to the viewer
+/// or a download explicitly requested by the user.
+public enum AttachmentPreview:String,Sendable {
+    case thumb, display
+    public var query:[String:String] { ["preview":rawValue] }
+
+    public static func cropsToFill(_ files:[Value]) -> Bool {
+        files.count > 1 && !files.contains(where:\.videoFile)
+    }
+
+    @MainActor public func load<Frame>(
+        pause:(UInt64) async throws -> Void = { try await Task.sleep(nanoseconds:$0) },
+        request:(AttachmentPreview) async throws -> Frame
+    ) async throws -> Frame {
+        try Task.checkCancellation()
+        do {
+            return try await request(self)
+        } catch let issue as ServiceError where issue.status == 503 && issue.code == "PREVIEW_UNAVAILABLE"
+                && (0...5).contains(issue.retryAfter) {
+            // The server may still be preparing a frame. Honour its delay
+            // once while visible. Leave longer outages to manual retry.
+            try Task.checkCancellation()
+            try await pause(UInt64(max(1,issue.retryAfter))*1_000_000_000)
+            try Task.checkCancellation()
+            return try await request(self)
+        }
+    }
+}
+
 public enum GIFPlayback {
     public static let maximumBytes = 32*1024*1024
     /// A GIF frame may cover only part of its logical screen. Bound the

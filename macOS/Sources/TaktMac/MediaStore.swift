@@ -140,17 +140,19 @@ actor MediaStore {
         }
         return ProfilePicture(image:image,original:data,suffix:suffix,animated:format == .gif)
     }
-    func picture(_ file:Value,variant:String = "thumb",allowOriginal:Bool = true) async throws -> NSImage {
+    func picture(_ file:Value,preview:AttachmentPreview = .thumb) async throws -> NSImage {
+        try await imageFrame(file,preview:preview)
+    }
+    private func imageFrame(_ file:Value,preview:AttachmentPreview?) async throws -> NSImage {
+        let variant = preview?.rawValue ?? "original"
         let key = "a-\(file.id)-\(variant)"
+        guard file.id > 0 else { throw ServiceError(ui("Файл недоступен")) }
+        try Task.checkCancellation()
         if let image = images.object(forKey:key as NSString) { return image }
-        guard file.id > 0, ["thumb","display","full","timeline","original"].contains(variant) else { throw ServiceError(ui("Файл недоступен")) }
-        let query = variant == "original" ? [:] : ["preview":variant]
-        let data:Data
-        do {
-            data = try await get(key,path:"attachments/\(file.id)",query:query)
-        } catch let issue as ServiceError where allowOriginal && [404,415,422,503].contains(issue.status) && variant != "original" && file.imageFile {
-            return try await picture(file,variant:"original")
-        }
+        let token = generation
+        let data = try await get(key,path:"attachments/\(file.id)",query:preview?.query ?? [:])
+        try Task.checkCancellation()
+        guard token == generation else { throw CancellationError() }
         guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }
         return picture
     }
@@ -162,7 +164,7 @@ actor MediaStore {
             if let image = Visuals.animatedGIF(data) ?? Visuals.image(data,limit:5000) { return image }
             throw ServiceError(ui("Формат изображения не поддерживается"))
         }
-        return try await picture(file,variant:"original")
+        return try await imageFrame(file,preview:nil)
     }
     func playback(_ file:Value,variant:MediaVariant,owner:Int) async throws -> PlaybackContent {
         guard file.id > 0, owner > 0, owner == vault.owner, await api.ownerID == owner else { throw CancellationError() }
@@ -192,7 +194,6 @@ actor MediaStore {
 extension Value {
     var animatedGIF:Bool { self["content_type"].string.lowercased().split(separator:";").first == "image/gif" }
     var imageFile:Bool { self["content_type"].string.hasPrefix("image/") || ["photo","image"].contains(kind) }
-    var videoFile:Bool { self["content_type"].string.hasPrefix("video/") || kind == "video" }
     var audioFile:Bool { self["content_type"].string.hasPrefix("audio/") || kind == "voice" }
     var safeName:String {
         let candidate = first("name","title","original_name").split(whereSeparator:{ $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
