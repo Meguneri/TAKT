@@ -278,20 +278,20 @@ private struct ReactionChips:View {
 
 extension Value {
     var emoji:String { self["emoji"].string }
-    var selectableText:String { self["body"].string.nilIfEmpty ?? self["transcript"].string.nilIfEmpty ?? synopsis }
 }
 @MainActor extension MacClient {
     func toggle(_ row:Value) {
         if !selectedMessages.insert(row.id).inserted { selectedMessages.remove(row.id) }
     }
     func deleteMessages(_ items:[Value]) {
-        let token = selected, source = current
-        guard source.writable else { return }
+        let token = selected, source = current, owner = account.id, epoch = generation
+        guard source.canDeleteMessages(items) else { return }
         confirm(ui("Удалить сообщения?"),detail:ui("Для всех участников · %@", items.count),button:ui("Удалить")) { [weak self] in
             guard let self else { return }
             self.perform { [self] in
-                for item in items where item.mine {
-                    guard item["chat_id"].int == token, current.sameAdmission(as:source) else { return }
+                for item in items {
+                    guard owner == account.id, epoch == generation, current.sameAdmission(as:source),
+                          current.canDeleteMessages([item]) else { return }
                     try await api.send("messages/\(item.id)",.delete,query:TaktAPI.scope(source.admission))
                     selectedMessages.remove(item.id)
                 }
@@ -348,7 +348,7 @@ private struct BubbleActions:View {
                 action(ui("Выбрать цитату"),"text.quote") { client.panel = .quote(row) }
             }
         }
-        action(ui("Копировать"),"doc.on.doc") { client.copy(row.selectableText) }
+        action(ui("Копировать"),"doc.on.doc") { client.copy(Value.copiedMessageText([row])) }
         action(ui("Переслать"),"arrowshape.turn.up.right") { client.panel = .forward([row]) }
         if !client.current.isSaved && row.kind != "system" && client.savedID > 0 {
             let owner = client.account.id
@@ -380,9 +380,9 @@ private struct BubbleActions:View {
         action(ui("Напомнить позже"),"clock") { client.panel = .later(row) }
         action(ui("Выбрать"),"checkmark.circle") { client.toggle(row) }
         if !row["body"].string.isEmpty { action(ui("Разобрать с ИИ"),"sparkles") { client.panel = .analysis([row]) } }
-        if row.mine {
+        if client.current.canDeleteMessages([row]) {
             action(ui("Удалить"),"trash",danger:true) { client.deleteMessages([row]) }
-        } else if !client.current.isFeed {
+        } else if client.offersReport(for:row) {
             action(ui("Пожаловаться"),"flag",danger:true) { client.panel = .report(row) }
         }
     }
@@ -405,10 +405,10 @@ struct SelectionBar:View {
             Text(ui("Выбрано · %@", items.count)).bold()
             Spacer()
             Group {
-                Glyph("doc.on.doc",ui("Копировать")) { client.copy(items.map(\.selectableText).joined(separator:"\n")) }
+                Glyph("doc.on.doc",ui("Копировать")) { client.copy(Value.copiedMessageText(items)) }
                 Glyph("arrowshape.turn.up.right",ui("Переслать")) { client.panel = .forward(items) }
                 Glyph("sparkles",ui("Разобрать с ИИ")) { client.panel = .analysis(items) }
-                if items.allSatisfy(\.mine) { Glyph("trash",ui("Удалить")) { client.deleteMessages(items) } }
+                if client.current.canDeleteMessages(items) { Glyph("trash",ui("Удалить")) { client.deleteMessages(items) } }
             }.disabled(items.isEmpty)
             Glyph("xmark",ui("Снять выделение")) { client.selectedMessages = [] }
         }.padding(12).background(client.palette.panel)

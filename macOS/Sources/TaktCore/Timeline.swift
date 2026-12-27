@@ -8,6 +8,8 @@ public struct Conversation: Sendable, Equatable {
     public private(set) var newer: Int?
     public private(set) var chat: Value = .none
     private var deletedIDs = Set<Int>()
+    // Keep acknowledgements in this conversation only, outside the cached message payloads.
+    var reportedIDs = Set<Int>()
     public init(_ chatID: Int) { self.chatID = chatID }
 
     /// A history request started before a deletion can finish after its event.
@@ -36,6 +38,7 @@ public struct Conversation: Sendable, Equatable {
     func emptyPage() -> Conversation {
         var page = Conversation(chatID)
         page.deletedIDs = deletedIDs
+        page.reportedIDs = reportedIDs
         return page
     }
 

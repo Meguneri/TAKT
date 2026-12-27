@@ -211,14 +211,17 @@ struct ReportPanel:View {
             TextField("Что произошло?",text:$details,axis:.vertical).lineLimit(3...6)
             Text("Модераторы получат жалобу и содержимое этого сообщения.").font(.caption).foregroundStyle(.secondary)
             Button("Отправить жалобу") {
+                let owner = client.account.id, token = client.generation, room = client.current
                 busy = true
                 client.perform {
                     defer { busy = false }
+                    guard room.sameAdmission(as:client.current), client.canSubmitReport(for:row) else { return }
                     let data = try await client.api.send("messages/\(row.id)/reports",.post,["reason":.text(reason),"details":.text(details)])
-                    client.panel = nil
+                    guard client.acceptReport(data,for:row,in:room,owner:owner,generation:token) else { return }
+                    if case .report(let shown)? = client.panel, shown.id == row.id { client.panel = nil }
                     client.show(data["duplicate"].flag ? ui("Жалоба уже рассматривается") : ui("Жалоба №%@ принята", data["report_id"].int))
                 }
-            }.disabled(details.unicodeScalars.count > 500 || busy).buttonStyle(.borderedProminent)
+            }.disabled(details.unicodeScalars.count > 500 || busy || !client.canSubmitReport(for:row)).buttonStyle(.borderedProminent)
         }
     }
 }

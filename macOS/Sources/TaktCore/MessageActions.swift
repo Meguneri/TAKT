@@ -7,6 +7,29 @@ public extension Value {
               !self["blocked_by_me"].flag, !self["blocked_me"].flag, !self["peer_deleted"].flag else { return false }
         return isFeed || !readOnly
     }
+
+    private func hasActionableMessage(_ row:Value) -> Bool {
+        id > 0 && row["chat_id"].int == id && row.id > max(0,self["history_after"].int)
+            && !row.deleted && row.kind != "system"
+    }
+
+    func canDeleteMessages(_ rows:[Value]) -> Bool {
+        writable && !rows.isEmpty && rows.allSatisfy { $0.mine && hasActionableMessage($0) }
+    }
+
+    /// Reporting a visible post is independent of permission to publish in its chat.
+    func canReportMessage(_ row:Value) -> Bool {
+        hasActionableMessage(row) && !row.mine && !row["reported"].flag
+    }
+
+    /// Parse each message separately so markup cannot span the selection boundary.
+    static func copiedMessageText(_ rows:[Value]) -> String {
+        rows.map { row in
+            let body = row["body"].string
+            if body.isEmpty { return row["transcript"].string.nilIfEmpty ?? row.synopsis }
+            return RichText.runs(body).map(\.text).joined()
+        }.joined(separator:"\n")
+    }
 }
 
 /// Keep the menu's last visible ID across asynchronous updates. An incoming
@@ -38,6 +61,25 @@ public struct ChatReadAction:Sendable {
 }
 
 public extension Workspace {
+    func offersReport(for row:Value) -> Bool {
+        phase != .ended && account.id > 0 && selected == chat.chatID && current.canReportMessage(row)
+            && !chat.reportedIDs.contains(row.id)
+    }
+
+    /// Recheck an open report against its current row, without scanning history for every menu.
+    func canSubmitReport(for row:Value) -> Bool {
+        guard offersReport(for:row) else { return false }
+        return chat.messages.contains { $0.id == row.id && current.canReportMessage($0) }
+    }
+
+    func acceptReport(_ response:Value,for row:Value,in room:Value,owner:Int,generation token:Int) -> Bool {
+        guard response["ok"].flag, response["report_id"].int > 0, generation == token,
+              account.id == owner, current.sameAdmission(as:room), canSubmitReport(for:row) else { return false }
+        chat.reportedIDs.insert(row.id)
+        changed()
+        return true
+    }
+
     func applyReadAction(_ action:ChatReadAction) async throws {
         let token = generation, key = action.chat
         guard phase != .ended, let room = chats.first(where:{ $0.id == key }),
