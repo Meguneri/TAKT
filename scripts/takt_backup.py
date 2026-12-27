@@ -24,6 +24,8 @@ CHUNK = 1024**2
 MAX_EXPANDED = 128 * 1024**3
 PARTS = ("parent.zip", "delta.bin")
 CHECKSUM = re.compile(r"[0-9a-f]{64}")
+_WINDOWS = os.name == "nt"
+_DEVICE = re.compile(r"CON(?:IN\$|OUT\$)?|PRN|AUX|NUL|CLOCK\$|(?:COM|LPT)[0-9¹²³]")
 
 
 class InvalidBackup(ValueError):
@@ -35,7 +37,16 @@ def require(condition, code):
         raise InvalidBackup(code)
 
 
+def windows_component(part):
+    # Win32 also resolves reserved device names with a suffix, e.g. "NUL.jpg".
+    return (bool(part) and not part.endswith((" ", ".")) and not re.search(r'[<>:"/\\|?*\x00-\x1f]', part)
+            and not _DEVICE.fullmatch(part.partition(".")[0].rstrip(" ").upper())
+            and len(part.encode("utf-16-le")) <= 255 * 2)
+
+
 def real_path(path: Path, *, directory=False):
+    if _WINDOWS:
+        require(all(windows_component(part) for part in path.absolute().parts[1:]), "unsafe_path")
     resolved = path.resolve(strict=True)
     require(path.absolute() == resolved and (resolved.is_dir() if directory else resolved.is_file()), "unsafe_path")
     return resolved
@@ -150,6 +161,7 @@ def validated_manifest(archive, limit):
     require(len(names) == len(files) and names | {tm.MANIFEST_ARCHIVE_PATH} == infos.keys(), "file_list_mismatch")
     require(type(database.get("user_version")) is int and database["user_version"] >= 0, "invalid_version")
     require(sum(size for _, size, _ in files) <= limit, "expansion_limit")
+    spelling = {}
     for name, info in infos.items():
         mode = stat.S_IFMT(info.external_attr >> 16)
         require(info.orig_filename == name and mode in (0, stat.S_IFREG) and not info.flag_bits & 1,
@@ -158,6 +170,13 @@ def validated_manifest(archive, limit):
         require(str(normalized) == name and not normalized.is_absolute() and ".." not in normalized.parts
                 and not re.search(r"[\\:\x00-\x1f]", name), "unsafe_member")
         require(not any(str(parent) in names for parent in normalized.parents), "file_directory_collision")
+        if _WINDOWS:
+            # Check directories too, so "Album/a" and "album/b" cannot silently merge.
+            siblings = spelling
+            for part in normalized.parts:
+                require(windows_component(part), "unsafe_member")
+                canonical, siblings = siblings.setdefault(part.upper(), (part, {}))
+                require(canonical == part, "windows_path_collision")
     for name, size, _ in files:
         require(infos[name].file_size == size, "size_mismatch")
     stamp = datetime.fromisoformat(manifest["created_at"].replace("Z", "+00:00"))
@@ -206,7 +225,32 @@ def stream_member(archive, record, output=None):
 
 
 def private_file(path):
-    return os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(path, flags, 0o600), "wb")
+
+
+def inspect_database(archive, record, version, uploads, scratch, target):
+    # SQLite needs a fresh handle. Windows cannot reopen a delete-on-close file.
+    if target:
+        database = target / "takt.sqlite3"
+        output = private_file(database)
+    else:
+        output = tempfile.NamedTemporaryFile(dir=scratch, prefix="takt-check-", delete=False)
+        database = Path(output.name)
+    created = closed = None
+    try:
+        with output:
+            created = os.fstat(output.fileno())
+            stream_member(archive, record, output)
+        closed = database.lstat()
+        require(os.path.samestat(created, closed), "snapshot_changed")
+        check_database(database, version, uploads)
+    finally:
+        current = database.lstat()
+        require(created is not None and os.path.samestat(created, current)
+                and (closed is None or fingerprint(current) == fingerprint(closed)), "snapshot_changed")
+        if not target:
+            database.unlink()
 
 
 def inspect_backup(path, *, scratch, restore=False, expected=None, limit=MAX_EXPANDED, reserve=64 * CHUNK):
@@ -235,15 +279,8 @@ def inspect_backup(path, *, scratch, restore=False, expected=None, limit=MAX_EXP
         require(shutil.disk_usage(scratch).free > required + max(0, reserve), "insufficient_space")
         if restore:
             target = Path(tempfile.mkdtemp(dir=scratch, prefix="takt-recovered-"))
-            database = target / "takt.sqlite3"
             (target / "uploads").mkdir(mode=0o700)
-            output = private_file(database)
-        else:
-            output = tempfile.NamedTemporaryFile(dir=scratch, prefix="takt-check-")
-            database = Path(output.name)
-        with output:
-            stream_member(archive, files[0], output)
-            check_database(database, version, uploads)
+        inspect_database(archive, files[0], version, uploads, scratch, target)
         for record in files[1:]:
             if target:
                 destination = target / record[0]
