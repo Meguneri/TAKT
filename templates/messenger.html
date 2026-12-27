@@ -851,6 +851,31 @@
           <button type="button" role="radio" aria-checked="false" data-action="set-theme" data-mobile-theme-choice="aestryon"><span class="theme-swatch theme-swatch-aestryon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-aestryon"/></svg></span><span>Aestryon</span></button>
         </div>
       </div>
+      <div class="appearance-example" data-appearance-example role="group" aria-label="Пример переписки">
+        <canvas aria-hidden="true" width="480" height="180"></canvas>
+        <div class="appearance-sample incoming">Встретимся у маяка?</div>
+        <div class="appearance-sample outgoing"><q>Встретимся у маяка?</q>Буду к семи</div>
+      </div>
+      <div class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений">
+        <strong>Цвет моих сообщений</strong>
+        <div>
+          <button type="button" role="radio" aria-checked="true" aria-label="По теме" title="По теме" data-action="set-message-color" data-message-color-choice="auto"><span class="message-color-swatch message-color-auto"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Синий" title="Синий" data-action="set-message-color" data-message-color-choice="blue"><span class="message-color-swatch message-color-blue"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Фиолетовый" title="Фиолетовый" data-action="set-message-color" data-message-color-choice="violet"><span class="message-color-swatch message-color-violet"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Бирюзовый" title="Бирюзовый" data-action="set-message-color" data-message-color-choice="teal"><span class="message-color-swatch message-color-teal"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Зелёный" title="Зелёный" data-action="set-message-color" data-message-color-choice="green"><span class="message-color-swatch message-color-green"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Коралловый" title="Коралловый" data-action="set-message-color" data-message-color-choice="coral"><span class="message-color-swatch message-color-coral"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Графитовый" title="Графитовый" data-action="set-message-color" data-message-color-choice="graphite"><span class="message-color-swatch message-color-graphite"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Розовый" title="Розовый" data-action="set-message-color" data-message-color-choice="rose"><span class="message-color-swatch message-color-rose"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Янтарный" title="Янтарный" data-action="set-message-color" data-message-color-choice="amber"><span class="message-color-swatch message-color-amber"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Голубой" title="Голубой" data-action="set-message-color" data-message-color-choice="cyan"><span class="message-color-swatch message-color-cyan"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Индиго" title="Индиго" data-action="set-message-color" data-message-color-choice="indigo"><span class="message-color-swatch message-color-indigo"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Мятный" title="Мятный" data-action="set-message-color" data-message-color-choice="mint"><span class="message-color-swatch message-color-mint"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Малиновый" title="Малиновый" data-action="set-message-color" data-message-color-choice="raspberry"><span class="message-color-swatch message-color-raspberry"></span></button>
+          <button type="button" role="radio" aria-checked="false" aria-label="Сливовый" title="Сливовый" data-action="set-message-color" data-message-color-choice="plum"><span class="message-color-swatch message-color-plum"></span></button>
+        </div>
+        <small>Применяется ко всем вашим сообщениям.</small>
+      </div>
       <fieldset class="wallpaper-settings" data-wallpaper-settings><legend>Фон KDA FIRESTAR</legend><label class="wallpaper-rotation"><span>Чередовать при запуске</span><input type="checkbox" role="switch" aria-label="Чередовать фон при запуске"><span class="wallpaper-switch" aria-hidden="true"></span></label><label class="wallpaper-selection"><span>Изображение</span><select aria-label="Фон KDA FIRESTAR"></select></label><small>Выбор изображения отключает чередование на этом устройстве.</small></fieldset>
       <fieldset class="wallpaper-settings" data-profile-call-appearance>
         <legend>Профили и звонки</legend>
@@ -881,26 +906,6 @@
         </div>
         <p role="status" aria-live="polite" data-personal-status></p>
       </fieldset>
-      <div class="message-color-options" role="radiogroup" aria-label="Цвет моих сообщений">
-        <strong>Цвет моих сообщений</strong>
-        <div>
-          <button type="button" role="radio" aria-checked="true" aria-label="По теме" title="По теме" data-action="set-message-color" data-message-color-choice="auto"><span class="message-color-swatch message-color-auto"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Синий" title="Синий" data-action="set-message-color" data-message-color-choice="blue"><span class="message-color-swatch message-color-blue"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Фиолетовый" title="Фиолетовый" data-action="set-message-color" data-message-color-choice="violet"><span class="message-color-swatch message-color-violet"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Бирюзовый" title="Бирюзовый" data-action="set-message-color" data-message-color-choice="teal"><span class="message-color-swatch message-color-teal"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Зелёный" title="Зелёный" data-action="set-message-color" data-message-color-choice="green"><span class="message-color-swatch message-color-green"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Коралловый" title="Коралловый" data-action="set-message-color" data-message-color-choice="coral"><span class="message-color-swatch message-color-coral"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Графитовый" title="Графитовый" data-action="set-message-color" data-message-color-choice="graphite"><span class="message-color-swatch message-color-graphite"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Розовый" title="Розовый" data-action="set-message-color" data-message-color-choice="rose"><span class="message-color-swatch message-color-rose"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Янтарный" title="Янтарный" data-action="set-message-color" data-message-color-choice="amber"><span class="message-color-swatch message-color-amber"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Голубой" title="Голубой" data-action="set-message-color" data-message-color-choice="cyan"><span class="message-color-swatch message-color-cyan"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Индиго" title="Индиго" data-action="set-message-color" data-message-color-choice="indigo"><span class="message-color-swatch message-color-indigo"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Мятный" title="Мятный" data-action="set-message-color" data-message-color-choice="mint"><span class="message-color-swatch message-color-mint"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Малиновый" title="Малиновый" data-action="set-message-color" data-message-color-choice="raspberry"><span class="message-color-swatch message-color-raspberry"></span></button>
-          <button type="button" role="radio" aria-checked="false" aria-label="Сливовый" title="Сливовый" data-action="set-message-color" data-message-color-choice="plum"><span class="message-color-swatch message-color-plum"></span></button>
-        </div>
-        <small>Применяется ко всем вашим сообщениям.</small>
-      </div>
       <div class="launcher-icon-options" role="radiogroup" aria-label="Иконка приложения" hidden data-launcher-icon-settings>
         <strong>Иконка приложения</strong>
         <div>
@@ -911,10 +916,13 @@
         <small>Иконка на главном экране может обновиться через несколько секунд.</small>
       </div>
       <p class="settings-section-label">Данные и поддержка</p>
-      <a class="settings-download-link" href="https://151.243.181.177/downloads/access" target="_blank" rel="noopener noreferrer"><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Скачать новую версию</a>
-      <button type="button" data-action="clear-cache"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Очистить кэш</button>
       <div class="cache-settings-summary"><span aria-hidden="true"><svg class="ui-icon"><use href="#icon-file"/></svg></span><span><small>Кэш сейчас</small><output data-cache-current>Считаем…</output></span></div>
-      <small class="cache-settings-hint" data-cache-settings-hint>Превью сжаты в WebP. Быстрый кэш: до 16 МБ в памяти. Дисковым кэшем управляет браузер. Очистка сохраняет сообщения и черновики.</small>
+      <button type="button" data-action="clear-cache"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Очистить кэш</button>
+      <p class="cache-result" data-cache-result role="status">Переписка и черновики останутся на месте.</p>
+      <details class="cache-details"><summary>Что занимает место</summary>
+        <small class="cache-settings-hint" data-cache-settings-hint></small>
+      </details>
+      <a class="settings-download-link" href="https://151.243.181.177/downloads/access" target="_blank" rel="noopener noreferrer"><span><svg class="ui-icon"><use href="#icon-download"/></svg></span>Скачать новую версию</a>
       <button type="button" data-action="report-bug"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-mail"/></svg></span>Сообщить об ошибке</button>
       <button type="button" data-action="copy-diagnostics"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span>Информация для поддержки</button>
       <button type="button" data-action="language"><span class="language-code" data-language-code>EN</span><span data-language-label>English</span></button>

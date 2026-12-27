@@ -115,7 +115,10 @@ test('cache settings share an in-flight scan, count legacy entries and ignore st
   let scans = 0;
   let entries = ['legacy', 'recorded'];
   const stale = deferred();
-  const app = { dataset: {}, querySelector: (selector) => selector === '[data-cache-current]' ? bytes : hint };
+  const result = element();
+  const app = { dataset: {}, querySelector: selector => ({
+    '[data-cache-current]':bytes, '[data-cache-settings-hint]':hint, '[data-cache-result]':result,
+  }[selector]) };
   const window = { caches: {
     async keys() { return ['takt-static-v1', 'unrelated']; },
     async open() {
@@ -152,6 +155,7 @@ test('cache settings share an in-flight scan, count legacy entries and ignore st
   await old;
   assert.equal(bytes.textContent, '5', 'Old measurement cannot overwrite post-clear values');
   assert.match(hint.textContent, /Служебный кэш: 0/);
+  assert.match(result.textContent, /Кэш очищен/);
   assert.equal(notices.length, 1);
 
   entries = ['legacy', 'recorded'];

@@ -7,6 +7,7 @@ window.TaktAppDialogs = ({
   const dialogStack = [];
   const openAppDialog = (dialog) => {
     if (dialog.open) return;
+    window.TaktSettingsNav?.attach?.(dialog,app.querySelector('[data-settings-dialog][open]'));
     dialog.showModal();
     const oldIndex = dialogStack.indexOf(dialog);
     if (oldIndex >= 0) dialogStack.splice(oldIndex, 1);

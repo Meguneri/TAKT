@@ -1,8 +1,184 @@
 (() => {
 'use strict';
 
-const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => open()) => {
+const settingsViews = new WeakMap();
+
+function bindRail(rail, search, filter) {
+  search.addEventListener('input', filter);
+  rail.addEventListener('keydown', event => {
+    const key = event.key;
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        !['ArrowDown','ArrowUp','Home','End'].includes(key) ||
+        (event.target === search && (key === 'Home' || key === 'End'))) return;
+    const rows = [...rail.querySelectorAll('button:enabled')].filter(row => row.offsetWidth);
+    if (!rows.length) return;
+    event.preventDefault();
+    const i = rows.indexOf(event.target);
+    if (key === 'ArrowUp' && i === 0) return search.focus();
+    const next = key === 'Home' ? 0 : key === 'End' || (key === 'ArrowUp' && i < 0)
+      ? rows.length - 1 : Math.min(rows.length - 1,i + (key === 'ArrowUp' ? -1 : 1));
+    rows[next].focus();
+  });
+}
+
+// Reuse a single painted frame. A second animated scene in a settings
+// dialog would keep the GPU busy while the user was choosing colours.
+function watchAppearanceExample(dialog, shell) {
+  const sample = shell.querySelector('[data-appearance-example]');
+  const canvas = sample?.querySelector('canvas');
+  if (!canvas) return () => {};
+  const root = document.documentElement;
+  const app = dialog.closest('.messenger-app');
+  const scene = new MutationObserver(paint);
+  const selection = new MutationObserver(paint);
+  const sky = document.querySelector('[data-cosmos-panorama]');
+  function paint() {
+    scene.disconnect();
+    delete canvas.dataset.painted;
+    sample.style.removeProperty('--example-cosmos');
+    if (!dialog.open || shell.dataset.page !== 'appearance' || root.hasAttribute('data-custom-theme') ||
+        root.hasAttribute('data-personal-wallpaper')) return;
+    if (root.dataset.themeVariant === 'cosmos' && sky?.currentSrc && matchMedia('(min-width:821px)').matches) {
+      sample.style.setProperty('--example-cosmos', 'url(' + JSON.stringify(sky.currentSrc) + ')');
+    }
+    if (root.dataset.themeVariant !== 'aurora' || !app) return;
+    const source = app.querySelector('.aurora-wallpaper');
+    if (!source) return scene.observe(app,{childList:true});
+    if (!source.hasAttribute('data-painted')) return scene.observe(source,{attributeFilter:['data-painted']});
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(source,0,0,canvas.width,canvas.height);
+      canvas.dataset.painted = '';
+    } catch { /* The static scene also works without a canvas context. */ }
+  }
+  const opened = new MutationObserver(sync);
+  function sync() {
+    if (dialog.open) {
+      selection.observe(shell,{attributeFilter:['data-page','data-wide']});
+      selection.observe(root,{attributeFilter:['data-theme-variant','data-custom-theme','data-personal-wallpaper']});
+      sky?.addEventListener('load',paint);
+      paint();
+    } else stop();
+  }
+  function stop() {
+    scene.disconnect();
+    selection.disconnect();
+    sky?.removeEventListener('load',paint);
+  }
+  opened.observe(dialog,{attributeFilter:['open']});
+  sync();
+  return () => { opened.disconnect(); stop(); };
+}
+
+// Reuse the actual command buttons so native visibility, counters, keyboard
+// focus and the original dialog listeners survive a resize in either direction.
+function desktopNavigation(dialog, shell, rail, rows, tr, showPage, home, user, openMain) {
+  const wide = matchMedia('(min-width:821px)');
+  const title = document.createElement('h2');
+  title.textContent = tr('Настройки','Settings');
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.placeholder = tr('Поиск по настройкам','Search settings');
+  search.setAttribute('aria-label', search.placeholder);
+  rail.setAttribute('aria-label',title.textContent);
+  const empty = document.createElement('p');
+  empty.textContent = tr('Ничего не найдено','No results');
+  const aliases = {
+    'profile-settings': 'профиль profile',
+    'account-security': 'google 2fa пароль код вход восстановление password безопасность утечка',
+    sessions: 'устройства devices sessions',
+    appearance: 'темы обои цвет фон theme wallpaper',
+    data: 'кэш кеш память cache export экспорт скачать download диагностика',
+    'report-bug': 'поддержка баг жалоба report',
+    language: 'язык language русский english',
+  };
+  const links = rows.map(([key, button, group]) => {
+    const anchor = document.createComment('settings ' + key);
+    button.before(anchor);
+    return {key, button, group, anchor};
+  });
+  const labels = [tr('Аккаунт','Account'),tr('Приложение','Application'),tr('Система','System')];
+  const matches = (button,key,q) => [button.textContent,button.getAttribute('aria-label'),aliases[key]]
+    .join(' ').toLocaleLowerCase().includes(q);
+  const filter = () => {
+    const q = search.value.trim().toLocaleLowerCase();
+    rail.querySelectorAll(':scope > small').forEach(label => label.hidden = !!q);
+    let count = 0;
+    for (const {key, button} of links) {
+      const visible = matches(button,key,q);
+      button.classList.toggle('rail-filtered', !visible);
+      if (!button.hidden && visible) count++;
+    }
+    empty.hidden = !!count;
+  };
+  bindRail(rail, search, filter);
+  const select = key => {
+    const current = links.find(row => row.key === key && row.button.dataset.settingsPage);
+    if (!current) return;
+    showPage(key,current.button.textContent);
+    for (const {button} of links) {
+      if (button === current.button) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+  };
+  const restore = () => {
+    for (const {anchor,button} of links) {
+      anchor.after(button);
+      button.classList.remove('rail-filtered');
+      button.removeAttribute('aria-current');
+    }
+    rail.replaceChildren();
+    delete shell.dataset.wide;
+  };
+  const layout = () => {
+    const previous = shell.dataset.page;
+    const focus = document.activeElement;
+    if (wide.matches) {
+      const mobile = shell.querySelector('.mobile-settings-search');
+      search.value = mobile.value;
+      mobile.value = '';
+      mobile.dispatchEvent(new Event('input'));
+      shell.dataset.wide = '';
+      rail.replaceChildren(title,search);
+      let last = -1;
+      for (const {button,group} of links) {
+        if (last !== group && labels[group]) {
+          const label = document.createElement('small');
+          label.textContent = labels[group];
+          rail.append(label);
+        }
+        last = group;
+        rail.append(button);
+      }
+      rail.append(empty);
+      select(previous === 'data' ? 'data' : 'appearance');
+      filter();
+    } else {
+      restore();
+      home();
+    }
+    if (dialog.open && focus?.isConnected && dialog.contains(focus) && focus.offsetWidth) focus.focus({preventScroll:true});
+  };
+  const stopExample = watchAppearanceExample(dialog,shell);
+  const cleanup = () => {
+    stopExample();
+    wide.removeEventListener('change', layout);
+    restore();
+    links.forEach(({anchor}) => anchor.remove());
+  };
+  const resetSearch = () => { search.value = ''; filter(); };
+  const account = user && {username:user.username, display_name:user.display_name};
+  settingsViews.set(dialog,{cleanup,select,user:account,tr,openMain,links,labels,resetSearch,matches});
+  dialog.prepend(rail);
+  wide.addEventListener('change', layout);
+  layout();
+}
+
+
+const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => open(), openMain = d => d.showModal()) => {
   if (!settings) return;
+  settingsViews.get(dialog)?.cleanup();
   dialog.querySelector('.settings-nav')?.remove();
   const rail = document.createElement('nav');
   rail.className = 'settings-nav';
@@ -39,8 +215,11 @@ const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => o
       link.innerHTML = '<span><svg class="ui-icon" aria-hidden="true"><use href="#icon-'+icon+'"/></svg></span>';
       link.append(label);
       link.onclick = () => enterPage(link, () => {
-        showPage(name,label);
-        back.focus({preventScroll:true});
+        if (shell.hasAttribute('data-wide')) settingsViews.get(settings).select(name);
+        else {
+          showPage(name,label);
+          back.focus({preventScroll:true});
+        }
       });
       section.before(link);
       for (let item = section; item && item !== labels[index+1]; item = item.nextElementSibling) {
@@ -63,12 +242,14 @@ const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => o
       ['data','language','report-bug','native-update','install-app'],
       ['switch-account','logout']
     ];
+    const ordered = [];
     groups.forEach((group, i) => {
       const rows = group.map(action => shell.querySelector(':scope > [data-action="'+action+'"],:scope > [data-settings-page="'+action+'"]')).filter(Boolean);
       const visible = rows.filter(node => !node.hidden);
       rows.forEach((node,j) => {
         node.classList.toggle('group-first', node === visible[0]);
         node.classList.toggle('group-last', node === visible.at(-1));
+        ordered.push([node.dataset.action || node.dataset.settingsPage,node,i]);
         node.dataset.mobileGroup = String(i);
         node.style.setProperty('--settings-position', String(i*20+j+2));
       });
@@ -100,88 +281,102 @@ const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => o
     };
     mobile.addEventListener('input', filter);
     filter();
+    desktopNavigation(dialog, shell, rail, ordered, tr, showPage, home, user, openMain);
+    return;
   }
-  const add = (tag, label, action, icon) => {
-    const node = document.createElement(tag);
-    if (icon) {
-      const ns = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(ns, 'svg');
-      const use = document.createElementNS(ns,'use'); use.setAttribute('href','#icon-' + icon);
-      svg.setAttribute('class','ui-icon'); svg.append(use); node.append(svg);
-    }
-    node.append(label);
-    if (action) {
-      node.type = 'button';
-      node.addEventListener('click', action);
-    }
-    rail.append(node);
-    return node;
-  };
-  add('h2', tr('Настройки','Settings'));
+  // Nested dialogs keep their normal lifecycle and validation. Only the
+  // navigation is mirrored; a single original command handles each action.
+  if (!settingsViews.has(settings)) mountSettingsNav(settings,settings,user,tr);
+  const view = settingsViews.get(settings);
+  const security = dialog.hasAttribute('data-account-security-dialog');
+  const name = dialog.dataset.settingsChild;
+  const heading = document.createElement('h2');
+  heading.textContent = tr('Настройки','Settings');
   const search = document.createElement('input');
-  search.type = 'search'; search.placeholder = tr('Поиск по настройкам','Search settings');
-  search.setAttribute('aria-label', search.placeholder); rail.append(search);
+  search.type = 'search';
+  search.placeholder = tr('Поиск по настройкам','Search settings');
+  search.setAttribute('aria-label',search.placeholder);
+  rail.setAttribute('aria-label',heading.textContent);
+  rail.append(heading,search);
   const targets = [];
-  function go(target, click) {
-    if (dialog.querySelector('[aria-busy="true"]')) return;
-    if (!main) {
+  let last = -1;
+  for (const {button,key,group} of view.links) {
+    if (button.hidden) continue;
+    if (last !== group && view.labels[group]) {
+      const label = document.createElement('small');
+      label.textContent = view.labels[group];
+      rail.append(label);
+    }
+    last = group;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.classList.toggle('danger-action',button.classList.contains('danger-action'));
+    const icon = button.querySelector('svg');
+    if (icon) row.append(icon.cloneNode(true));
+    if (key === 'profile-settings' && user?.username) {
+      row.className = 'nav-profile';
+      const handle = document.createElement('small');
+      handle.textContent = '@' + user.username;
+      row.append(user.display_name || user.username, handle);
+    } else {
+      row.append(...[...button.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent.trim()).filter(Boolean));
+      if (key === 'language') {
+        const language = document.createElement('span');
+        language.className = 'language-code';
+        language.textContent = button.querySelector('[data-language-code]')?.textContent;
+        row.append(language,button.querySelector('[data-language-label]')?.textContent);
+      }
+    }
+    if (key === name) {
+      row.classList.add('is-current');
+      row.setAttribute('aria-current','page');
+    }
+    if (security && ['account-security','report-bug'].includes(key)) {
+      row.dataset.securityTab = key === 'account-security' ? 'security' : 'feedback';
+      row.addEventListener('click',() => dialog.dispatchEvent(new Event(key === 'account-security' ? 'securityhome' : 'feedbackpage')));
+    } else row.addEventListener('click', () => {
+      if (button.hidden || button.disabled || dialog.querySelector('[aria-busy="true"]') ||
+          settingsViews.get(settings) !== view) return;
+      if (key === name) return dialog.querySelector('.dialog-shell')?.scrollTo(0,0);
       dialog.close();
-      if (!settings.open) settings.showModal();
-      const mobile = shell.querySelector('.mobile-settings-search');
-      if (mobile) { mobile.value = ''; mobile.dispatchEvent(new Event('input')); }
-    }
-    if (click) target.click();
-    else {
-      target.scrollIntoView({block:'start'});
-      target.tabIndex = -1; target.focus({preventScroll:true});
-    }
+      if (!settings.open) view.openMain(settings);
+      view.resetSearch();
+      button.focus({preventScroll:true});
+      button.click();
+    });
+    targets.push([row, key]);
+    rail.append(row);
   }
-  const shortcut = (selector, label, icon, click = true, aliases = '') => {
-    const target = shell.querySelector(selector);
-    if (!target || target.hidden) return;
-    const item = add('button', label, () => go(target, click), icon);
-    targets.push([item, (label + ' ' + aliases).toLocaleLowerCase()]);
-    return item;
-  };
-  const profile = shortcut('[data-action="profile-settings"]', user?.display_name || tr('Мой профиль','My profile'), 'user',true,'профиль profile');
-  if (profile && user?.username) {
-    const handle = document.createElement('small'); handle.textContent = '@' + user.username;
-    profile.append(handle); profile.className = 'nav-profile';
-  }
-  add('small',tr('Аккаунт','Account'));
-  if (main) shortcut('[data-action="account-security"]',tr('Вход и защита','Sign-in and security'),'shield',true,'Google пароль ключ код password безопасность');
-  else {
-    const current = add('button',tr('Вход и защита','Sign-in and security'), () => dialog.dispatchEvent(new Event('securityhome')), 'shield');
-    current.className = 'is-current'; current.dataset.securityTab = 'security';
-    targets.push([current,'google 2fa пароль ключ безопасность код вход и защита sign-in security password']);
-  }
-  shortcut('[data-action="sessions"]',tr('Устройства','Devices'),'grid',true,'сеансы sessions');
-  shortcut('[data-action="privacy"]',tr('Приватность','Privacy'),'user');
-  add('small',tr('Приложение','Application'));
-  shortcut('.appearance-scope',tr('Оформление','Appearance'),'stars',false,'темы обои цвет фон theme wallpaper');
-  shortcut('[data-action="notifications"]',tr('Уведомления','Notifications'),'bell');
-  shortcut('[data-action="notification-sounds"]',tr('Звуки уведомлений','Notification sounds'),'volume');
-  shortcut('[data-action="trash"]',tr('Корзина','Trash'),'trash');
-  add('small',tr('Система','System'));
-  shortcut('[data-action="clear-cache"]',tr('Данные и память','Data and storage'),'file',false,'очистить кэш cache export экспорт');
-  const feedbackLabel = tr('Сообщить об ошибке','Report a bug');
-  if (main) shortcut('[data-action="report-bug"]',feedbackLabel,'mail',true,'поддержка баг жалоба report');
-  else if (shell.querySelector('[data-action="report-bug"]:not([hidden])')) {
-    const feedback = add('button',feedbackLabel,() => dialog.dispatchEvent(new Event('feedbackpage')),'mail');
-    feedback.dataset.securityTab = 'feedback';
-    targets.push([feedback,feedbackLabel.toLocaleLowerCase() + ' поддержка баг жалоба report']);
-  }
-  shortcut('[data-action="language"]',tr('Язык','Language'),'chat',false);
-  shortcut('[data-action="switch-account"]',tr('Сменить аккаунт','Switch account'),'user');
-  if (!main) shortcut('.settings-dialog-header',tr('Все настройки','All settings'),'grid',false);
-  const empty = add('p',tr('Ничего не найдено','No results')); empty.hidden = true;
-  search.addEventListener('input', () => {
-    const query = search.value.trim().toLocaleLowerCase();
-    rail.querySelectorAll(':scope > small').forEach(item => { item.hidden = !!query; });
-    targets.forEach(([node, text]) => { node.hidden = !text.includes(query); });
-    empty.hidden = targets.some(([node]) => !node.hidden);
+  const empty = document.createElement('p');
+  empty.textContent = tr('Ничего не найдено','No results');
+  empty.hidden = true;
+  rail.append(empty);
+  bindRail(rail,search, () => {
+    const q = search.value.trim().toLocaleLowerCase();
+    rail.querySelectorAll(':scope > small').forEach(label => label.hidden = !!q);
+    for (const [row,key] of targets) row.hidden = !view.matches(row,key,q);
+    empty.hidden = targets.some(([row])=>!row.hidden);
   });
   dialog.prepend(rail);
+};
+const childSections = new Map([
+  ['[data-profile-dialog]','profile-settings'], ['[data-privacy-dialog]','privacy'],
+  ['[data-sessions-dialog]','sessions'], ['[data-notifications-dialog]','notifications'],
+  ['.notification-sound-dialog','notification-sounds'], ['[data-trash-dialog]','trash'],
+]);
+mountSettingsNav.attach = (dialog, settings) => {
+  const view = settingsViews.get(settings);
+  if (!view || !settings.open) return;
+  const section = [...childSections].find(([selector]) => dialog.matches(selector));
+  if (!section) return;
+  dialog.dataset.settingsChild = section[1];
+  mountSettingsNav(dialog,settings,view.user,view.tr);
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    delete dialog.dataset.settingsChild;
+    dialog.querySelector('.settings-nav')?.remove();
+  }, {once:true});
 };
 window.TaktSettingsNav = mountSettingsNav;
 
@@ -277,8 +472,7 @@ window.TaktSettingsCommands = ({
     'clear-cache': (target) => { void clearCache(target); },
     'settings': () => {
       openAccountSecurity?.warmScript?.();
-      if (!window.matchMedia?.('(max-width:820px)').matches) void refreshCacheSettingsHint();
-      mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr, enterPage);
+      mountSettingsNav(settingsDialog, settingsDialog, session?.serverState?.current_user, tr, enterPage, openAppDialog);
       settingsDialog.querySelector('.settings-shell').scrollTop = 0;
       closeFloatingMenus(); openAppDialog(settingsDialog);
     },

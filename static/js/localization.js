@@ -102,6 +102,8 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Если выбрать все устройства, эта тема и цвет появятся и на них.', 'Choosing all devices applies this theme and color to them too.'],
     ['Тема', 'Theme'], ['Фон KDA FIRESTAR', 'KDA FIRESTAR wallpaper'],
     ['Выбор изображения отключает чередование на этом устройстве.', 'Selecting an image stops rotation on this device.'],
+    ['Пример переписки','Conversation preview'], ['Встретимся у маяка?','Meet by the lighthouse?'], ['Буду к семи','I’ll be there by seven'],
+    ['Что занимает место','Storage details'], ['Переписка и черновики останутся на месте.','Your messages and drafts will stay here.'],
     ['Оформление', 'Appearance'], ['Тёмная', 'Dark'], ['Графит', 'Graphite'], ['Космос', 'Cosmos'], ['Светлая', 'Light'],
     ['Профили и звонки', 'Profiles and calls'], ['Обложка профиля собеседника', 'Contact profile cover'],
     ['Северное сияние', 'Northern Lights'], ['Цвет темы', 'Theme color'],

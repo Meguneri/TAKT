@@ -6,6 +6,7 @@ window.TaktCacheSettings = ({
 }) => {
   const hint = app.querySelector('[data-cache-settings-hint]');
   const cacheCurrent = app.querySelector('[data-cache-current]');
+  const result = app.querySelector('[data-cache-result]');
   const native = app.dataset.appShell === 'native';
   const validBytes = (value) => Number.isFinite(value) && value >= 0;
   const staticCacheNames = async () => (await window.caches.keys()).filter((name) => name.startsWith('takt-static-'));
@@ -74,6 +75,7 @@ window.TaktCacheSettings = ({
     if (clearing || button.disabled) return;
     clearing = true;
     button.disabled = true;
+    if (result) result.textContent = tr('Очищаем кэш…', 'Clearing cache…');
     pendingMeasurement = null;
     try {
       clearReadyMediaPreviews();
@@ -85,8 +87,14 @@ window.TaktCacheSettings = ({
       }
       await requestOutboxJson('/api/cache/clear', { method: 'POST' });
       await refreshCacheSettingsHint({ fresh: true });
-      showToast(tr('Кэш очищен. Сообщения и черновики сохранены.', 'Cache cleared. Messages and drafts are kept.'));
-    } catch (error) { showToast(error.message); }
+      const done = tr('Кэш очищен. Сообщения и черновики сохранены.', 'Cache cleared. Messages and drafts are kept.');
+      if (result) result.textContent = done;
+      if (!result?.offsetWidth) showToast(done);
+    } catch (error) {
+      if (result) result.textContent = error.message;
+      if (!result?.offsetWidth) showToast(error.message);
+      await refreshCacheSettingsHint({ fresh:true });
+    }
     finally { button.disabled = false; clearing = false; }
   };
 

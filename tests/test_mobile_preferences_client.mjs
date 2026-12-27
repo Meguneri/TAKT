@@ -49,6 +49,19 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   await dialog.locator('[data-settings-page="appearance"]').click({timeout:1500});
   assert.equal(await dialog.locator('.appearance-scope').isVisible(),true);
   assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  const preview=dialog.locator('[data-appearance-example]');
+  await preview.waitFor({state:'visible',timeout:1400});
+  const quote=preview.locator('q');
+  const fitsExample=()=>preview.evaluate(el=>el.scrollHeight<=el.clientHeight+1 &&
+    el.querySelector('.outgoing').getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom &&
+    el.getBoundingClientRect().bottom<=el.nextElementSibling.getBoundingClientRect().top);
+  assert.ok(await fitsExample());
+  const fill=()=>quote.evaluate(el=>getComputedStyle(el).backgroundColor);
+  const plain=await fill();
+  await page.evaluate(()=>document.documentElement.dataset.messageColor='plum');
+  await page.setViewportSize({width:320,height:562});
+  assert.notEqual(await fill(),plain);
+  assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await shot('appearance');
   await dialog.locator('[data-settings-back]').click();
   await dialog.locator('.mobile-settings-search').fill('Google');
@@ -57,6 +70,28 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   await page.setViewportSize({width:1280,height:800});
   assert.ok(await dialog.locator('.settings-nav').isVisible());
   assert.ok(await dialog.locator('.appearance-scope').isVisible());
+  assert.ok(await fitsExample());
+  const rail=dialog.locator('.settings-nav');
+  const storage=rail.locator('[data-settings-page="data"]');
+  assert.equal(await dialog.locator('[data-action=privacy]').count(),1);
+  assert.equal(await rail.locator('[data-action=privacy]').isVisible(),true);
+  assert.equal(await dialog.locator('[data-action=clear-cache]').isVisible(),false);
+  await rail.locator('input').fill('кэш');
+  await rail.locator('input').press('ArrowDown');
+  assert.ok(await storage.evaluate(el=>el===document.activeElement));
+  await storage.press('Enter');
+  assert.ok(await dialog.locator('[data-cache-current]').isVisible());
+  assert.equal(await dialog.locator('[data-cache-settings-hint]').isVisible(),false);
+  await dialog.locator('.cache-details summary').click();
+  assert.ok(await dialog.locator('[data-cache-settings-hint]').isVisible());
+  assert.equal(await dialog.locator('.appearance-scope').isVisible(),false);
+  await page.setViewportSize({width:360,height:690});
+  await dialog.locator('.settings-shell:not([data-wide]) [data-settings-page="data"]').waitFor({timeout:1500});
+  assert.equal(await dialog.locator('[data-action=privacy]').isVisible(),true);
+  await page.setViewportSize({width:1280,height:800});
+  await page.evaluate(()=>{commands['close-settings']();commands.settings();});
+  assert.equal(await dialog.locator('[data-action=privacy]').count(),1);
+  assert.equal(await rail.locator('[data-settings-page="appearance"][aria-current="page"]').isVisible(),true);
   await page.evaluate(()=>{commands['close-settings']();const d=document.querySelector('[data-native-update-dialog]');d.querySelector('p').textContent='У вас актуальная версия 0.8.201.';d.showModal();});
   await shot('update');
 });
