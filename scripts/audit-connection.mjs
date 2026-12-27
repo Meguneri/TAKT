@@ -1,8 +1,7 @@
-import {auditClientScript} from './audit-client-script.mjs';
 // Local visual regression for the real Takt mark and the in-flow connection line.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -27,10 +26,6 @@ assert.equal(seed.status, 0, seed.stderr);
 const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(python, ['scripts/run-audit-server.py'], { cwd: root, env, stdio: ['pipe', log, log], windowsHide: true });
 closeSync(log);
-const source = readFileSync(resolve(root, 'static/js/messenger-shell.js'), 'utf8');
-const injected = source.replace('  const { requestJson, requestPasswordChange,',
-  '  window.__connectionAudit = (state) => renderConnectionState(state);\n  const { requestJson, requestPasswordChange,');
-assert.notEqual(source, injected);
 let browser;
 try {
   let ready = false;
@@ -47,18 +42,20 @@ try {
     await context.request.post(`${base}api/auth/demo`);
     const page = await context.newPage();
     page.on('pageerror', (error) => console.error(`${platform}: ${error.stack || error.message}`));
-    await auditClientScript(page, 'messenger-shell', () => injected);
     await page.goto(base);
     await page.locator('.view-card[data-chat-id="1"]').click();
     await page.locator('.message-row').first().waitFor();
-    await page.waitForTimeout(450);
-    await context.setOffline(true);
-    const state = await page.evaluate((target) => {
+    await page.evaluate(target => {
       document.documentElement.dataset.appShell = 'native';
       document.documentElement.dataset.nativePlatform = target;
-      window.__connectionAudit('offline');
-      // Measure the forced offline state in the same task. A successful
-      // response already in flight before setOffline can finish afterward.
+    }, platform);
+    // Drop connectivity immediately after authenticated traffic, when the
+    // regular idle probe would otherwise be skipped for up to 15 seconds.
+    await page.waitForFunction(() => Date.now() - window.TaktConnectionStatus?.lastSuccess < 5000, null, {timeout: 5000});
+    await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine && document.querySelector('#messenger-app').classList.contains('is-offline')
+      && !document.querySelector('.chat-panel > [data-connection-notice]').hidden, null, {timeout: 4500});
+    const state = await page.evaluate(() => {
       const notice = document.querySelector('.chat-panel > [data-connection-notice]');
       const header = document.querySelector('.chat-header');
       const line = notice.getBoundingClientRect(), top = header.getBoundingClientRect();
@@ -70,7 +67,7 @@ try {
         duplicateMark: Boolean(notice.querySelector('.takt-brand')),
         status: notice.querySelector('[data-connection-copy]')?.textContent,
       };
-    }, platform);
+    });
     assert.ok(state.visible, `${platform}: connection line hidden`);
     assert.ok(Math.abs(state.width - state.headerWidth) <= 2, `${platform}: line does not span its panel`);
     assert.ok(Math.abs(state.top - state.headerBottom) <= 2, `${platform}: line is not below the header`);

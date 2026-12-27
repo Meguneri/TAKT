@@ -120,7 +120,9 @@ window.TaktClientLifecycle = ({
       if (chatId && session.serverState?.chats.some((chat) => Number(chat.id) === chatId)) void navigateToChat(chatId);
     });
     window.addEventListener('online', () => { cancelConnectionProbe(); void resumeForegroundSync(); recoverBrowserPush?.(); void checkConnection({interactive: true}); void flushOperationalMetrics(); });
-    window.addEventListener('offline', () => { suspendForegroundSync(); void checkConnection(); });
+    // A success on the previous network says nothing about the new one.
+    // Probe once now. Some WebViews report offline while the API still works.
+    window.addEventListener('offline', () => { suspendForegroundSync(); void checkConnection({interactive: true}); });
     window.setInterval(() => { if (!document.hidden) void checkConnection(); }, 5000);
     window.setInterval(refreshVisiblePresence, 60000);
     syncBrandVisibility();

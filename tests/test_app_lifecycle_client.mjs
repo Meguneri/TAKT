@@ -100,6 +100,22 @@ test('outside clicks preserve a replaced tile and skip selectors for closed over
   assert.equal(visibleChecks, 2);
 });
 
+test('an offline event probes the new network even after a recent API success, periodic checks stay passive', () => {
+  const document = eventTarget();
+  let periodic;
+  const window = eventTarget({ setInterval(fn, delay) { if (delay === 5000) periodic = fn; } });
+  const calls = [];
+  const lifecycle = factory('client-lifecycle', 'TaktClientLifecycle', { document, window })({
+    app: { classList: { contains: () => false } }, session: {}, navigation: {},
+    syncBrandVisibility() {}, suspendForegroundSync() { calls.push('suspend'); },
+    checkConnection(options) { calls.push(options?.interactive === true ? 'probe' : 'idle'); },
+  });
+  lifecycle.bindClientLifecycle();
+  window.emit('offline');
+  periodic();
+  assert.deepEqual(calls, ['idle', 'suspend', 'probe', 'idle']);
+});
+
 test('cross-tab outbox events refresh in a burst and never reopen a chat for an obsolete session', async () => {
   const document = eventTarget();
   const window = eventTarget({ setInterval() {} });
