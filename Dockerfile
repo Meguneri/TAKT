@@ -21,7 +21,7 @@ COPY takt_release.py takt_downloads.py takt_conversation_reads.py takt_attachmen
 COPY takt_chat_access.py takt_chat_summaries.py takt_group_routes.py takt_search_routes.py ./
 COPY takt_message_content.py takt_message_rows.py takt_message_publish.py takt_message_actions.py ./
 COPY takt_search.py ./
-COPY takt_media.py ./
+COPY takt_media.py takt_calls.py ./
 COPY takt_realtime.py takt_realtime_routes.py ./
 COPY takt_push_delivery.py ./
 COPY takt_push_queue.py ./

@@ -14,6 +14,9 @@ services:
         max-file: "3"
     environment:
       TAKT_PRODUCTION: "1"
+      TAKT_STUN_URLS: "${TAKT_STUN_URLS-stun:stun.l.google.com:19302}"
+      TAKT_TURN_URLS: "${TAKT_TURN_URLS:-}"
+      TAKT_TURN_SECRET: "${TAKT_TURN_SECRET:-}"
       TAKT_ADMIN_IDS: "${TAKT_ADMIN_IDS:-}"
       TAKT_ADMIN_COUNTRIES: "${TAKT_ADMIN_COUNTRIES:-}"
       TAKT_BREACH_CHECK: "${TAKT_BREACH_CHECK:-1}"
