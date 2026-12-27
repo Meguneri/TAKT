@@ -1,4 +1,7 @@
 /* Search makes its scope and the matched fragment visible at every viewport. */
+.search-scope[hidden], .search-filters[hidden] { display: none; }
+:is(.search-shell, .new-chat-shell) button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+:is(.search-source, .person-result) { scroll-margin-block: 12px; }
 .search-scope { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
 .search-scope button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .search-scope button[aria-pressed="true"], .search-hints button[aria-pressed="true"] { color: var(--text); border-color: var(--blue); background: var(--soft-blue); }
@@ -120,7 +123,7 @@ dialog.peer-profile-dialog > .dialog-shell.peer-profile-shell > .dialog-header {
 }
 .peer-profile-shell .dialog-header .eyebrow { margin: 0; font-size: var(--font-caption); letter-spacing: .02em; }
 .peer-profile-shell .dialog-header > button { width: 44px; height: 44px; flex: 0 0 44px; background: transparent; }
-.peer-profile-shell .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:is(.peer-profile-shell, .search-shell, .new-chat-shell) .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .peer-profile-cover { position: relative; height: 128px; overflow: hidden; background: linear-gradient(135deg, var(--soft-blue), color-mix(in srgb, var(--primary) 32%, var(--surface-solid))); }
 .peer-profile-cover > img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: 50% 48%; }
 .peer-profile-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, color-mix(in srgb, var(--surface-solid) 30%, transparent)); }
