@@ -73,12 +73,17 @@ def register_state_routes(
                    ), 0) AS unread_count
             FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
               AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
-            LEFT JOIN messages m ON m.id = (SELECT id FROM messages INDEXED BY idx_messages_chat_created WHERE chat_id = c.id AND id>cm.history_after AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
+            -- History pages and read receipts use commit IDs. An upload can
+            -- acquire its timestamp before a concurrent message is published.
+            LEFT JOIN messages m ON m.id = (
+                SELECT id FROM messages INDEXED BY idx_messages_chat_id
+                WHERE chat_id = c.id AND id>cm.history_after AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
+            )
             LEFT JOIN messages last_sent ON last_sent.id = (
                 -- Only the publisher can post to an automatic feed.
-                SELECT id FROM messages INDEXED BY idx_messages_chat_created WHERE (c.feed_key IS NULL OR cm.role = 'admin')
+                SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE (c.feed_key IS NULL OR cm.role = 'admin')
                   AND chat_id = c.id AND id>cm.history_after AND sender_id = ? AND deleted_at IS NULL
-                ORDER BY created_at DESC, id DESC LIMIT 1
+                ORDER BY id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             LEFT JOIN messages last_quoted ON last_quoted.id = m.reply_to_id AND last_quoted.chat_id=c.id AND last_quoted.id>cm.history_after

@@ -4012,7 +4012,7 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
               AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
             LEFT JOIN messages m ON m.id = (
-              SELECT id FROM messages INDEXED BY idx_messages_chat_created WHERE chat_id = c.id AND id>cm.history_after AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
+              SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = c.id AND id>cm.history_after AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
             )
             LEFT JOIN users last_sender ON last_sender.id = m.sender_id
             WHERE (? OR c.feed_key IS NULL)

@@ -2256,7 +2256,7 @@ async function trashedChats(db, user, feedsEnabled = false) {
       AND cm.trashed_at IS NOT NULL AND cm.removed_at IS NULL
       ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
     LEFT JOIN messages m ON m.id = (
-      SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1
+      SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
     )
     LEFT JOIN users last_sender ON last_sender.id = m.sender_id
     ORDER BY cm.trashed_at DESC, c.id DESC

@@ -95,6 +95,28 @@ function fixture(extra = {}) {
   return { sqlite, db, ctx, api: ctx.api, close: () => sqlite.close() };
 }
 
+test('state and trash follow visible message IDs even when timestamps go backwards', async () => {
+  const f = fixture();
+  try {
+    f.sqlite.exec(`INSERT INTO users(id,username,display_name,avatar,created_at) VALUES(2,'peer','Peer','','now');
+      INSERT INTO chats(id,title,kind,avatar,created_at) VALUES(10,'Chat','direct','','now');
+      INSERT INTO chat_members(chat_id,user_id) VALUES(10,1),(10,2);
+      INSERT INTO messages(id,chat_id,sender_id,body,created_at,read_at,deleted_at) VALUES
+        (21,10,1,'first','2099',NULL,NULL),(22,10,1,'second','2098','seen',NULL),
+        (23,10,2,'third','2097',NULL,NULL),(24,10,1,'deleted','2100',NULL,'2101');`);
+    const user = {id:1};
+    const chat = (await (await f.api.state(f.db, user)).json()).chats[0];
+    assert.equal(chat.last_message_id, 23);
+    assert.equal(chat.last_sender_id, 2);
+    assert.equal(chat.last_sent_message_id, 22);
+    assert.equal(chat.last_sent_read_at, 'seen');
+    f.sqlite.exec("UPDATE chat_members SET trashed_at='now' WHERE user_id=1 AND chat_id=10");
+    const trash = (await (await f.api.trashedChats(f.db, user)).json()).chats[0];
+    assert.equal(trash.last_message_id, 23);
+    assert.equal(trash.last_message, 'third');
+  } finally { f.close(); }
+});
+
 test('state reuses one chat summary for inbox reminders and call history', async () => {
   const enriched = [];
   const f = fixture({

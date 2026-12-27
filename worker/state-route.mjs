@@ -27,12 +27,16 @@ export function createStateRoute({
         FROM chats c JOIN chat_members cm ON cm.chat_id = c.id AND cm.user_id = ?
           AND cm.trashed_at IS NULL AND cm.removed_at IS NULL
           ${feedsEnabled ? '' : 'AND c.feed_key IS NULL'}
-        LEFT JOIN messages m ON m.id = (SELECT id FROM messages WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)
+        -- Match the history and read cursor even if timestamps arrive out of order.
+        LEFT JOIN messages m ON m.id = (
+          SELECT id FROM messages INDEXED BY idx_messages_chat_id
+          WHERE chat_id = c.id AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
+        )
         LEFT JOIN messages last_sent ON last_sent.id = (
           -- Only the publisher can post to an automatic feed.
-          SELECT id FROM messages WHERE (c.feed_key IS NULL OR cm.role = 'admin')
+          SELECT id FROM messages INDEXED BY idx_messages_chat_id WHERE (c.feed_key IS NULL OR cm.role = 'admin')
             AND chat_id = c.id AND sender_id = ? AND deleted_at IS NULL
-          ORDER BY created_at DESC, id DESC LIMIT 1
+          ORDER BY id DESC LIMIT 1
         )
         LEFT JOIN users last_sender ON last_sender.id = m.sender_id
         ORDER BY CASE WHEN c.saved_owner_id = ? THEN 0 ELSE 1 END,
