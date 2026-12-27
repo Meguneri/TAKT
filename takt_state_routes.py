@@ -2,6 +2,7 @@ import sqlite3
 
 from flask import Flask, Response, current_app
 
+import takt_calls
 import takt_feeds
 from takt_conversation_reads import conversation_response
 
@@ -21,7 +22,7 @@ def fetch_chat_rows(connection: sqlite3.Connection, chat_ids: set[int]) -> dict[
 
 
 def register_state_routes(
-    app: Flask, *, login_required, current_user_id, get_db, ensure_saved_chat, request_supports_feeds,
+    app: Flask, *, expire_calls, login_required, current_user_id, get_db, ensure_saved_chat, request_supports_feeds,
     ensure_test_companion, reactivate_due_inbox, chat_summary_batch, chat_for_user, notification_avatar_url,
     system_event_label, provider_media_from_body, plain_message_summary, serialize_user, appearance_for_user,
 ) -> None:
@@ -29,6 +30,7 @@ def register_state_routes(
     @login_required
     def api_state() -> Response:
         user_id, connection = int(current_user_id()), get_db()
+        expire_calls(connection, user_id)
         ensure_saved_chat(connection, user_id)
         supports_feeds = request_supports_feeds()
         feeds = takt_feeds.catalog(connection, user_id) if current_app.config["FEEDS_ENABLED"] and supports_feeds else []
@@ -173,6 +175,8 @@ def register_state_routes(
             chat = chat_items_by_id.get(int(item["chat_id"]))
             if chat:
                 data["title"], data["avatar"] = chat.get("title"), chat.get("avatar")
+            data["ring_timeout"] = takt_calls.RING_SECONDS
+            data["ice_routes"] = True
             serialized_calls.append(data)
         incoming_call = next((call for call in serialized_calls if call["status"] == "ringing" and call["initiator_id"] != user_id), None)
         session_count = connection.execute("SELECT COUNT(*) AS total FROM app_sessions WHERE user_id = ? AND revoked_at IS NULL", (user_id,)).fetchone()["total"]

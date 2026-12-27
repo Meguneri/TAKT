@@ -66,6 +66,7 @@ import takt_account
 import takt_identity
 import takt_breach
 import takt_admin
+import takt_calls
 import takt_push_queue
 import takt_feeds
 import takt_hero_packs
@@ -534,6 +535,7 @@ CREATE INDEX IF NOT EXISTS idx_native_push_subscriptions_user ON native_push_sub
 CREATE INDEX IF NOT EXISTS idx_e2ee_devices_user_status ON e2ee_devices(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_mls_key_packages_available ON mls_key_packages(device_id, claimed_at, expires_at);
 CREATE INDEX IF NOT EXISTS idx_chat_notification_settings_chat ON chat_notification_settings(chat_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_calls_still_ringing ON calls(created_at,chat_id) WHERE status='ringing';
 CREATE INDEX IF NOT EXISTS idx_calls_chat_created ON calls(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_call_signals_call_id ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_media_favorites_user_created ON media_favorites(user_id, created_at DESC);
@@ -2535,6 +2537,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         SECRET_KEY=os.getenv("TAKT_SECRET_KEY", DEFAULT_SECRET_KEY),
         SERVICE_MODERATOR_IDS=os.getenv("TAKT_SERVICE_MODERATOR_IDS", ""),
         ADMIN_IDS=os.getenv("TAKT_ADMIN_IDS", ""),
+        STUN_URLS=os.getenv("TAKT_STUN_URLS", takt_calls.DEFAULT_STUN),
+        TURN_URLS=os.getenv("TAKT_TURN_URLS", ""),
+        TURN_SECRET=os.getenv("TAKT_TURN_SECRET", ""),
         ADMIN_COUNTRIES=os.getenv("TAKT_ADMIN_COUNTRIES", ""),
         BREACH_CHECK=env_flag("TAKT_BREACH_CHECK", production_mode),
         AUTH_ORIGIN=os.getenv("TAKT_AUTH_ORIGIN", "").rstrip("/"),
@@ -3703,8 +3708,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         session.clear()
         return jsonify({"ok": True})
 
+    def expire_calls(connection: sqlite3.Connection, user_id: int, call_id: str | None = None) -> None:
+        if takt_calls.expire(connection, user_id, call_id=call_id, prefix=CALL_EVENT_PREFIX,
+                             notify=notify_chat_members, emit=emit_chat_event):
+            connection.commit()
+
     register_state_routes(
-        app, login_required=login_required, current_user_id=current_user_id, get_db=lambda: get_db(),
+        app, expire_calls=expire_calls, login_required=login_required, current_user_id=current_user_id, get_db=lambda: get_db(),
         ensure_saved_chat=ensure_saved_chat, request_supports_feeds=request_supports_feeds,
         ensure_test_companion=ensure_test_companion, reactivate_due_inbox=reactivate_due_inbox,
         chat_summary_batch=chat_summary_batch, chat_for_user=lambda *args: chat_for_user(*args),
@@ -4409,6 +4419,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @csrf_required
     def api_create_call(chat_id: int) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        if limited := enforce_request_limit("call-start", str(user_id), 15, 60):
+            return limited
         mode = "video" if (request.get_json(silent=True) or {}).get("mode") == "video" else "audio"
         connection.execute("BEGIN IMMEDIATE")
         if denied := write_denial(connection, chat_id, user_id):
@@ -4421,23 +4433,32 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "В Избранном звонки недоступны"}), 409
         if blocked := blocked_response(connection, chat_id, user_id):
             return blocked
-        count = connection.execute("SELECT COUNT(*) AS total FROM chat_members WHERE chat_id = ?", (chat_id,)).fetchone()["total"]
+        count = connection.execute("""
+            SELECT COUNT(*) FROM chat_members m JOIN chats c ON m.chat_id=c.id
+            WHERE c.id=? AND c.kind='direct' AND m.removed_at IS NULL AND m.trashed_at IS NULL AND m.role!='restricted'
+        """, (chat_id,)).fetchone()[0]
         if count != 2:
             return jsonify({"error": "В beta звонки доступны в личных чатах"}), 409
         call_id, now = str(uuid.uuid4()), utc_now()
+        for prior in connection.execute(
+            "SELECT id FROM calls WHERE chat_id=? AND status IN ('ringing','active')", (chat_id,),
+        ).fetchall():
+            connection.execute("DELETE FROM call_signals WHERE call_id=?", (prior["id"],))
+            emit_chat_event(connection, chat_id, "call", {"call_id":prior["id"], "status":"ended"})
         connection.execute("UPDATE calls SET status = 'ended', ended_at = ? WHERE chat_id = ? AND status IN ('ringing', 'active')", (now, chat_id))
         connection.execute("INSERT INTO calls (id, chat_id, initiator_id, mode, status, created_at) VALUES (?, ?, ?, ?, 'ringing', ?)", (call_id, chat_id, user_id, mode, now))
         emit_chat_event(connection, chat_id, "call", {"call_id": call_id, "status": "ringing", "mode": mode, "initiator_id": user_id}, user_id)
         connection.commit()
-        return jsonify({"call": {"id": call_id, "chat_id": chat_id, "initiator_id": user_id, "mode": mode, "status": "ringing", "created_at": now}}), 201
+        return jsonify({"call": {"id": call_id, "chat_id": chat_id, "initiator_id": user_id, "mode": mode, "status": "ringing", "created_at": now, "ring_timeout": takt_calls.RING_SECONDS, "ice_routes": True}}), 201
 
     def call_for_user(connection: sqlite3.Connection, call_id: str, user_id: int) -> sqlite3.Row | None:
         return connection.execute(
             """
             SELECT calls.*, users.display_name AS initiator_name FROM calls
             JOIN users ON users.id = calls.initiator_id
+            JOIN chats direct ON direct.id=calls.chat_id AND direct.kind='direct'
             JOIN chat_members ON chat_members.chat_id = calls.chat_id AND chat_members.user_id = ?
-            WHERE calls.id = ? AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL
+            WHERE calls.id = ? AND chat_members.role!='restricted' AND chat_members.removed_at IS NULL AND chat_members.trashed_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM user_blocks b JOIN chat_members peer ON peer.chat_id = calls.chat_id
                 JOIN chats scope ON scope.id = calls.chat_id AND scope.kind = 'direct'
                 WHERE (b.blocker_id = chat_members.user_id AND b.blocked_id = peer.user_id)
@@ -4445,23 +4466,49 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             """, (user_id, call_id),
         ).fetchone()
 
+    @app.get("/api/calls/<call_id>/ice")
+    @login_required
+    def api_call_ice(call_id: str) -> Response | tuple[Response, int]:
+        user_id, connection = int(current_user_id()), get_db()
+        expire_calls(connection, user_id, call_id)
+        if limited := enforce_request_limit("call-ice", str(user_id), 30, 60):
+            return limited
+        call = call_for_user(connection, call_id, user_id)
+        if not call:
+            return jsonify({"error": "Звонок не найден"}), 404
+        if call["status"] not in {"ringing", "active"}:
+            return jsonify({"error": "Звонок уже завершён"}), 409
+        response = jsonify(takt_calls.routes(app.config))
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+
     @app.get("/api/calls/<call_id>")
     @login_required
     def api_call(call_id: str) -> Response | tuple[Response, int]:
-        call = call_for_user(get_db(), call_id, int(current_user_id()))
-        return jsonify({"call": dict(call)}) if call else (jsonify({"error": "Звонок не найден"}), 404)
+        user_id, connection = int(current_user_id()), get_db()
+        expire_calls(connection, user_id, call_id)
+        call = call_for_user(connection, call_id, user_id)
+        return jsonify({"call": dict(call) | {"ring_timeout": takt_calls.RING_SECONDS, "ice_routes": True}}) if call else (jsonify({"error": "Звонок не найден"}), 404)
 
     @app.patch("/api/calls/<call_id>")
     @login_required
     @csrf_required
     def api_update_call(call_id: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        expire_calls(connection, user_id, call_id)
+        connection.execute("BEGIN IMMEDIATE")
         call = call_for_user(connection, call_id, user_id)
         if not call:
             return jsonify({"error": "Звонок не найден"}), 404
         status = str((request.get_json(silent=True) or {}).get("status", ""))
         if status not in {"active", "declined", "ended"}:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
+        if status in {"declined", "active"} and user_id == int(call["initiator_id"]):
+            return jsonify({"error": "Ответить на звонок может только собеседник"}), 409
+        if status == call["status"]:
+            return jsonify({"ok": True, "status": status})
+        if status == "declined" and call["status"] == "active":
+            return jsonify({"error": "На звонок уже ответили", "status": "active"}), 409
         ended_at = utc_now() if status in {"declined", "ended"} else None
         updated = connection.execute("""UPDATE calls SET status = ?, ended_at = ?, answered_at = COALESCE(answered_at, ?)
             WHERE id = ? AND status IN ('ringing', 'active')""", (status, ended_at, utc_now() if status == 'active' else None, call_id))
@@ -4471,17 +4518,9 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"error": "Звонок уже завершён", "status": terminal}), 409
             return jsonify({"ok": True, "status": terminal})
         if call["status"] == "ringing" and status in {"declined", "ended"}:
-            created_at = ended_at or utc_now()
-            marker = f"{CALL_EVENT_PREFIX}missed:{call['mode']}"
-            event_message = connection.execute(
-                """
-                INSERT OR IGNORE INTO messages (chat_id, sender_id, body, kind, client_id, created_at)
-                VALUES (?, ?, ?, 'system', ?, ?)
-                """,
-                (int(call["chat_id"]), int(call["initiator_id"]), marker, f"call-{call_id}", created_at),
-            )
-            if event_message.rowcount:
-                notify_chat_members(connection, int(call["chat_id"]), int(event_message.lastrowid), int(call["initiator_id"]), created_at)
+            takt_calls.missed(connection, call, ended_at or utc_now(), prefix=CALL_EVENT_PREFIX, notify=notify_chat_members)
+        if ended_at:
+            connection.execute("DELETE FROM call_signals WHERE call_id=?", (call_id,))
         emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "status": status}, user_id)
         connection.commit()
         return jsonify({"ok": True, "status": status})
@@ -4490,6 +4529,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     @login_required
     def api_call_signals(call_id: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
+        if request.method == "POST":
+            expected, received = str(session.get("csrf_token", "")), request.headers.get("X-CSRF-Token", "")
+            if not expected or not hmac.compare_digest(expected, received):
+                return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
+        expire_calls(connection, user_id, call_id)
+        if request.method == "POST":
+            connection.execute("BEGIN IMMEDIATE")
         call = call_for_user(connection, call_id, user_id)
         if not call:
             return jsonify({"error": "Звонок не найден"}), 404
@@ -4497,12 +4543,19 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             after = max(0, request.args.get("after", default=0, type=int) or 0)
             rows = connection.execute("SELECT id, sender_id, payload, created_at FROM call_signals WHERE call_id = ? AND id > ? AND sender_id != ? ORDER BY id LIMIT 100", (call_id, after, user_id)).fetchall()
             return jsonify({"signals": [dict(row) | {"payload": json.loads(row["payload"])} for row in rows]})
-        expected, received = str(session.get("csrf_token", "")), request.headers.get("X-CSRF-Token", "")
-        if not expected or not hmac.compare_digest(expected, received):
-            return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
         if call["status"] in {"ended", "declined"}:
             return jsonify({"error": "Звонок уже завершён"}), 409
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict) or payload.get("type") not in ("offer","answer","candidate","restart"):
+            return jsonify({"error":"Неизвестный сигнал"}), 400
+        if payload["type"] in ("offer","answer","restart"):
+            outgoing = user_id == int(call["initiator_id"])
+            if outgoing != (payload["type"] == "offer"):
+                return jsonify({"error":"Неожиданное направление сигнала"}), 409
+        if connection.execute(
+            "SELECT 1 FROM call_signals WHERE call_id=? LIMIT 1 OFFSET 1023", (call_id,),
+        ).fetchone():
+            return jsonify({"error": "Лимит сигналов для звонка исчерпан"}), 429
         serialized = json.dumps(payload, ensure_ascii=False)
         if len(serialized) > 24000:
             return jsonify({"error": "Сигнал слишком большой"}), 413
