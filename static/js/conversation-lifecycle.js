@@ -133,6 +133,11 @@ window.TaktConversationLifecycle = ({
     closeDisputeAnalysis();
     syncMessageMap?.();
     const closingChatId = navigation.activeChatId;
+    // Read offsets and timing before changing the active card, visibility and
+    // inert state. No frame can paint until this synchronous handoff finishes.
+    const closingAnimation = animateConversationClose(closingChatId, swipeOffset);
+    const timeout = closingAnimation ? motionValue('--motion-surface', 300) + 60
+      : mobileLayoutPreference.matches && !motionPreference.matches ? motionValue('--motion-panel', 240) + 40 : 0;
     noteConversationClose(swipeOffset);
     stopTyping(navigation.activeChatId);
     void persistDraft(navigation.activeChatId).catch(() => {});
@@ -146,7 +151,6 @@ window.TaktConversationLifecycle = ({
     syncActiveConversationCard(null);
     setChatPanelOpen(false, { restoreFocus: false, userInitiated: true });
     // The outgoing surface is decoration only: the list is interactive immediately.
-    const closingAnimation = animateConversationClose(closingChatId, swipeOffset);
     if (closingAnimation) chatPanel.classList.add('is-collapsing');
     let timer = 0;
     const finish = () => {
@@ -159,10 +163,8 @@ window.TaktConversationLifecycle = ({
       renderNoActiveChat({ preserveViews: true });
     };
     chatPanel.finishClose = finish;
-    if (closingAnimation) {
-      closingAnimation.addEventListener('finish', finish, { once: true });
-      timer = window.setTimeout(finish, motionValue('--motion-surface', 300) + 60);
-    } else if (mobileLayoutPreference.matches && !motionPreference.matches) timer = window.setTimeout(finish, motionValue('--motion-panel', 240) + 40);
+    closingAnimation?.addEventListener('finish', finish, { once: true });
+    if (timeout) timer = window.setTimeout(finish, timeout);
     else finish();
   };
 

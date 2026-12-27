@@ -354,7 +354,10 @@ test('the first distinct chat-card tap after swipe-close opens on pointerup', ()
 test('mobile close continues as one compositor slide instead of morphing the whole chat', () => {
   const motions = [], reveals = [], cancellations = [];
   const pane = {
-    offsetLeft: 0,
+    get offsetLeft() {
+      assert.equal(motions.length,reveals.length,'read reveal geometry before starting panel animations');
+      return 0;
+    },
     animate(keyframes, options) {
       const reveal = { keyframes, options, cancelled: false };
       reveals.push(reveal);
@@ -405,8 +408,14 @@ test('a new navigation cancels collapse and its stale completion cannot hide the
     messageArea:{scrollTop: 80},
     chatRequestToken: 1, historyNavigationEpoch: 1,
     chatPanel: {classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)}},
-    mobileLayoutPreference:{matches:true},motionPreference:{matches:false},motionValue:()=>320,
-    animateConversationClose: () => ({cancel:()=>calls.push('cancel'),addEventListener:(_,fn)=>{onFinish=fn;}}),
+    mobileLayoutPreference:{matches:true},motionPreference:{matches:false},motionValue:()=>{
+      assert.equal(calls.includes(false),false,'read transition durations before changing panel classes');
+      return 320;
+    },
+    animateConversationClose: () => {
+      assert.equal(calls.includes(false),false,'read panel geometry before toggling inert and chat-open');
+      return {cancel:()=>calls.push('cancel'),addEventListener:(_,fn)=>{onFinish=fn;}};
+    },
     window:{setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout(){}},
     noteConversationClose(){},stopTyping(){},persistDraft:async()=>{},clearConversationViewport(){},syncActiveConversationCard(){},
     setChatPanelOpen:open=>calls.push(open),cacheConversationView:(_,top)=>{assert.equal(top,80);calls.push('cache');},

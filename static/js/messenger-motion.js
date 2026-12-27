@@ -73,6 +73,8 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
     const baseDuration = motionValue('--motion-surface', 300);
     const duration = Math.max(110, Math.round(baseDuration * Math.max(.35, 1 - progress)));
     const easing = easingValue('--ease-panel-exit', 'cubic-bezier(.32, 0, .2, 1)');
+    const panes = chatPanel.parentElement?.querySelectorAll(':scope > .list-panel, :scope > .nav-rail') || [];
+    const reveals = Array.from(panes, pane => ({ pane, left: pane.offsetLeft }));
     const slide = playMotion(chatPanel, [
       { transform: `translate3d(${startX}px, 0, 0)`, opacity: 1 },
       { transform: `translate3d(${endX}px, 0, 0)`, opacity: 1 },
@@ -80,8 +82,7 @@ window.TaktMessengerMotion = ({ app, list, chatPanel, messageArea, motionPrefere
     // The wallpaper is stationary. Reveal list content only up to the
     // moving edge so it cannot show through the transparent conversation.
     if (slide) {
-      for (const pane of chatPanel.parentElement?.querySelectorAll(':scope > .list-panel, :scope > .nav-rail') || []) {
-        const left = pane.offsetLeft;
+      for (const { pane, left } of reveals) {
         const clip = x => ({ clipPath: `inset(0 calc(100% - ${x - left}px) 0 0)` });
         const reveal = pane.animate([clip(startX), clip(endX)], { duration, easing });
         slide.addEventListener('cancel', () => reveal.cancel(), { once: true });
