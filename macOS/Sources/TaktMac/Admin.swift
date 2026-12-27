@@ -154,7 +154,7 @@ private struct Metrics:View {
                         GeometryReader { box in
                             Capsule().fill(client.palette.primary)
                                 .frame(width:box.size.width*CGFloat(row["messages"].int)/CGFloat(most))
-                        }.frame(minWidth:48,height:7).accessibilityHidden(true)
+                        }.frame(minWidth:48).frame(height:7).accessibilityHidden(true)
                         Text(row["registrations"].string)
                     }
                 }

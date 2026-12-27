@@ -169,6 +169,28 @@ def test_private_build_folder_refuses_link_and_shared_writes(tmp_path):
         native.private_folder(cache)
 
 
+def test_swiftui_frame_keeps_fixed_and_flexible_overloads_separate():
+    arguments = re.compile(r'"(?:\\.|[^"\\])*"|[()]|(\w+)\s*:')
+    fixed = {"width", "height"}
+    flexible = {"minWidth", "idealWidth", "maxWidth", "minHeight", "idealHeight", "maxHeight"}
+    for file in (ROOT / "macOS/Sources/TaktMac").glob("*.swift"):
+        source = file.read_text(encoding="utf8")
+        for call in re.finditer(r"\.frame\s*\(", source):
+            # Only inspect argument labels at the outer level, ignoring nested calls.
+            labels = set()
+            depth = 0
+            for token in arguments.finditer(source, call.end()):
+                if token[0] == "(":
+                    depth += 1
+                elif token[0] == ")":
+                    if not depth:
+                        break
+                    depth -= 1
+                elif not depth and token[1]:
+                    labels.add(token[1])
+            assert not (labels & fixed and labels & flexible), (file.name, source.count("\n", 0, call.start()) + 1, labels)
+
+
 def test_mac_dictionary_covers_native_labels_only():
     languages = {}
     for lang in ["ru","en"]:
