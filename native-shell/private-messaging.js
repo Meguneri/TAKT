@@ -59,11 +59,11 @@
       plaintext: encode(plaintext),
       paddedSize,
     });
-    return Object.freeze({ ciphertext, paddedSize });
+    return Object.freeze({ ciphertext, paddedSize, envelopeId: encode(crypto.getRandomValues(new Uint8Array(16))) });
   };
 
-  const deliverPrepared = ({ mailboxId, writeCapability, ciphertext, paddedSize }) => (
-    invoke('private_relay_put', { mailboxId, writeCapability, ciphertext, paddedSize })
+  const deliverPrepared = ({ mailboxId, writeCapability, ciphertext, paddedSize, envelopeId }) => (
+    invoke('private_relay_put', { mailboxId, writeCapability, ciphertext, paddedSize, envelopeId })
   );
 
   const acknowledge = async ({ mailboxId, readCapability, envelopeId }) => {

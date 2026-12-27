@@ -138,6 +138,14 @@ async function putEnvelope(request, env, mailboxId) {
       (envelope_id, mailbox_id, ciphertext, padded_size, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(mailbox_id, envelope_id) DO NOTHING
   `).bind(envelopeId, mailboxId, ciphertext, paddedSize, now.toISOString(), expiresAt).run();
+  if (!result.meta.changes) {
+    // A lost response is safe to retry. Never acknowledge different bytes under the same id.
+    const existing = await env.DB.prepare(`
+      SELECT 1 AS same FROM private_envelopes
+      WHERE mailbox_id = ? AND envelope_id = ? AND ciphertext = ? AND padded_size = ? AND expires_at > ?
+    `).bind(mailboxId, envelopeId, ciphertext, paddedSize, now.toISOString()).first();
+    if (!existing) return json(request, env, { code: 'ENVELOPE_CONFLICT' }, 409);
+  }
   return json(request, env, { envelope_id: envelopeId, duplicate: !result.meta.changes }, result.meta.changes ? 201 : 200);
 }
 

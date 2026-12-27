@@ -1774,6 +1774,7 @@ dependencies = [
  "openmls_basic_credential",
  "openmls_rust_crypto",
  "openmls_traits",
+ "serde_json",
  "tls_codec",
  "wasm-bindgen",
 ]

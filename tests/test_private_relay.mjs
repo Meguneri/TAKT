@@ -53,6 +53,11 @@ class RelayD1 {
           throw new Error(`Unsupported run: ${sql}`);
         },
         first: async () => {
+          if (sql.startsWith('SELECT 1 AS same')) {
+            const [mailboxId, id, bytes, size, now] = values;
+            return this.envelopes.find((e) => e.mailbox_id === mailboxId && e.envelope_id === id
+              && e.ciphertext === bytes && e.padded_size === size && e.expiresAt > now) || null;
+          }
           if (!sql.startsWith('SELECT mailbox_id FROM private_mailboxes')) throw new Error(`Unsupported first: ${sql}`);
           const [mailboxId, hash, now] = values;
           const row = this.mailboxes.get(mailboxId);
@@ -137,6 +142,12 @@ test('private relay stores only opaque mailbox capabilities and fixed padded cip
     padded_size: 1024,
   }, writeToken), env);
   assert.equal(inserted.status, 201);
+  const repeat = (body) => handleRelayRequest(jsonRequest(`/v1/mailboxes/${mailboxId}/envelopes`, 'POST', {
+    envelope_id: envelopeId, ciphertext: body, padded_size: 1024,
+  }, writeToken), env);
+  assert.deepEqual(await (await repeat(ciphertext)).json(), { envelope_id: envelopeId, duplicate: true });
+  assert.equal((await repeat(value(33, 1024))).status, 409);
+  assert.equal(env.DB.envelopes.length, 1);
   assert.equal(env.DB.envelopes[0].ciphertext, ciphertext);
   assert.deepEqual(Object.keys(env.DB.envelopes[0]).sort(), [
     'ciphertext', 'createdAt', 'envelope_id', 'expiresAt', 'mailbox_id', 'padded_size', 'sequence',

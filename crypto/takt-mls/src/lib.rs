@@ -13,6 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use tls_codec::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
+mod rooms;
+pub use rooms::{Authenticated, RoomState};
+
 // This is the exact RFC 9420 ciphersuite accepted by the server registry.
 const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const SNAPSHOT_MAGIC: &[u8; 8] = b"TAKTMLS\x01";
@@ -419,6 +422,7 @@ impl PersistentMlsClient {
         MlsGroup::builder()
             .ciphersuite(CIPHERSUITE)
             .with_group_id(id)
+            .sender_ratchet_configuration(rooms::ratchets())
             .build(&self.provider, &self.signer()?, self.credential())
             .map(|_| ())
             .map_err(|error| format!("create MLS group: {error}"))
@@ -469,7 +473,9 @@ impl PersistentMlsClient {
             .map_err(|error| format!("deserialize MLS ratchet tree: {error}"))?;
         let group = StagedWelcome::new_from_welcome(
             &self.provider,
-            &MlsGroupJoinConfig::default(),
+            &MlsGroupJoinConfig::builder()
+                .sender_ratchet_configuration(rooms::ratchets())
+                .build(),
             welcome,
             Some(tree),
         )

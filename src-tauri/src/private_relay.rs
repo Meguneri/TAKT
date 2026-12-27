@@ -164,6 +164,7 @@ impl PrivateRelay {
         &self,
         mailbox_id: &str,
         write_capability: &str,
+        envelope_id: &str,
         ciphertext: &str,
         padded_size: usize,
     ) -> Result<String, String> {
@@ -176,20 +177,27 @@ impl PrivateRelay {
         if bytes.len() != padded_size {
             return Err("Invalid private envelope size".to_owned());
         }
-        let envelope_id = random_token(ENVELOPE_ID_BYTES)?;
+        validate_token(envelope_id, ENVELOPE_ID_BYTES, "envelope")?;
         let response = self
             .client
             .post(self.url(&format!("/v1/mailboxes/{mailbox_id}/envelopes"))?)
             .bearer_auth(write_capability)
             .json(&EnvelopeUpload {
-                envelope_id: &envelope_id,
+                envelope_id,
                 ciphertext,
                 padded_size,
             })
             .send()
             .map_err(|_| "Private relay is unavailable".to_owned())?;
-        let _: serde_json::Value = self.json(response)?;
-        Ok(envelope_id)
+        #[derive(Deserialize)]
+        struct Receipt {
+            envelope_id: String,
+        }
+        let receipt: Receipt = self.json(response)?;
+        if receipt.envelope_id != envelope_id {
+            return Err("Private relay acknowledgement mismatch".to_owned());
+        }
+        Ok(receipt.envelope_id)
     }
 
     fn get(
@@ -211,7 +219,14 @@ impl PrivateRelay {
             .send()
             .map_err(|_| "Private relay is unavailable".to_owned())?;
         let page: EnvelopePageResponse = self.json(response)?;
+        let mut previous = after;
         if page.envelopes.len() > 50
+            || page.envelopes.iter().any(|e| {
+                let old = previous;
+                previous = e.sequence;
+                e.sequence <= old || e.sequence > 9_007_199_254_740_991
+            })
+            || page.cursor != previous
             || page.envelopes.iter().any(|envelope| {
                 !PADDING_CLASSES.contains(&envelope.padded_size)
                     || validate_token(&envelope.envelope_id, ENVELOPE_ID_BYTES, "envelope").is_err()
@@ -220,7 +235,8 @@ impl PrivateRelay {
                         envelope.padded_size,
                         "private envelope",
                     )
-                    .is_err()
+                    .map(|v| v.len() != envelope.padded_size)
+                    .unwrap_or(true)
             })
         {
             return Err("Invalid private relay envelope page".to_owned());
@@ -317,12 +333,23 @@ pub async fn private_relay_put(
     relay: State<'_, PrivateRelay>,
     mailbox_id: String,
     write_capability: String,
+    envelope_id: Option<String>,
     ciphertext: String,
     padded_size: usize,
 ) -> Result<String, String> {
     let relay = relay.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        relay.put(&mailbox_id, &write_capability, &ciphertext, padded_size)
+        let id = match envelope_id {
+            Some(id) => id,
+            None => random_token(ENVELOPE_ID_BYTES)?,
+        };
+        relay.put(
+            &mailbox_id,
+            &write_capability,
+            &id,
+            &ciphertext,
+            padded_size,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
