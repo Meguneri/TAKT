@@ -36,7 +36,7 @@ test('an unreadable local photo is actionable instead of retrying a broken Blob 
  await rejection;assert.equal(h.active.size,0);
 });
 test('notification operations serialize startup and manual changes and recover after failure',async()=>{
- let finish;const calls=[];const context=vm.createContext({});vm.runInContext(workflowSection(notificationPreferencesSource, "  let notificationOperation =", "  let notificationToggleBusy =")+'globalThis.run=runNotificationOperation;',context);
+ let finish;const calls=[];const context=vm.createContext({getSessionGeneration:()=>1});vm.runInContext(workflowSection(notificationPreferencesSource, "  let notificationOperation =", "  let notificationToggleBusy =")+'globalThis.run=runNotificationOperation;',context);
  const startup=context.run(()=>new Promise(resolve=>{calls.push('startup');finish=resolve;}));const disable=context.run(()=>calls.push('disable'));await Promise.resolve();assert.deepEqual(calls,['startup']);finish();await startup;await disable;assert.deepEqual(calls,['startup','disable']);await assert.rejects(context.run(()=>Promise.reject(Error('offline'))));await context.run(()=>calls.push('enable'));assert.equal(calls.at(-1),'enable');
 });
 test('outbox text request timeout aborts its network request',async()=>{

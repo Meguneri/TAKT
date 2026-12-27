@@ -2,7 +2,7 @@
 'use strict';
 
 window.TaktNotificationPreferences = ({
-  app, tr, getChatId, notificationDevice, profilePopover, notificationsDialog, notificationStatus, notificationStatusTitle,
+  app, tr, getChatId, getSessionGeneration, notificationDevice, profilePopover, notificationsDialog, notificationStatus, notificationStatusTitle,
   notificationStatusCopy, notificationToggle, notificationTest, notificationSettingsForm, quietEnabled, quietHours,
   quietStart, quietEnd, notificationTimezone, chatNotificationSettings, chatNotificationTitle, chatNotificationMode, openAppDialog,
   showToast, requestNotificationJson, nativeNotificationsSupported, nativeFcmSupported, nativeFcmCanPost, nativeNotificationPermission,
@@ -55,16 +55,21 @@ window.TaktNotificationPreferences = ({
   // Startup registration and manual changes must not overwrite each other.
   let notificationOperation = Promise.resolve();
   const runNotificationOperation = (operation) => {
-    const pending = notificationOperation.then(operation, operation);
+    // A toggle can sit behind an OS permission prompt through logout.
+    // Take ownership when it is queued, before a different session starts.
+    const owner = getSessionGeneration();
+    const run = () => owner === getSessionGeneration() ? operation() : false;
+    const pending = notificationOperation.then(run, run);
     notificationOperation = pending.catch(() => {});
     return pending;
   };
-  let notificationToggleBusy = false;
+  let notificationToggleBusy = null;
   const toggleDeviceNotifications = async () => {
     if (notificationToggleBusy || !['enabled', 'disabled'].includes(notificationDeviceState)) return;
     const previousState = notificationDeviceState;
     ++notificationDeviceRequest;
-    notificationToggleBusy = true;
+    const toggle = {owner: getSessionGeneration()};
+    notificationToggleBusy = toggle;
     renderNotificationDeviceState('loading');
     notificationToggle.textContent = previousState === 'enabled' ? tr('Выключаем…', 'Disabling…') : tr('Включаем…', 'Enabling…');
     notificationStatusTitle.textContent = notificationToggle.textContent;
@@ -75,12 +80,15 @@ window.TaktNotificationPreferences = ({
       const changed = await runNotificationOperation(() => previousState === 'enabled' ? disablePushSubscription() : syncPushSubscription(true));
       resultState = previousState === 'enabled' || changed === false ? 'disabled' : 'enabled';
     } catch (error) {
+      if (toggle.owner !== getSessionGeneration()) return;
       failureMessage = error.message;
       showToast(error.message);
     } finally {
-      notificationToggleBusy = false;
-      renderNotificationDeviceState(resultState);
-      if (failureMessage) notificationStatusCopy.textContent = failureMessage;
+      if (notificationToggleBusy === toggle) notificationToggleBusy = null;
+      if (toggle.owner === getSessionGeneration()) {
+        renderNotificationDeviceState(resultState);
+        if (failureMessage) notificationStatusCopy.textContent = failureMessage;
+      }
     }
   };
 
@@ -165,17 +173,20 @@ window.TaktNotificationPreferences = ({
 
   const openNotificationSettings = async (initial) => {
     profilePopover.hidden = true;
+    const owner = getSessionGeneration();
+    if (notificationToggleBusy?.owner !== owner) notificationToggleBusy = null;
     if (notificationToggleBusy) { if (!notificationsDialog.open) openAppDialog(notificationsDialog); return; }
     const generation = ++notificationDeviceRequest;
+    const current = () => generation === notificationDeviceRequest && owner === getSessionGeneration();
     notificationSettingsChatId = getChatId();
     renderNotificationDeviceState('loading');
     if (!notificationsDialog.open) openAppDialog(notificationsDialog);
     void loadNotificationPreferences(initial?.preferences);
     try {
       if (initial?.config.status === 'rejected') throw initial.config.reason;
-      await refreshNotificationDeviceState(initial?.config.value, () => generation === notificationDeviceRequest);
+      await refreshNotificationDeviceState(initial?.config.value, current);
     } catch (error) {
-      if (generation !== notificationDeviceRequest) return;
+      if (!current()) return;
       renderNotificationDeviceState('error');
       notificationStatusCopy.textContent = error.message;
     }
@@ -195,7 +206,8 @@ window.TaktNotificationPreferences = ({
     if (!notificationsDialog.open || notificationToggleBusy || notificationRefreshPending) return;
     notificationRefreshPending = true;
     const generation = ++notificationDeviceRequest;
-    const current = () => generation === notificationDeviceRequest && notificationsDialog.open && !notificationToggleBusy;
+    const owner = getSessionGeneration();
+    const current = () => generation === notificationDeviceRequest && owner === getSessionGeneration() && notificationsDialog.open && !notificationToggleBusy;
     try { await runNotificationOperation(() => refreshNotificationDeviceState(null, current)); }
     catch (error) { if (current()) { renderNotificationDeviceState('error'); notificationStatusCopy.textContent = error.message; } }
     finally { notificationRefreshPending = false; }

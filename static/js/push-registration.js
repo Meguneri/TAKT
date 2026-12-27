@@ -110,6 +110,7 @@ window.TaktPushRegistration = ({
     const ownerEpoch = getSessionEpoch(); // changes at every authenticated session boundary
     if (!ownerId) throw new Error(tr('Сначала войдите в аккаунт', 'Sign in first'));
     const pushConfig = config || await requestNotificationJson('/api/push/config');
+    if (getUserId() !== ownerId || getSessionEpoch() !== ownerEpoch) return false;
     if (!pushConfig.native_android_enabled) {
       throw new Error(tr('FCM ещё не подключён на сервере', 'FCM is not configured on the server yet'));
     }
@@ -187,7 +188,11 @@ window.TaktPushRegistration = ({
     }
     if (nativeNotificationsSupported()) {
       if (!interactive && nativeNotificationsOptedOut()) return false;
+      const owner = getUserId(), epoch = getSessionEpoch();
+      if (!owner) return false;
+      const current = () => getUserId() === owner && getSessionEpoch() === epoch;
       const permission = await nativeNotificationPermission(interactive);
+      if (!current()) return false;
       if (permission !== 'granted') {
         if (interactive) throw new Error(tr('Разрешение на уведомления не выдано', 'Notification permission was not granted'));
         return false;
@@ -197,7 +202,7 @@ window.TaktPushRegistration = ({
           if (interactive) throw new Error(tr('Уведомления Такта заблокированы в настройках Android', 'Takt notifications are blocked in Android settings'));
           return false;
         }
-        if (await syncNativeFcmSubscription() === false) return false;
+        if (await syncNativeFcmSubscription() === false || !current()) return false;
         setDeviceChannel('fcm');
       } else setDeviceChannel('native');
       setNativeNotificationsOptedOut(false);
@@ -258,9 +263,14 @@ window.TaktPushRegistration = ({
   };
 
   const disablePushSubscription = async () => {
+    const user = getUserId(), epoch = getSessionEpoch();
+    if (!user) return;
+    const current = () => user === getUserId() && epoch === getSessionEpoch();
     if (nativeNotificationsSupported()) {
       if (nativeFcmSupported()) {
         await requestNotificationJson('/api/push/native', { method: 'DELETE', body: JSON.stringify({}) });
+        // The Android binding and opt-out storage are shared across logins.
+        if (!current()) return;
         nativeFcmBridge()?.clearRegistration?.();
         setStoredNativeFcmToken('');
       }
@@ -268,8 +278,6 @@ window.TaktPushRegistration = ({
       setPushEnabled(false);
       return;
     }
-    const user = getUserId(), epoch = getSessionEpoch();
-    const current = () => user && user === getUserId() && epoch === getSessionEpoch();
     const subscription = await currentPushSubscription();
     if (!current()) return;
     if (subscription) {

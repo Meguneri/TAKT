@@ -88,7 +88,7 @@ window.TaktMessengerData = (runtime) => {
     nativeNotificationPermission, pushKeyMatches, currentPushSubscription, syncPushSubscription, disablePushSubscription,
   } = window.TaktPushRegistration({
     clientRelease, requestJson, tr, nativeUpdateState, getUserId,
-    getSessionEpoch: () => ui.recordingOwnerEpoch, getDeviceId: () => deviceId,
+    getSessionEpoch: getSessionGeneration, getDeviceId: () => deviceId,
     setPushEnabled: (enabled) => { notificationDevice.enabled = enabled; },
     setDeviceChannel: (channel) => { notificationDevice.channel = channel; },
   });
@@ -154,7 +154,7 @@ window.TaktMessengerData = (runtime) => {
   const { runNotificationOperation, toggleDeviceNotifications, testDeviceNotification,
     loadNotificationPreferences, openNotificationSettings, refreshOpenNotificationStatus, bindNotificationSettings } =
     window.TaktNotificationPreferences({
-      app, tr, getChatId: getActiveChatId, notificationDevice, profilePopover, notificationsDialog, notificationStatus, notificationStatusTitle,
+      app, tr, getChatId: getActiveChatId, getSessionGeneration, notificationDevice, profilePopover, notificationsDialog, notificationStatus, notificationStatusTitle,
       notificationStatusCopy, notificationToggle, notificationTest, notificationSettingsForm, quietEnabled, quietHours, quietStart, quietEnd,
       notificationTimezone, chatNotificationSettings, chatNotificationTitle, chatNotificationMode, openAppDialog, showToast,
       requestNotificationJson, nativeNotificationsSupported, nativeFcmSupported, nativeFcmCanPost, nativeNotificationPermission,

@@ -93,11 +93,36 @@ test('an old-account notification click cannot open a chat in the new account; d
 
 test('a cancelled FCM registration cannot make the Enable button report success',async()=>{
   const ctx=vm.createContext({notificationDeviceState:'disabled',notificationToggle:{},notificationStatusTitle:{},
-    notificationStatusCopy:{},notificationDeviceRequest:0,tr:ru=>ru,showToast(){},
+    notificationStatusCopy:{},notificationDeviceRequest:0,getSessionGeneration:()=>1,tr:ru=>ru,showToast(){},
     syncPushSubscription:async()=>false,disablePushSubscription:async()=>{},
     renderNotificationDeviceState:value=>{ctx.notificationDeviceState=value;}});
   vm.runInContext(workflowSection(notificationPreferencesSource, "  let notificationOperation =", "  const refreshNotificationDeviceState =")
     +'globalThis.toggle=toggleDeviceNotifications;',ctx);
   await ctx.toggle();
   assert.equal(ctx.notificationDeviceState,'disabled');
+});
+
+test('queued and pending notification toggles cannot change a subsequent login', async()=>{
+  for (const queued of [true, false]) {
+    let generation=1, rejectOld, finish, disabled=0;
+    const errors=[];
+    const ctx=vm.createContext({notificationDeviceState:'enabled',notificationToggle:{},notificationStatusTitle:{},
+      notificationStatusCopy:{},notificationDeviceRequest:0,getSessionGeneration:()=>generation,tr:ru=>ru,
+      showToast:message=>errors.push(message),disablePushSubscription:()=>{
+        disabled++;
+        return queued ? Promise.resolve() : new Promise((_resolve,reject)=>{rejectOld=reject;});
+      }, renderNotificationDeviceState:value=>{ctx.notificationDeviceState=value;}});
+    vm.runInContext(workflowSection(notificationPreferencesSource, "  let notificationOperation =", "  const refreshNotificationDeviceState =")
+      +'globalThis.toggle=toggleDeviceNotifications;globalThis.run=runNotificationOperation;',ctx);
+    if (queued) void ctx.run(()=>new Promise(resolve=>{finish=resolve;}));
+    const request=ctx.toggle();
+    await tick();
+    generation++;
+    ctx.notificationDeviceState='disabled';
+    if (queued) finish(); else rejectOld(new Error('Previous account'));
+    await request;
+    assert.equal(disabled,queued?0:1);
+    assert.equal(ctx.notificationDeviceState,'disabled');
+    assert.deepEqual(errors,[]);
+  }
 });

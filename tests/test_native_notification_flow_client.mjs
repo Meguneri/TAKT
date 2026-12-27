@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../static/js/push-registration.js', import.meta.url), 'utf8');
 
-function fixture({optedOut = true, permission = 'granted', canPost = true, configured = true, remember = true} = {}) {
+function fixture({optedOut = true, permission = 'granted', canPost = true, configured = true, remember = true, beforeReply} = {}) {
   const storage = new Map(optedOut ? [['takt.native-notifications', 'off']] : []);
   const listeners = new Map(), calls = [], remembered = [];
   const token = 'fcm:isolated-regression-token-' + 'A'.repeat(64);
@@ -32,6 +32,7 @@ function fixture({optedOut = true, permission = 'granted', canPost = true, confi
     playSound: () => assert.fail('Registration unexpectedly played a sound'),
     requestNotificationJson: async (path, options = {}) => {
       calls.push(`${options.method || 'GET'} ${path}`);
+      if (beforeReply) await beforeReply(path, options);
       if (path === '/api/push/config') return {native_android_enabled: configured};
       if (options.method === 'PUT') {
         assert.deepEqual(JSON.parse(options.body), {platform: 'android', token, read_sync: true});
@@ -54,6 +55,49 @@ function fixture({optedOut = true, permission = 'granted', canPost = true, confi
     prompt: registration.nativeNotificationPromptNeeded, enabled: () => enabled, channel: () => channel};
   return {context, api: context.api, calls, storage, remembered, token};
 }
+
+test('a late FCM disable never clears a newer session on the same phone', async () => {
+  for (const nextUser of [23, 17]) {
+    const sent = Promise.withResolvers(), reply = Promise.withResolvers();
+    const h = fixture({beforeReply: (_path, options) => {
+      if (options.method === 'DELETE') { sent.resolve(); return reply.promise; }
+    }});
+    assert.equal(await h.api.sync(true), true);
+    const pending = h.api.disable();
+    await sent.promise;
+    h.context.recordingOwnerEpoch++;
+    h.context.serverState.current_user.id = nextUser;
+    assert.equal(await h.api.sync(true), true);
+    reply.resolve();
+    await pending;
+    assert.ok(!h.calls.includes('clear'));
+    assert.equal(h.storage.get('takt.native-fcm-token'), h.token);
+    assert.equal(h.storage.get('takt.native-notifications'), 'on');
+    assert.equal(h.remembered.at(-1)[3], String(nextUser));
+    assert.equal(h.api.enabled(), true);
+  }
+});
+
+test('a permission or config response from the last session cannot start token registration', async () => {
+  for (const stage of ['permission', 'config']) {
+    const active = Promise.withResolvers(), requested = Promise.withResolvers();
+    const h = fixture({beforeReply: path => {
+      if (stage === 'config' && path === '/api/push/config') { requested.resolve(); return active.promise; }
+    }});
+    if (stage === 'permission') h.context.window.__TAURI__.core.invoke = () => {
+      requested.resolve(); return active.promise;
+    };
+    const pending = h.api.sync(true);
+    await requested.promise;
+    h.context.serverState.current_user.id = 23;
+    h.context.recordingOwnerEpoch++;
+    active.resolve('granted');
+    assert.equal(await pending, false);
+    assert.deepEqual(h.calls, stage === 'permission' ? [] : ['native_notification_permission','GET /api/push/config']);
+    assert.deepEqual(h.remembered, []);
+    assert.equal(h.storage.get('takt.native-notifications'), 'off');
+  }
+});
 
 test('Mac requests once on first use and respects both system denial and app opt-out', async () => {
   const mac = (permission, optedOut = false) => {

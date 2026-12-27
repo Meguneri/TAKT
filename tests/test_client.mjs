@@ -2103,6 +2103,7 @@ function nativeNotificationPreferenceHarness({ optedOut = true, permission = 'gr
     localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
     nativeNotificationsSupported: () => true,
     nativeFcmSupported: () => fcm,
+    getUserId: () => 17, getSessionEpoch: () => 1,
     soundsEnabled: true,
     nativeFcmCanPost: () => canPost,
     nativeUpdateState: () => ({ installed_version: version }),
@@ -2171,6 +2172,7 @@ test('enable-disable-enable completes when Android never answers a redundant per
   const context = vm.createContext({
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     nativeNotificationsSupported: () => true, nativeFcmSupported: () => true, nativeFcmCanPost: () => true,
+    getUserId: () => 17, getSessionEpoch: () => 1,
     nativeUpdateState: () => ({ installed_version: '0.8.5' }),
     storedNativeFcmToken: () => token, setStoredNativeFcmToken: (value) => { token = value; },
     nativeFcmBridge: () => ({ clearRegistration: () => calls.push('clear') }),
@@ -2250,7 +2252,7 @@ function notificationSettingsHarness() {
   const rendered = [];
   let failPush;
   const context = vm.createContext({
-    profilePopover: {}, notificationToggleBusy: false, activeChatId: 7,
+    profilePopover: {}, notificationToggleBusy: false, activeChatId: 7, getSessionGeneration: () => 1,
     notificationsDialog: { open: false, showModal() { this.open = true; } },
     openAppDialog: (dialog) => dialog.showModal(),
     notificationStatusCopy: {},
@@ -2496,7 +2498,7 @@ test('notification toggle always unlocks after failure, prevents duplicate click
   const states = [];
   const errors = [];
   const context = vm.createContext({
-    notificationToggle: {}, notificationDeviceRequest: 0,
+    notificationToggle: {}, notificationDeviceRequest: 0, getSessionGeneration: () => 1,
     notificationStatusTitle: {},
     notificationStatusCopy: {},
     disablePushSubscription: () => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject }; }); },

@@ -319,7 +319,7 @@ window.TaktClientSession = ({
       const macOS = document.documentElement?.dataset?.nativePlatform === 'macos';
       const promptForNativeNotifications = (nativeFcmSupported() || macOS) && nativeNotificationPromptNeeded();
       void runNotificationOperation(() => syncPushSubscription(promptForNativeNotifications))
-        .catch((error) => { if (promptForNativeNotifications) showToast(error.message); });
+        .catch((error) => { if (promptForNativeNotifications && ownsBoot()) showToast(error.message); });
     }
     completeInitialBoot();
     focusComposer({ force: true });
