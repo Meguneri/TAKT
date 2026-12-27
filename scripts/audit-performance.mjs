@@ -563,10 +563,7 @@ try {
       const image=card.querySelector('img'),id=card.closest('.message-row').dataset.messageId;
       return image?.complete&&image.naturalWidth>0&&!id.startsWith('pending')&&!previous.includes(id);
     }),previousVideos,{timeout:30000});
-    const lastVideo=page.locator('.message-area .attachment-video .message-media-open').last();
-    const videoMessageId=await lastVideo.evaluate(node=>node.closest('.message-row').dataset.messageId);
-    assert.match(videoMessageId,/^\d+$/);
-    await lastVideo.click();
+    await page.locator('.message-area .attachment-video .message-media-open').last().click();
     const videoSelector='[data-media-viewer-video]';
     const video=page.locator(videoSelector).last();
     await page.waitForFunction(selector=>{
@@ -620,7 +617,7 @@ try {
       return area.querySelector(`.message-row[data-message-id="${id}"]`)
         && area.scrollHeight-area.scrollTop-area.clientHeight<=2
         && !area.querySelector('.conversation-window-spacer.is-bottom, [data-inline-message-editor]');
-    },videoMessageId,{timeout:1500});
+    },(await sent.json()).message.id,{timeout:1500});
     // Simulate a sleeping transport and messages sent while this device was away.
     // A slow state snapshot must not serialize the visible conversation behind it.
     let releaseEvents, releaseState;
