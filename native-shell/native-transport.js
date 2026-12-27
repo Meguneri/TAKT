@@ -121,6 +121,13 @@
     await loadScript('android-requests.js');
     await loadScript('downloads.js');
     await loadScript('private-messaging.js');
+    if (await invoke('private_review_available').catch(() => false) === true) {
+      const styles = document.createElement('link');
+      styles.rel = 'stylesheet';
+      styles.href = 'private-review.css';
+      document.head.append(styles);
+      await loadScript('private-review.js');
+    }
     await loadScript('app-updates.js');
     if (!globalThis.TaktWallpaperPreferences) {
       // Wallpaper recovery is optional: unavailable artwork must not block chat startup.

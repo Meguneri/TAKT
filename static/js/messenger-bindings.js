@@ -193,6 +193,14 @@ window.TaktMessengerBindings = (runtime) => {
   });
 
   const start = () => {
+    window.TaktPrivateReview?.mount?.({
+      app, privacyDialog, openAppDialog, getUserId, getSessionGeneration,
+      selection: () => [...messagesById.values()].filter(message => !message.deleted
+        && String(message.chat_id) === String(getActiveChatId()) && typeof message.body === 'string'
+        && message.body.trim() && !message.body.startsWith('__TAKT_'))
+        .map(message => ({ name: String(message.sender || 'Участник'), text: message.body,
+          time: Math.max(0, Math.floor(Date.parse(message.created_at) / 1000) || 0) })),
+    });
     bindPinterestSpace();
     bindMessageShortcuts();
     bindFeedVisibility();

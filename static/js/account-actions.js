@@ -13,6 +13,7 @@ window.TaktAccountActions = ({
 }) => {
   let openingAccountSwitch = false;
   const switchAccount = () => {
+    globalThis.TaktPrivateReview?.lock?.();
     if (openingAccountSwitch || session.accountSwitchPending || session.outboxSessionPaused) return;
     openingAccountSwitch = true;
     const generation = session.startupViewGeneration;
@@ -39,6 +40,7 @@ window.TaktAccountActions = ({
     session.outboxSessionPaused = false; scheduleOutboxFlush();
   };
   const logout = () => {
+    globalThis.TaktPrivateReview?.lock?.();
     if (session.outboxSessionPaused && !session.cachedStartupPending) return;
     cancelVoiceRecording();
     resetDownloadStatus?.(); clearReadyMediaPreviews(); revealedSpoilers.clear();

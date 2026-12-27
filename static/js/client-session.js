@@ -15,6 +15,7 @@ window.TaktClientSession = ({
 }) => {
   const showAuth = () => {
     ++session.startupViewGeneration;
+    globalThis.TaktPrivateReview?.lock?.();
     window.TaktImageSources?.clearAvatarImageCache();
     cancelStartupJson();
     invalidateStateRequests();

@@ -34,7 +34,7 @@ if (useVerifiedReleaseReceipt()) {
   if (!tests.length) throw new Error('No client regression tests found.');
   try {
     // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
-    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_dispute_ui_client.mjs']);
+    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_media_upgrade_handoff_client.mjs', 'tests/test_dispute_ui_client.mjs']);
     const deadline = Date.now() + (process.env.TAKT_SLOW_CI === '1' ? 1800000 : 300000);
     const run = async (files, concurrency) => {
       if (!files.length) return;

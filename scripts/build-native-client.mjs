@@ -73,6 +73,9 @@ async function buildClient() {
     copy(resolve(root, 'static/js/service-worker.js'), resolve(output, 'service-worker.js'));
     copy(resolve(root, 'native-shell/native-transport.js'), resolve(output, 'native-transport.js'));
     copy(resolve(root, 'native-shell/private-messaging.js'), resolve(output, 'private-messaging.js'));
+    for (const file of ['private-review.js', 'private-review.css']) {
+      copy(resolve(root, 'native-shell', file), resolve(output, file));
+    }
     copy(resolve(root, 'native-shell/downloads.js'), resolve(output, 'downloads.js'));
     copy(resolve(root, 'native-shell/android-requests.js'), resolve(output, 'android-requests.js'));
     copy(resolve(root, 'native-shell/app-updates.js'), resolve(output, 'app-updates.js'));
