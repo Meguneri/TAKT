@@ -195,6 +195,7 @@
 "Заблокирован" = "Blocked";
 "Заблокировать" = "Block";
 "Заблокировать пользователя?" = "Block this person?";
+"Завершаем вход в Такт…" = "Finishing your Takt sign-in…";
 "Завершено" = "Completed";
 "Завершить" = "End";
 "Завершить остальные сеансы" = "End other sessions";
@@ -265,6 +266,7 @@
 "Исходный размер" = "Actual size";
 "Исходящие" = "Outgoing";
 "Исходящий" = "Outgoing";
+"К ответу" = "To reply";
 "К последнему сообщению" = "Jump to latest message";
 "Каждые 6 ч" = "Every 6 hours";
 "Камера" = "Camera";
@@ -308,6 +310,7 @@
 "Ленты" = "Feeds";
 "Лимит" = "Limit";
 "Личная группа позволяет передавать черновики другим вашим устройствам. У обоих участников должен быть выбран один тип чата." = "Personal groups can share drafts between your devices. Both participants must choose the same chat type.";
+"Личная заметка" = "Private note";
 "Личная копия в JSON, включая сообщения. Храните её в безопасном месте." = "A personal JSON copy including messages. Store it in a safe place.";
 "Личные заметки" = "Personal notes";
 "Личные сообщения, группы и звонки" = "Messages, groups and calls";
@@ -347,6 +350,7 @@
 "Найти чат" = "Find chat";
 "Написать" = "Message";
 "Напишите сообщение…" = "Write a message…";
+"Напоминание" = "Reminder";
 "Напоминание добавлено во входящие" = "Reminder added to Inbox";
 "Напомнить" = "Remind me";
 "Напомнить позже" = "Remind me later";
@@ -419,6 +423,7 @@
 "Новая переписка" = "New conversation";
 "Новое" = "New";
 "Новое сообщение" = "New message";
+"Новые" = "New";
 "Новые обращения" = "New cases";
 "Новый вход в аккаунт. Проверьте активные сеансы." = "New sign-in. Check your active sessions.";
 "Новый диалог" = "New chat";
@@ -436,6 +441,7 @@
 "Обновить" = "Refresh";
 "Обновить данные о защите" = "Refresh security details";
 "Обновить ключи" = "Update keys";
+"Обработано · %@" = "Handled · %@";
 "Обработка и история" = "Actions and history";
 "Обратиться в поддержку" = "Contact support";
 "Обращение" = "Case";
@@ -489,6 +495,8 @@
 "Открыть профиль" = "Open profile";
 "Открыть системные настройки" = "Open System Settings";
 "Открыть ссылку в браузере?" = "Open this link in your browser?";
+"Открыть фотографию профиля" = "Open profile photo";
+"Отложенные останутся во входящих. Сообщения сохранятся в чатах." = "Snoozed items stay in Inbox. Messages stay in their chats.";
 "Отмена" = "Cancel";
 "Отменить" = "Cancel";
 "Отменить ответ" = "Cancel reply";
@@ -655,6 +663,8 @@
 "Раздел" = "Section";
 "Размер текста" = "Text size";
 "Размер файла изменился. Скачайте его повторно." = "File size changed. Download it again.";
+"Разобрать" = "Clear";
+"Разобрать все новые входящие?" = "Clear all new inbox items?";
 "Разобрать с ИИ" = "Review with AI";
 "Разобрать ситуацию с ИИ" = "Analyze a situation with AI";
 "Разрешаю отправить показанный текст в OpenAI для одного разбора" = "Allow the text shown here to be sent to OpenAI for one review";
