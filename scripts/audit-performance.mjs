@@ -177,6 +177,12 @@ try {
     result.peerAvatars.push(await inspectPeerAvatar(page,page.locator('.chat-header .avatar'),2,`${name}:chat-header`));
     for (const [sender, ownerId] of [['incoming', 2], ['outgoing', 1]]) {
       const rows=page.locator(`.message-area .is-direct.${sender}`);
+      // The previous viewport added 23 incoming messages. A correctly
+      // bounded initial viewport may not yet contain the other sender.
+      for(let attempt=0;attempt<20 && !(await rows.count());attempt++){
+        await page.locator('.message-area').evaluate(area=>{area.scrollTop=Math.max(0,area.scrollTop-area.clientHeight);});
+        await delay(180);
+      }
       await rows.locator('.message-bubble').first().waitFor({timeout:3000});
       assert.equal(await rows.locator('.message-author').count(),0);
       if (name==='mobile') {
@@ -186,6 +192,7 @@ try {
         result.peerAvatars.push(await inspectPeerAvatar(page, avatar, ownerId, `${name}:direct-${sender}`));
       }
     }
+    await page.locator('.message-area').evaluate(area=>{area.scrollTop=area.scrollHeight;});
     // Keep the direct chat scroll and measurements intact while checking groups.
     const groupPage=await context.newPage();
     try {
