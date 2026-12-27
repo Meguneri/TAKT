@@ -32,15 +32,30 @@ def register_message_actions(
     @csrf_required
     def api_update_inbox(item_id: int) -> Response | tuple[Response, int]:
         user_id, payload = int(current_user_id()), request.get_json(silent=True) or {}
-        status = payload.get("status")
-        if status not in {"active", "later", "done"}:
+        status = payload.get("status") if isinstance(payload, dict) else None
+        if status not in ("active", "later", "done"):
             return jsonify({"error": "Неизвестный статус"}), 400
+        conditional = "expected_status" in payload or "expected_message_id" in payload
+        expected = payload.get("expected_message_id")
+        if conditional and (
+            status != "done" or payload.get("expected_status") != "active"
+            or (expected is not None and (type(expected) is not int or not 0 < expected < 2**63))
+        ):
+            return jsonify({"error": "Некорректное условие для входящих"}), 400
         remind_at = normalize_reminder(payload.get("remind_at")) if status == "later" else None
         if status == "later" and remind_at is None:
             return jsonify({"error": "Выберите корректное время напоминания"}), 400
         connection = get_db()
         note = str(payload.get("note", "")).strip()[:500]
-        if status == "active":
+        if conditional:
+            # New messages can reuse an active card. Bind the write to the
+            # confirmed snapshot, including cards without a source message.
+            cursor = connection.execute(
+                """UPDATE inbox_items SET status='done', note='', remind_at=NULL
+                   WHERE id=? AND user_id=? AND status='active' AND (? OR message_id IS ?)""",
+                (item_id, user_id, "expected_message_id" not in payload, expected),
+            )
+        elif status == "active":
             # Older clients send an empty note on Restore. Preserve the note
             # and the source instead of folding them into an unrelated alert.
             cursor = connection.execute(
@@ -53,9 +68,17 @@ def register_message_actions(
                 "UPDATE inbox_items SET status = ?, note = ?, remind_at = ? WHERE id = ? AND user_id = ?",
                 (status, note, remind_at, item_id, user_id),
             )
+        current = None
+        if conditional and not cursor.rowcount:
+            current = connection.execute(
+                "SELECT status FROM inbox_items WHERE id=? AND user_id=?", (item_id, user_id),
+            ).fetchone()
         connection.commit()
-        if not cursor.rowcount:
+        if not cursor.rowcount and not current:
             return jsonify({"error": "Элемент входящих не найден"}), 404
+        if current and current["status"] != "done":
+            return jsonify({"error": "Статус напоминания изменился", "code": "INBOX_STATUS_CHANGED",
+                            "id": item_id, "status": current["status"]}), 409
         return jsonify({"ok": True, "id": item_id, "status": status, "remind_at": remind_at})
 
     @app.patch("/api/messages/<int:message_id>")
