@@ -3,12 +3,47 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdirSync,openSync,closeSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
-import {resolve} from 'node:path';
+import {dirname,resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {settleAuditLayout} from './audit-layout-settled.mjs';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
 
-const root=process.cwd(),output=resolve(root,'output/ui-audit',`compact-composer-${Date.now()}`);mkdirSync(output,{recursive:true});
+const root=process.cwd();
+const output=resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root,'output/ui-audit',`compact-composer-${Date.now()}`));
+mkdirSync(dirname(output),{recursive:true});mkdirSync(output);
+
+// Portrait themes paint one wallpaper underneath both the status bar and chat.
+// Compare the real inset and a narrow gutter clear of bubbles, even as the
+// history changes. A coincidentally identical solid background must fail too.
+async function wallpaperStrips(page,historyTop) {
+  return {
+    status:await page.screenshot({clip:{x:1,y:1,width:3,height:16}}),
+    chat:await page.screenshot({clip:{x:1,y:Math.ceil(historyTop)+18,width:3,height:64}}),
+  };
+}
+function checkStrips(reference,actual,stage) {
+  for(const key of ['status','chat']) assert.ok(reference[key].equals(actual[key]),`${key} wallpaper changed ${stage}`);
+}
+async function checkSharedWallpaper(page,normal,reference) {
+  const shell=page.locator('.app-shell'),app=page.locator('.messenger-app');
+  const hide=async(node,name,value)=>node.evaluate((element,{name,value})=>{
+    const old=[element.style.getPropertyValue(name),element.style.getPropertyPriority(name)];
+    element.style.setProperty(name,value,'important');
+    return old;
+  },{name,value});
+  const restore=async(node,name,old)=>node.evaluate((element,{name,old})=>element.style.setProperty(name,...old),{name,old});
+  const opacity=await hide(shell,'opacity','0');
+  try {
+    assert.equal(await shell.evaluate(n=>getComputedStyle(n).opacity),'0');
+    checkStrips(reference,await wallpaperStrips(page,normal.historyTop),'behind the chat panels');
+  } finally {await restore(shell,'opacity',opacity);}
+  const image=await hide(app,'--wallpaper-image','none');
+  try {
+    assert.equal(await app.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),'none');
+    const blank=await wallpaperStrips(page,normal.historyTop);
+    for(const key of ['status','chat']) assert.ok(!reference[key].equals(blank[key]),`${key} must show the app wallpaper`);
+  } finally {await restore(app,'--wallpaper-image',image);}
+}
 const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const value=socket.address().port;socket.close(()=>done(value));});});
 const base=`http://127.0.0.1:${port}`;
 const env={...process.env,TAKT_AUDIT_FIXTURE:output,TAKT_DATABASE:resolve(output,'audit.sqlite3'),TAKT_UPLOAD_FOLDER:resolve(output,'uploads'),TAKT_BACKUP_FOLDER:resolve(output,'backups'),TAKT_HOST:'127.0.0.1',PORT:String(port),TAKT_DEMO_MODE:'1',TAKT_PRODUCTION:'0',TAKT_COOKIE_SECURE:'0',TAKT_FEEDS_ENABLED:'0',TAKT_FCM_SERVICE_ACCOUNT_B64:'',TAKT_FCM_SERVICE_ACCOUNT_JSON:'',TAKT_FCM_SERVICE_ACCOUNT_FILE:'',TAKT_VAPID_PRIVATE_KEY:'',TAKT_ALERT_WEBHOOK_URL:''};
@@ -58,10 +93,15 @@ try {
     const editor=page.locator('[data-message-input]');await editor.waitFor();await editor.focus();
     const measure=()=>page.evaluate(()=>{
       const rect=s=>document.querySelector(s).getBoundingClientRect();
-      const canvas=s=>{const n=document.querySelector(s),style=getComputedStyle(n,'::before');return {top:n.getBoundingClientRect().top+parseFloat(style.top),height:parseFloat(style.height),width:parseFloat(style.width),background:style.backgroundImage,size:style.backgroundSize};};
+      const app=document.querySelector('.messenger-app'),style=getComputedStyle(app,'::before'),bounds=app.getBoundingClientRect();
+      const canvas=innerWidth<=820 ? {
+        top:bounds.top+parseFloat(style.top),left:bounds.left+parseFloat(style.left),
+        height:parseFloat(style.height),width:parseFloat(style.width),
+        background:style.backgroundImage,size:style.backgroundSize,position:style.backgroundPosition,repeat:style.backgroundRepeat,
+      } : null;
       return {header:rect('.chat-header').height,headerTop:rect('.chat-header').top,pinned:rect('.pinned-message-bar').height,composer:rect('.composer').height,
-        canvas:canvas('.messenger-app'),chatCanvas:canvas('.chat-panel'),
-        history:rect('.message-area').height, bottom:rect('.composer').bottom,
+        canvas,chatImage:getComputedStyle(document.querySelector('.chat-panel'),'::before').backgroundImage,
+        history:rect('.message-area').height,historyTop:rect('.message-area').top,bottom:rect('.composer').bottom,
         editor: (()=>{const e=document.querySelector('[data-message-input]');return {height:e.clientHeight,scroll:e.scrollHeight,style:e.getAttribute('style'),text:e.textContent.length};})(),
         keyboard:document.documentElement.hasAttribute('data-composer-keyboard'),
         overflow:document.documentElement.scrollWidth>window.innerWidth,
@@ -73,6 +113,14 @@ try {
     await pinned.waitFor({state:'visible',timeout:5000});
     await settleAuditLayout(source => page.evaluate(source));
     const normal=await measure();
+    let reference;
+    if(width<=820){
+      const {top,left,height,size,repeat,background}=normal.canvas;
+      assert.deepEqual([top,left,normal.canvas.width,height,size,repeat],[0,0,width,844,'cover','no-repeat']);
+      assert.match(background,/^url\(/,'The portrait wallpaper must have a real image');
+      assert.equal(normal.chatImage,'none','The chat panel must not paint a second wallpaper');
+      reference=await wallpaperStrips(page,normal.historyTop);
+    }
     assert.equal(normal.editor.text,0);
     if(native) assert.equal(normal.headerTop,24,'The header must respect the native top inset before the keyboard opens');
     assert.ok(normal.pinned>0,'The pinned message must be painted before the keyboard opens');
@@ -110,9 +158,10 @@ try {
       assert.equal(compact.keyboard,true);assert.equal(compact.header,normal.header,'Typing must preserve the header');
       assert.equal(compact.headerTop,normal.headerTop);
       assert.equal(compact.pinned,normal.pinned,'The pinned message also stays in place');
-      assert.deepEqual(compact.canvas,normal.canvas,'The system-bar wallpaper must not rescale behind the keyboard');
-      assert.deepEqual(compact.chatCanvas,normal.chatCanvas,'The chat wallpaper must not rescale behind the keyboard');
-      assert.deepEqual(compact.canvas,compact.chatCanvas,'Status bar and chat must share the exact wallpaper canvas');
+      assert.deepEqual(compact.canvas,normal.canvas,'The shared wallpaper must not rescale behind the keyboard');
+      assert.equal(compact.chatImage,'none');
+      assert.equal(compact.historyTop,normal.historyTop);
+      checkStrips(reference,await wallpaperStrips(page,compact.historyTop),'with the keyboard open');
       assert.ok(compact.composer<normal.composer);assert.ok(compact.history>=270,JSON.stringify(compact));
       assert.ok(compact.targets.every(t=>t.width>=44 && t.height>=44));
     } else assert.equal(compact.keyboard,false);
@@ -147,8 +196,18 @@ try {
     await page.screenshot({path:resolve(output,`${width}-${platform}-attachment.png`)});
     const withAttachment=await measure();assert.ok(withAttachment.history>100,JSON.stringify(withAttachment));assert.equal(withAttachment.overflow,false);
     await page.setViewportSize({width,height:844});await page.waitForTimeout(200);
-    assert.equal((await measure()).keyboard,false);
-    report.scenarios.push({width,native,platform,normal,paste,compact,continuous,withAttachment});await page.unrouteAll({behavior:'wait'});await context.close();
+    await settleAuditLayout(source => page.evaluate(source));
+    const restored=await measure();
+    assert.equal(restored.keyboard,false);
+    if(width<=820){
+      assert.deepEqual(restored.canvas,normal.canvas,'Closing the keyboard must preserve the wallpaper');
+      assert.equal(restored.chatImage,'none');
+      assert.equal(restored.headerTop,normal.headerTop);
+      assert.equal(restored.historyTop,normal.historyTop);
+      checkStrips(reference,await wallpaperStrips(page,restored.historyTop),'after closing the keyboard');
+      await checkSharedWallpaper(page,normal,reference);
+    }
+    report.scenarios.push({width,native,platform,normal,paste,compact,continuous,withAttachment,restored});await page.unrouteAll({behavior:'wait'});await context.close();
   }
   assert.deepEqual(report.errors,[]);
 } finally {
