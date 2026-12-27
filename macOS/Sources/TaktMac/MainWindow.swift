@@ -128,7 +128,8 @@ struct MainWindow:View {
                 NavigationRail().frame(width:72)
                 Divider()
                 HSplitView {
-                    Sidebar().frame(minWidth:236,idealWidth:306,maxWidth:460)
+                    Sidebar().id("\(client.account.id)-\(client.generation)")
+                        .frame(minWidth:236,idealWidth:306,maxWidth:460)
                     ConversationPane(window:window.size).frame(minWidth:486,maxWidth:.infinity,maxHeight:.infinity)
                 }
             }
@@ -240,15 +241,22 @@ private struct Sidebar:View {
     @EnvironmentObject var client:MacClient
     @State private var search = ""
     @State private var inboxFilter = "active"
+    @State private var clearing = false
     @State private var unread = false
     @FocusState private var focused:Bool
-    private var rows:[Value] {
+    private func rows(_ review:InboxReview?) -> [Value] {
         let source:[Value]
         switch client.destination {
         case .chats: source = client.chats.filter { !$0.isSaved && !$0.isFeed }
         case .groups: source = client.chats.filter(\.isGroup)
         case .feeds: source = client.chats.filter(\.isFeed)
-        case .inbox: source = client.inbox.filter { $0["status"].string == inboxFilter }
+        case .inbox:
+            guard let review else { return [] }
+            switch inboxFilter {
+            case "reply": source = review.replies
+            case "later": source = review.later
+            default: source = review.active
+            }
         case .calls: source = client.calls
         }
         return source.filter {
@@ -259,7 +267,9 @@ private struct Sidebar:View {
         }
     }
     var body:some View {
-        let tab = client.destination, filtered = rows, p = client.palette
+        let tab = client.destination, p = client.palette
+        let review = tab == .inbox ? client.inboxReview : nil
+        let filtered = rows(review)
         VStack(spacing:12) {
             HStack(spacing:5) {
                 Text(tab.name).font(.system(size:21,weight:.bold,design:.rounded))
@@ -277,11 +287,23 @@ private struct Sidebar:View {
                 TextField("Быстрый поиск",text:$search).textFieldStyle(.plain).focused($focused)
                 if !search.isEmpty { Button { search = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain) }
             }.font(.callout).padding(9).foregroundStyle(p.muted).background(p.panel,in:RoundedRectangle(cornerRadius:11))
-            if tab == .inbox {
+            if let review {
                 Picker("Статус",selection:$inboxFilter) {
-                    Text("В работе").tag("active")
-                    Text("Позже").tag("later")
-                }.labelsHidden().pickerStyle(.segmented)
+                    Text(ui("Новые") + " \(review.active.count)").tag("active")
+                    if inboxFilter == "reply" || (!review.replies.isEmpty && review.replies.count < review.active.count) {
+                        Text(ui("К ответу") + " \(review.replies.count)").tag("reply")
+                    }
+                    Text(ui("Позже") + " \(review.later.count)").tag("later")
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
+                if inboxFilter == "active" && search.trimmed.isEmpty && (review.active.count >= 2 || clearing) {
+                    HStack {
+                        Text(ui("Сообщений · %@",review.active.count)).font(.caption).foregroundStyle(p.muted)
+                        Spacer()
+                        if clearing { ProgressView().controlSize(.small) }
+                        Button("Разобрать") { confirmInbox(review) }
+                            .disabled(clearing || review.active.count < 2 || client.phase == .offline)
+                    }
+                }
             }
             if tab == .chats && client.savedID > 0 {
                 Button { client.enter(client.savedID) } label: {
@@ -303,7 +325,15 @@ private struct Sidebar:View {
             } else {
                 ScrollView {
                     LazyVStack(spacing:4) {
-                        ForEach(filtered,id:\.feedRowKey) { row in SidebarRow(row:row,tab:tab) }
+                        ForEach(filtered,id:\.feedRowKey) { row in
+                            SidebarRow(row:row,tab:tab).disabled(tab == .inbox && clearing)
+                            if tab == .inbox && !row["note"].string.isEmpty {
+                                DisclosureGroup("Личная заметка") {
+                                    Text(verbatim:row["note"].string).textSelection(.enabled)
+                                        .frame(maxWidth:.infinity,alignment:.leading)
+                                }.font(.caption).padding(.horizontal,12).padding(.bottom,6)
+                            }
+                        }
                     }
                 }.scrollIndicators(.automatic)
             }
@@ -318,8 +348,49 @@ private struct Sidebar:View {
             .onChange(of:tab) { _,_ in search = ""; unread = false }
             .onChange(of:client.searchFocus) { _,_ in focused = true }
     }
+    private func confirmInbox(_ review:InboxReview) {
+        let session = client
+        let detail = ui("Сообщений · %@",review.active.count) + "\n" +
+            ui("Отложенные останутся во входящих. Сообщения сохранятся в чатах.")
+        session.confirm(ui("Разобрать все новые входящие?"),detail:detail,button:ui("Разобрать")) {
+            session.perform {
+                guard !clearing, session.currentRecipient,
+                      review.belongs(to:session.account.id,generation:session.generation) else { return }
+                clearing = true
+                defer { clearing = false }
+                try await session.dismissInbox(review)
+            }
+        }
+    }
 }
 
+@MainActor private extension MacClient {
+    var inboxReview:InboxReview {
+        InboxReview(owner:account.id,generation:generation,items:inbox,rooms:chats)
+    }
+    func dismissInbox(_ review:InboxReview) async throws {
+        func valid() -> Bool { currentRecipient && review.belongs(to:account.id,generation:generation) }
+        try await refresh()
+        guard valid() else { return }
+        var completed = 0
+        for action in review.confirmed(in:inboxReview) {
+            guard valid() else { return }
+            do {
+                try await api.send("inbox/\(action.id)",.patch,action.payload)
+                completed += 1
+            } catch let issue as ServiceError where issue.status == 409 && issue.code == "INBOX_STATUS_CHANGED" {
+                continue
+            } catch {
+                // Earlier cards may have succeeded before a connection loss.
+                if valid() { try? await refresh() }
+                throw error
+            }
+        }
+        guard valid() else { return }
+        try await refresh()
+        if valid() { show(ui("Обработано · %@",completed)) }
+    }
+}
 
 private struct SidebarRow:View {
     @EnvironmentObject var client:MacClient
@@ -334,7 +405,10 @@ private struct SidebarRow:View {
             let direction = row["missed"].flag || row["status"].string == "missed" ? ui("Пропущенный") : (incoming ? ui("Входящий") : ui("Исходящий"))
             return direction + (row["mode"].string == "video" ? ui(" видеозвонок") : ui(" звонок"))
         }
-        if tab == .inbox { return row["note"].string.nilIfEmpty ?? row.synopsis }
+        if tab == .inbox {
+            let author = row["chat_kind"].string == "group" ? row["sender"].string : ""
+            return (author.isEmpty ? "" : author + " · ") + row.synopsis
+        }
         if let pending = client.pending.drafts[chatID], !pending.text.empty || !pending.files.isEmpty {
             return ui("Черновик · ") + (RichText.preview(pending.text.body).nilIfEmpty ?? ui("Вложение"))
         }
@@ -354,7 +428,7 @@ private struct SidebarRow:View {
                         Text(verbatim:row.title).font(.system(size:14,weight:.semibold)).lineLimit(1)
                         if row["muted"].flag { Image(systemName:"bell.slash.fill").font(.caption2).foregroundStyle(p.muted) }
                         Spacer(minLength:3)
-                        Text(row.stamp(tab == .calls ? "created_at" : "updated_at")).font(.caption2).foregroundStyle(p.muted)
+                        Text(row.stamp(tab == .calls || tab == .inbox ? "created_at" : "updated_at")).font(.caption2).foregroundStyle(p.muted)
                     }
                     HStack(spacing:6) {
                         Text(verbatim:line).lineLimit(2).font(.callout).foregroundStyle(p.muted)
@@ -364,9 +438,12 @@ private struct SidebarRow:View {
                                 .foregroundStyle(p.accent.ink).padding(.horizontal,6).frame(minWidth:20,minHeight:20)
                                 .background(row["muted"].flag ? p.muted : p.primary,in:Capsule())
                         }
-                        if tab == .inbox && row["remind_at"].present {
-                            Text(row.stamp("remind_at")).font(.caption2).foregroundStyle(p.primary)
-                        }
+                    }
+                    if tab == .inbox && (row["remind_at"].present || row.kind == "reminder") {
+                        let when = row["remind_at"].string
+                        let label = when.hasPrefix("next-session:") ? ui("При следующем открытии Такта")
+                            : when.taktDate?.formatted(date:.abbreviated,time:.shortened) ?? ui("Напоминание")
+                        Label(label,systemImage:"clock").font(.caption2).foregroundStyle(p.primary)
                     }
                 }
             }.padding(10).frame(maxWidth:.infinity,minHeight:68,alignment:.leading)
@@ -377,9 +454,20 @@ private struct SidebarRow:View {
         }.buttonStyle(.plain).onHover { over = $0 }
             .contextMenu {
                 if tab == .inbox {
+                    if row["status"].string == "active", row["message_id"].int > 0, chat.writable {
+                        Button("Ответить",systemImage:"arrowshape.turn.up.left") {
+                            guard client.inbox.contains(row), client.chats.contains(where:{ $0.id == chatID && $0.writable }) else { return }
+                            client.enter(chatID,message:row["message_id"].int)
+                            client.reply(row.updated(["id":row["message_id"]]))
+                        }
+                    }
                     Button("Выполнено",systemImage:"checkmark") { client.update("inbox/\(row.id)",method:.patch,payload:["status":"done"]) }
-                    Button("Вернуть в работу",systemImage:"arrow.uturn.backward") { client.update("inbox/\(row.id)",method:.patch,payload:["status":"active"]) }
-                    Button("Напомнить позже",systemImage:"clock") { client.panel = .later(row) }
+                    if row["status"].string == "later" {
+                        Button("Вернуть в работу",systemImage:"arrow.uturn.backward") { client.update("inbox/\(row.id)",method:.patch,payload:["status":"active"]) }
+                    }
+                    if row["message_id"].int > 0 {
+                        Button("Напомнить позже",systemImage:"clock") { client.panel = .later(row) }
+                    }
                 } else if tab == .calls {
                     Button("Перезвонить",systemImage:"phone") { client.call.start(chat,video:row["mode"].string == "video") }
                 } else { ChatActions(row:row) }

@@ -139,7 +139,7 @@ private struct SearchThumbnail:View {
     }
 }
 
-private struct ResultLine:View {
+struct ResultLine:View {
     @EnvironmentObject var client:MacClient
     let row:Value
     var preview:SearchPreview?

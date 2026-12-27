@@ -59,6 +59,13 @@ enum PlaybackContent:Sendable {
     }
 }
 
+struct ProfilePicture {
+    let image:NSImage
+    let original:Data
+    let suffix:String
+    let animated:Bool
+}
+
 actor MediaStore {
     let api:TaktAPI
     let vault:Vault
@@ -117,6 +124,20 @@ actor MediaStore {
         if let picture = images.object(forKey:request.key as NSString) { return picture }
         guard let data = try? await get(request.key,path:request.path,query:["v":request.version]) else { return nil }
         return decode(data,key:request.key,limit:384)
+    }
+    func fullPortrait(_ request:AvatarRequest) async throws -> ProfilePicture {
+        // The encrypted cache holds the original bytes. The in-memory portrait
+        // is a 384-pixel thumbnail, unsuitable for viewing or export.
+        let data = try await get(request.key,path:request.path,query:["v":request.version])
+        try Task.checkCancellation()
+        guard let source = CGImageSourceCreateWithData(data as CFData,nil),
+              let type = CGImageSourceGetType(source) as String?,
+              let format = [UTType.jpeg,.png,.gif,.webP].first(where:{ $0.identifier == type }),
+              let suffix = format.preferredFilenameExtension,
+              let image = Visuals.animatedGIF(data) ?? Visuals.image(data,limit:5000) else {
+            throw ServiceError(ui("Не удалось прочитать фотографию"))
+        }
+        return ProfilePicture(image:image,original:data,suffix:suffix,animated:format == .gif)
     }
     func picture(_ file:Value,variant:String = "thumb",allowOriginal:Bool = true) async throws -> NSImage {
         let key = "a-\(file.id)-\(variant)"

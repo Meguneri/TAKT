@@ -80,26 +80,41 @@ struct StartChat:View {
 struct ProfilePanel:View {
     @EnvironmentObject var client:MacClient
     let profile:Value
-    private var contact:Value {
-        client.chats.first { $0.kind == "direct" && $0["peer_user_id"].int == profile.id } ?? profile
-    }
+    private var direct:Value? { profile.directContact(in:client.chats) }
+    private var contact:Value { direct ?? profile }
     private var selfProfile:Bool { profile.id == client.account.id }
+    private var person:Value { selfProfile ? client.account : direct?.person ?? profile }
+    private var materials:Value? { profile.sharedRoom(owner:client.account.id,rooms:client.chats) }
     var body:some View {
+        ScrollView {
+            VStack(spacing:16) {
+                details
+                if let room = materials {
+                    ProfileMaterials(room:room,owner:client.account.id,generation:client.generation)
+                        .id("\(client.account.id)-\(client.generation)-\(room.id)-\(room.admission ?? 0)-\(room["history_after"].int)")
+                }
+            }.frame(maxWidth:.infinity)
+        }
+        .onChange(of:materials) { old,new in
+            if let old, new?.sameAdmission(as:old) != true { client.panel = nil }
+        }
+    }
+    private var details:some View {
         VStack(spacing:16) {
-            Portrait(row:profile,size:85,online:true)
-            Text(verbatim:profile.first("display_name","sender","title")).font(.title2.bold()).textSelection(.enabled)
-            if !profile["username"].string.isEmpty {
-                Button("@"+profile["username"].string) { client.copy("@"+profile["username"].string) }
+            ProfilePortrait(row:person,size:85,online:true)
+            Text(verbatim:person.first("display_name","sender","title")).font(.title2.bold()).textSelection(.enabled)
+            if !person["username"].string.isEmpty {
+                Button("@"+person["username"].string) { client.copy("@"+person["username"].string) }
                     .buttonStyle(.link).help("Копировать ник")
             }
-            if !profile["bio"].string.isEmpty { Text(verbatim:profile["bio"].string).textSelection(.enabled) }
-            Text(verbatim:profile.detailLine).foregroundStyle(.secondary)
+            if !person["bio"].string.isEmpty { Text(verbatim:person["bio"].string).textSelection(.enabled) }
+            Text(verbatim:person.detailLine).foregroundStyle(.secondary)
             HStack {
                 if selfProfile {
                     Button("Мой профиль") { client.panel = .settings(.account) }
                 } else if !contact["peer_deleted"].flag {
                     let blocked = contact["blocked_by_me"].flag
-                    if !blocked {
+                    if !blocked && !contact["blocked_me"].flag {
                         Button("Написать",systemImage:"text.bubble") { open(call:false) }.buttonStyle(.borderedProminent)
                         if !contact["test_companion"].flag { Button("Позвонить",systemImage:"phone") { open(call:true) } }
                     }
@@ -117,13 +132,72 @@ struct ProfilePanel:View {
     private func open(call:Bool) {
         client.perform {
             let chat:Value
-            if let existing = client.chats.first(where:{ $0["peer_user_id"].int == profile.id }) { chat = existing }
+            if let existing = direct { chat = existing }
             else {
                 chat = try await client.api.newChat(usernames:[profile["username"].string],group:false)
                 try await client.refresh()
             }
             client.enter(chat.id)
             if call { client.call.start(chat,video:false) }
+        }
+    }
+}
+
+private struct ProfileMaterials:View {
+    @EnvironmentObject var client:MacClient
+    let room:Value
+    let owner:Int
+    let generation:Int
+    @State private var kind = "media"
+    @State private var rows:[SearchItem]?
+    @State private var failed = false
+    @State private var retry = 0
+    private var current:Bool {
+        client.currentRecipient && client.account.id == owner && client.generation == generation &&
+            client.chats.contains(where:{ $0.sameAdmission(as:room) })
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Divider()
+            Button {
+                if current { client.panel = .shared(room.id) }
+            } label: {
+                HStack {
+                    Label("Материалы",systemImage:"photo.on.rectangle").font(.headline)
+                    Text(verbatim:room.title).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName:"chevron.right")
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Picker("Тип",selection:$kind) {
+                Text("Медиа").tag("media")
+                Text("Файлы").tag("files")
+                Text("Ссылки").tag("links")
+            }.labelsHidden().pickerStyle(.segmented)
+            if failed {
+                Button("Повторить") { retry += 1 }
+            } else if let rows {
+                if rows.isEmpty { Text("Здесь пока пусто").font(.callout).foregroundStyle(.secondary) }
+                ForEach(rows,id:\.row.id) { item in
+                    if item.origin.visible(owner:client.account.id,rooms:client.chats) {
+                        ResultLine(row:item.row,preview:item.preview,origin:item.origin)
+                    }
+                }
+            } else { ProgressView().controlSize(.small) }
+        }.task(id:"\(kind)-\(retry)") {
+            rows = nil
+            failed = false
+            let tab = kind
+            guard current else { return }
+            do {
+                let query = ["kind":tab,"limit":tab == "media" ? "6" : "3"]
+                let result = try await client.api.send("chats/\(room.id)/shared",query:query)
+                let items = await SearchItem.prepare(result["messages"].items,query:"",chat:room.id,owner:owner,rooms:[room])
+                guard !Task.isCancelled, current, tab == kind else { return }
+                rows = items
+            } catch {
+                if !Task.isCancelled && current && tab == kind { failed = true }
+            }
         }
     }
 }
@@ -260,7 +334,9 @@ struct GroupPanel:View {
             LazyVStack(spacing:10) {
                 ForEach(data["members"].items,id:\.id) { member in
                     HStack(spacing:10) {
-                        Button { client.panel = .profile(member) } label: { Portrait(row:member,size:36) }.buttonStyle(.plain)
+                        Button { client.panel = .profile(member.updated(["chat_id":.integer(id)])) } label: {
+                            Portrait(row:member,size:36)
+                        }.buttonStyle(.plain)
                         VStack(alignment:.leading,spacing:3) {
                             Text(verbatim:member.title).font(.headline)
                             Text("@\(member["username"].string)").font(.caption).foregroundStyle(.secondary)

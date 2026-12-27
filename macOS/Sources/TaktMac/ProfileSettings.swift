@@ -111,7 +111,7 @@ struct ProfileSettings:View {
     @State private var busy = false
     var body:some View {
         HStack(spacing:16) {
-            Portrait(row:client.account,size:78)
+            ProfilePortrait(row:client.account,size:78)
             VStack(alignment:.leading,spacing:8) {
                 Text("@"+client.account["username"].string).font(.headline).textSelection(.enabled)
                 HStack {
