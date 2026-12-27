@@ -11,7 +11,7 @@ window.TaktRealtimeEventRouter = ({
   applyDraft, removeConversationMessage, syncPinnedMessages, applyRealtimeReceipt, persistConversationSnapshot,
   renderMessages, conversationCanMarkRead, confirmReadWhileComposing, scheduleRealtimeRefresh, nativeNotificationsSupported,
   nativeFcmSupported, messageSummaryText, showNativeNotification, playSound, playIncomingRealtimeSound,
-  animateBrandMessage, pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy,
+  animateBrandMessage, pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy, revokeConversationAccess,
 }) => {
   const findCurrentChat = (chatId) => getState()?.chats?.find((chat) => Number(chat.id) === chatId);
   const handleRealtimeEvents = async (events, { deferNotification = false, previousNotification = null, notificationOnly = false } = {}) => {
@@ -46,6 +46,11 @@ window.TaktRealtimeEventRouter = ({
       && Number(chatId) === Number(getChatId())
       && (packagedDesktop || app.classList.contains('chat-open')) && presenceSurfaceActive() && !isPinterestActive();
     for (const event of events) {
+      const membership = event.chat_id && findChat(Number(event.chat_id));
+      // A newer /state can already describe a rejoin when the previous
+      // membership's in-flight page completes. Ignore even old revocations.
+      if (membership?.events_after && Number(event.id) <= membership.events_after) continue;
+      if (membership?.history_after && Number(event.payload?.message_id) <= membership.history_after) continue;
       if (event.kind === 'message' || (event.kind === 'chat' && ['message-edited', 'message-deleted'].includes(event.payload?.action))) {
         const chatId = Number(event.chat_id);
         if (!invalidatedProfiles.has(chatId)) {
@@ -122,7 +127,12 @@ window.TaktRealtimeEventRouter = ({
         continue;
       }
       if (event.kind === 'chat' && ['group-members', 'group-policy', 'group-requests', 'access-revoked'].includes(event.payload?.action)) {
-        changedGroups.set(Number(event.chat_id), event.payload.action);
+        const id = Number(event.chat_id), previous = changedGroups.get(id);
+        // A membership refresh includes requests. A request-only refresh
+        // does not include roles, and neither should reopen a revoked dialog.
+        if (!previous || (previous !== 'access-revoked' && event.payload.action !== 'group-requests')) {
+          changedGroups.set(id, event.payload.action);
+        }
       }
       if (event.kind === 'chat' && event.payload?.action === 'message-deleted') {
         removeConversationMessage(event.chat_id, event.payload.message_id);
@@ -171,7 +181,13 @@ window.TaktRealtimeEventRouter = ({
         refreshConversation = true;
       }
     }
-    for (const [id, action] of changedGroups) syncGroupPolicy?.(id, action);
+    for (const [id, action] of changedGroups) {
+      if (action === 'access-revoked') {
+        revokeConversationAccess?.(id);
+        previewChats.delete(id);
+      }
+      syncGroupPolicy?.(id, action);
+    }
     if (typingChats.size) {
       if (typingChats.has(Number(getChatId()))) refreshHeaderStatus();
       if (getView() === 'chats') for (const chatId of typingChats) syncChatCardStatus(chatId);
@@ -196,6 +212,7 @@ window.TaktRealtimeEventRouter = ({
     let incomingNotification = null;
     let shouldPlayIncomingSound = false;
     for (const candidate of notificationCandidates) {
+      if (changedGroups.get(Number(candidate.chat_id)) === 'access-revoked') continue;
       if (!messageAlertAllowed(candidate)) continue;
       hasEligibleNotification = true;
       if (incomingConversationVisible(candidate.chat_id)) continue;

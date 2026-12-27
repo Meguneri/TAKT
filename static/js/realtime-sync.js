@@ -6,7 +6,7 @@
 window.TaktRealtimeRecovery = ({
   app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
   conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
-  invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, clearRestrictedHistory, scheduleRealtimeRefresh,
+  invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, clearRestrictedHistory, scheduleRealtimeRefresh, discardAccess,
 }) => {
   const invalidate = id => {
     conversationCache.delete(id);
@@ -15,24 +15,37 @@ window.TaktRealtimeRecovery = ({
     discardConversationView(id);
     invalidatePeerProfilePages(id);
   };
+  const revokeConversationAccess = id => {
+    suspendConversationWarm();
+    invalidate(id);
+    discardAccess?.(id);
+    if (id === Number(getRenderedChatId()) || id === Number(getActiveChatId())) {
+      ++navigation.chatRequestToken;
+      ++navigation.historyNavigationEpoch;
+      clearRestrictedHistory();
+    }
+  };
   const reconcileConversationAccess = (previous, next) => {
     if (!previous?.chats || previous.current_user?.id !== next.current_user?.id) return;
     const allowed = new Map(next.chats.map(chat => [Number(chat.id), chat]));
-    const missed = Number(previous.event_cursor || 0) < Number(next.replay_floor || 0);
     let suspended = false;
     for (const old of previous.chats) {
       const id = Number(old.id);
       const chat = allowed.get(id);
-      const restricted = !chat || Number(old.history_after || 0) !== Number(chat.history_after || 0);
-      if (!restricted && (!missed || !conversationCache.has(id))) continue;
+      const changed = !chat || Number(old.history_after || 0) !== Number(chat.history_after || 0)
+        || Number(old.events_after || 0) !== Number(chat.events_after || 0);
+      if (changed) {
+        revokeConversationAccess(id);
+        if (old.kind === 'group') syncGroupPolicy?.(id, 'access-revoked');
+        if (chat && id === Number(getActiveChatId())) scheduleRealtimeRefresh(true, false);
+        continue;
+      }
+      // Startup display state has no authoritative cursor. Use the disk
+      // snapshot's own boundary to avoid discarding a fresh offline window.
+      const cached = conversationCache.get(id);
+      if (!cached || Number(cached.snapshotCursor ?? previous.event_cursor ?? 0) >= Number(next.replay_floor || 0)) continue;
       if (!suspended) { suspendConversationWarm(); suspended = true; }
       invalidate(id);
-      if (restricted && (id === Number(getRenderedChatId()) || id === Number(getActiveChatId()))) {
-        ++navigation.chatRequestToken;
-        ++navigation.historyNavigationEpoch;
-        clearRestrictedHistory();
-        if (chat) scheduleRealtimeRefresh(true, false);
-      }
     }
   };
   const recoverRealtime = async (floor, running) => {
@@ -66,7 +79,7 @@ window.TaktRealtimeRecovery = ({
     // Messages committed while history was loading still have to be processed.
     return cursor;
   };
-  return { recoverRealtime, reconcileConversationAccess };
+  return { recoverRealtime, reconcileConversationAccess, revokeConversationAccess };
 };
 
 window.TaktRealtimeSync = ({
@@ -80,7 +93,7 @@ window.TaktRealtimeSync = ({
   openChat, loadState, resumeStartupSession, invalidatePeerProfilePages, refreshHeaderStatus, syncChatCardStatus, scheduleTypingExpiry,
   conversationCanMarkRead, nativeNotificationsSupported, nativeFcmSupported, messageSummaryText, showNativeNotification,
   desktopNativeSoundSupported, playNativeNotificationSound, playSound, animateBrandMessage, pollCallSignals,
-  retryVisibleImages, scheduleOutboxFlush, checkConnection, deliveryReceipts, syncGroupPolicy, suspendConversationWarm,
+  retryVisibleImages, scheduleOutboxFlush, checkConnection, deliveryReceipts, syncGroupPolicy, suspendConversationWarm, discardAccess,
 }) => {
   const realtime = {
     realtimeCursor: 0,
@@ -151,13 +164,20 @@ window.TaktRealtimeSync = ({
     persistConversationSnapshot, renderMessages, conversationCanMarkRead, confirmReadWhileComposing, scheduleRealtimeRefresh,
     nativeNotificationsSupported, nativeFcmSupported, messageSummaryText, showNativeNotification, playSound,
     playIncomingRealtimeSound, animateBrandMessage,
-    pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy,
+    pollCallSignals, applyRealtimeMessagePreview, syncGroupPolicy, revokeConversationAccess: id => revokeConversationAccess(id),
   });
 
-  const { recoverRealtime, reconcileConversationAccess } = window.TaktRealtimeRecovery({
+  const { recoverRealtime, reconcileConversationAccess, revokeConversationAccess } = window.TaktRealtimeRecovery({
     app, navigation, getActiveChatId, getRenderedChatId, getSessionGeneration, getState,
     conversationCache, conversationDirty, remoteTypingByChat, discardConversationView, suspendConversationWarm,
     invalidatePeerProfilePages, syncGroupPolicy, loadState, openChat, scheduleRealtimeRefresh,
+    discardAccess(id) {
+      discardAccess?.(id);
+      for (const [key, item] of deferredChatNotifications) {
+        if (Number(item.event?.chat_id) === id) deferredChatNotifications.delete(key);
+      }
+      if (Number(realtime.catchupNotification?.chat_id) === id) realtime.catchupNotification = null;
+    },
     clearRestrictedHistory() {
       releaseObservedMedia(messageArea);
       messagesById.clear();

@@ -168,3 +168,66 @@ test('gap recovery invalidates untrusted snapshots, not drafts, and rejects fail
   assert.equal(await recoverRealtime(410, () => true), 500);
   assert.deepEqual(groups.at(-1), [11, 'resync']);
 });
+
+test('membership changes close stale group controls, discard views and fence old page requests without losing drafts', () => {
+  const window = {};
+  vm.runInNewContext(moduleText('realtime-sync'), { window });
+  for (const next of [null, { history_after: 90 }, { events_after: 510 }]) {
+    const old = { id: 42, kind: 'group', history_after: 10, events_after: 300 };
+    const previous = { ...account(1), chats: [old], event_cursor: 500 };
+    const state = { ...account(1), chats: next ? [{ ...old, ...next }] : [], event_cursor: 600 };
+    const navigation = { historyNavigationEpoch: 3, chatRequestToken: 4 };
+    const cached = new Map([[42, { messages: [{ id: 11 }] }]]);
+    const groups = [], discarded = [], cleared = [], refreshed = [], drafts = new Map([[42, 'unsaved']]);
+    const { reconcileConversationAccess } = window.TaktRealtimeRecovery({
+      navigation, getActiveChatId: () => 42, getRenderedChatId: () => 42, getState: () => state,
+      conversationCache: cached, conversationDirty: new Set(), remoteTypingByChat: new Map(),
+      discardConversationView: id => discarded.push(id), localComposerDrafts: drafts,
+      invalidatePeerProfilePages() {}, suspendConversationWarm() {}, syncGroupPolicy: (...args) => groups.push(args),
+      clearRestrictedHistory: () => cleared.push(42), scheduleRealtimeRefresh: (...args) => refreshed.push(args),
+    });
+    reconcileConversationAccess(previous, state);
+    assert.equal(cached.size, 0);
+    assert.deepEqual(discarded, [42]);
+    assert.deepEqual(groups, [[42, 'access-revoked']]);
+    assert.deepEqual(cleared, [42]);
+    assert.equal(navigation.historyNavigationEpoch, 4);
+    assert.equal(navigation.chatRequestToken, 5);
+    assert.equal(refreshed.length, next ? 1 : 0);
+    assert.equal(drafts.get(42), 'unsaved');
+  }
+});
+
+test('a group request cannot hide a membership change or revocation from the same page', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('realtime-event-router'), { window });
+  const groups = [];
+  const state = { ...account(1), chats: [{ id: 9, kind: 'group' }, { id: 42, kind: 'group' }] };
+  const handle = window.TaktRealtimeEventRouter({
+    getState: () => state, getChatId: () => 0, conversationDirty: new Set(),
+    syncGroupPolicy: (...args) => groups.push(args), scheduleRealtimeRefresh() {},
+  });
+  const update = (chat_id, action) => ({ chat_id, kind: 'chat', payload: { action } });
+  await handle([update(9, 'group-members'), update(9, 'group-requests'),
+    update(42, 'access-revoked'), update(42, 'group-policy'), update(42, 'group-requests')]);
+  assert.deepEqual(groups, [[9, 'group-members'], [42, 'access-revoked']]);
+});
+
+test('a late page from a previous membership cannot revoke the new one or paint its old messages', async () => {
+  const window = {};
+  vm.runInNewContext(moduleText('realtime-event-router'), { window });
+  const actions = [], revoked = [];
+  const state = { ...account(1), chats: [{ id: 9, kind: 'group', events_after: 80, history_after: 17 }] };
+  const handle = window.TaktRealtimeEventRouter({
+    getState: () => state, getChatId: () => 0, conversationDirty: new Set(),
+    revokeConversationAccess: id => revoked.push(id), syncGroupPolicy: (...args) => actions.push(args),
+    scheduleRealtimeRefresh() {},
+  });
+  const removal = { id: 80, chat_id: 9, kind: 'chat', payload: { action: 'access-revoked' } };
+  await handle([removal, { ...event(79), chat_id: 9 }, { ...event(81), chat_id: 9, payload: { message_id: 17 } }]);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(revoked, []);
+  await handle([{ ...removal, id: 82 }]);
+  assert.deepEqual(actions, [[9, 'access-revoked']]);
+  assert.deepEqual(revoked, [9]);
+});
