@@ -70,7 +70,7 @@
     const content = el('section', 'pr-content');
     dialog.append(head, notice, pane);
     app.append(dialog);
-    let current, stamp, activeRoom, screen, syncTimer, idleTimer, draftTimer;
+    let current, stamp, activeRoom, screen, syncTimer, idleTimer, draftTimer, roomsTimer;
     let syncing = false, version = 0;
     let leaveRoom = null;
     const live = item => item && current === item && String(getUserId()) === item.account && getSessionGeneration() === stamp && dialog.open;
@@ -78,7 +78,7 @@
     const release = ctx => { if (ctx?.session) void call(ctx, {op:'lock'}).catch(() => {}); };
     const close = () => {
       version++;
-      clearTimeout(syncTimer); clearTimeout(idleTimer); clearTimeout(draftTimer);
+      clearTimeout(syncTimer); clearTimeout(idleTimer); clearTimeout(draftTimer); clearTimeout(roomsTimer);
       const ctx = current;
       const finalWrite = leaveRoom?.(true);
       leaveRoom = null;
@@ -138,7 +138,7 @@
     };
     const view = (name, heading, back, ...body) => {
       version++;
-      clearTimeout(syncTimer); clearTimeout(draftTimer);
+      clearTimeout(syncTimer); clearTimeout(draftTimer); clearTimeout(roomsTimer);
       leaveRoom?.(); leaveRoom = null;
       screen = name;
       activeRoom = null;
@@ -185,13 +185,66 @@
         secret.wrap, create && again.wrap, group(submit, !create && button('Первый запуск', () => unlock(true))));
       secret.input.focus();
     }
-    async function home(data) {
-      const overview = data || await command('list');
+    const summary = r => r.removed ? 'Доступ отозван' : !r.verified ? 'Нужна сверка' :
+      r.waiting ? 'Подключение' : r.pending ? 'В очереди · '+r.pending : 'Сообщений · '+r.count;
+    const updateIndex = overview => {
       current.device = overview.device;
       current.personal = overview.rooms.filter(r => r.personal && !r.waiting && !r.removed && r.verified);
+      current.roomIds = overview.rooms.filter(r => !r.removed).map(r => r.id);
+    };
+    // At most one other room per turn, only while visibly unlocked. The
+    // native session owns the rotation. Never reset the inactivity lock.
+    function watchRooms(labels) {
+      const ctx = current, token = version, exclude = activeRoom;
+      const here = () => token === version && live(ctx);
+      const schedule = ms => {
+        if (here() && ctx.roomIds?.some(id => id !== exclude)) roomsTimer = setTimeout(tick, ms);
+      };
+      async function tick() {
+        if (!here()) {
+          if (current === ctx && version === token) close();
+          return;
+        }
+        if (document.hidden || syncing || ctx.checking) { schedule(2000); return; }
+        ctx.checking = true;
+        let wait = labels ? 12000 : 21000;
+        try {
+          const report = await command('sync_next', exclude ? {excluding:exclude} : {});
+          if (!here()) return;
+          if (!report) { ctx.roomIds = exclude ? [exclude] : []; return; }
+          if (report.inbox_unavailable || report.recipient_unavailable || report.queue_full) {
+            wait = ctx.roomIds.length > (exclude ? 2 : 1) ? 12000 : 60000;
+          } else if (report.offline) wait = 36000;
+          else if (report.more) wait = 2500;
+          if (report.applied || report.sent) {
+            const next = await command('list');
+            if (!here()) return;
+            updateIndex(next);
+            // Keep scroll position, keyboard focus and the active draft.
+            if (labels) for (const row of next.rooms) {
+              const label = labels.get(row.id);
+              if (label && label.textContent !== summary(row)) label.textContent = summary(row);
+            }
+          }
+        } catch (error) {
+          if (here()) problem(error);
+          wait = 36000;
+        } finally {
+          ctx.checking = false;
+          schedule(wait);
+        }
+      }
+      schedule(labels ? 1800 : 11000);
+    }
+    async function home(data) {
+      const overview = data || await command('list');
+      updateIndex(overview);
+      const labels = new Map();
       const rooms = overview.rooms.map(r => {
         const b = button('',() => openRoom(r.id),'pr-tile');
-        b.append(el('strong','',r.title),el('span','',r.removed ? 'Доступ отозван' : !r.verified ? 'Нужна сверка' : r.waiting ? 'Подключение' : r.pending ? 'В очереди · '+r.pending : 'Сообщений · '+r.count));
+        const label = el('span','',summary(r));
+        labels.set(r.id,label);
+        b.append(el('strong','',r.title),label);
         return b;
       });
       const archives = overview.archives.map(a => button(a.title + ' · ' + a.count + ' сообщений', () => openArchive(a.id), 'pr-tile'));
@@ -200,7 +253,8 @@
         group(button('Новый чат', createRoom, 'pr-primary'),button('Подключиться', connect)),
         ...rooms, el('h3','','История на устройстве'),...archives,
         group(button('Открыть копию', restore),button('Перенести сообщения', migrate)),
-        note('При закрытии и после пяти минут без действий хранилище блокируется.'));
+        note('Открытый список проверяет чаты по очереди. При закрытии и после пяти минут без действий хранилище блокируется.'));
+      watchRooms(labels);
     }
     const goHome = () => home();
     function createRoom() {
@@ -541,7 +595,10 @@
           if (!here()) return;
           if (report.applied||report.sent||force) await refresh();
           if (!here()) return;
-          if (report.offline) {status.textContent='Нет связи · повторим позже';ms=20000;}
+          if (report.inbox_unavailable) {status.textContent='Адрес чата недоступен. История осталась на устройстве.';ms=60000;}
+          else if (report.recipient_unavailable) {status.textContent='Одно из устройств недоступно. Сообщения остаются в очереди.';ms=60000;}
+          else if (report.queue_full) {status.textContent='Очередь получателя заполнена. Повторим позже.';ms=60000;}
+          else if (report.offline) {status.textContent='Нет связи · повторим позже';ms=20000;}
           else if (report.deferred) {status.textContent='Часть данных ожидает проверки';ms=12000;}
           else if (report.more) ms=550;
         }catch(e){if(here()) problem(e);ms=20000;}
@@ -574,7 +631,8 @@
       };
       render();
       thread.scrollTop=thread.scrollHeight;
-      void poll();
+      void poll(true);
+      watchRooms();
     }
     // An Android file picker can temporarily hide the WebView. A bounded
     // handoff keeps the file input usable without leaving a visible chat.

@@ -61,6 +61,9 @@ enum Command {
     Sync {
         room: String,
     },
+    SyncNext {
+        excluding: Option<String>,
+    },
     Act {
         room: String,
         id: String,
@@ -112,6 +115,7 @@ struct Session {
     account: String,
     token: Zeroizing<String>,
     last: Instant,
+    secondary_cursor: Option<String>,
     client: Client,
 }
 #[derive(Default)]
@@ -146,6 +150,7 @@ impl Bridge {
                 token,
                 client,
                 last: Instant::now(),
+                secondary_cursor: None,
             });
             return Ok(result);
         }
@@ -156,7 +161,11 @@ impl Bridge {
             .ok_or(Error::Locked)?;
         if !matches!(
             command,
-            Command::Sync { .. } | Command::List | Command::View { .. }
+            Command::Sync { .. }
+                | Command::SyncNext { .. }
+                | Command::List
+                | Command::View { .. }
+                | Command::File { preview: true, .. }
         ) {
             active.last = Instant::now()
         }
@@ -192,6 +201,9 @@ impl Bridge {
             Revoke { room, device } => json!(c.revoke(&room, &device)?),
             View { room, query } => c.view(&room, &query)?,
             Sync { room } => json!(c.sync(&room, relay)?),
+            SyncNext { excluding } => {
+                json!(c.sync_next(relay, excluding.as_deref(), &mut active.secondary_cursor)?)
+            }
             Act { room, id, action } => json!(c.act(&room, &id, action)?),
             File { room, id, preview } => c.file(&room, &id, preview)?,
             Draft { room, text, base } => json!(c.draft(&room, &text, base)?),
@@ -222,11 +234,43 @@ impl Bridge {
 mod tests {
     use super::*;
     #[test]
+    fn automatic_delivery_does_not_renew_an_unlocked_session() {
+        let root = crate::tests::temp();
+        let relay = crate::tests::Server::default();
+        let mut bridge = Bridge::default();
+        let request = |token: &str, command: Value| {
+            serde_json::from_value(json!({"account":"test","session":token,"command":command}))
+                .unwrap()
+        };
+        let result = bridge
+            .run(
+                &root,
+                &relay,
+                request(
+                    "",
+                    json!({
+                        "op":"unlock","create":true,"passphrase":"isolated test only passphrase"
+                    }),
+                ),
+            )
+            .unwrap();
+        let token = result["session"].as_str().unwrap();
+        let command = || request(token, json!({"op":"sync_next"}));
+        let initial = bridge.0.as_ref().unwrap().last;
+        assert_eq!(bridge.run(&root, &relay, command()).unwrap(), Value::Null);
+        assert_eq!(initial, bridge.0.as_ref().unwrap().last);
+        bridge.0.as_mut().unwrap().last = Instant::now() - Duration::from_secs(301);
+        assert_eq!(bridge.run(&root, &relay, command()), Err(Error::Locked));
+        assert!(bridge.0.is_none());
+    }
+
+    #[test]
     fn command_schema_does_not_accept_keys_untrusted_routes_or_raw_history() {
         for command in [
             json!({"op":"invite","packet":"A","room":"A","code":"A","alias":"A","route":"https://example.org"}),
             json!({"op":"unlock","create":true,"passphrase":"a","snapshot":[]}),
             json!({"op":"view","room":"b","keys":true}),
+            json!({"op":"sync_next","mailbox":"bad"}),
             json!({"op":"import","title":"a","rows":[]}),
             json!({"op":"encrypt","raw":true}),
         ] {

@@ -11,6 +11,7 @@
 "Администратор" = "Administrator";
 "Администрирование" = "Administration";
 "Адрес входа Google недоступен" = "Google sign-in URL unavailable";
+"Адрес чата недоступен. История осталась на устройстве." = "This chat address is unavailable. The history remains on this device.";
 "Аккаунт" = "Account";
 "Аккаунт удалён" = "Account deleted";
 "Активность и обращения" = "Activity and cases";
@@ -431,6 +432,7 @@
 "Обращения" = "Cases";
 "Обычные переписки хранятся на сервере Такта. На этом Mac локальные черновики и загруженный кэш зашифрованы с ключом из Связки ключей." = "Regular conversations are stored on the Takt server. Local drafts and cached files on this Mac are encrypted using a key from Keychain.";
 "Ограничение и содержимое" = "Limit and contents";
+"Одно из устройств недоступно. Сообщения остаются в очереди." = "One device is unavailable. Messages will stay queued.";
 "Одобрять заявки по приглашению" = "Approve requests to join by invitation";
 "Ожидаем подключение" = "Waiting for connection";
 "Ожидаем результат" = "Waiting for results";
@@ -497,6 +499,7 @@
 "Отсканируйте код в приложении-аутентификаторе и введите число в течение пяти минут." = "Scan this code with your authenticator and enter the number within five minutes.";
 "Оформление" = "Appearance";
 "Оформление изменилось на другом устройстве. Показаны последние настройки." = "Appearance changed on another device. Showing the latest settings.";
+"Очередь получателя заполнена. Повторим позже." = "The recipient’s queue is full. We’ll try again later.";
 "Очистить" = "Clear";
 "Очистить кэш" = "Clear cache";
 "Очистить кэш?" = "Clear cache?";

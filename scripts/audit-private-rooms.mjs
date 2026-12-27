@@ -175,7 +175,16 @@ try{
   await a.click('Закрыть и заблокировать');
   await a.page.locator('[data-private-entry]').click();
   await a.signIn(false);
+  // Reconnecting from the unlocked list must deliver the outgoing item
+  // and refresh the other list in place. No explicit refresh or open.
   disconnect=false;
+  await b.click('Назад');
+  const savedFocus = b.dialog.getByRole('button',{name:'Новый чат',exact:true});
+  await savedFocus.focus();
+  await b.dialog.getByText('Сообщений · 1',{exact:true}).waitFor({timeout:22000});
+  assert.equal(await savedFocus.evaluate(node=>document.activeElement===node),true);
+  assert.equal(await b.dialog.getByText(text).count(),0);
+  await b.click(name,false);
   await a.click(name,false);
   await pump();
   await b.visible(text);
@@ -226,7 +235,7 @@ try{
   assert.equal((await b.dialog.textContent()).trim(),'');
   assert.equal(await b.page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}).includes('Старое сообщение')),false);
   assert.deepEqual(stats.errors,[]);
-  console.log('Passed native MLS UI and local relay, including offline restart, pairing, reply, reaction, file, archive and account change.',stats.uploads,'opaque uploads.');
+  console.log('Passed native MLS UI and local relay, including unopened rooms, offline restart, pairing, reply, reaction, file, archive and account change.',stats.uploads,'opaque uploads.');
 } catch(error) {
   for (const page of browser.contexts().flatMap(c=>c.pages())){
     console.error('Private audit step',await page.locator('.pr-actions').count(),await page.locator('.private-review').getAttribute('data-screen').catch(()=>''),await page.locator('.pr-feedback').textContent().catch(()=>''));

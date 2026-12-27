@@ -26,13 +26,14 @@ import Foundation
     private var changes:Task<Void,Never>?
     private var idle:Task<Void,Never>?
     private var poll:Task<Void,Never>?
+    private var secondary:Task<Void,Never>?
     private var connection:PrivateClient?
     private var response = 0
     private var save:Task<Int,Error>?
 
     public init() {}
     open func changed() {}
-    deinit { idle?.cancel(); changes?.cancel(); poll?.cancel(); connection?.close() }
+    deinit { idle?.cancel(); changes?.cancel(); poll?.cancel(); secondary?.cancel(); connection?.close() }
 
     private func startClock() {
         idle?.cancel()
@@ -43,6 +44,7 @@ import Foundation
     }
 
     private func resetRoom() {
+        secondary?.cancel()
         poll?.cancel()
         changes?.cancel()
         save?.cancel()
@@ -98,7 +100,8 @@ import Foundation
 
     @discardableResult public func request(_ action:String,_ payload:Value = [:]) async throws -> Value {
         guard let client = connection else { throw CancellationError() }
-        if action != "sync" && action != "view" && action != "list" { startClock() }
+        let passive = ["sync","sync_next","view","list"].contains(action) || (action == "file" && payload["preview"].flag)
+        if !passive { startClock() }
         let result = try await client.send(action,payload)
         guard client === connection else { throw CancellationError() }
         try Task.checkCancellation()
@@ -114,6 +117,7 @@ import Foundation
         changed()
         index = result
         screen = .index
+        watchOthers()
     }
 
     public func navigate(_ next:Screen) async throws {
@@ -129,12 +133,14 @@ import Foundation
         screen = next
         prompt = ""
         if next == .chat { pollAfter(0) } else { poll?.cancel() }
+        watchOthers()
     }
 
     public func readArchive(_ id:Value,query:String = "") async throws {
         let records = try await request("archive",["id":id,"query":.text(query)])
         changed()
         history = records
+        secondary?.cancel()
         screen = .history
     }
 
@@ -145,6 +151,7 @@ import Foundation
         screen = .chat
         apply(result)
         pollAfter(0)
+        watchOthers()
     }
 
     private func apply(_ value:Value) {
@@ -242,6 +249,46 @@ import Foundation
         try await act(action)
     }
 
+    // Only unlocked, visible screens can request a secondary mailbox.
+    // One bounded batch at a time. No message text is requested for the list.
+    private func watchOthers(after wait: Double? = nil) {
+        secondary?.cancel()
+        guard screen == .index || screen == .chat else { return }
+        let active = screen == .chat ? room["id"] : Value.none
+        guard index["rooms"].items.contains(where:{ !$0["removed"].flag && $0["id"] != active }) else { return }
+        let seconds = wait ?? (screen == .index ? 1.8 : 11)
+        secondary = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds:UInt64(seconds * 1_000_000_000)) }
+            catch { return }
+            await self?.checkOther(active)
+        }
+    }
+
+    private func checkOther(_ active:Value) async {
+        guard !Task.isCancelled && (screen == .index || screen == .chat) else { return }
+        if pending || syncing { watchOthers(after:2); return }
+        let key = generation
+        var wait:Double = screen == .index ? 12 : 21
+        do {
+            let args:Value = active.present ? ["excluding":active] : [:]
+            let report = try await request("sync_next",args)
+            guard report.present else { return }
+            if report["inbox_unavailable"].flag || report["recipient_unavailable"].flag || report["queue_full"].flag {
+                wait = index["rooms"].items.count > (active.present ? 2 : 1) ? 12 : 60
+            } else if report["offline"].flag { wait = 36 }
+            else if report["more"].flag { wait = 2.5 }
+            if report["applied"].int > 0 || report["sent"].int > 0 {
+                let latest = try await request("list")
+                changed()
+                index = latest
+            }
+        } catch {
+            if generation == key && !Task.isCancelled { handle(error) }
+            wait = 36
+        }
+        if generation == key && !Task.isCancelled { watchOthers(after:wait) }
+    }
+
     private func pollAfter(_ seconds:Double) {
         poll?.cancel()
         guard screen == .chat && !room["removed"].flag else { return }
@@ -267,7 +314,16 @@ import Foundation
         do {
             let result = try await request("sync",["room":id])
             guard room["id"] == id else { return }
-            if result["offline"].flag {
+            if result["inbox_unavailable"].flag {
+                network = ui("Адрес чата недоступен. История осталась на устройстве.")
+                delay = 60
+            } else if result["recipient_unavailable"].flag {
+                network = ui("Одно из устройств недоступно. Сообщения остаются в очереди.")
+                delay = 60
+            } else if result["queue_full"].flag {
+                network = ui("Очередь получателя заполнена. Повторим позже.")
+                delay = 60
+            } else if result["offline"].flag {
                 network = ui("Нет связи. Повторим автоматически.")
                 delay = 20
             } else if result["deferred"].int > 0 {

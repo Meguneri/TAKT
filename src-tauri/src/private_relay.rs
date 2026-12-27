@@ -29,13 +29,15 @@ pub async fn private_relay_put(
             Some(id) => id,
             None => random_token(ENVELOPE_ID_BYTES)?,
         };
-        relay.put(
-            &mailbox_id,
-            &write_capability,
-            &id,
-            &ciphertext,
-            padded_size,
-        )
+        relay
+            .put(
+                &mailbox_id,
+                &write_capability,
+                &id,
+                &ciphertext,
+                padded_size,
+            )
+            .map_err(transport::MailboxIssue::message)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -49,9 +51,13 @@ pub async fn private_relay_get(
     after: u64,
 ) -> Result<PrivateEnvelopePage, String> {
     let relay = relay.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || relay.get(&mailbox_id, &read_capability, after))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        relay
+            .get(&mailbox_id, &read_capability, after)
+            .map_err(transport::MailboxIssue::message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

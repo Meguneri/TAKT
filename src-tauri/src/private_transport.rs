@@ -70,6 +70,73 @@ struct EnvelopePageResponse {
     cursor: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MailboxIssue {
+    Unavailable,
+    Full,
+    Other(String),
+}
+
+impl From<String> for MailboxIssue {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
+impl MailboxIssue {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Unavailable => "Private mailbox unavailable".to_owned(),
+            Self::Full => "Private mailbox full".to_owned(),
+            Self::Other(message) => message,
+        }
+    }
+
+    #[cfg(feature = "private-review")]
+    fn delivery(self) -> takt_private::Error {
+        match self {
+            Self::Unavailable => takt_private::Error::Missing,
+            Self::Full => takt_private::Error::Busy,
+            Self::Other(_) => takt_private::Error::Offline,
+        }
+    }
+}
+
+// Only these bounded protocol responses describe a particular mailbox.
+// A proxy 404, an HTML error and a network failure do not imply expiry.
+fn mailbox_issue(status: u16, body: &[u8]) -> MailboxIssue {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Failure {
+        code: String,
+    }
+    if body.len() <= 256 {
+        if let Ok(failure) = serde_json::from_slice::<Failure>(body) {
+            match (status, failure.code.as_str()) {
+                (404, "MAILBOX_UNAVAILABLE") => return MailboxIssue::Unavailable,
+                (507, "QUEUE_FULL") => return MailboxIssue::Full,
+                _ => (),
+            }
+        }
+    }
+    MailboxIssue::Other("Private relay is unavailable".to_owned())
+}
+
+fn checked_mailbox(
+    response: reqwest::blocking::Response,
+) -> Result<reqwest::blocking::Response, MailboxIssue> {
+    let status = response.status().as_u16();
+    if matches!(status, 404 | 507) {
+        let mut bytes = Vec::new();
+        response
+            .take(257)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Could not read private relay response".to_owned())?;
+        return Err(mailbox_issue(status, &bytes));
+    }
+    Ok(response)
+}
+
 impl PrivateRelay {
     pub fn new() -> Result<Self, String> {
         let origin = Url::parse(RELAY_ORIGIN).map_err(|_| "Invalid private relay URL")?;
@@ -168,15 +235,15 @@ impl PrivateRelay {
         envelope_id: &str,
         ciphertext: &str,
         padded_size: usize,
-    ) -> Result<String, String> {
+    ) -> Result<String, MailboxIssue> {
         validate_token(mailbox_id, TOKEN_BYTES, "mailbox")?;
         validate_token(write_capability, TOKEN_BYTES, "write capability")?;
         if !PADDING_CLASSES.contains(&padded_size) {
-            return Err("Invalid private envelope size".to_owned());
+            return Err("Invalid private envelope size".to_owned().into());
         }
         let bytes = decode_exact(ciphertext, padded_size, "private envelope")?;
         if bytes.len() != padded_size {
-            return Err("Invalid private envelope size".to_owned());
+            return Err("Invalid private envelope size".to_owned().into());
         }
         validate_token(envelope_id, ENVELOPE_ID_BYTES, "envelope")?;
         let response = self
@@ -194,9 +261,9 @@ impl PrivateRelay {
         struct Receipt {
             envelope_id: String,
         }
-        let receipt: Receipt = self.json(response)?;
+        let receipt: Receipt = self.json(checked_mailbox(response)?)?;
         if receipt.envelope_id != envelope_id {
-            return Err("Private relay acknowledgement mismatch".to_owned());
+            return Err("Private relay acknowledgement mismatch".to_owned().into());
         }
         Ok(receipt.envelope_id)
     }
@@ -206,7 +273,7 @@ impl PrivateRelay {
         mailbox_id: &str,
         read_capability: &str,
         after: u64,
-    ) -> Result<PrivateEnvelopePage, String> {
+    ) -> Result<PrivateEnvelopePage, MailboxIssue> {
         validate_token(mailbox_id, TOKEN_BYTES, "mailbox")?;
         validate_token(read_capability, TOKEN_BYTES, "read capability")?;
         let mut url = self.url(&format!("/v1/mailboxes/{mailbox_id}/envelopes"))?;
@@ -219,7 +286,7 @@ impl PrivateRelay {
             .bearer_auth(read_capability)
             .send()
             .map_err(|_| "Private relay is unavailable".to_owned())?;
-        let page: EnvelopePageResponse = self.json(response)?;
+        let page: EnvelopePageResponse = self.json(checked_mailbox(response)?)?;
         let mut previous = after;
         if page.envelopes.len() > 50
             || page.envelopes.iter().any(|e| {
@@ -240,7 +307,7 @@ impl PrivateRelay {
                     .unwrap_or(true)
             })
         {
-            return Err("Invalid private relay envelope page".to_owned());
+            return Err("Invalid private relay envelope page".to_owned().into());
         }
         Ok(PrivateEnvelopePage {
             envelopes: page.envelopes,
@@ -339,7 +406,7 @@ impl takt_private::Relay for PrivateRelay {
     ) -> takt_private::Result<()> {
         self.put(mailbox, write, &frame.id, &frame.ciphertext, frame.size)
             .map(|_| ())
-            .map_err(|_| takt_private::Error::Offline)
+            .map_err(MailboxIssue::delivery)
     }
     fn page(
         &self,
@@ -349,7 +416,7 @@ impl takt_private::Relay for PrivateRelay {
     ) -> takt_private::Result<Vec<(u64, takt_private::Envelope)>> {
         let page = self
             .get(mailbox, read, after)
-            .map_err(|_| takt_private::Error::Offline)?;
+            .map_err(MailboxIssue::delivery)?;
         Ok(page
             .envelopes
             .into_iter()
@@ -374,6 +441,25 @@ impl takt_private::Relay for PrivateRelay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mailbox_status_is_explicit_bounded_and_contains_no_remote_text() {
+        let missing = br#"{"code":"MAILBOX_UNAVAILABLE"}"#;
+        let full = br#"{"code":"QUEUE_FULL"}"#;
+        assert_eq!(mailbox_issue(404, missing), MailboxIssue::Unavailable);
+        assert_eq!(mailbox_issue(507, full), MailboxIssue::Full);
+        for (status, data) in [
+            (404, full.as_slice()),
+            (507, missing.as_slice()),
+            (404, b"<b>not found</b>"),
+            (404, br#"{"code":"MAILBOX_UNAVAILABLE","private":"secret"}"#),
+            (404, &[0u8; 257]),
+        ] {
+            let message = mailbox_issue(status, data);
+            assert!(matches!(message, MailboxIssue::Other(_)));
+            assert_eq!(message.message(), "Private relay is unavailable");
+        }
+    }
 
     #[test]
     fn relay_origin_and_tokens_are_fixed_and_canonical() {

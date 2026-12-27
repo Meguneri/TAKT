@@ -12,10 +12,11 @@ struct BoxData {
     frames: Vec<(u64, Envelope)>,
 }
 #[derive(Default)]
-struct Server {
+pub(super) struct Server {
     inboxes: RefCell<BTreeMap<String, BoxData>>,
     next: Cell<u64>,
     lost_upload: Cell<bool>,
+    full: Cell<bool>,
     offline: Cell<bool>,
     lost_erase: Cell<bool>,
     uploads: RefCell<Vec<Envelope>>,
@@ -43,9 +44,12 @@ impl Relay for Server {
             return Err(Error::Offline);
         }
         let mut boxes = self.inboxes.borrow_mut();
-        let b = boxes.get_mut(mailbox).ok_or(Error::Invalid)?;
+        let b = boxes.get_mut(mailbox).ok_or(Error::Missing)?;
         if b.write != write {
             return Err(Error::Denied);
+        }
+        if self.full.get() {
+            return Err(Error::Busy);
         }
         self.uploads.borrow_mut().push(frame.clone());
         if let Some((_, previous)) = b.frames.iter().find(|(_, f)| f.id == frame.id) {
@@ -88,7 +92,7 @@ impl Relay for Server {
         Ok(())
     }
 }
-fn temp() -> PathBuf {
+pub(super) fn temp() -> PathBuf {
     std::env::temp_dir().join(format!(
         "takt-room-test-{}",
         bytes(&random::<12>().unwrap())
@@ -645,7 +649,7 @@ fn a_blocked_device_with_a_long_queue_cannot_starve_a_different_recipient() {
     for i in 1..=66 {
         a.act(&id, &eid(i), post(&format!("delayed {i}"))).unwrap();
         let report = a.sync(&id, &s).unwrap();
-        assert!(report.offline && report.more);
+        assert!(report.offline && report.more && report.recipient_unavailable);
         assert_eq!(
             report.sent, 1,
             "missing delivery to the online recipient at {i}"
@@ -657,4 +661,154 @@ fn a_blocked_device_with_a_long_queue_cannot_starve_a_different_recipient() {
     assert_eq!(a.sync(&id, &s).unwrap().sent, 64);
     assert_eq!(a.sync(&id, &s).unwrap().sent, 2);
     assert!(a.get(&id).unwrap().outbox.is_empty());
+}
+
+#[test]
+fn secondary_rooms_progress_in_turn_without_implicit_read_or_active_room_changes() {
+    let dir = temp();
+    let server = Server::default();
+    let (mut a, mut b, active) = pair(&dir, &server);
+    let mut cursor = None;
+    assert!(b
+        .sync_next(&server, Some(&active), &mut cursor)
+        .unwrap()
+        .is_none());
+    assert!(b.sync_next(&server, Some("missing"), &mut cursor).is_err());
+    assert!(cursor.is_none());
+    let first = a.create("Планы", "Анна", false, &server).unwrap();
+    invite(&mut a, &mut b, &first, "Денис", &server);
+    let other = a.create("Поездка", "Анна", false, &server).unwrap();
+    invite(&mut a, &mut b, &other, "Денис", &server);
+    let view = b.view(&active, "").unwrap();
+    a.act(&active, &eid(1), post("Открытый диалог")).unwrap();
+    a.act(&other, &eid(2), post("Билеты")).unwrap();
+    for n in 3..=14 {
+        a.act(&first, &eid(n), post("План")).unwrap();
+    }
+    for id in [&active, &first, &other] {
+        a.sync(id, &server).unwrap();
+    }
+    server.offline.set(true);
+    assert!(
+        b.sync_next(&server, Some(&active), &mut cursor)
+            .unwrap()
+            .unwrap()
+            .offline
+    );
+    let offline_room = cursor.clone();
+    server.offline.set(false);
+    let report = b
+        .sync_next(&server, Some(&active), &mut cursor)
+        .unwrap()
+        .unwrap();
+    assert_ne!(offline_room, cursor);
+    assert!(report.applied > 0);
+    assert!(report.applied <= 4);
+    for _ in 0..13 {
+        let batch = b
+            .sync_next(&server, Some(&active), &mut cursor)
+            .unwrap()
+            .unwrap();
+        assert!(batch.applied <= 4 && batch.sent <= 3);
+        assert!(!batch.offline);
+    }
+    assert_eq!(view, b.view(&active, "").unwrap());
+    assert_eq!(b.get(&first).unwrap().messages.len(), 12);
+    assert_eq!(b.get(&other).unwrap().messages.len(), 1);
+    assert_eq!(b.sync(&active, &server).unwrap().applied, 1);
+    a.sync(&other, &server).unwrap();
+    assert_eq!(
+        a.view(&other, "").unwrap()["messages"][0]["receipts"][&b.data.device],
+        false
+    );
+    a.revoke(&other, &b.data.device).unwrap();
+    a.sync(&other, &server).unwrap();
+    for _ in 0..2 {
+        b.sync_next(&server, Some(&active), &mut cursor).unwrap();
+    }
+    assert!(b.get(&other).unwrap().removed);
+    for _ in 0..3 {
+        b.sync_next(&server, Some(&active), &mut cursor).unwrap();
+        assert_eq!(cursor.as_ref(), Some(&first));
+    }
+}
+
+#[test]
+fn secondary_delivery_rotates_past_three_unavailable_recipients_and_preserves_fifo() {
+    let dir = temp();
+    let s = Server::default();
+    let (mut a, b, room) = pair(&dir, &s);
+    let mut peers = vec![b];
+    for (account, label) in [("c", "Вера"), ("d", "Роман"), ("e", "Олег")] {
+        let mut guest = new(&dir, account);
+        invite(&mut a, &mut guest, &room, label, &s);
+        peers.push(guest);
+    }
+    peers.sort_by_key(|peer| peer.data.device.clone());
+    let route = |index: usize| peers[index].get(&room).unwrap().inbox.route.id.clone();
+    let last = route(3);
+    let count = s.inboxes.borrow()[&last].frames.len();
+    let held = (0..3)
+        .map(|i| {
+            let address = route(i);
+            let mailbox = s.inboxes.borrow_mut().remove(&address).unwrap();
+            (address, mailbox)
+        })
+        .collect::<Vec<_>>();
+    a.act(&room, &eid(33), post("Один")).unwrap();
+    a.act(&room, &eid(34), post("Два")).unwrap();
+    let order: Vec<_> = a
+        .get(&room)
+        .unwrap()
+        .outbox
+        .iter()
+        .filter(|p| p.route.id == last)
+        .map(|p| p.frame.id.clone())
+        .collect();
+    let mut next = None;
+    let first = a.sync_next(&s, None, &mut next).unwrap().unwrap();
+    assert!(first.recipient_unavailable && first.more && first.sent == 0);
+    let second = a.sync_next(&s, None, &mut next).unwrap().unwrap();
+    assert_eq!(second.sent, 1);
+    a.sync_next(&s, None, &mut next).unwrap();
+    let delivered: Vec<_> = s.inboxes.borrow()[&last]
+        .frames
+        .iter()
+        .skip(count)
+        .map(|(_, v)| v.id.clone())
+        .collect();
+    assert_eq!(delivered, order);
+    assert_eq!(delivered.len(), 2);
+    s.inboxes.borrow_mut().extend(held);
+    a.sync(&room, &s).unwrap();
+    assert!(a.get(&room).unwrap().outbox.is_empty());
+}
+
+#[test]
+fn unavailable_inbox_does_not_destroy_history_or_report_a_network_loss_as_expiry() {
+    let dir = temp();
+    let server = Server::default();
+    let (mut a, mut b, room) = pair(&dir, &server);
+    a.act(&room, &eid(1), post(SENTINEL)).unwrap();
+    step(&mut a, &mut b, &room, &server);
+    server.full.set(true);
+    a.act(&room, &eid(2), post("Повтор после паузы")).unwrap();
+    let full = a.sync(&room, &server).unwrap();
+    assert!(full.queue_full && full.more && !full.inbox_unavailable && !full.recipient_unavailable);
+    assert_eq!(a.get(&room).unwrap().outbox.len(), 1);
+    server.full.set(false);
+    step(&mut a, &mut b, &room, &server);
+    let before = b.view(&room, "").unwrap();
+    assert_eq!(before["messages"].as_array().unwrap().len(), 2);
+    let address = b.get(&room).unwrap().inbox.route.id.clone();
+    let held = server.inboxes.borrow_mut().remove(&address).unwrap();
+    let missing = b.sync(&room, &server).unwrap();
+    assert!(missing.inbox_unavailable && !missing.recipient_unavailable && !missing.queue_full);
+    server.offline.set(true);
+    let offline = b.sync(&room, &server).unwrap();
+    assert!(offline.offline && !offline.inbox_unavailable);
+    server.inboxes.borrow_mut().insert(address, held);
+    server.offline.set(false);
+    assert!(!b.sync(&room, &server).unwrap().offline);
+    assert_eq!(before, b.view(&room, "").unwrap());
 }

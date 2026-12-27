@@ -224,6 +224,8 @@ pub struct Client {
     vault: vault::Vault,
     data: Data,
     must_reopen: bool,
+    // Ephemeral fairness only. The encrypted room outbox owns all retries.
+    delivery_turns: BTreeMap<String, wire::DeliveryTurn>,
 }
 impl Client {
     pub fn unlock(root: &Path, account: &str, secret: &str, create: bool) -> Result<Self> {
@@ -268,6 +270,7 @@ impl Client {
             vault,
             data,
             must_reopen: false,
+            delivery_turns: BTreeMap::new(),
         })
     }
     fn restore_mls(data: &Data) -> Result<PersistentMlsClient> {

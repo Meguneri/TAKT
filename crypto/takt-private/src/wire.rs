@@ -3,6 +3,7 @@
 //! opaque, recipient-specific fixed-size relay envelope.
 use super::*;
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 const CLASSES: [usize; 6] = [1024, 4096, 16384, 65536, 262144, 1048576];
 const HEADER: usize = 5;
@@ -193,38 +194,130 @@ pub struct SyncReport {
     pub retried: usize,
     pub deferred: usize,
     pub offline: bool,
+    pub inbox_unavailable: bool,
+    pub recipient_unavailable: bool,
+    pub queue_full: bool,
     pub more: bool,
 }
+#[derive(Default)]
+pub(super) struct DeliveryTurn {
+    recipient: Option<String>,
+    receive_first: bool,
+}
+
+// Check deadlines between retries and pages, without interrupting durable
+// writes. The first received frame can finish even on a slow connection.
+struct Batch {
+    uploads: usize,
+    downloads: usize,
+    pages: usize,
+    bytes: usize,
+    period: Duration,
+}
+const ACTIVE: Batch = Batch {
+    uploads: 64,
+    downloads: 64,
+    pages: 8,
+    bytes: 4 * 1024 * 1024,
+    period: Duration::from_secs(4),
+};
+const SECONDARY: Batch = Batch {
+    uploads: 3,
+    downloads: 4,
+    pages: 1,
+    bytes: 1024 * 1024,
+    period: Duration::from_secs(1),
+};
+
 impl Client {
+    // One secondary room per call. Never send several addresses together,
+    // accept the relay's choice of room, or visit a removed room. Only the
+    // unlocked session holds the cursor. Advance it even on a transient error.
+    pub(super) fn sync_next(
+        &mut self,
+        relay: &dyn Relay,
+        excluding: Option<&str>,
+        cursor: &mut Option<String>,
+    ) -> Result<Option<SyncReport>> {
+        self.ensure()?;
+        if let Some(active) = excluding {
+            self.get(active)?;
+        }
+        let eligible = self
+            .data
+            .rooms
+            .values()
+            .filter(|r| !r.removed && Some(r.id.as_str()) != excluding);
+        let Some(room) = eligible
+            .clone()
+            .find(|r| cursor.as_ref().is_none_or(|last| &r.id > last))
+            .or_else(|| eligible.into_iter().next())
+        else {
+            *cursor = None;
+            return Ok(None);
+        };
+        let id = room.id.clone();
+        *cursor = Some(id.clone());
+        self.sync_batch(&id, relay, SECONDARY).map(Some)
+    }
+
     // Never publish or acknowledge an envelope before the local write.
     // The entire pending ciphertext including its random ID survives a retry.
     pub fn sync(&mut self, id: &str, relay: &dyn Relay) -> Result<SyncReport> {
+        self.sync_batch(id, relay, ACTIVE)
+    }
+
+    fn sync_batch(&mut self, id: &str, relay: &dyn Relay, batch: Batch) -> Result<SyncReport> {
+        let started = Instant::now();
         let mut report = SyncReport::default();
         if self.get(id)?.removed {
             return Ok(report);
         }
-        let mut blocked = BTreeSet::new();
         let mut delivered = BTreeSet::new();
-        // Bound network attempts, not queue positions. A full mailbox can
-        // occupy the first 64 positions while another device is online.
-        let mut uploads_left = 64;
-        for pending in &self.get(id)?.outbox {
-            if uploads_left == 0 {
-                break;
+        let mut turn = self.delivery_turns.remove(id).unwrap_or_default();
+        // A slow receiver must not block the others or the next inbound poll.
+        // Rotate recipients, keeping strict FIFO within each device. Stop a
+        // lane at its first failure until the next batch.
+        if !turn.receive_first && !self.get(id)?.outbox.is_empty() {
+            let mut by_recipient: BTreeMap<&str, VecDeque<&Pending>> = BTreeMap::new();
+            for pending in &self.get(id)?.outbox {
+                by_recipient
+                    .entry(&pending.recipient)
+                    .or_default()
+                    .push_back(pending);
             }
-            if blocked.contains(&pending.recipient) {
-                continue;
+            let mut lanes: VecDeque<_> = by_recipient.into_iter().collect();
+            if let Some(last) = &turn.recipient {
+                let count = lanes
+                    .iter()
+                    .take_while(|(who, _)| *who <= last.as_str())
+                    .count();
+                lanes.rotate_left(count);
             }
-            uploads_left -= 1;
-            if relay
-                .upload(&pending.route.id, &pending.route.write, &pending.frame)
-                .is_err()
-            {
-                report.offline = true;
-                blocked.insert(pending.recipient.clone());
-                continue;
+            for _ in 0..batch.uploads {
+                if started.elapsed() >= batch.period {
+                    break;
+                }
+                let Some((recipient, mut queue)) = lanes.pop_front() else {
+                    break;
+                };
+                let Some(pending) = queue.pop_front() else {
+                    continue;
+                };
+                turn.recipient = Some(recipient.to_owned());
+                if let Err(error) =
+                    relay.upload(&pending.route.id, &pending.route.write, &pending.frame)
+                {
+                    report.offline = true;
+                    report.recipient_unavailable |= error == Error::Missing;
+                    report.queue_full |= error == Error::Busy;
+                    continue;
+                }
+                delivered.insert(pending.frame.id.clone());
+                if !queue.is_empty() {
+                    lanes.push_back((recipient, queue))
+                }
             }
-            delivered.insert(pending.frame.id.clone());
         }
         if !delivered.is_empty() {
             self.edit(id, |room, _| {
@@ -233,16 +326,25 @@ impl Client {
             })?;
             report.sent = delivered.len();
         }
+        turn.receive_first = !turn.receive_first && started.elapsed() >= batch.period;
+        if !self.get(id)?.outbox.is_empty() || turn.receive_first {
+            self.delivery_turns.insert(id.to_owned(), turn);
+        }
         let inbox = self.get(id)?.inbox.clone();
         let mut cursor = self.get(id)?.retry_cursor;
-        let mut remaining = 64;
-        let mut bytes_left = 4 * 1024 * 1024;
+        let mut remaining = batch.downloads;
+        let mut bytes_left = batch.bytes;
         let mut pages = 0;
         'poll: loop {
+            if started.elapsed() >= batch.period {
+                report.more = true;
+                break;
+            }
             let frames = match relay.page(&inbox.route.id, &inbox.read, cursor) {
                 Ok(batch) => batch,
-                Err(_) => {
+                Err(error) => {
                     report.offline = true;
+                    report.inbox_unavailable = error == Error::Missing;
                     break;
                 }
             };
@@ -258,7 +360,10 @@ impl Client {
                 if sequence <= cursor {
                     return Err(Error::Invalid);
                 }
-                if remaining == 0 || frame.size > bytes_left {
+                if remaining == 0
+                    || frame.size > bytes_left
+                    || (remaining < batch.downloads && started.elapsed() >= batch.period)
+                {
                     report.more = true;
                     break 'poll;
                 }
@@ -303,7 +408,7 @@ impl Client {
                     break 'poll;
                 }
             }
-            if pages >= 8 {
+            if pages >= batch.pages {
                 report.more = true;
                 break;
             }

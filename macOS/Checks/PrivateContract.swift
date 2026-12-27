@@ -77,7 +77,16 @@ extension Contract {
         try require(owner.text == "Первая строка","Saved draft")
         let bytes = Data(repeating:68,count:210000)
         owner.attach(["name":"note.txt","data":.text(PrivateClient.encode(bytes))])
+        try await guest.navigate(.index)
         try await owner.post()
+        try await owner.request("sync",["room":room])
+        for _ in 0..<100 {
+            if guest.index["rooms"].items.first?["count"].int == 1 { break }
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+        try require(guest.screen == .index && !guest.room.present && guest.index["rooms"].items.first?["count"].int == 1,
+                    "Delivery without opening a private conversation")
+        try await guest.open(room)
         try await exchange(owner,guest,room)
         guard let message = guest.room["messages"].items.first else { throw ServiceError("No private message") }
         try require(message["text"] == "Первая строка" && guest.room["messages"].items.count == 1,"One post")
