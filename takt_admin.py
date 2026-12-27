@@ -58,9 +58,14 @@ PEOPLE = """
     (u.platform_user_id NOT LIKE 'takt:feed:%' AND u.platform_user_id!=:companion))
 """
 
+# The queue, image route and next submission use the same 30-day
+# cutoff, including legacy timestamps with a timezone offset.
+CURRENT_SCREENSHOT = """CAST(strftime('%s', r.created_at) AS INTEGER)
+    >= CAST(strftime('%s', 'now', '-30 days') AS INTEGER)"""
+
 # Leave message decisions with the existing moderation routes, including the
 # reporter-visible resolution and its audit trail. Only workflow notes are private.
-QUEUE = """
+QUEUE = f"""
  SELECT r.id,'message' source,'message' kind,u.username reporter,s.username subject,
      r.reason,r.message_excerpt excerpt,r.details,r.created_at,r.resolution,
      '' platform,'' version,0 has_image,
@@ -69,7 +74,7 @@ QUEUE = """
  FROM abuse_reports r JOIN users u ON u.id=r.reporter_id LEFT JOIN users s ON s.id=r.subject_user_id
  UNION ALL
  SELECT r.id,'support',r.kind,u.username,s.username,'','',r.details,r.created_at,NULL,
-     r.platform,r.version,r.screenshot IS NOT NULL,
+     r.platform,r.version,r.screenshot IS NOT NULL AND COALESCE(({CURRENT_SCREENSHOT}),0),
      COALESCE((SELECT status FROM support_log WHERE support_id=r.id ORDER BY id DESC LIMIT 1),'open')
  FROM support_requests r JOIN users u ON u.id=r.reporter_id LEFT JOIN users s ON s.id=r.subject_user_id
 """
@@ -283,8 +288,8 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
                 if not subject:
                     return jsonify(error='Укажите логин другого пользователя'), 400
                 subject_id = subject[0]
-            cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat(timespec='seconds')
-            db.execute('UPDATE support_requests SET screenshot=NULL WHERE created_at<? AND screenshot IS NOT NULL', (cutoff,))
+            db.execute(f'''UPDATE support_requests AS r SET screenshot=NULL
+                           WHERE screenshot IS NOT NULL AND NOT ({CURRENT_SCREENSHOT})''')
             if shot and db.execute('SELECT COALESCE(sum(length(screenshot)),0) FROM support_requests').fetchone()[0] + len(shot) > 128 * 1024**2:
                 return jsonify(error='Нет места для снимка. Отправьте текст без вложения'), 409
             result = db.execute('''INSERT INTO support_requests
@@ -295,7 +300,8 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
     @app.get('/api/admin/screenshots/<int:case_id>')
     @admin
     def support_image(case_id):
-        row = get_db().execute('SELECT screenshot FROM support_requests WHERE id=?', (case_id,)).fetchone()
+        row = get_db().execute(f'''SELECT r.screenshot FROM support_requests r
+            WHERE r.id=? AND ({CURRENT_SCREENSHOT})''', (case_id,)).fetchone()
         if not row or not row[0]:
             return jsonify(error='Снимок недоступен'), 404
         return Response(row[0], mimetype='image/jpeg')

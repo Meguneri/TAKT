@@ -81,7 +81,7 @@ def scan(folder, counters):
                 counters["changed_during_scan"] += 1
 
 
-def database_refs(path, now):
+def database_refs(path, now, *, roles=None):
     check(not path.is_symlink() and path.is_file(), "unsafe_database")
     counters, expected, reserved = Counter(), {}, set()
     # A root-side probe must never create root-owned WAL sidecars.
@@ -96,15 +96,33 @@ def database_refs(path, now):
     if header[18] == 2 and not idle_wal:
         check(all(sidecar.is_file() for sidecar in wal_files), "wal_not_ready")
     before = path.stat()
-    uri = path.as_uri() + ("?mode=ro&immutable=1" if idle_wal else "?mode=ro")
+    # An offline review rejects all journal sidecars, including an idle WAL.
+    if roles is not None:
+        check(not any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")), "database_busy")
+    uri = path.as_uri() + ("?mode=ro&immutable=1" if idle_wal or roles is not None else "?mode=ro")
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
         schema = db.execute("PRAGMA user_version").fetchone()[0]
         check(schema >= 45, "unsupported_schema")
+        if roles is not None:
+            counters["reusable_database_bytes"] = (db.execute("PRAGMA freelist_count").fetchone()[0]
+                                                    * db.execute("PRAGMA page_size").fetchone()[0])
         deleted = {row[0] for row in db.execute("SELECT user_id FROM account_security WHERE deleted_at IS NOT NULL")}
         counters["deleted_accounts"] = len(deleted)
+        if roles is not None and deleted:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            # Only count rows the account retirement path promises to remove.
+            # Never include other recipients' messages, revoked device records
+            # or the deletion markers themselves.
+            for table in ("drafts", "push_subscriptions", "native_push_subscriptions", "login_protection",
+                          "user_presence_sessions", "mls_key_packages", "registration_events"):
+                if table in tables:
+                    count = db.execute(f"""SELECT COUNT(*) FROM {table}
+                        WHERE user_id IN (SELECT user_id FROM account_security WHERE deleted_at IS NOT NULL)""").fetchone()[0]
+                    counters["deleted_account_" + table] = count
+                    counters["deleted_account_private_rows"] += count
         counters["deleted_account_sessions"] = db.execute("""
             SELECT count(*) FROM app_sessions s JOIN account_security a USING(user_id)
             WHERE s.revoked_at IS NULL AND a.deleted_at IS NOT NULL""").fetchone()[0]
@@ -120,26 +138,40 @@ def database_refs(path, now):
             if forward:
                 forwarded.add(attachment)
         counters["forwarded_files"] = len(forwarded)
+        parts = set()
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='media_group_parts'").fetchone():
+            parts = {row[0] for row in db.execute("SELECT attachment_id FROM media_group_parts")}
         seen = set()
         for aid, owner, key, size, created in db.execute("""
             SELECT id,uploader_id,storage_key,size,strftime('%s',created_at) FROM attachments"""):
             seen.add(aid)
             if aid in live:
+                role = "forwarded" if aid in forwarded else "linked"
                 counters["linked_files"] += 1
                 if owner in deleted:
+                    role = "shared_after_deletion"
                     counters["retained_shared_files"] += 1
+            elif aid in parts:
+                role = "album_part"
+                counters["unlinked_album_parts"] += 1
+                counters["unlinked_album_part_bytes"] += size
             elif created and int(created) <= now - DAY:
+                role = "unlinked_row"
                 counters["unlinked_attachment_rows"] += 1
                 counters["unlinked_attachment_bytes"] += size
                 if owner in deleted:
+                    role = "unlinked_deleted_owner"
                     counters["unlinked_deleted_owner"] += 1
             else:
+                role = "pending"
                 counters["pending_attachments"] += 1
             if not safe_key(key):
                 counters["unsafe_upload_key"] += 1
             else:
+                if roles is not None:
+                    roles[key] = role
                 expected[key] = size
-        counters["broken_attachment_links"] = len(live - seen)
+        counters["broken_attachment_links"] = len((live | parts) - seen)
         for uid, key, size in db.execute("SELECT user_id,storage_key,size FROM profile_avatars"):
             if uid in deleted:
                 counters["deleted_account_avatars"] += 1
@@ -147,15 +179,28 @@ def database_refs(path, now):
                 counters["unsafe_upload_key"] += 1
             else:
                 expected["profile-avatars/" + key] = size
+                if roles is not None:
+                    roles["profile-avatars/" + key] = "avatar"
         if schema >= 47 or db.execute("SELECT 1 FROM sqlite_schema WHERE name='attachment_storage_reservations'").fetchone():
-            for key, created in db.execute("SELECT storage_key,strftime('%s',created_at) FROM attachment_storage_reservations"):
+            for key, created, uid, size in db.execute("""
+                    SELECT storage_key,strftime('%s',created_at),user_id,size FROM attachment_storage_reservations"""):
                 if not safe_key(key):
                     counters["unsafe_upload_key"] += 1
                 elif key not in expected:
                     reserved.add(key)
+                    if roles is not None:
+                        roles[key] = "deleted_owner_reservation" if uid in deleted else "reserved"
+                        counters["unlinked_reserved_bytes"] += size
+                        if uid in deleted:
+                            counters["deleted_owner_reservations"] += 1
+                            counters["deleted_owner_reserved_bytes"] += size
                     if created and int(created) <= now - DAY:
                         counters["stale_reservations"] += 1
         if schema >= 47 or db.execute("SELECT 1 FROM sqlite_schema WHERE name='support_requests'").fetchone():
+            if roles is not None:
+                counters["deleted_account_requests"] = db.execute("""
+                    SELECT COUNT(*) FROM support_requests r JOIN account_security a ON a.user_id=r.reporter_id
+                    WHERE a.deleted_at IS NOT NULL""").fetchone()[0]
             for uid, size, created in db.execute("""
                 SELECT reporter_id,length(screenshot),strftime('%s',created_at)
                 FROM support_requests WHERE screenshot IS NOT NULL"""):
@@ -163,7 +208,9 @@ def database_refs(path, now):
                 counters["screenshot_bytes"] += size
                 if uid in deleted:
                     counters["deleted_account_screenshots"] += 1
-                if created and int(created) < now - 30 * DAY:
+                if not created:
+                    counters["undated_screenshots"] += 1
+                elif int(created) < int(now) - 30 * DAY:
                     counters["expired_screenshots"] += 1
                     counters["expired_screenshot_bytes"] += size
     if idle_wal:
@@ -207,6 +254,8 @@ def inventory(data, now, releases=None):
                         counters["size_mismatch"] += 1
                 elif rel in reserved:
                     counters["reserved_uploads"] += 1
+                elif rel.startswith(".") and rel.endswith(".upload"):
+                    counters["temporary_uploads"] += 1
                 elif info.st_mtime > now - DAY:
                     counters["recent_uploads"] += 1
                 else:
@@ -218,7 +267,7 @@ def inventory(data, now, releases=None):
                     previews.add(sha256(token).hexdigest())
             elif name == "media-previews":
                 kind = "transcodes" if item.suffix == ".mp4" else "previews"
-                if item.name.endswith(".next.mp4") or info.st_mtime > now - DAY:
+                if item.name.endswith((".next.mp4", ".next")) or info.st_mtime > now - DAY:
                     counters["recent_or_in_progress_media"] += 1
                 elif rel.split("/", 1)[0] in previews:
                     counters["retained_" + kind] += 1
@@ -299,7 +348,11 @@ def notify(codes):
         return False
     finally:
         if connection is not None:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                # Transport errors can include the endpoint or authorization data.
+                pass
 
 
 def measure(args):

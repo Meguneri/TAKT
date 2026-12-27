@@ -36,7 +36,7 @@ def build(data):
             CREATE TABLE message_attachments(message_id,attachment_id);
             CREATE TABLE attachments(id,uploader_id,storage_key,size,created_at);
             CREATE TABLE profile_avatars(user_id,storage_key,size);
-            CREATE TABLE attachment_storage_reservations(storage_key,created_at);
+            CREATE TABLE attachment_storage_reservations(storage_key,created_at,user_id,size);
             CREATE TABLE support_requests(reporter_id,screenshot,created_at);
             INSERT INTO account_security VALUES(1,'deleted');
             INSERT INTO app_sessions VALUES(1,'revoked'), (2,NULL);
@@ -48,7 +48,7 @@ def build(data):
         db.executemany("INSERT INTO attachments VALUES(?,?,?,?,?)",
                        [(1, 1, "retained", 1, old), (2, 2, "legacy", 1, old),
                         (3, 1, "unshared", 1, old), (4, 2, "album", 1, old)])
-        db.execute("INSERT INTO attachment_storage_reservations VALUES('in-progress',?)", (old,))
+        db.execute("INSERT INTO attachment_storage_reservations VALUES('in-progress',?,2,1)", (old,))
         db.execute("INSERT INTO support_requests VALUES(2,X'FADE',?)", (old,))
     for name in ("legacy", "retained", "album", "unshared", "profile-avatars/avatar", "in-progress",
                  "stale-private-name", "recent"):
@@ -74,6 +74,13 @@ def build(data):
 
 def test_forward_and_reservations_protect_files_and_redact_output(tmp_path):
     data = build(tmp_path)
+    staging = data / "uploads/.temporary.upload"
+    staging.write_bytes(b"pending")
+    image_staging = data / "media-previews" / ("f"*64) / "display.demo.next"
+    image_staging.write_bytes(b"pending")
+    stamp = time.time() - 2 * storage.DAY
+    for file in (staging, image_staging):
+        os.utime(file, (stamp, stamp))
     before = {str(p): p.read_bytes() for p in data.rglob("*") if p.is_file()}
     inventory = storage.inventory(data, time.time())
     counters = inventory["audit"]
@@ -82,12 +89,13 @@ def test_forward_and_reservations_protect_files_and_redact_output(tmp_path):
     assert counters["unlinked_deleted_owner"] == counters["unlinked_attachment_rows"] == 1
     assert counters["unreferenced_uploads"] == counters["recent_uploads"] == counters["reserved_uploads"] == 1
     assert counters["stale_reservations"] == 1
+    assert counters["temporary_uploads"] == 1
     assert counters["missing_uploads"] == counters["deleted_account_sessions"] == 0
     assert counters["screenshots"] == counters["expired_screenshots"] == 1
     assert counters["expired_screenshot_bytes"] == 2
     assert counters["retained_previews"] == counters["unmatched_previews"] == 1
     assert counters["retained_transcodes"] == counters["unmatched_transcodes"] == 2
-    assert counters["recent_or_in_progress_media"] == 2 and counters["unmatched_media_bytes"] == 12
+    assert counters["recent_or_in_progress_media"] == 3 and counters["unmatched_media_bytes"] == 12
     assert counters["duplicate_hardlinks"] == 1
     assert inventory["folders"]["backups"]["allocated_bytes"] == (data / "backups/earlier.takt-backup.zip").stat().st_blocks * 512
     assert "stale-private-name" not in json.dumps(inventory)
@@ -256,3 +264,26 @@ def test_host_probe_uses_running_mounts_and_blocks_undeclared_nested_storage(tmp
     mounts.append("/data/uploads")
     assert storage.main(args) == 1
     assert json.loads(capsys.readouterr().out)["alerts"] == ["nested_mount_requires_review"]
+
+
+def test_alert_connection_failures_and_close_errors_cannot_leak_secret_text(tmp_path, capsys, monkeypatch):
+    data = build(tmp_path)
+    monkeypatch.setenv('TAKT_ALERT_WEBHOOK_URL', 'https://example.invalid/private-url-marker')
+    monkeypatch.setenv('TAKT_ALERT_WEBHOOK_TOKEN', 'private-token-marker')
+
+    class Unavailable:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            raise OSError('private-token-marker upstream failure')
+
+        def close(self):
+            raise OSError('private-url-marker close failure')
+
+    monkeypatch.setattr(storage.http.client, 'HTTPSConnection', Unavailable)
+    assert storage.main(['--data', str(data), '--reserve-bytes', str(1 << 60), '--notify']) == 1
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report['alerts'] == ['low_space'] and not report['notified']
+    assert not captured.err and 'private-' not in captured.out and str(tmp_path) not in captured.out
