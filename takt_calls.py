@@ -24,6 +24,17 @@ _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 def ensure_schema(connection):
     """A call has its own deadline and must never wait behind message retries."""
+    # Keep session identifiers out of calls.* (included in public history).
+    # Intermediate ICE may arrive before the browser posts its SDP answer.
+    if "receiver" not in {row[1] for row in connection.execute("PRAGMA table_info(call_signals)")}:
+        connection.execute("ALTER TABLE call_signals ADD COLUMN receiver TEXT")
+    connection.execute("""CREATE TABLE IF NOT EXISTS call_receivers (
+        call_id TEXT PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
+        receiver TEXT NOT NULL
+    )""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS trg_forget_call_receiver
+        AFTER UPDATE OF status ON calls WHEN NEW.status IN ('ended','declined')
+        BEGIN DELETE FROM call_receivers WHERE call_id=NEW.id; END""")
     if "call_alerts" not in {row[1] for row in connection.execute("PRAGMA table_info(native_push_subscriptions)")}:
         connection.execute("ALTER TABLE native_push_subscriptions ADD COLUMN call_alerts INTEGER NOT NULL DEFAULT 0")
     connection.execute("""CREATE TABLE IF NOT EXISTS call_push_deliveries (
@@ -61,6 +72,25 @@ def ensure_schema(connection):
         BEGIN
             DELETE FROM call_push_deliveries WHERE subscription_id=OLD.id;
         END""")
+
+
+def receiver_key(call, user_id, session_hash):
+    """An authenticated browser session can reconnect without any new headers."""
+    if int(call["initiator_id"]) == user_id:
+        return None
+    return hashlib.sha256((call["id"] + ":" + session_hash).encode()).hexdigest()
+
+
+def answered_elsewhere(connection, call_id, receiver):
+    return receiver is not None and connection.execute(
+        "SELECT 1 FROM call_receivers WHERE call_id=? AND receiver!=?", (call_id, receiver)
+    ).fetchone() is not None
+
+
+def select_receiver(connection, call_id, receiver):
+    """Called under BEGIN IMMEDIATE with the transition from ringing to active."""
+    connection.execute("INSERT INTO call_receivers(call_id,receiver) VALUES (?,?)", (call_id,receiver))
+    connection.execute("DELETE FROM call_signals WHERE call_id=? AND receiver!=?", (call_id,receiver))
 
 
 def _ring_targets(connection, call_id, quiet_hours_active, subscription_id=None):

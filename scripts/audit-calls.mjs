@@ -34,6 +34,9 @@ const template = readFileSync('templates/messenger.html','utf8').match(/<dialog 
 assert(template);
 let browser;
 const seen = [], issues = [];
+const responders = new Set();
+let releaseAnswers;
+const bothReady = new Promise(resolve=>{ releaseAnswers = resolve; });
 async function client(first) {
   const context = await browser.newContext({permissions:['camera','microphone']});
   await context.route('**/*', route => {
@@ -43,6 +46,13 @@ async function client(first) {
     return route.continue();
   });
   const page = await context.newPage();
+  if (relay && !first) {
+    await page.exposeFunction('readyToAnswer', () => {
+      responders.add(page);
+      if (responders.size === 2) releaseAnswers();
+      return bothReady;
+    });
+  }
   page.on('pageerror', error => issues.push(error.message.slice(0,160)));
   await page.goto(base+'/__rtc');
   await page.addScriptTag({path:'static/js/call-controller.js'});
@@ -63,7 +73,20 @@ async function client(first) {
       body:JSON.stringify(first ? {} : {username:'anton',password:'demo12345'})}).then(r=>r.json());
     if (!data.csrf_token) throw Error('missing fixture login');
     window.requestJson = async (path, init={}) => {
+      const firstAnswer = relay && !first && !window.answerTracks && path.endsWith('/signals')
+        && init.method === 'POST' && JSON.parse(init.body).type === 'answer';
+      if (firstAnswer) {
+        // Hold only the first SDP answer. Both sessions must actually have
+        // their own live capture and WebRTC peer before racing the server.
+        window.answerTracks = state.callStream.getTracks();
+        window.answerPeer = state.rtcPeer;
+        if (['audio','video'].some(kind=>!answerTracks.some(track=>track.kind===kind && track.readyState==='live'))) {
+          throw Error('Missing local media at answer');
+        }
+        await window.readyToAnswer();
+      }
       const response = await fetch(path,{...init, headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf_token}});
+      if (firstAnswer) window.answerStatus = response.status;
       if (!response.ok) throw Object.assign(new Error('request failed '+response.status),{status:response.status});
       return response.json();
     };
@@ -99,14 +122,26 @@ try {
   }
   browser = await chromium.launch({executablePath:process.env.TAKT_BROWSER || '/usr/bin/chromium',headless:true,
     args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--disable-background-timer-throttling']});
-  const a = await client(true), b = await client(false);
+  const a = await client(true), recipients = [await client(false)];
+  if (relay) recipients.push(await client(false));
   await a.evaluate(()=>api.startOutgoingCall('video'));
-  await b.evaluate(async()=>{
+  const initialId = await a.evaluate(()=>state.currentCall.id);
+  await Promise.all(recipients.map(page=>page.evaluate(async()=>{
     const call = (await requestJson('/api/state')).incoming_call;
     if (!call) throw Error('No incoming call');
     api.showIncomingCall(call);
-    await api.acceptIncomingCall();
-  });
+  })));
+  await Promise.all(recipients.map(page=>page.evaluate(()=>api.acceptIncomingCall())));
+  let b = recipients[0], other;
+  if (relay) {
+    await Promise.all(recipients.map(page=>page.waitForFunction(()=>window.answerStatus,null,{timeout:18000})));
+    const statuses = await Promise.all(recipients.map(page=>page.evaluate(()=>window.answerStatus)));
+    assert.deepEqual([...statuses].sort(),[201,410]);
+    b = recipients[statuses.indexOf(201)];
+    other = recipients[statuses.indexOf(410)];
+    await other.waitForFunction(()=>!state.currentCall && !state.callStream && !state.rtcPeer
+      && answerPeer.connectionState==='closed' && answerTracks.every(track=>track.readyState==='ended'),null,{timeout:8500});
+  }
   const waitConnected = async page => {
     let result;
     const until = Date.now() + 22000;
@@ -122,8 +157,16 @@ try {
     }
     return result;
   };
-  const before = await Promise.all(seen.map(waitConnected));
-  const initialId = await a.evaluate(()=>state.currentCall.id);
+  const pair = [a,b];
+  const before = await Promise.all(pair.map(waitConnected));
+  if (other) {
+    const conflict = await other.evaluate(async id=>{
+      try { await requestJson('/api/calls/'+id,{method:'PATCH',body:JSON.stringify({status:'ended'})}); }
+      catch (error) { return error.status; }
+    },initialId);
+    assert.equal(conflict,409);
+    assert.equal(await b.evaluate(async id=>(await requestJson('/api/calls/'+id)).call.status,initialId),'active');
+  }
   const ufrag = await a.evaluate(()=>state.rtcPeer.localDescription.sdp.match(/a=ice-ufrag:([^\r]+)/)[1]);
   await b.evaluate(async()=> {
     api.toggleCallTrack('audio');
@@ -136,7 +179,7 @@ try {
   await a.waitForFunction(()=>state.rtcPeer.signalingState==='stable' && state.rtcPeer.connectionState==='connected',null,{timeout:14000});
   await b.evaluate(()=>{ if (state.callStream.getAudioTracks()[0].enabled) throw Error('Mute lost'); api.toggleCallTrack('audio'); });
   await pause(750);
-  const after = await Promise.all(seen.map(waitConnected));
+  const after = await Promise.all(pair.map(waitConnected));
   assert.equal(await a.evaluate(()=>state.currentCall.id),initialId);
   for (const i of [0,1]) {
     assert(after[i].video>before[i].video && after[i].audio>before[i].audio);
@@ -147,7 +190,8 @@ try {
     await page.waitForFunction(()=>!state.currentCall && !state.callStream && !state.rtcPeer,null,{timeout:9500});
   }
   assert.deepEqual(issues,[]);
-  console.log('Takt RTC verified',JSON.stringify({relay,before,after,oneCall:true,mutedWhileReconnecting:true}));
+  console.log('Takt RTC verified',JSON.stringify({relay,before,after,oneCall:true,mutedWhileReconnecting:true,
+    simultaneousReceivers:responders.size,lateHangupRejected:relay}));
 } catch (error) {
   console.error('Test failed, local server log in',dir,issues);
   for (const page of seen) console.error(await page.evaluate(async()=>({status:document.querySelector('[data-call-status]').textContent,

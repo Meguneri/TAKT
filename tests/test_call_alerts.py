@@ -93,7 +93,7 @@ def test_only_capable_callee_gets_a_short_lived_opaque_wakeup(phones):
     assert not p.claim() and p.check(job).status_code == 200
 
 
-@pytest.mark.parametrize("status", ["active", "declined", "ended", "replaced", "blocked"])
+@pytest.mark.parametrize("status", ["active", "answer", "declined", "ended", "replaced", "blocked"])
 def test_cancel_wins_over_reordered_ring_and_inflight_ack(phones, status):
     p = phones
     p.register(headers=p.b | {"X-Takt-Device-Id": DEVICE + "2"}, token=TOKEN + "2")
@@ -106,6 +106,9 @@ def test_cancel_wins_over_reordered_ring_and_inflight_ack(phones, status):
         other = p.ring()
     elif status == "blocked":
         assert p.peer.put("/api/users/1/block", headers=p.b).status_code == 200
+    elif status == "answer":
+        answer = {"type":"answer","description":{"type":"answer","sdp":"v=0"}}
+        assert p.peer.post(path+"/signals",headers=p.b,json=answer).status_code == 201
     else:
         account, headers = (p.caller, p.a) if status == "ended" else (p.peer, p.b)
         assert account.patch(path, headers=headers, json={"status": status}).status_code == 200
@@ -218,10 +221,12 @@ def test_worker_recovery_ttl_and_token_rotation_during_provider_io(phones):
 def test_existing_native_registration_stays_opted_out_until_authenticated_upgrade():
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript("""CREATE TABLE calls(id TEXT, status TEXT);
+            CREATE TABLE call_signals(id INTEGER PRIMARY KEY, call_id TEXT);
             CREATE TABLE native_push_subscriptions(id INTEGER PRIMARY KEY, user_id INTEGER, device_id TEXT);
             INSERT INTO native_push_subscriptions VALUES(1,2,'old-phone');""")
         takt_calls.ensure_schema(db)
         takt_calls.ensure_schema(db)
+        assert "receiver" in {row[1] for row in db.execute("PRAGMA table_info(call_signals)")}
         assert db.execute("SELECT call_alerts FROM native_push_subscriptions").fetchone()[0] == 0
 
 

@@ -4507,6 +4507,13 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         summary = extract_chat_summary(connection, chat_id, user_id)
         return jsonify({"generated_at": utc_now(), **summary})
 
+    def lock_call_write(connection, user_id):
+        connection.execute("BEGIN IMMEDIATE")
+        # Revocation could have won the writer lock after login_required.
+        if session_credentials_revoked(connection, user_id):
+            connection.rollback()
+            return jsonify({"error": "Этот сеанс завершён", "code": "SESSION_REVOKED"}), 401
+
     @app.post("/api/chats/<int:chat_id>/calls")
     @login_required
     @csrf_required
@@ -4515,7 +4522,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         if limited := enforce_request_limit("call-start", str(user_id), 15, 60):
             return limited
         mode = "video" if (request.get_json(silent=True) or {}).get("mode") == "video" else "audio"
-        connection.execute("BEGIN IMMEDIATE")
+        if rejected := lock_call_write(connection, user_id):
+            return rejected
         if denied := write_denial(connection, chat_id, user_id):
             return denied
         if readonly := feed_write_response(connection, chat_id):
@@ -4569,6 +4577,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Звонок не найден"}), 404
         if call["status"] not in {"ringing", "active"}:
             return jsonify({"error": "Звонок уже завершён"}), 409
+        if takt_calls.answered_elsewhere(connection, call_id, takt_calls.receiver_key(call, user_id, session_binding()[0])):
+            return jsonify({"error": "На звонок уже ответили на другом устройстве"}), 410
         response = jsonify(takt_calls.routes(app.config))
         response.headers["Cache-Control"] = "no-store, private"
         return response
@@ -4587,7 +4597,8 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
     def api_update_call(call_id: str) -> Response | tuple[Response, int]:
         user_id, connection = int(current_user_id()), get_db()
         expire_calls(connection, user_id, call_id)
-        connection.execute("BEGIN IMMEDIATE")
+        if rejected := lock_call_write(connection, user_id):
+            return rejected
         call = call_for_user(connection, call_id, user_id)
         if not call:
             return jsonify({"error": "Звонок не найден"}), 404
@@ -4596,10 +4607,16 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             return jsonify({"error": "Неизвестный статус звонка"}), 400
         if status in {"declined", "active"} and user_id == int(call["initiator_id"]):
             return jsonify({"error": "Ответить на звонок может только собеседник"}), 409
+        receiver = takt_calls.receiver_key(call, user_id, session_binding()[0])
+        if takt_calls.answered_elsewhere(connection, call_id, receiver):
+            return jsonify({"error": "На звонок уже ответили на другом устройстве"}), 409
         if status == call["status"]:
             return jsonify({"ok": True, "status": status})
         if status == "declined" and call["status"] == "active":
             return jsonify({"error": "На звонок уже ответили", "status": "active"}), 409
+        if status == "active" and call["status"] == "ringing":
+            # Legacy devices acknowledge first, then send the SDP.
+            takt_calls.select_receiver(connection, call_id, receiver)
         ended_at = utc_now() if status in {"declined", "ended"} else None
         updated = connection.execute("""UPDATE calls SET status = ?, ended_at = ?, answered_at = COALESCE(answered_at, ?)
             WHERE id = ? AND status IN ('ringing', 'active')""", (status, ended_at, utc_now() if status == 'active' else None, call_id))
@@ -4628,13 +4645,21 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
                 return jsonify({"error": "Сеанс устарел. Обновите страницу", "code": "CSRF"}), 403
         expire_calls(connection, user_id, call_id)
         if request.method == "POST":
-            connection.execute("BEGIN IMMEDIATE")
+            if rejected := lock_call_write(connection, user_id):
+                return rejected
         call = call_for_user(connection, call_id, user_id)
         if not call:
             return jsonify({"error": "Звонок не найден"}), 404
+        receiver = takt_calls.receiver_key(call, user_id, session_binding()[0])
+        if takt_calls.answered_elsewhere(connection, call_id, receiver):
+            # Older WebRTC clients already stop local capture on HTTP 410.
+            return jsonify({"error": "На звонок уже ответили на другом устройстве"}), 410
         if request.method == "GET":
             after = max(0, request.args.get("after", default=0, type=int) or 0)
-            rows = connection.execute("SELECT id, sender_id, payload, created_at FROM call_signals WHERE call_id = ? AND id > ? AND sender_id != ? ORDER BY id LIMIT 100", (call_id, after, user_id)).fetchall()
+            rows = connection.execute("""SELECT id, sender_id, payload, created_at FROM call_signals
+                WHERE call_id=? AND id>? AND sender_id!=?
+                  AND (receiver IS NULL OR receiver=(SELECT receiver FROM call_receivers WHERE call_id=?))
+                ORDER BY id LIMIT 100""", (call_id, after, user_id, call_id)).fetchall()
             return jsonify({"signals": [dict(row) | {"payload": json.loads(row["payload"])} for row in rows]})
         if call["status"] in {"ended", "declined"}:
             return jsonify({"error": "Звонок уже завершён"}), 409
@@ -4652,9 +4677,27 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
         serialized = json.dumps(payload, ensure_ascii=False)
         if len(serialized) > 24000:
             return jsonify({"error": "Сигнал слишком большой"}), 413
-        cursor = connection.execute("INSERT INTO call_signals (call_id, sender_id, payload, created_at) VALUES (?, ?, ?, ?)", (call_id, user_id, serialized, utc_now()))
-        emit_chat_event(connection, int(call["chat_id"]), "call", {"call_id": call_id, "signal_id": int(cursor.lastrowid)}, user_id)
+        accepted = payload["type"] == "answer" and call["status"] == "ringing"
+        now = utc_now()
+        if accepted:
+            description = payload.get("description")
+            if not isinstance(description, dict) or description.get("type", "answer") != "answer" or not (
+                    isinstance(description.get("sdp"), str) and description["sdp"].strip()):
+                return jsonify({"error": "Некорректный ответ на звонок"}), 400
+            # First answer and its ownership commit together. A lost PATCH
+            # cannot let another device replace or end the accepted peer.
+            takt_calls.select_receiver(connection, call_id, receiver)
+            connection.execute("UPDATE calls SET status='active',answered_at=? WHERE id=?", (now, call_id))
+        pending_receiver = receiver if call["status"] == "ringing" and not accepted else None
+        cursor = connection.execute("""INSERT INTO call_signals (call_id, sender_id, payload, created_at, receiver)
+            VALUES (?, ?, ?, ?, ?)""", (call_id, user_id, serialized, now, pending_receiver))
+        event = {"call_id": call_id, "signal_id": int(cursor.lastrowid)}
+        if accepted:
+            event["status"] = "active"
+        emit_chat_event(connection, int(call["chat_id"]), "call", event, user_id)
         connection.commit()
+        if accepted:
+            start_call_alerts(app.config, wake=True)
         return jsonify({"id": int(cursor.lastrowid)}), 201
 
     register_search_routes(
