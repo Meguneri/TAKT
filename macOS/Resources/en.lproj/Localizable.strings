@@ -394,6 +394,7 @@
 "Не удалось синхронизировать оформление. Локальный выбор сохранён." = "Couldn’t sync appearance. Your local choice is saved.";
 "Не удалось согласовать параметры звонка" = "Couldn’t negotiate call settings";
 "Не удалось соединиться. Проверьте доступ к сети и повторите звонок." = "Couldn’t connect. Check your network and try calling again.";
+"Не удалось сохранить %@" = "Couldn’t save %@";
 "Не удалось сохранить копию на диске" = "Couldn’t save a copy to disk";
 "Не удалось сохранить файл" = "Couldn’t save file";
 "Недействительна" = "Expired";
@@ -461,6 +462,7 @@
 "Орбита" = "Orbit";
 "Оригинал" = "Original";
 "Оставить только чтение" = "Limit to reading";
+"Остаться" = "Stay";
 "От %@" = "From %@";
 "От 2 до 60 символов" = "2 to 60 characters";
 "Ответ" = "Reply";
@@ -615,6 +617,8 @@
 "Правый клик или Control и клик" = "Right-click or Control-click";
 "Предыдущий фон" = "Previous background";
 "Прежний код восстановления перестанет действовать." = "Your previous recovery code will stop working.";
+"Прервать загрузки и выйти?" = "Cancel downloads and quit?";
+"Прервать и выйти" = "Cancel Downloads and Quit";
 "При входящем звонке устройства подключаются после вашего ответа. Для звонка с видео можно выбрать другую камеру прямо во время разговора." = "Devices connect after you answer. During a video call you can switch to a different camera.";
 "При следующем открытии Такта" = "Next time I open Takt";
 "Приватность" = "Privacy";
@@ -721,6 +725,7 @@
 "Синий" = "Blue";
 "Системный" = "System";
 "Скачать Такт для других устройств" = "Download Takt for other devices";
+"Скачивание" = "Downloading";
 "Скопировано. Через минуту очистим эту запись в буфере обмена." = "Copied. We’ll clear this clipboard entry in a minute.";
 "Скопировать (%@)" = "Copy (%@)";
 "Скопировать из чата" = "Copy from a chat";
@@ -795,6 +800,7 @@
 "Сохранить изменения" = "Save changes";
 "Сохранить как…" = "Save as…";
 "Сохранить файл" = "Save file";
+"Сохраняем…" = "Saving…";
 "Сохранённый фрагмент жалобы. Исходное сообщение изменено или недоступно." = "Saved report excerpt. The original message changed or is unavailable.";
 "Спам" = "Spam";
 "Спойлер" = "Spoiler";
