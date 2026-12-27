@@ -8,6 +8,9 @@ window.TaktMobileLayout = ({
   let mobileViewportFrame = 0;
   let mobileWallpaperWidth = 0;
   let mobileWallpaperHeight = 0;
+  const setViewportProperty = (style, key, value) => {
+    if (style.getPropertyValue(key) !== value) style.setProperty(key, value);
+  };
   const syncMobileViewport = () => {
     mobileViewportFrame = 0;
     const root = document.documentElement;
@@ -41,10 +44,10 @@ window.TaktMobileLayout = ({
     const editing = Boolean(document.activeElement?.closest('.composer'));
     const keyboardOpen = editing && mobileWallpaperHeight - height > 120;
     root.toggleAttribute('data-composer-keyboard', keyboardOpen);
-    root.style.setProperty('--takt-wallpaper-height', `${mobileWallpaperHeight}px`);
-    root.style.setProperty('--takt-viewport-height', `${height}px`);
-    root.style.setProperty('--takt-viewport-top', `${top}px`);
-    root.style.setProperty('--takt-viewport-bottom', `${Math.max(0, layoutHeight - height - top)}px`);
+    setViewportProperty(root.style, '--takt-wallpaper-height', `${mobileWallpaperHeight}px`);
+    setViewportProperty(root.style, '--takt-viewport-height', `${height}px`);
+    setViewportProperty(root.style, '--takt-viewport-top', `${top}px`);
+    setViewportProperty(root.style, '--takt-viewport-bottom', `${Math.max(0, layoutHeight - height - top)}px`);
   };
   const scheduleMobileViewport = () => {
     if (!mobileViewportFrame) mobileViewportFrame = window.requestAnimationFrame(syncMobileViewport);
@@ -63,11 +66,15 @@ window.TaktMobileLayout = ({
     const chatOpen = mobile && app.classList.contains('chat-open');
     const setInactive = (panel, inactive) => {
       if (!panel) return;
-      panel.inert = Boolean(inactive);
-      if (inactive) panel.setAttribute('inert', '');
-      else panel.removeAttribute('inert');
-      if (mobile) panel.setAttribute('aria-hidden', String(Boolean(inactive)));
-      else panel.removeAttribute('aria-hidden');
+      // The inert property reflects the attribute in current WebViews.
+      // Do not invalidate the whole subtree again when reopening a chat.
+      if (panel.inert !== inactive) panel.inert = inactive;
+      if (panel.hasAttribute('inert') !== inactive) panel.toggleAttribute('inert', inactive);
+      const hidden = mobile ? String(inactive) : null;
+      if (panel.getAttribute('aria-hidden') !== hidden) {
+        if (mobile) panel.setAttribute('aria-hidden', hidden);
+        else panel.removeAttribute('aria-hidden');
+      }
     };
     setInactive(navRail, chatOpen);
     setInactive(listPanel, chatOpen);

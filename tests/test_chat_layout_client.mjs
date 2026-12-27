@@ -453,3 +453,44 @@ test('the Aestryon pointer light is visible on both sides with and without backd
     });
   }
 });
+
+test('a covered mobile list retains its reading position through a cancelled swipe and immediate Back', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(() => browser.close());
+  for (const [width,height,touch] of [[390,844,true],[844,390,true],[900,760,false]]) {
+    const page = await browser.newPage({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce'});
+    await page.setContent(`<!doctype html><html data-theme="dark"><style>${css}</style>
+      <main class="messenger-app"><div class="app-shell">
+        <aside class="nav-rail"></aside>
+        <section class="list-panel" style="height:320px"><div class="inbox-list">
+          ${Array.from({length:30},(_,i)=>`<button class="view-card" style="height:72px;min-height:72px;display:block;width:100%">${i}</button>`).join('')}
+        </div></section>
+        <article class="chat-panel"></article>
+      </div></main></html>`);
+    const state = await page.evaluate(async () => {
+      const app=document.querySelector('.messenger-app'),panel=document.querySelector('.list-panel');
+      const list=panel.querySelector('.inbox-list');
+      const paint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const hidden=()=>getComputedStyle(panel).contentVisibility==='hidden';
+      const position=()=>list.scrollTop;
+      list.scrollTop=413;
+      await paint();
+      const before=position();
+      app.classList.add('chat-open');
+      panel.inert=true;
+      await paint();
+      const covered=hidden();
+      app.classList.add('is-chat-back-swiping');
+      const swiping=hidden(),revealed=position();
+      app.classList.remove('is-chat-back-swiping');
+      await paint();
+      const cancelled=hidden();
+      app.classList.remove('chat-open');
+      panel.inert=false;
+      await paint();
+      return {before,covered,swiping,revealed,cancelled,back:position(),inactive:panel.inert || hidden()};
+    });
+    assert.deepEqual(state,{before:413,covered:touch,swiping:false,revealed:413,cancelled:touch,back:413,inactive:false},String(width));
+    await page.close();
+  }
+});

@@ -2038,6 +2038,10 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .chat-panel { position: fixed; inset: 0; z-index: 10; visibility: hidden; opacity: 0; pointer-events: none; transform: translate3d(28px, 0, 0) scale(.992); transform-origin: center right; backface-visibility: hidden; will-change: transform, opacity; box-shadow: -16px 0 34px rgba(5,12,27,.16); transition: transform var(--motion-long) var(--ease-enter), opacity var(--motion-ui) ease, visibility 0s var(--motion-long); }
   .messenger-app.chat-open .chat-panel { visibility: visible; opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0) scale(1); transition-delay: 0s; }
   .messenger-app.chat-open .list-panel { visibility: hidden; opacity: .28; pointer-events: none; transform: translate3d(-14px, 0, 0) scale(.985); transition: transform var(--motion-long) var(--ease-enter), opacity var(--motion-ui) ease, visibility 0s var(--motion-long); }
+  /* Keep the list's own geometry and scroll position, but skip its
+     descendants while the conversation covers it. Expose them on the
+     very first frame of an interactive back gesture. */
+  .messenger-app.chat-open:not(.is-chat-back-swiping) .list-panel[inert] { content-visibility: hidden; }
   .messenger-app.chat-open.is-chat-back-swiping .chat-panel { transform: translate3d(var(--chat-back-swipe-x, 0), 0, 0) scale(1); transition: none; }
   .messenger-app.chat-open.is-chat-back-swiping .list-panel { visibility: visible; opacity: calc(.28 + .72 * var(--chat-back-progress, 0)); transform: translate3d(calc(-14px * (1 - var(--chat-back-progress, 0))), 0, 0) scale(calc(.985 + .015 * var(--chat-back-progress, 0))); transition: none; }
   .message-bubble-stack { position: relative; transform: translate3d(0, 0, 0); transition: transform var(--motion-fast) var(--ease-out); }

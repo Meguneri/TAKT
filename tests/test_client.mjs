@@ -1310,11 +1310,15 @@ test('Cosmos moves the cheap panorama every display frame while throttling canva
 });
 
 test('mobile navigation exposes only the visible panel and restores chat-card focus', () => {
+  let writes = 0;
   const attributes = (panel) => ({
     inert: false,
     values: new Map(),
-    setAttribute(name, value) { this.values.set(name, value); },
-    removeAttribute(name) { this.values.delete(name); },
+    getAttribute(name) { return this.values.get(name) ?? null; },
+    hasAttribute(name) { return this.values.has(name); },
+    toggleAttribute(name,force) { if (force) this.setAttribute(name,''); else this.removeAttribute(name); },
+    setAttribute(name, value) { ++writes; this.values.set(name, value); },
+    removeAttribute(name) { ++writes; this.values.delete(name); },
   });
   const navRail = attributes();
   const listPanel = attributes();
@@ -1344,6 +1348,10 @@ test('mobile navigation exposes only the visible panel and restores chat-card fo
   assert.equal(listPanel.inert, true);
   assert.equal(chatPanel.inert, false);
   assert.equal(chatPanel.values.get('aria-hidden'), 'false');
+  writes = 0;
+  context.api.setChatPanelOpen(true);
+  context.api.syncMobilePanelAccessibility();
+  assert.equal(writes, 0, 'Repeated active chat setup must preserve the accessibility tree');
   context.api.setChatPanelOpen(false, { restoreFocus: true, userInitiated: true });
   assert.equal(focusCount, 1);
   assert.equal(context.api.setChatPanelOpen(true), false);
@@ -3347,12 +3355,14 @@ test('mobile app surfaces share one safe shell during keyboard resizing', () => 
 });
 
 function mobileViewportHarness() {
+  let writes = 0;
   const values = new Map();
   const frames = [];
   const context = vm.createContext({
     mobileLayoutPreference: { matches: true },
     document: { documentElement: { dataset: {}, toggleAttribute(name, enabled) { if (enabled) this.dataset.composerKeyboard = ''; else delete this.dataset.composerKeyboard; }, style: {
-      setProperty: (name, value) => values.set(name, value),
+      getPropertyValue: name => values.get(name) || '',
+      setProperty: (name, value) => { writes++; values.set(name,value); },
       removeProperty: (name) => values.delete(name),
     } } },
     window: { innerWidth: 390, innerHeight: 844, visualViewport: { height: 844, offsetTop: 0, scale: 1 },
@@ -3360,8 +3370,19 @@ function mobileViewportHarness() {
   });
   vm.runInContext(`${section('  let mobileViewportFrame =', '  const syncMobileNavigationHeight =', mobileLayoutSource)}
     globalThis.api = { syncMobileViewport, scheduleMobileViewport };`, context);
-  return { ...context.api, values, frames, window: context.window, mobile: context.mobileLayoutPreference, document: context.document };
+  return { ...context.api, values, frames, writes: () => writes, window: context.window, mobile: context.mobileLayoutPreference, document: context.document };
 }
+
+test('focus changes at a fixed viewport size keep inherited properties intact', () => {
+  const h = mobileViewportHarness();
+  h.syncMobileViewport();
+  assert.equal(h.writes(), 4);
+  h.syncMobileViewport();
+  assert.equal(h.writes(), 4);
+  h.window.visualViewport.height -= 200;
+  h.syncMobileViewport();
+  assert.equal(h.writes(), 6);
+});
 
 test('compact composer tracks browser and APK keyboards but not focus alone or rotation', () => {
   const h = mobileViewportHarness();

@@ -65,10 +65,11 @@ window.TaktConversationViewport = ({
   const syncConversationJumpBottom = () => {
     if (!conversationJumpBottom) return;
     const chatId = Number(getActiveChatId());
-    const distance = Math.max(0, messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight);
-    const focusedHistory = Boolean(chatId && conversationCache.get(chatId)?.focus_message_id);
-    const visible = Boolean(chatId && Number(getRenderedChatId()) === chatId && messageArea.querySelector('.message-row')
-      && (focusedHistory || (distance > 72 && !hasActiveEndMotion(chatId))));
+    const active = chatId && Number(getRenderedChatId()) === chatId && messageArea.querySelector('.message-row');
+    // A focused search result always offers a way back. Hidden panels and
+    // ongoing arrival scrolls don't need to force a full history layout.
+    const visible = Boolean(active && (conversationCache.get(chatId)?.focus_message_id
+      || (!hasActiveEndMotion(chatId) && messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight > 72)));
     if (conversationJumpBottom.hidden !== !visible) conversationJumpBottom.toggleAttribute('hidden', !visible);
   };
 
