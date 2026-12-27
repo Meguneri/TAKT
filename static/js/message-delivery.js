@@ -44,6 +44,15 @@ window.TaktMessageDelivery = ({
     catch { return true; }
   })();
   if (compressUploadsInput) compressUploadsInput.checked = compressUploads;
+  const compressionPreset = app.querySelector('[data-compression-preset]');
+  try {
+    const saved = localStorage.getItem('takt.photoCompression');
+    if (compressionPreset && ['detail', 'compact'].includes(saved)) compressionPreset.value = saved;
+  } catch {}
+  const photoCompression = (forced = false) => {
+    if (!forced && !compressUploads) return false;
+    return compressionPreset?.value || 'balanced';
+  };
 
   const composerDraftAttachments = (chatId = getActiveChatId()) => composerAttachmentDrafts.get(Number(chatId)) || [];
 
@@ -121,7 +130,7 @@ window.TaktMessageDelivery = ({
     renderOutboxItem, captureSendMotion, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
     clearReply, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
     messageTextLength, messageTextLimit, waitForClientOperation, openChat,
-    getState, getChatId: getActiveChatId, getCompressUploads: () => compressUploads,
+    getState, getChatId: getActiveChatId, getCompressUploads: photoCompression,
     closeFloatingMenus,
     prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
     renderComposerAttachments: (chatId) => renderComposerAttachments(chatId),
@@ -130,7 +139,7 @@ window.TaktMessageDelivery = ({
   });
 
   const { prepareAttachmentForUpload, uploadAttachment } = window.TaktAttachmentUpload({
-    normalizedImageFile, enqueueOutboxItem, tr, showToast, formatSize, getCompression: () => compressUploads,
+    normalizedImageFile, enqueueOutboxItem, tr, showToast, formatSize, getCompression: photoCompression,
     getChatId: getActiveChatId, getUserId, getRecordingEpoch,
   });
 
@@ -138,7 +147,7 @@ window.TaktMessageDelivery = ({
     warmComposerImages, syncComposerAttachmentCount, handleComposerAttachmentClick } = window.TaktComposerAttachments({
     app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates,
     composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
-    tr, getLocale, getChatId: getActiveChatId, getCompression: () => compressUploads,
+    tr, getLocale, getChatId: getActiveChatId, getCompression: photoCompression,
     make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, persistDraft,
     durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, prepareAttachmentForUpload, androidBlobStorage,
     mobileLayoutPreference, dismissMobileKeyboard, focusComposer,

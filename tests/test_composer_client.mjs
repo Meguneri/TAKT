@@ -386,6 +386,27 @@ test('the composer accepts twenty photos across selections and queues one ordere
     files.slice(0, 20).map(file => file.name));
 });
 
+test('switching quality before an album starts skips stale encodes and preserves explicit original drops',async()=>{
+  const {context}=harness(storage(),1,'Windows');
+  const files=['preset.jpg','original.jpg'].map(name=>new File(['photo'],name,{type:'image/jpeg'}));
+  const attachments=files.map(file=>({id:file.name,file,kind:'image'}));attachments[1].compression=false;
+  context.composerAttachmentDrafts.set(7,attachments);
+  const encoded=[];
+  Object.assign(context,{
+    composerImagePreparationQueue:Promise.resolve(),preparedComposerUploadBlobs:new WeakSet(),
+    prepareAttachmentForUpload:async(file,kind,_transcript,compression)=>{
+      encoded.push([file.name,compression]);return {file,fileName:file.name,kind};
+    },
+  });
+  vm.runInContext(attachmentsSection('  const warmComposerImages =','  const syncComposerAttachmentCount =')
+    + 'const getChatId = () => activeChatId; const getCompression = () => compressUploads; globalThis.warmComposerImages = warmComposerImages;',context);
+  for(const preset of ['balanced','detail','compact']){
+    context.compressUploads=preset;context.warmComposerImages(7,attachments);
+  }
+  await context.composerImagePreparationQueue;
+  assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact']]);
+});
+
 test('sending two photos reuses both finished and ongoing attachment preparation', async () => {
   const { context, db } = harness(storage(), 1, 'Windows');
   const files = ['ready.jpg', 'pending.jpg'].map(name => new File(['photo'], name, { type: 'image/jpeg' }));

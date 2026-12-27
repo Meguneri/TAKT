@@ -28,10 +28,11 @@ window.TaktComposerAttachments = ({
       const preparation = { compression, pending: true, failed: false };
       composerImagePreparations.set(attachment.file, preparation);
       preparation.promise = composerImagePreparationQueue.then(async () => {
-        if (!composerDraftAttachments(chatId).some(({ file }) => file === attachment.file)
-          || owner !== composerKey(chatId)) return null;
         const file = await source;
-        if (!file) return null;
+        // Do not spend memory decoding an album at a preset the user has replaced.
+        if (!file || composerImagePreparations.get(attachment.file) !== preparation
+          || owner !== composerKey(chatId)
+          || !composerDraftAttachments(chatId).some(item => item.file === attachment.file)) return null;
         let prepared = await prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
         if (!prepared) return null;
         if (androidBlobStorage) {
@@ -45,7 +46,9 @@ window.TaktComposerAttachments = ({
       }).catch(() => null).then((prepared) => {
         preparation.pending = false;
         preparation.failed = !prepared;
-        if (owner === composerKey(getChatId())) syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
+        if (composerImagePreparations.get(attachment.file) === preparation && owner === composerKey(getChatId())) {
+          syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
+        }
         return prepared;
       });
       composerImagePreparationQueue = preparation.promise.catch(() => null);
@@ -180,6 +183,8 @@ window.TaktComposerAttachments = ({
 
   const composerAttachmentLimit = 20;
   const stageComposerFiles = (files, { asFile = false, compression } = {}) => {
+    // A drop on the explicit compression target remembers the chosen preset.
+    if (compression === true) compression = getCompression(true);
     const chatId = Number(getChatId());
     if (!chatId || messageInput.disabled) return false;
     const current = composerDraftAttachments(chatId);

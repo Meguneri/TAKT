@@ -9,7 +9,9 @@ window.TaktAttachmentUpload = ({
     // Screenshots and already optimized/animated formats keep their exact bytes.
     // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
     if (!enabled || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
-    let bitmap;
+    const [maxSide, quality] = enabled === 'detail' ? [4096, .95]
+      : enabled === 'compact' ? [1920, .82] : [3072, .90];
+    let bitmap, canvas;
     try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
     catch {
       try { bitmap = await createImageBitmap(file); }
@@ -17,8 +19,8 @@ window.TaktAttachmentUpload = ({
     }
     try {
       const longest = Math.max(bitmap.width, bitmap.height);
-      const scale = Math.min(1, 3072 / Math.max(1, longest));
-      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, maxSide / Math.max(1, longest));
+      canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext('2d', { alpha: true });
@@ -26,11 +28,15 @@ window.TaktAttachmentUpload = ({
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', .9));
-      if (!blob || blob.size >= file.size * .92) return file;
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+      // WebViews without a WebP encoder can silently return PNG from toBlob.
+      if (!blob?.size || blob.type !== 'image/webp' || blob.size >= file.size * .92) return file;
       const baseName = String(file.name || `image-${Date.now()}`).replace(/\.[^.]+$/, '').slice(0, 190) || `image-${Date.now()}`;
       return new File([blob], `${baseName}.webp`, { type: 'image/webp', lastModified: file.lastModified || Date.now() });
-    } finally { bitmap.close?.(); }
+    } finally {
+      if (canvas) canvas.width = canvas.height = 0;
+      bitmap.close?.();
+    }
   };
 
   const encodeUploadPreviews = async (source, width, height) => {

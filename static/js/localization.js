@@ -8,6 +8,14 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
   const getLocale = () => currentLocale;
   const tr = (ru, en) => getLocale() === 'en' ? en : ru;
   const uiTranslations = new Map([
+    ['Качество фотографий','Photo quality'],
+    ['Больше деталей · до 4096 px','More detail · up to 4096 px'],
+    ['Баланс · до 3072 px','Balanced · up to 3072 px'],
+    ['Меньше размер · до 1920 px','Smaller file · up to 1920 px'],
+    ['Сжатие фотографий:', 'Photo compression:'],
+    ['включено','on'], ['выключено','off'],
+    ['Вправо — сжимать JPEG, HEIC и HEIF от 1 МБ. Остальные файлы не изменятся.', 'Right — compress JPEG, HEIC and HEIF from 1 MB. Other files stay unchanged.'],
+    ['Влево — сжатие выключено. Фото отправляются без изменений, в исходном качестве.', 'Left — compression is off. Photos are sent unchanged, in their original quality.'],
     ['Сообщить об ошибке','Report a bug'],
     ['или', 'or'], ['Завершить все другие сеансы', 'End all other sessions'],
     ['Поделиться пином', 'Share a pin'], ['Открыть Pinterest ↗', 'Open Pinterest ↗'],

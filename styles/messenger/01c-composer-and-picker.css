@@ -100,6 +100,14 @@ html[data-theme="dark"][data-theme-variant="graphite"] .takt-rich-editor[data-em
 .attachment-compression > div { min-width: 0; display: grid; gap: 2px; }
 .attachment-compression strong { font-size: clamp(12px, .78vw, 13px); }
 .attachment-compression small { font-size: clamp(10px, .68vw, 11px); line-height: 1.35; }
+.attachment-popover [data-compression-preset] {
+  width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--soft); color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.attachment-popover [data-compression-preset]:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (max-height: 520px) {
+  .attachment-popover { max-height: max(0px, calc(var(--takt-viewport-height, 100dvh) - 100px)); overflow-y: auto; }
+}
 .attachment-drop-zone { position: absolute; z-index: 18; inset: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 18px; color: var(--text); background: color-mix(in srgb, var(--surface-solid) 82%, transparent); backdrop-filter: blur(12px); pointer-events: none; text-align: center; container-type: inline-size; }
 .attachment-drop-zone:not([hidden]) { display: grid; }
 .attachment-drop-choice { min-width: 0; display: grid; align-content: center; justify-items: center; gap: 10px; padding: 16px; border: 2px dashed var(--line-strong); border-radius: 12px; transition: border-color 160ms ease, background-color 160ms ease; }

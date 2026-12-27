@@ -293,6 +293,11 @@
               <span aria-hidden="true"></span>
                 <div><strong>Сжатие фотографий: <b data-compression-state>включено</b></strong><small data-compression-description>Тумблер вправо: фото оптимизируются. Влево: исходные файлы без сжатия.</small></div>
             </label>
+            <select data-compression-preset aria-label="Качество фотографий">
+              <option value="detail">Больше деталей · до 4096 px</option>
+              <option value="balanced" selected>Баланс · до 3072 px</option>
+              <option value="compact">Меньше размер · до 1920 px</option>
+            </select>
           </div>
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
             <header class="media-picker-tabs" role="tablist" aria-label="Тип содержимого">

@@ -49,22 +49,31 @@ window.TaktComposerInput = ({
       if (files.length) stageComposerFiles(files, { asFile: fileInput.dataset.asFile === 'true' });
       fileInput.value = '';
     });
+    const compressionPreset = app.querySelector('[data-compression-preset]');
     const syncCompressionUI = () => {
       const state = app.querySelector('[data-compression-state]'), description = app.querySelector('[data-compression-description]');
       if (state) state.textContent = readCompression() ? tr('включено', 'on') : tr('выключено', 'off');
+      if (compressionPreset) compressionPreset.hidden = !readCompression();
       if (description) description.textContent = readCompression()
-        ? tr('Вправо — сжатие включено. Большие JPEG/HEIC оптимизируются; PNG, GIF и видео не изменяются.', 'Right — compression is on. Large JPEG/HEIC photos are optimized; PNG, GIF and videos stay unchanged.')
+        ? tr('Вправо — сжимать JPEG, HEIC и HEIF от 1 МБ. Остальные файлы не изменятся.', 'Right — compress JPEG, HEIC and HEIF from 1 MB. Other files stay unchanged.')
         : tr('Влево — сжатие выключено. Фото отправляются без изменений, в исходном качестве.', 'Left — compression is off. Photos are sent unchanged, in their original quality.');
     };
     syncCompressionUI();
     globalThis.TaktTextFormatting?.bind(messageInput, {notify: showToast, owner: () => `${Number(getUserId())}:${Number(getChatId())}`});
+    const refreshPhotoPreparation = () => {
+      const attachments = composerDraftAttachments();
+      warmComposerImages(getChatId(), attachments);
+      syncComposerAttachmentCount(getChatId(), attachments);
+    };
+    compressionPreset?.addEventListener('change', () => {
+      try { localStorage.setItem('takt.photoCompression', compressionPreset.value); } catch {}
+      refreshPhotoPreparation();
+    });
     compressUploadsInput?.addEventListener('change', () => {
       const enabled = compressUploadsInput.checked;
       setCompression(enabled);
       syncCompressionUI();
-      const attachments = composerDraftAttachments();
-      warmComposerImages(getChatId(), attachments);
-      syncComposerAttachmentCount(getChatId(), attachments);
+      refreshPhotoPreparation();
       try { localStorage.setItem('takt.compressUploads', enabled ? 'on' : 'off'); } catch {}
     });
   };

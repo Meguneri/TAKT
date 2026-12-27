@@ -11,14 +11,14 @@ const rowModuleSource = readFileSync(new URL('../static/js/message-rows.js', imp
 const mediaCatalogSource = readFileSync(new URL('../static/js/media-catalog.js', import.meta.url), 'utf8');
 const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
 
-function compressor(enabled = true) {
+function compressor(enabled = true, {actualType, size=100, width=4096, height=3072}={}) {
   const encoded = [], canvases = []; let closed = 0, decodes = 0;
   const context = vm.createContext({compressUploads: enabled, Date, File,
-    createImageBitmap: async () => { decodes++; return {width: 4096, height: 3072, close: () => closed++}; },
+    createImageBitmap: async () => { decodes++; return {width, height, close: () => closed++}; },
     document: {createElement: () => {
       const canvas = {getContext: () => ({drawImage(){}}), toBlob(callback, type, quality) {
         encoded.push({type, quality, width: this.width, height: this.height});
-        callback(new Blob([new Uint8Array(100)], {type}));
+        callback(new Blob([new Uint8Array(size)], {type:actualType || type}));
       }};
       canvases.push(canvas); return canvas;
     }},
@@ -56,6 +56,28 @@ test('upload posters reserve retina detail while tiny previews stay bounded', as
   assert.equal(h.canvases[0].width, 0);
   assert.equal(h.canvases[0].height, 0);
   assert.ok(h.encoded[0].quality >= .88);
+});
+
+test('photo presets preserve portrait aspect, respect the old default and never upscale',async()=>{
+  const file=new File([new Uint8Array(1024*1024)],'portrait.jpg',{type:'image/jpeg'});
+  for(const [preset,width,height,quality] of [['detail',3072,4096,.95],['balanced',2304,3072,.9],
+    [true,2304,3072,.9],['compact',1440,1920,.82],['unknown',2304,3072,.9]]) {
+    const h=compressor(preset,{width:3456,height:4608});
+    assert.equal((await h.api.compressImageForUpload(file)).type,'image/webp');
+    assert.deepEqual(h.encoded,[{type:'image/webp',width,height,quality}]);
+    assert.equal(h.closed(),1);
+  }
+  const h=compressor('detail',{width:1280,height:960});await h.api.compressImageForUpload(file);
+  assert.equal(h.encoded[0].width,1280);assert.equal(h.encoded[0].height,960);
+});
+test('small photos, unsupported WebP encoders and marginal savings preserve the original file',async()=>{
+  const file=new File([new Uint8Array(1024*1024)],'photo.heif',{type:'image/heif'});
+  const small=new File([file.slice(0,-1)],'short.jpg',{type:'image/jpeg'});
+  const h=compressor('compact');
+  assert.equal(await h.api.compressImageForUpload(small),small);assert.equal(h.decodes(),0);
+  for(const result of [{size:Math.ceil(file.size*.92)},{actualType:'image/png'},{size:0}]) {
+    assert.equal(await compressor('compact',result).api.compressImageForUpload(file),file);
+  }
 });
 
 test('a sent sticker uses the detailed rendition without enlarging catalog downloads', () => {
