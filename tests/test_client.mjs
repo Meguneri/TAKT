@@ -3923,7 +3923,7 @@ test('all uploads share a practical 100 MB per-file limit', () => {
   assert.match(html, /До 100 МБ на файл/);
 });
 
-test('message reactions wrap at the upper corner while metadata stays inside', () => {
+test('message reactions sit below regular bubbles while a standalone emoji keeps its upper corner', () => {
   const rowSource = rowModuleSource;
   assert.match(rowSource, /footer\.append\(reactions\)/);
   assert.match(rowSource, /footer\.prepend\(nextReactions\)/);
@@ -3931,6 +3931,7 @@ test('message reactions wrap at the upper corner while metadata stays inside', (
   // Narrow-photo wrapping and wide-photo alignment are exercised with actual
   // browser geometry by audit-media-albums; do not require the broken grid.
   assert.match(css, /\.message-footer \{[^}]*order: -1;[^}]*contain: inline-size;/);
+  assert.match(css, /\.message-row:not\(\.is-single-emoji\) \.message-footer \{[^}]*order: 1;/);
   assert.match(css, /\.message-reactions \{[^}]*padding: 0;/);
   assert.match(css, /\.message-reaction \{[^}]*min-height: 30px;[^}]*border-radius: 999px;/);
   assert.doesNotMatch(css, /\.message-reactions \{[^}]*padding: 4px 8px 8px;/);

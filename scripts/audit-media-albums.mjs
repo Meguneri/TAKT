@@ -199,25 +199,32 @@ try {
       await row.evaluate(async row => { await Promise.all(row.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))); });
       const geometry = await row.evaluate(row => {
         const box = node => node.getBoundingClientRect().toJSON();
-        const reaction = row.querySelector('.message-reaction');
-        const pseudo = getComputedStyle(reaction, '::before');
         const bubble = box(row.querySelector('.message-bubble'));
-        const inset = pseudo.content !== 'none' ? parseFloat(pseudo.bottom) || 0 : 0;
-        const buttons = [...row.querySelectorAll('.message-reaction')];
+        const reactions = [...row.querySelectorAll('.message-reaction')].map(node => {
+          const target = box(node), style = getComputedStyle(node), pseudo = getComputedStyle(node, '::before');
+          const inset = side => pseudo.content !== 'none' ? parseFloat(pseudo[side]) || 0 : 0;
+          return { ...target, badge: {
+            top: target.top + inset('top'), bottom: target.bottom - inset('bottom'),
+            left: target.left + inset('left'), right: target.right - inset('right'),
+          }, background: style.backgroundColor, shadow: style.boxShadow, overflow: node.scrollWidth > node.clientWidth + 1 };
+        });
         return { bubble, outgoing: row.classList.contains('outgoing'),
-          overlap: Math.max(...buttons.map(b=>box(b).bottom)) - inset - bubble.top,
+          overlap: bubble.bottom - Math.min(...reactions.map(r=>r.badge.top)),
           stack: box(row.querySelector('.message-bubble-stack')), meta: box(row.querySelector('.message-meta')),
-          reactions: [...row.querySelectorAll('.message-reaction')].map(node => ({ ...box(node), background: getComputedStyle(node).backgroundColor, shadow: getComputedStyle(node).boxShadow, overflow: node.scrollWidth > node.clientWidth + 1 })),
+          reactions,
           image: row.querySelector('.message-media-open') ? box(row.querySelector('.message-media-open')) : null, pageOverflow: document.documentElement.scrollWidth > innerWidth + 1 };
       });
       assert.equal(geometry.reactions.length, emojis.length);
+      // Regular messages place reactions below the bubble since 0.8.207. The
+      // transparent 44px hit target extends beyond the painted badge on touch.
       assert.ok(geometry.overlap >= 5 && geometry.overlap <= 9, JSON.stringify(geometry));
       assert.equal(geometry.pageOverflow, false);
       for (const reaction of geometry.reactions) {
         assert.equal(reaction.overflow, false, `${name}/${label}: clipped reaction ${JSON.stringify(geometry)}`);
         assert.ok(reaction.left >= geometry.stack.left - 12 && reaction.right <= geometry.stack.right + 12, `${name}/${label}: reaction outside bubble`);
-        const overlap = Math.min(reaction.right, geometry.meta.right) - Math.max(reaction.left, geometry.meta.left) > 1
-          && Math.min(reaction.bottom, geometry.meta.bottom) - Math.max(reaction.top, geometry.meta.top) > 1;
+        const {badge} = reaction;
+        const overlap = Math.min(badge.right, geometry.meta.right) - Math.max(badge.left, geometry.meta.left) > 1
+          && Math.min(badge.bottom, geometry.meta.bottom) - Math.max(badge.top, geometry.meta.top) > 1;
         assert.equal(overlap, false, `${name}/${label}: reaction overlaps time/status`);
         if (mobile) {
           assert.ok(reaction.width >= 44 && reaction.height >= 44, 'Preserve reaction touch targets');
@@ -226,8 +233,9 @@ try {
         }
       }
       const edge = 'right';
-      assert.ok(geometry.reactions.some(r=>Math.abs(r[edge]-geometry.bubble[edge])<=12), 'Reaction hugs the top corner');
-      assert.ok(geometry.reactions.every(r=>r.top < geometry.bubble.top && r.bottom <= geometry.meta.top+1), 'Reactions sit above the time/status');
+      assert.ok(geometry.reactions.some(r=>Math.abs(r.badge[edge]-geometry.bubble[edge])<=12), 'Reaction hugs the bottom corner');
+      assert.ok(geometry.reactions.every(r=>r.badge.bottom > geometry.bubble.bottom && r.badge.top >= geometry.meta.bottom),
+        'Reactions sit below the time/status');
       if (label.startsWith('narrow')) assert.ok(geometry.image.width <= 92, 'Do not enlarge the narrow photo to fit reactions');
       await row.screenshot({ path: resolve(output, `${name}-${label}.png`) });
       if (label === 'text') {
