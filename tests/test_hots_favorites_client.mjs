@@ -71,7 +71,7 @@ test('reloading favorites explicitly opts into HoTS and preserves both providers
 });
 
 test('the picker invalidates pending favorite requests on account switch', async () => {
-  const context = vm.createContext({ window: { TaktHotsCatalog: catalog } });
+  const context = vm.createContext({ AbortController, window: { TaktHotsCatalog: catalog } });
   vm.runInContext(readFileSync(new URL('../static/js/media-catalog.js', import.meta.url), 'utf8'), context);
   vm.runInContext(source, context);
   const requests = [];
@@ -79,6 +79,7 @@ test('the picker invalidates pending favorite requests on account switch', async
     app: { querySelectorAll: () => [] },
     getMenuMessage: () => null,
     requestJson: () => new Promise(resolve => { requests.push(resolve); }),
+    waitForClientOperation: operation=>operation,
   });
   picker.setMediaFavoritesAccount(1);
   const previous = picker.loadFavoriteMedia();
@@ -92,6 +93,35 @@ test('the picker invalidates pending favorite requests on account switch', async
   await previous;
   assert.equal(picker.getFavoriteMedia('takt:hots-arthas'), undefined);
   assert.equal(picker.getFavoriteMedia('hots-arthas')?.provider, 'giphy');
+});
+
+test('a stalled gallery request aborts, clears pending favorites and allows retry',async()=>{
+  const context=vm.createContext({AbortController,window:{TaktHotsCatalog:catalog}});
+  let query,waiting=true;
+  const calls=[];
+  context.window.TaktMediaCatalog=({requestJson})=>{query=requestJson;return {};};
+  vm.runInContext(source,context);
+  const picker=context.window.TaktMediaPicker({
+    app:{querySelectorAll:()=>[]},getMenuMessage:()=>null,
+    requestJson:(path,{signal}={})=>{calls.push({path,signal});return waiting?new Promise(()=>{}):Promise.resolve({favorites:[]});},
+    waitForClientOperation:(operation,ms,cancel)=>{
+      assert.equal(ms,12000);
+      if(!waiting)return operation;
+      cancel();return Promise.reject(new Error('timeout'));
+    },
+  });
+  picker.setMediaFavoritesAccount(1);
+  assert.ok(query);
+  const first=picker.loadFavoriteMedia();
+  assert.ok(calls[0].signal,'favorites have an independent deadline');
+  await assert.rejects(first,/timeout/);assert.ok(calls[0].signal.aborted);
+  waiting=false;await picker.loadFavoriteMedia();assert.equal(calls.length,2);
+  const controller=new AbortController();
+  const search=query('/api/media/giphy?kind=sticker',{signal:controller.signal});
+  controller.abort();await search;
+  assert.ok(calls[2].signal.aborted,'superseded query cancelled');
+  await assert.rejects(query('/api/media/config',{signal:controller.signal}),{name:'AbortError'});
+  assert.equal(calls.length,3);
 });
 
 test('an already open message menu refreshes when favorites finish loading after messages', async () => {

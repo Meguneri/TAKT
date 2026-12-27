@@ -5,8 +5,20 @@ window.TaktMediaPicker = ({
   app, mediaPicker, mediaSearch, mediaResults, mediaTabs, emojiCategories, stickerSources, giphyAttribution,
   messageInput, messageMenu, attachmentPopover, mediaViewer, mediaViewerFavorite, mobileLayoutPreference, motionPreference,
   getLocale, getState, getChatId, getMenuMessage, getViewerItem,
-  make, tr, iconMarkup, showToast, requestJson, enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover,
+  make, tr, iconMarkup, showToast, requestJson: sendRequestJson, waitForClientOperation,
+  enqueueOutboxItem, dismissMobileKeyboard, showPopover, hidePopover,
 }) => {
+  // A stalled lookup must not leave a cached promise blocking every future search.
+  const pickerRequest = async (run, signal) => {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Cancelled', 'AbortError');
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try { return await waitForClientOperation(run(controller.signal), 12000, cancel); }
+    finally { signal?.removeEventListener('abort', cancel); }
+  };
+  const requestJson = (url, options = {}) => pickerRequest(
+    signal => sendRequestJson(url, { ...options, signal }), options.signal);
   const mediaCatalog = window.TaktMediaCatalog({ requestJson, motionPreference, tr });
   let mediaSearchTimer = 0;
   let mediaTab = 'emoji';
@@ -34,7 +46,8 @@ window.TaktMediaPicker = ({
     if (!nativeHotsFrames.has(atlas)) {
       // WebKit can repeatedly parse the entire SVG atlas for each fragment.
       // Read it once and use the original PNG frames for the picker tiles.
-      const request = fetch(atlas).then(async (response) => {
+      const request = pickerRequest(async signal => {
+        const response = await fetch(atlas, { signal });
         if (!response.ok) throw new Error(`Could not load HoTS atlas (${response.status})`);
         const svg = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
         const images = [...svg.querySelectorAll('svg > image')];

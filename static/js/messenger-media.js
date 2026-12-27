@@ -75,7 +75,7 @@ window.TaktMessengerMedia = ({
     messageInput, messageMenu, attachmentPopover, mediaViewer, mediaViewerFavorite, mobileLayoutPreference, motionPreference,
     getLocale, getState, getChatId: getActiveChatId,
     getMenuMessage, getViewerItem: () => getViewerItem(),
-    make, tr, iconMarkup, showToast, requestJson, enqueueOutboxItem,
+    make, tr, iconMarkup, showToast, requestJson, waitForClientOperation, enqueueOutboxItem,
     dismissMobileKeyboard, showPopover, hidePopover,
   });
 
