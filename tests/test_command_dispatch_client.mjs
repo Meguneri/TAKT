@@ -171,6 +171,38 @@ test('action dispatch keeps reply commands disabled and delegates calls, player 
   ]);
 });
 
+test('header actions stay visible above or below the trigger and only keyboard opening takes focus', () => {
+  const document = { activeElement: null, addEventListener() {} };
+  const first = { getClientRects: () => [{}], focus() { document.activeElement = this; } };
+  const unavailable = { getClientRects: () => [] };
+  const trigger = { isConnected: true, setAttribute() {}, focus() { document.activeElement = this; },
+    getBoundingClientRect: () => ({ top: 299, bottom: 333, right: 319 }) };
+  const headerMenu = { hidden: true, style: {}, offsetWidth: 222, offsetHeight: 214,
+    getBoundingClientRect: () => ({ width: 205, height: 156 }),
+    querySelectorAll: () => [unavailable, first], contains: node => node === first };
+  const window = { innerWidth: 320, innerHeight: 360 };
+  const { toggleHeaderMenu, closeHeaderMenu } = load('conversation-menus', 'TaktConversationMenus',
+    { document, window, getComputedStyle: () => ({ visibility: 'visible' }) })({
+    app: { addEventListener() {} }, headerMenu,
+    getState: () => ({ current_user: { id: 1 } }), getActiveChatId: () => 4,
+    showPopover: menu => { menu.hidden = false; }, hidePopover: menu => { menu.hidden = true; },
+  });
+  toggleHeaderMenu(trigger, { detail: 0 });
+  assert.deepEqual(headerMenu.style, { left: '90px', top: '79px' });
+  assert.equal(document.activeElement, first);
+  closeHeaderMenu({ restoreFocus: true });
+  assert.equal(document.activeElement, trigger);
+  window.innerHeight = 640;
+  toggleHeaderMenu(trigger, { detail: 1 });
+  assert.equal(headerMenu.style.top, '339px');
+  assert.equal(document.activeElement, trigger);
+  closeHeaderMenu();
+  window.innerHeight = 170;
+  trigger.getBoundingClientRect = () => ({ top: 8, bottom: 44, right: 50 });
+  toggleHeaderMenu(trigger, { detail: 1 });
+  assert.deepEqual(headerMenu.style, { left: '8px', top: '8px' });
+});
+
 test('chat menu Escape finds a refreshed card only while its original account still owns focus', () => {
   const document={activeElement:null, addEventListener(){}};
   const state={current_user:{id:11},chats:[{id:7}]};
