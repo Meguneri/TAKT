@@ -745,7 +745,7 @@ html[data-theme][data-message-color] .message-row.outgoing:not(.is-failed) .mess
   .messenger-app.chat-open:not(.is-chat-back-swiping) .list-panel[inert] { content-visibility: hidden; }
   .messenger-app.chat-open.is-chat-back-swiping .chat-panel { transform: translate3d(var(--chat-back-swipe-x, 0), 0, 0) scale(1); transition: none; }
   .messenger-app.chat-open.is-chat-back-swiping .list-panel { visibility: visible; opacity: calc(.28 + .72 * var(--chat-back-progress, 0)); transform: translate3d(calc(-14px * (1 - var(--chat-back-progress, 0))), 0, 0) scale(calc(.985 + .015 * var(--chat-back-progress, 0))); transition: none; }
-  .message-bubble-stack { position: relative; transform: translate3d(0, 0, 0); transition: transform var(--motion-fast) var(--ease-out); }
+  .message-bubble-stack { position: relative; transition: transform var(--motion-fast) var(--ease-out); }
   .message-row.is-reply-swiping .message-bubble-stack { transform: translate3d(var(--message-reply-swipe-x, 0), 0, 0); transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active { border-color: transparent; background: transparent; box-shadow: none; transition: none; }
   .messenger-app.chat-open .list-panel :is(.inbox-card, .view-card).is-active::before { opacity: 0; transition: none; }
