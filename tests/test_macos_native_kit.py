@@ -354,7 +354,8 @@ def test_mac_dictionary_covers_native_labels_only():
     assert languages["en"]["Заблокировать"]=="Block"
 
 
-def test_checked_native_build_can_be_installed_once_without_rebuilding(tmp_path,monkeypatch):
+@pytest.mark.parametrize("legacy",[False,True])
+def test_checked_native_build_can_be_installed_once_without_rebuilding(tmp_path,monkeypatch,legacy):
     store = tmp_path / ".takt-native"
     folder = store / "candidate-abc"
     folder.mkdir(parents=True)
@@ -370,6 +371,10 @@ def test_checked_native_build_can_be_installed_once_without_rebuilding(tmp_path,
     with pytest.raises(SystemExit):
         native.install_built(store,current,meta,identifier)
     native.record_build(folder,build,meta,identifier)
+    if legacy:
+        receipt = folder / "checked.json"
+        record = json.loads(receipt.read_text())
+        receipt.write_text(json.dumps({key:record[key] for key in ("source","code","team")}))
     with pytest.raises(SystemExit):
         native.install_built(store,current,{**meta,"commit":"b"*40},identifier)
     monkeypatch.setattr(native,"verify",lambda *a:signed._replace(code_hash="2"*40))
@@ -487,6 +492,166 @@ def test_checked_install_never_falls_back_from_failed_latest_build(local_kit,mon
         native.install_built(store,current,meta,identifier)
     assert old.is_dir() and fresh.is_dir() and (current/"code").read_text() == "0"*40
     assert not list(store.glob("previous-*"))
+
+
+def test_reuse_built_is_only_a_local_build_option():
+    assert native.options(["--build-only","--reuse-built","--jobs","2"]).reuse_built
+    assert not native.options(["--build-only"]).reuse_built
+    for flags in ([],["--install-built"],["--rollback"],["--inspect"],["--extract-to","folder"],
+                  ["--build-only","--private-review"],["--build-only","--identity","Developer"],
+                  ["--build-only","--build-number","10"],["--build-only","--feed","https://example.org/feed.xml"],
+                  ["--build-only","--public-key","key"],["--build-only","--profile","file","--domain","example.org"]):
+        with pytest.raises(SystemExit):
+            native.options(["--reuse-built",*flags])
+
+
+class FreshBuildNeeded(Exception):
+    """Stop at the first SDK lookup. These tests never build or launch a Mac application."""
+
+
+@pytest.fixture
+def checked_mac(tmp_path,monkeypatch):
+    home = tmp_path / "home"
+    store = home / "Applications/.takt-native"
+    bundle = store / "candidate-abcdefgh" / native.NAME
+    contents = bundle / "Contents"
+    for name in ("MacOS","Frameworks","Resources"):
+        (contents / name).mkdir(parents=True)
+    program = contents / "MacOS" / native.BINARY
+    program.write_bytes(b"test program")
+    program.chmod(0o700)
+    (contents / "Resources/Takt.icns").write_bytes(b"test resource")
+    meta = {"version":"0.8.210","revision":10,"commit":"a"*40,
+            "files":{"src-tauri/icons/icon.icns":native.sha(b"test resource"),
+                     "macOS/Sources/TaktMac/Main.swift":native.sha(b"source")}}
+    args = native.options(["--build-only","--reuse-built"])
+    props = native.info(meta,args)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(props))
+    monkeypatch.setattr(native.Path,"home",classmethod(lambda cls:home))
+    monkeypatch.setattr(native.platform,"machine",lambda:"arm64")
+    monkeypatch.setattr(native.platform,"system",lambda:"Darwin")
+    monkeypatch.setattr(native.platform,"mac_ver",lambda:("14.0",(),None))
+    checks = []
+
+    def run(*command,**kwargs):
+        assert command == ("codesign","--verify","--strict","--deep",bundle)
+        checks.append("signature")
+
+    def output(*command,**kwargs):
+        if command == ("xcrun","--sdk","macosx","--show-sdk-version"):
+            raise FreshBuildNeeded()
+        if command[:2] == ("codesign","-dv"):
+            assert command[-1] == bundle
+            checks.append("identity")
+            return f"Identifier={native.BUNDLE_ID}\nSignature=adhoc\nCDHash={'1'*40}"
+        assert command == ("xcrun","lipo","-archs",program)
+        checks.append("architecture")
+        return "arm64"
+
+    monkeypatch.setattr(native,"run",run)
+    monkeypatch.setattr(native,"output",output)
+    monkeypatch.setattr(native,"swap",lambda *a,**kw:pytest.fail("install attempted"))
+    native.record_build(bundle.parent,bundle,meta,native.BUNDLE_ID)
+    checks.clear()
+    return bundle,meta,args,props,checks
+
+
+def test_reuse_built_revalidates_without_copy_install_or_launch(checked_mac,capsys):
+    bundle,meta,args,props,checks = checked_mac
+    versions = bundle / "Contents/Frameworks/Sparkle.framework/Versions"
+    (versions / "A").mkdir(parents=True)
+    (versions / "Current").symlink_to("A",target_is_directory=True)
+    store = bundle.parent.parent
+    before = (bundle.parent / "checked.json").read_bytes()
+    for attempt in range(2):
+        native.install(None,meta,args,props)
+        lines = capsys.readouterr().out.splitlines()
+        assert lines.count("Проверенная сборка "+str(bundle)) == 1
+        assert sorted(checks) == ["architecture","identity","signature"]
+        checks.clear()
+    assert list(store.glob("candidate-*")) == [bundle.parent]
+    assert (bundle.parent / "checked.json").read_bytes() == before
+    assert bundle.is_dir() and not (store.parent / native.NAME).exists()
+    with pytest.raises(FreshBuildNeeded):
+        native.install(None,meta,native.options(["--build-only"]),props)
+
+
+@pytest.mark.parametrize("problem",[
+    "no-receipt","torn","code","signer","signature","source","manifest","arch","binary-arch","other-owner",
+    "writable","receipt-link","linked-code","resource","version","build-number","profile","review","feed",
+    "legacy","linked-framework","extra-resource","malformed-plist",
+])
+def test_reuse_built_defaults_to_fresh_build_on_uncertainty(checked_mac,monkeypatch,capsys,problem):
+    bundle,meta,args,props,checks = checked_mac
+    receipt = bundle.parent / "checked.json"
+    record = json.loads(receipt.read_text())
+    contents = bundle / "Contents"
+    if problem == "no-receipt":
+        receipt.rename(receipt.with_suffix(".partial"))
+    elif problem == "torn":
+        receipt.write_text('{"source":')
+    elif problem == "legacy":
+        receipt.write_text(json.dumps({key:record[key] for key in ("source","code","team")}))
+    elif problem == "linked-framework":
+        (contents / "Frameworks/External.framework").symlink_to(bundle.parent,target_is_directory=True)
+    elif problem == "extra-resource":
+        (contents / "Resources/surprise").write_bytes(b"unexpected")
+    elif problem == "malformed-plist":
+        (contents / "Info.plist").write_bytes(b'<?xml version="1.0"?><plist>')
+    elif problem in ("code","arch"):
+        record[problem] = "2"*40 if problem == "code" else "x86_64"
+        receipt.write_text(json.dumps(record))
+    elif problem == "signer":
+        record["team"] = "APPLEABCDE"
+        receipt.write_text(json.dumps(record))
+        monkeypatch.setattr(native,"signing_info",lambda *a:(record["team"],record["code"]))
+    elif problem == "signature":
+        def reject(*cmd):
+            raise subprocess.CalledProcessError(1,cmd)
+        monkeypatch.setattr(native,"run",reject)
+    elif problem == "source":
+        meta["commit"] = "a"*39+"b"
+    elif problem == "manifest":
+        meta["files"]["macOS/Sources/TaktMac/Main.swift"] = native.sha(b"different")
+    elif problem == "binary-arch":
+        original = native.output
+        monkeypatch.setattr(native,"output",lambda *cmd,**kw:
+                            "x86_64" if cmd[:2] == ("xcrun","lipo") else original(*cmd,**kw))
+    elif problem == "other-owner":
+        stat = Path.stat
+        def changed_owner(path,*a,**kw):
+            result = stat(path,*a,**kw)
+            if path != receipt:
+                return result
+            fields = list(result)
+            fields[4] += 1
+            return os.stat_result(fields)
+        monkeypatch.setattr(Path,"stat",changed_owner)
+    elif problem == "writable":
+        bundle.parent.chmod(0o777)
+    elif problem in ("receipt-link","linked-code"):
+        item = receipt if problem == "receipt-link" else contents / "MacOS" / native.BINARY
+        alternate = item.rename(bundle.parent / "external")
+        item.symlink_to(alternate)
+    elif problem == "resource":
+        (contents / "Resources/Takt.icns").write_bytes(b"changed")
+    elif problem == "profile":
+        (contents / "embedded.provisionprofile").write_bytes(b"unexpected")
+    else:
+        modified = dict(props)
+        if problem == "version":
+            modified["CFBundleShortVersionString"] = "0.8.209"
+        elif problem == "build-number":
+            modified["CFBundleVersion"] = "20"
+        elif problem == "review":
+            modified["CFBundleIdentifier"] += ".review"
+        else:
+            modified["SUFeedURL"] = "https://example.org/other.xml"
+        (contents / "Info.plist").write_bytes(plistlib.dumps(modified))
+    with pytest.raises(FreshBuildNeeded):
+        native.install(None,meta,args,native.info(meta,args))
+    assert "Проверенная сборка " not in capsys.readouterr().out
+    assert bundle.is_dir()
 
 
 @pytest.mark.parametrize("review",[False,True])

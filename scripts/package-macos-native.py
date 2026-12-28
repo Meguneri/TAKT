@@ -4,6 +4,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -12,11 +13,13 @@ import plistlib
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from typing import NamedTuple
 from urllib.parse import urlsplit
+from xml.parsers.expat import ExpatError
 import zipfile
 
 BUNDLE_ID = "chat.meguneri.takt.swiftui"
@@ -396,9 +399,14 @@ def private_folder(folder):
           "Папка сборки должна принадлежать вам, без ссылки и записи для других пользователей")
 
 
+def build_receipt(meta,signed):
+    manifest = json.dumps(meta,sort_keys=True,separators=(",",":")).encode("utf-8")
+    return {"source":meta["commit"],"code":signed.code_hash,"team":signed.team,
+            "arch":platform.machine(),"manifest":sha(manifest)}
+
+
 def record_build(folder,bundle,meta,identifier):
-    signed = verify(bundle,identifier)
-    receipt = {"source":meta["commit"],"code":signed.code_hash,"team":signed.team}
+    receipt = build_receipt(meta,verify(bundle,identifier))
     # Publish a complete receipt in one operation, keeping the previous
     # exclusive-create behaviour. Interrupted temporary files are never read.
     descriptor,temporary = tempfile.mkstemp(dir=folder,prefix=".checked-")
@@ -412,7 +420,42 @@ def record_build(folder,bundle,meta,identifier):
         os.unlink(temporary)
 
 
-def install_built(store,current,meta,identifier):
+def check_local_files(bundle,receipt):
+    """Only an owned candidate in the normal channel can be returned for launch."""
+    apps = Path.home() / "Applications"
+    store = apps / ".takt-native"
+    folder = bundle.parent
+    check(folder.parent == store and bundle.name == NAME and bundle.resolve(strict=True) == bundle
+          and re.fullmatch(r"candidate-[A-Za-z0-9_-]+",folder.name),"Проверьте путь сборки")
+    contents = bundle / "Contents"
+    frameworks_dir = contents / "Frameworks"
+    for path in chain((apps,store,folder,receipt,bundle),bundle.rglob("*")):
+        attrs = path.lstat()
+        check(attrs.st_uid == os.getuid(),"Проверьте владельца сборки")
+        if stat.S_ISLNK(attrs.st_mode):
+            # Frameworks use relative links such as Versions/Current.
+            check(path != frameworks_dir and path.is_relative_to(frameworks_dir)
+                  and path.resolve(strict=True).is_relative_to(frameworks_dir),"Проверьте ссылки библиотек")
+        else:
+            check(not attrs.st_mode & 0o022 and (stat.S_ISDIR(attrs.st_mode) or
+                  (stat.S_ISREG(attrs.st_mode) and attrs.st_nlink == 1)),"Проверьте права на файлы сборки")
+    check(not (contents / "embedded.provisionprofile").exists(),"Для этого профиля нужна отдельная сборка")
+
+
+def check_local_contents(bundle,meta):
+    contents = bundle / "Contents"
+    binary = contents / "MacOS" / BINARY
+    check(binary.is_file() and os.access(binary,os.X_OK) and
+          output("xcrun","lipo","-archs",binary).split() == [platform.machine()],"Проверьте архитектуру приложения")
+    resources = contents / "Resources"
+    expected = {resource(name):digest for name,digest in meta["files"].items() if resource(name)}
+    actual = {item.relative_to(resources).as_posix():item for item in resources.rglob("*") if item.is_file()}
+    check(actual.keys() == expected.keys() and all(
+          path.stat().st_size <= MAXIMUM and sha(path.read_bytes()) == expected[name]
+          for name,path in actual.items()),"Содержимое приложения отличается от комплекта")
+
+
+def checked_build(store,current,meta,identifier,*,local_props=None):
     # Reuse only the user's checked local build from this kit and this channel.
     # Receipts select a code hash, never a path supplied by the receipt.
     candidates = []
@@ -441,11 +484,22 @@ def install_built(store,current,meta,identifier):
             break
     else:
         raise SystemExit("Для этой версии сначала выполните --build-only")
+    if local_props is not None:
+        check_local_files(bundle,receipt)
     signed = verify(bundle,identifier)
     check(signed.properties.get("TaktSource") == meta["commit"]
           and signed.properties["CFBundleShortVersionString"] == meta["version"]
           and signed.code_hash == record["code"] and signed.team == record["team"],
           "Подпись или источник проверенного приложения изменились")
+    if local_props is not None:
+        check(not signed.team and signed.properties == local_props and record == build_receipt(meta,signed),
+              "Для этого комплекта требуется другая локальная сборка")
+        check_local_contents(bundle,meta)
+    return bundle,signed
+
+
+def install_built(store,current,meta,identifier):
+    bundle,signed = checked_build(store,current,meta,identifier)
     swap(bundle,current,store,identifier,expected=signed)
 
 
@@ -483,6 +537,13 @@ def check_native_core(swift, flags, args, env):
             run(binary, "--private", env=env)
 
 
+def show_build(bundle,args):
+    print("Проверенная сборка",bundle)
+    launch_hint(bundle)
+    flags = "--build-only --reuse-built" if args.reuse_built else "--build-only"
+    print("Для установки повторите команду с --install-built вместо",flags)
+
+
 def install(source,meta,args,props):
     check(platform.system() == "Darwin" and platform.machine() in ("arm64","x86_64"),
           "Запустите на Mac с macOS 14 или новее")
@@ -508,6 +569,15 @@ def install(source,meta,args,props):
             check(candidates,"Предыдущих версий пока нет")
             swap(max(candidates,key=lambda p:p.parent.stat().st_mtime_ns),current,store,identifier,rollback=True)
             return
+        if args.reuse_built:
+            try:
+                bundle,_ = checked_build(store,current,meta,identifier,local_props=props)
+            except (SystemExit,OSError,ValueError,TypeError,LookupError,RuntimeError,ExpatError,
+                    subprocess.CalledProcessError):
+                print("Подходящая сборка не найдена. Собираю заново.",flush=True)
+            else:
+                show_build(bundle,args)
+                return
         if (current.exists() or current.is_symlink()) and not args.build_only:
             installed = verify(current,identifier)
             # Check intended channel before the expensive build. swap() also
@@ -546,9 +616,7 @@ def install(source,meta,args,props):
         bundle = assemble(candidate,src,build,meta,props,args)
         if args.build_only:
             record_build(candidate,bundle,meta,identifier)
-            print("Проверенная сборка",bundle)
-            launch_hint(bundle)
-            print("Для установки повторите команду с --install-built вместо --build-only")
+            show_build(bundle,args)
         else:
             swap(bundle,current,store,identifier)
 
@@ -561,6 +629,7 @@ def options(argv):
     commands.add_argument("--install-built",action="store_true",help="Установить проверенный результат --build-only из этого комплекта")
     commands.add_argument("--rollback",action="store_true",help="Вернуть последнюю сохранённую сборку")
     commands.add_argument("--extract-to",type=Path,metavar="DIR",help="Только распаковать исходники в новую папку")
+    parser.add_argument("--reuse-built",action="store_true",help="С --build-only повторно проверить и использовать готовую локальную сборку")
     parser.add_argument("--private-review",action="store_true",help="Изолированная сборка с тестовой поддержкой OpenMLS")
     parser.add_argument("--identity",default="-",metavar="NAME",help="Идентификатор Developer ID Application для codesign")
     parser.add_argument("--profile",metavar="FILE",help="Профиль Associated Domains")
@@ -570,6 +639,10 @@ def options(argv):
     parser.add_argument("--build-number",type=int,metavar="N")
     parser.add_argument("--jobs",type=int,choices=range(1,9),default=3)
     args = parser.parse_args(argv)
+    if args.reuse_built:
+        check(args.build_only and not args.private_review and args.identity == "-" and
+              all(value is None for value in (args.feed,args.public_key,args.profile,args.domain,args.build_number)),
+              "--reuse-built доступен только с обычной локальной сборкой --build-only")
     if args.install_built or args.rollback:
         check(not any([args.identity != "-",args.feed,args.public_key,args.profile,args.domain,args.build_number]),
               "Для готовой сборки параметры подписания и версии не применяются")
