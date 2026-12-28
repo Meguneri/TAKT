@@ -197,6 +197,17 @@ const report={at:new Date().toISOString(),scenarios:[]};
 const anchor=page=>page.evaluate(()=>{const area=document.querySelector('.message-area'),rect=area.getBoundingClientRect();
   const row=[...area.querySelectorAll('.message-row:not(.is-window-retained)')].find(row=>row.getBoundingClientRect().bottom>rect.top+1 && row.getBoundingClientRect().top<rect.bottom);
   return row?{id:row.dataset.messageId,offset:row.getBoundingClientRect().top-rect.top}:null;});
+// History reconciliation can replace the row while Playwright waits for a
+// stable element. Resolve and scroll the live avatar in one browser turn.
+const revealGroupAvatar=selector=>{
+  const area=document.querySelector('.message-area');
+  if(!area || area.getAttribute('aria-busy')==='true') return false;
+  const avatar=Array.from(area.querySelectorAll(selector)).at(-1);
+  if(!avatar || !avatar.getClientRects().length) return false;
+  avatar.scrollIntoView({block:'nearest',behavior:'instant'});
+  const box=avatar.getBoundingClientRect(),view=area.getBoundingClientRect();
+  return box.bottom>view.top && box.top<view.bottom;
+};
 const inspectPeerAvatar=async(page,locator,expectedUserId,label)=>{
   await locator.waitFor({state:'attached',timeout:15000});
   const selector=await locator.evaluate(node=>{
@@ -323,12 +334,13 @@ try {
     try {
       await groupPage.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
       await groupPage.locator('.view-card[data-chat-id="2"]').click();
-      const peerMessageAvatar=groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"]').last();
+      const peerSelector='.message-author-avatar[data-avatar-expected-user-id="3"]';
+      const peerMessageAvatar=groupPage.locator('.message-area').locator(peerSelector).last();
       if (name==='mobile') {
         await groupPage.locator('.message-area .message-author[data-action="open-peer-profile"]').first().waitFor({timeout:15000});
         assert.equal(await groupPage.locator('.message-area .message-author-avatar:visible').count(),0);
       } else {
-        await peerMessageAvatar.scrollIntoViewIfNeeded({timeout:15000});
+        await groupPage.waitForFunction(revealGroupAvatar,peerSelector,{timeout:15000});
         result.peerAvatars.push(await inspectPeerAvatar(groupPage,peerMessageAvatar,3,`${name}:peer-message`));
       }
       result.loadedMessageAvatars=await groupPage.locator('.message-area .message-author-avatar[data-avatar-expected-user-id="3"] img:visible').count();

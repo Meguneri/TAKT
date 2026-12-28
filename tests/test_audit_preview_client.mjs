@@ -8,6 +8,28 @@ import { resolveAuditBrowser } from '../scripts/audit-python.mjs';
 
 // Exercise the exact browser predicates without starting the full P0 fixture.
 const audit = readFileSync(new URL('../scripts/audit-performance.mjs', import.meta.url), 'utf8');
+test('the group avatar audit scrolls the current row after history replaces a placeholder', async t => {
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser(), headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:800,height:600}});
+  const reveal = audit.slice(audit.indexOf('const revealGroupAvatar='), audit.indexOf('const inspectPeerAvatar='));
+  const selector = '.message-author-avatar[data-avatar-expected-user-id="3"]';
+  await page.setContent('<div class="message-area" aria-busy="true" style="height:100px;overflow:auto">' +
+    '<div style="height:400px"></div><div class="message-author-avatar" data-avatar-expected-user-id="3">Old</div></div>');
+  await page.addScriptTag({content:reveal + ';window.reveal = revealGroupAvatar;'});
+  const check = () => page.evaluate(selector => window.reveal(selector), selector);
+  assert.equal(await check(), false);
+  await page.evaluate(() => {
+    const area = document.querySelector('.message-area');
+    const row = area.lastElementChild.cloneNode(true);
+    row.textContent = 'Current';
+    area.lastElementChild.replaceWith(row);
+    area.removeAttribute('aria-busy');
+  });
+  assert.equal(await check(), true);
+  assert.ok(await page.locator('.message-area').evaluate(area => area.scrollTop > 0));
+});
+
 const predicates = audit.slice(audit.indexOf('const installPreviewDiagnostics'), audit.indexOf('const revealPreviews'));
 
 test('cold preview diagnostics include unfinished transfers without logging URLs or query values', () => {
