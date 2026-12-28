@@ -83,6 +83,21 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await shot('appearance');
   await dialog.locator('[data-settings-back]').click();
+  assert.ok(await dialog.locator('[data-settings-page="appearance"]').evaluate(el=>el===document.activeElement),
+    'Back should focus the mobile settings link that opened Appearance');
+  const dataPage=dialog.locator('[data-settings-page="data"]');
+  const homeTop=await dataPage.evaluate(el=>{
+    el.scrollIntoView({block:'center',behavior:'instant'});
+    return el.closest('.settings-shell').scrollTop;
+  });
+  assert.ok(homeTop>0);
+  await dataPage.press('Enter');
+  await dialog.locator('[data-settings-back]').waitFor({state:'visible',timeout:1500});
+  await page.keyboard.press('Escape');
+  await dialog.locator('.settings-shell[data-page="home"]').waitFor({timeout:1500});
+  assert.ok(await dataPage.evaluate(el=>el===document.activeElement),
+    'Escape should return to the visible Data and storage link without closing settings');
+  assert.equal(await dialog.locator('.settings-shell').evaluate(el=>el.scrollTop),homeTop);
   await dialog.locator('.mobile-settings-search').fill('Google');
   assert.equal(await dialog.locator('.settings-shell [data-action=account-security]').isVisible(),true);
   await page.evaluate(()=>{commands['close-settings']();commands.settings();});

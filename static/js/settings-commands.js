@@ -199,9 +199,18 @@ const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => o
       shell.scrollTop = 0;
     };
     const home = () => showPage('home',tr('Настройки','Settings'));
-    back.onclick = home;
+    let homeScrollTop = 0;
+    const returnHome = () => {
+      // Mobile subpages share one dialog, so closing a subpage does not
+      // trigger the browser's native dialog focus restoration.
+      const link = shell.querySelector(`[data-settings-page="${shell.dataset.page}"]`);
+      home();
+      shell.scrollTop = homeScrollTop;
+      link?.focus();
+    };
+    back.onclick = returnHome;
     dialog.oncancel = event => {
-      if (back.offsetWidth) { event.preventDefault(); home(); }
+      if (back.offsetWidth) { event.preventDefault(); returnHome(); }
     };
     home();
     for (const [index, name, icon, label] of [
@@ -217,6 +226,7 @@ const mountSettingsNav = (dialog, settings, user, tr, enterPage = (_, open) => o
       link.onclick = () => enterPage(link, () => {
         if (shell.hasAttribute('data-wide')) settingsViews.get(settings).select(name);
         else {
+          homeScrollTop = shell.scrollTop;
           showPage(name,label);
           back.focus({preventScroll:true});
         }
