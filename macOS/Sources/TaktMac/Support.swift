@@ -44,6 +44,7 @@ struct SupportSettings:View {
     @LocalState private var pending = false
     @LocalState private var timings = ""
     @LocalState private var attachTimings = false
+    @LocalState private var receipt = UUID()
     private var submission: String {
         SupportDetails.compose(details,kind:kind,snapshot:timings,include:attachTimings)
     }
@@ -54,6 +55,11 @@ struct SupportSettings:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
+            if client.latestSecurity["support_replies"].flag {
+                SupportRequests()
+                    .id("\(client.account.id)-\(client.generation)-\(receipt)")
+                Divider()
+            }
             Picker("Тема",selection:$kind) {
                 Text("Ошибка").tag("bug")
                 Text("Жалоба").tag("complaint")
@@ -129,11 +135,117 @@ struct SupportSettings:View {
             defer { pending = false }
             do {
                 let reply = try await client.api.send("support",.post,data,files:attachment.map { [$0] } ?? [])
+                guard client.currentRecipient else { return }
                 details = ""; subject = ""; attachment = nil; preview = nil
                 attachTimings = false
                 timings = client.supportSnapshot()
                 result = ui("Обращение №%@ отправлено", reply.id)
+                receipt = UUID()
             } catch { result = error.localizedDescription }
         }
+    }
+}
+
+private struct SupportRequests:View {
+    @EnvironmentObject var client:MacClient
+    @LocalState private var list = SupportHistory()
+    @LocalState private var request = UUID()
+    @LocalState private var working = false
+    @LocalState private var issue = ""
+    @LocalState private var expanded = false
+    private var visible:Bool {
+        expanded && client.active && client.currentRecipient && client.latestSecurity["support_replies"].flag
+    }
+
+    var body:some View {
+        DisclosureGroup("Мои обращения",isExpanded:$expanded) {
+            if visible {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        if working { ProgressView().controlSize(.small) }
+                        else if !issue.isEmpty { Text(verbatim:issue).foregroundStyle(.secondary) }
+                        else if list.entries.isEmpty { Text("Обращений пока нет").foregroundStyle(.secondary) }
+                        Spacer()
+                        Button("Обновить") { Task { await fetch(next:false) } }.disabled(working)
+                    }
+                    ForEach(list.entries,id:\.id) { row in
+                        SupportTicket(row:row)
+                    }
+                    if list.more {
+                        Button("Загрузить ещё") { Task { await fetch(next:true) } }.disabled(working)
+                    }
+                }.padding(.top,8).privacySensitive()
+            }
+        }.task(id:visible) {
+            if visible { await fetch(next:false) }
+            else { clear() }
+        }.onDisappear { clear() }
+    }
+    private func clear() {
+        request = UUID()
+        list = SupportHistory()
+        issue = ""
+        working = false
+    }
+    @MainActor private func fetch(next:Bool) async {
+        guard visible else { return }
+        let ticket = UUID(), account = client.account.id, generation = client.generation
+        request = ticket
+        working = true
+        issue = ""
+        defer { if request == ticket { working = false } }
+        do {
+            let offset = next ? list.offset : 0
+            let data = try await client.api.send("support",query:["offset":String(offset)])
+            guard request == ticket, !Task.isCancelled, visible, client.generation == generation,
+                  client.account.id == account else { return }
+            if !next { list = SupportHistory() }
+            list.receive(data)
+        } catch {
+            guard request == ticket, !Task.isCancelled, visible, client.generation == generation,
+                  client.account.id == account else { return }
+            if let problem = error as? ServiceError, [401,403,404].contains(problem.status) {
+                clear()
+                client.handle(error)
+            }
+            issue = error.localizedDescription
+        }
+    }
+}
+
+private struct SupportTicket:View {
+    @EnvironmentObject var client:MacClient
+    let row:Value
+    private var status:String {
+        switch row["status"].string {
+        case "done": return ui("Завершено")
+        case "in_progress": return ui("В работе")
+        default: return ui("Новое")
+        }
+    }
+    var body:some View {
+        let p = client.palette
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text(verbatim:"№\(row.id) · "+status).font(.takt(size:13,weight:.semibold))
+                Spacer()
+                if let stamp = row["created_at"].string.taktDate {
+                    Text(stamp.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(p.muted)
+                }
+            }
+            Text(verbatim:row["details"].string).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            if let reply = row["reply"].string.nilIfEmpty {
+                Divider()
+                HStack {
+                    Text("Ответ поддержки").font(.takt(size:13,weight:.semibold)).foregroundStyle(p.primary)
+                    Spacer()
+                    if let stamp = row["reply_at"].string.taktDate {
+                        Text(stamp.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(p.muted)
+                    }
+                }
+                Text(verbatim:reply).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            }
+        }.padding(12).background(p.panel,in:RoundedRectangle(cornerRadius:14))
+            .overlay(RoundedRectangle(cornerRadius:14).stroke(p.outline))
     }
 }

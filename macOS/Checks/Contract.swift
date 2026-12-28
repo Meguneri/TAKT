@@ -112,7 +112,8 @@ private final class CancelDownload:@unchecked Sendable {
             try await user.send("admin/overview")
             throw ServiceError("Admin endpoint accepted a non-administrator")
         } catch let error as ServiceError where error.status == 403 {}
-        try require(try await admin.send("account/security")["admin"].flag,"Admin permission")
+        let rights = try await admin.send("account/security")
+        try require(rights["admin"].flag,"Admin permission")
         try require(try await admin.send("admin/overview")["daily"].items.count == 7,"Admin overview")
         let queue = try await admin.send("admin/queue",query:["kind":"bug","status":"open"])["items"].items
         try require(queue.count == 2 && queue.first?["has_image"].flag == true,"Support inbox")
@@ -126,7 +127,53 @@ private final class CancelDownload:@unchecked Sendable {
         } catch let error as ServiceError where error.status == 409 {}
         let log = try await admin.send("admin/log",query:["source":"support","case_id":String(ticket.id)])
         try require(log["items"].items.count == 2,"Case history")
+        try require(log["items"].items.contains { $0["note"] == step["note"] },"Private note recorded")
+        if rights["support_replies"].flag {
+            try await checkSupportReply(admin:admin,user:user,rights:rights,ticket:ticket.id,details:data["details"])
+        } else {
+            // Older VPS versions accept submissions and private notes only.
+            try require(!queue.contains { $0.fields.keys.contains("reply") },"Support capability mismatch")
+        }
         print("Profile, devices, support, permissions and admin history OK")
+    }
+
+    private static func checkSupportReply(admin:TaktAPI,user:TaktAPI,rights:Value,ticket:Int,details:Value) async throws {
+        let page = try await user.send("support",query:["offset":"0"])
+        var before = SupportHistory()
+        before.receive(page)
+        try require(before.offset == 2 && !before.more,"Own support requests")
+        guard let pending = before.entries.first(where:{ $0.id == ticket }) else {
+            throw ServiceError("Support request missing from author history")
+        }
+        let expected:Value = ["id":.integer(ticket),"kind":"bug","details":details,
+                              "created_at":pending["created_at"],"status":"in_progress","reply":.none,"reply_at":.none]
+        try require(pending == expected && pending["created_at"].present,"Only public fields before reply")
+        let query = ["kind":"bug","status":"in_progress"]
+        let queue = try await admin.send("admin/queue",query:query)["items"].items
+        guard let row = queue.first(where:{ $0.id == ticket }) else {
+            throw ServiceError("Support request missing from admin queue")
+        }
+        var edit = AdminEdit(row)
+        edit.answer = "Файл сохранён.\nОбновите приложение."
+        let answer = try SupportReply(row:row,edit:edit,security:rights)
+        try await admin.replyToSupport(answer)
+        do {
+            try await admin.replyToSupport(answer)
+            throw ServiceError("Duplicate support reply accepted")
+        } catch let issue as ServiceError where issue.status == 409 {}
+
+        let closed = try await admin.send("admin/queue",query:["kind":"bug","status":"done"])["items"].items
+        guard let result = closed.first(where:{ $0.id == ticket }) else {
+            throw ServiceError("Answered request missing from admin queue")
+        }
+        try require(result["reply"].string == edit.answer && !result["reply_at"].string.isEmpty,"Published support reply")
+        var after = SupportHistory()
+        after.receive(try await user.send("support",query:["offset":"0"]))
+        let visible = expected.updated(["status":"done","reply":.text(edit.answer),"reply_at":result["reply_at"]])
+        try require(after.entries == before.entries.map { $0.id == ticket ? visible : $0 },"Only public reply returned")
+        let other = try await admin.send("support")
+        try require(other["items"] == .list([]),"An administrator's own inbox excludes user requests")
+        print("Support reply, private note separation and account isolation OK")
     }
     @MainActor static func check(port: UInt16) async throws {
         let credentials = SavedCredentials()

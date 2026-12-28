@@ -32,6 +32,7 @@ public struct AdminEdit:Equatable,Sendable {
     private let original:String
     public var status:String
     public var note = ""
+    public var answer = ""
     public init(_ row:Value) {
         original = row["status"].string
         status = original
@@ -40,12 +41,61 @@ public struct AdminEdit:Equatable,Sendable {
     public func refreshed(_ row:Value) -> Self {
         guard original != row["status"].string else { return self }
         var next = AdminEdit(row)
-        if status != original { next.status = status }
+        if status != original && !row["reply"].present { next.status = status }
         next.note = note
+        next.answer = answer
         return next
     }
     public static func key(_ row:Value) -> String { "\(row["source"].string)/\(row.id)" }
     public func changed(_ row:Value) -> Bool { status != row["status"].string || !note.trimmed.isEmpty }
+    public func hasDraft(_ row:Value) -> Bool { changed(row) || !answer.isEmpty }
+}
+
+/// The public reply has its own confirmation and never serializes the private
+/// note. An older queue that lacks the reply field cannot accept this action.
+public struct SupportReply:Sendable {
+    public let id:Int
+    public let text:String
+    let previous:String
+
+    public init(row:Value, edit:AdminEdit, security:Value) throws {
+        guard security["admin"].flag, security["support_replies"].flag,
+              row["source"].string == "support", row.id > 0 else {
+            throw ServiceError(ui("Требуются права администратора"),status:403)
+        }
+        guard row.fields.keys.contains("reply"), !row["reply"].present,
+              ["open","in_progress","done"].contains(row["status"].string) else {
+            throw ServiceError(ui("Обновите список обращений"),status:409)
+        }
+        guard !edit.changed(row) else { throw ServiceError(ui("Сначала сохраните заметку или статус")) }
+        let answer = edit.answer.trimmed
+        guard (1...1500).contains(answer.unicodeScalars.count) else {
+            throw ServiceError(ui("Введите ответ длиной до 1500 символов"))
+        }
+        id = row.id
+        previous = row["status"].string
+        text = answer
+    }
+    var path:String { "admin/queue/support/\(id)" }
+    var payload:Value { ["previous":.text(previous),"status":"done","reply":.text(text)] }
+}
+
+/// Use the server offset even if newer submissions have shifted page boundaries.
+public struct SupportHistory:Sendable {
+    public private(set) var entries:[Value] = []
+    public private(set) var offset = 0
+    public private(set) var more = false
+    public init() {}
+
+    public mutating func receive(_ page:Value) {
+        let batch = page["items"].items
+        offset += batch.count
+        var seen = Set(entries.map(\.id))
+        for item in batch where item.id > 0 && seen.insert(item.id).inserted {
+            entries.append(item)
+        }
+        more = !batch.isEmpty && page["more"].flag
+    }
 }
 
 public struct AdminReview:Sendable {
@@ -76,6 +126,10 @@ public struct AdminReview:Sendable {
 }
 
 public extension TaktAPI {
+    func replyToSupport(_ decision:SupportReply) async throws {
+        let result = try await send(decision.path,.patch,decision.payload)
+        guard result["ok"].flag else { throw ServiceError(ui("Сервер не подтвердил ответ")) }
+    }
     @discardableResult func review(_ decision:AdminReview) async throws -> Value {
         let result = try await send(decision.path,.patch,decision.payload)
         guard decision.accepts(result) else { throw ServiceError(ui("Сервер не подтвердил решение")) }

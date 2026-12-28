@@ -5,6 +5,48 @@ final class AdminReviewTests:XCTestCase {
     private let row:Value = ["id":42,"source":"message","status":"open"]
     private let rights:Value = ["admin":true,"service_moderator":true]
 
+    func testSupportReplyNeverSendsANoteOrEditsAnotherReport() throws {
+        let admin = rights.updated(["support_replies":true])
+        let ticket:Value = ["id":42,"source":"support","status":"in_progress","reply":.none]
+        var edit = AdminEdit(ticket)
+        edit.answer = "  Sent  "
+        XCTAssertTrue(edit.hasDraft(ticket))
+        XCTAssertFalse(edit.changed(ticket))
+        let decision = try SupportReply(row:ticket,edit:edit,security:admin)
+        XCTAssertEqual(decision.path,"admin/queue/support/42")
+        XCTAssertEqual(decision.payload,["previous":"in_progress","status":"done","reply":"Sent"])
+        for unsupported in [rights,.none,admin.updated(["admin":false])] {
+            XCTAssertThrowsError(try SupportReply(row:ticket,edit:edit,security:unsupported))
+        }
+        let legacy:Value = ["id":42,"source":"support","status":"in_progress"]
+        for invalid in [row,legacy,ticket.updated(["reply":"Answered"]),ticket.updated(["id":0])] {
+            XCTAssertThrowsError(try SupportReply(row:invalid,edit:edit,security:admin))
+        }
+        edit.note = "internal"
+        XCTAssertThrowsError(try SupportReply(row:ticket,edit:edit,security:admin))
+        let done = ticket.updated(["status":"done"])
+        var after = edit.refreshed(done)
+        XCTAssertEqual(after.answer,edit.answer)
+        XCTAssertEqual(after.note,"internal")
+        after.note = ""
+        XCTAssertEqual(try SupportReply(row:done,edit:after,security:admin).previous,"done")
+        for bad in ["   ",String(repeating:"a",count:1501)] {
+            after.answer = bad
+            XCTAssertThrowsError(try SupportReply(row:done,edit:after,security:admin))
+        }
+    }
+
+    func testSupportHistorySkipsDuplicatesAndStopsOnEmptyPage() {
+        var history = SupportHistory()
+        history.receive(["items":[["id":7],["id":6]],"more":true])
+        XCTAssertTrue(history.more)
+        history.receive(["items":[["id":6],["id":5]],"more":true])
+        XCTAssertEqual(history.offset,4)
+        XCTAssertEqual(history.entries.map(\.id),[7,6,5])
+        history.receive(["items":[],"more":true])
+        XCTAssertFalse(history.more)
+    }
+
     func testRegistrationNoticeSkipsTheBaselineAndStalePages() {
         var updates = RegistrationUpdates()
         let first:Value = ["items":[["id":8],["id":7]]]

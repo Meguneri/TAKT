@@ -158,7 +158,7 @@ struct AdminPanel:View {
     private func edit(for row:Value) -> Binding<AdminEdit> {
         let key = AdminEdit.key(row)
         return Binding(get:{ edits[key]?.refreshed(row) ?? AdminEdit(row) },set:{ draft in
-            edits[key] = draft.changed(row) ? draft : nil
+            edits[key] = draft.hasDraft(row) ? draft : nil
         })
     }
     @MainActor private func load(next:Bool) async {
@@ -274,6 +274,37 @@ private struct AdminCase:View {
     @LocalState private var errorText = ""
     private var source:String { row["source"].string }
     private var message:Bool { source == "message" }
+    private var canAnswer:Bool {
+        source == "support" && client.latestSecurity["support_replies"].flag && row.fields.keys.contains("reply")
+    }
+    @ViewBuilder private var replyControls:some View {
+        if row["reply"].present {
+            Label("Ответ пользователю",systemImage:"checkmark.circle").font(.headline)
+            Text(verbatim:row["reply"].string).textSelection(.enabled)
+            if let date = row["reply_at"].string.taktDate {
+                Text(date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+            }
+            if !edit.answer.isEmpty {
+                DisclosureGroup("Неотправленный черновик") {
+                    Text(verbatim:edit.answer).textSelection(.enabled)
+                    Button("Убрать") { edit.answer = "" }
+                }
+            }
+        } else {
+            Text("Ответ пользователю").font(.headline)
+            TextField("Текст ответа",text:$edit.answer,axis:.vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(2...8).disabled(pending)
+            Text("Ответ увидит автор обращения. После отправки изменить ответ нельзя.")
+                .foregroundStyle(.secondary).font(.caption)
+            HStack {
+                Button("Отправить ответ") { confirmReply() }
+                    .disabled(pending || edit.changed(row) || !(1...1500).contains(edit.answer.trimmed.unicodeScalars.count))
+                if edit.changed(row) { Text("Сначала сохраните заметку или статус").font(.caption) }
+                Spacer()
+                Text("\(edit.answer.trimmed.unicodeScalars.count) / 1500").monospacedDigit().font(.caption)
+            }
+        }
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
@@ -301,12 +332,17 @@ private struct AdminCase:View {
             }
             DisclosureGroup("Обработка и история",isExpanded:$expanded) {
                 VStack(alignment:.leading,spacing:8) {
+                    if canAnswer {
+                        replyControls
+                        Divider()
+                        Text("Видно только команде").foregroundStyle(.secondary).font(.caption)
+                    }
                     if !message || row["status"].string != "done" {
                         Picker("Статус",selection:$edit.status) {
                             Text("Новое").tag("open")
                             Text("В работе").tag("in_progress")
                             if !message { Text("Завершено").tag("done") }
-                        }.disabled(pending)
+                        }.disabled(pending || (canAnswer && row["reply"].present))
                         TextField("Заметка для команды",text:$edit.note,axis:.vertical).lineLimit(2...6)
                             .textFieldStyle(.roundedBorder).disabled(pending)
                         HStack {
@@ -349,9 +385,49 @@ private struct AdminCase:View {
             defer { pending = false }
             do {
                 try await client.api.send("admin/queue/\(source)/\(row.id)",.patch,body)
-                if edit == draft { edit = AdminEdit(row) }
+                if edit == draft {
+                    var clean = AdminEdit(row)
+                    clean.answer = draft.answer
+                    edit = clean
+                }
                 changed()
             } catch { errorText = error.localizedDescription }
+        }
+    }
+    private func confirmReply() {
+        guard canAnswer, !pending, client.currentRecipient else { return }
+        do {
+            let decision = try SupportReply(row:row,edit:edit,security:client.latestSecurity)
+            let generation = client.generation
+            let draft = edit
+            let preview = "@"+row["reporter"].string+" · №\(row.id)\n\n"+decision.text
+            client.confirm(ui("Отправить ответ и закрыть обращение?"),detail:preview,button:ui("Отправить ответ")) {
+                guard self.client.generation == generation, self.edit == draft else { return }
+                self.submitReply(decision)
+            }
+        } catch { errorText = error.localizedDescription }
+    }
+    private func submitReply(_ decision:SupportReply) {
+        guard !pending, canAnswer, client.currentRecipient, case .admin? = client.panel else { return }
+        pending = true
+        errorText = ""
+        Task { @MainActor in
+            defer { pending = false }
+            do {
+                guard client.currentRecipient, case .admin? = client.panel else { return }
+                try await client.api.replyToSupport(decision)
+                guard client.currentRecipient, case .admin? = client.panel else { return }
+                edit.answer = ""
+                client.show(ui("Ответ отправлен"))
+                changed()
+            } catch {
+                guard client.currentRecipient else { return }
+                errorText = error.localizedDescription
+                if let issue = error as? ServiceError, [401,403,404,409].contains(issue.status) {
+                    client.handle(error)
+                    changed()
+                }
+            }
         }
     }
     private func confirm(_ action:AdminReview.Action) {
