@@ -1,3 +1,4 @@
+import {setAppearanceMedia} from '../scripts/audit-appearance-media.mjs';
 // Exercise the generated stylesheet, including the touch/desktop breakpoint.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -408,6 +409,7 @@ test('the Aestryon pointer light is visible on both sides with and without backd
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await setAppearanceMedia(page, {reducedMotion:'no-preference'});
   await page.setContent(`<!doctype html><html data-theme="dark" data-native-platform="windows">
     <style>${css}
       * {animation:none!important;transition:none!important}

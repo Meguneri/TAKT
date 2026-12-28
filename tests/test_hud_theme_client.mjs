@@ -1,3 +1,4 @@
+import {setAppearanceMedia} from '../scripts/audit-appearance-media.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -12,6 +13,7 @@ test('the player follows live theme changes and the idle prompt remains transluc
   const browser=await chromium.launch({executablePath:resolveAuditBrowser(),headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage({reducedMotion:'reduce'});
+  await setAppearanceMedia(page, {reducedMotion:'reduce'});
   await page.setContent('<!doctype html><main class="chat-panel has-no-chat"><div class="message-area"><div class="empty-conversation">Выберите чат</div></div></main>'+dialog);
   await page.addStyleTag({path:'static/css/messenger.css'});
   await page.evaluate(()=>{

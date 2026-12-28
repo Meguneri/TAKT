@@ -165,12 +165,19 @@ test('support reply is explicit, final, and separate from notes and message repo
     assert.deepEqual(edits.slice(1),Array(5).fill(expected));
     assert.equal(await page.locator('[onerror]').count(),0);
     assert.ok((await ticket.textContent()).includes(body));
-    await expand();
+    // Opening details schedules a history fetch on toggle. Let it finish while
+    // access is still valid so only the subsequent refresh can lock the page.
+    const [history] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/log'),
+      expand(),
+    ]);
+    assert.equal(history.status(),200);
     assert.equal(await write.count(),0);
     assert.ok(await fits(page));
     revoked=true;
     await page.locator('#refresh').click();
     await ticket.waitFor({state:'detached'});
+    assert.ok(await page.locator('#refresh').isDisabled());
     assert.doesNotMatch(await page.locator('body').textContent(),/Public answer/);
     await page.close();
   }

@@ -36,20 +36,26 @@ if (useVerifiedReleaseReceipt()) {
     // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
     const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_media_upgrade_handoff_client.mjs', 'tests/test_dispute_ui_client.mjs']);
     // Cold macOS browsers can take over five minutes across the whole suite.
-    // Keep the individual tests and their time limits unchanged.
     const longSuite = process.platform === 'darwin' || process.env.TAKT_SLOW_CI === '1';
     const deadline = Date.now() + (longSuite ? 1800000 : 300000);
-    const run = async (files, concurrency) => {
+    // macOS renders 93 sticker screenshots and dozens of independent browser
+    // contexts in these suites. Run them without competing with four browsers.
+    const heavy = new Set(process.platform === 'darwin' ? [
+      'tests/test_admin_client.mjs', 'tests/test_hots_packs_client.mjs',
+      'tests/test_long_names_client.mjs', 'tests/test_theme_geometry_client.mjs',
+    ] : []);
+    const run = async (files, concurrency, extended = false) => {
       if (!files.length) return;
       const timeout = deadline - Date.now();
       if (timeout <= 0) throw new Error('Client regression deadline reached');
-      await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=' + concurrency, process.env.TAKT_SLOW_CI === '1' ? '--test-timeout=600000' : '--test-timeout=180000', ...files], {
+      await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=' + concurrency, extended || process.env.TAKT_SLOW_CI === '1' ? '--test-timeout=600000' : '--test-timeout=180000', ...files], {
         cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout, killSignal: 'SIGKILL', windowsHide: true,
       });
     };
     await run(tests.filter(file => timings.has(file)), 1);
     console.log('Isolated client timing checks passed. Running remaining client tests.');
-    await run(tests.filter(file => !timings.has(file)), 4);
+    await run(tests.filter(file => heavy.has(file)), 2, true);
+    await run(tests.filter(file => !timings.has(file) && !heavy.has(file)), 4);
   } catch (error) {
     // Let the parent await its other checks. Keep the failing test in the CI log.
     // CI can truncate a large TAP dump before later failures appear.

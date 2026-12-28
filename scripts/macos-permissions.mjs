@@ -8,20 +8,41 @@ import { randomUUID } from 'node:crypto';
 const regular = path => lstatSync(path, {throwIfNoEntry:false})?.isFile();
 const localDir = path => existsSync(path) && realpathSync(path) === path;
 
-function missingManifest(output, unit) {
+// Cargo may record /var/... while the caller passes /private/var/...
+// Resolve only the target root. The unit layout below it must match exactly,
+// even when the entire out directory has gone missing.
+function matchesOut(dir, root, profile, name) {
+  const target = resolve(dir, '../../../..');
+  if (dir !== join(target, profile, 'build', name, 'out')) return false;
+  try {
+    return target === root || realpathSync(target) === root;
+  } catch {
+    return false;
+  }
+}
+
+function missingManifest(output, root, profile, name) {
+  const out = join(root, profile, 'build', name, 'out');
   for (const line of output.split(/\r?\n/)) {
     const match = /^cargo:{1,2}core(?::[\w-]+)?__CORE_PLUGIN___PERMISSION_FILES_PATH=(.+)$/.exec(line);
     if (!match) continue;
-    const manifest = match[1];
-    if (dirname(manifest) !== join(unit, 'out') ||
-        !/^tauri-core(?:-[\w-]+)?-permission-files$/.test(basename(manifest))) continue;
-    if (!regular(manifest)) return basename(manifest);
+    const recordedOut = dirname(match[1]);
+    const file = basename(match[1]);
+    if (!/^tauri-core(?:-[\w-]+)?-permission-files$/.test(file) ||
+        !matchesOut(recordedOut, root, profile, name)) continue;
+    const manifest = join(out, file);
+    if (!regular(manifest)) return file;
     try {
       const entries = JSON.parse(readFileSync(manifest, 'utf8'));
-      if (!Array.isArray(entries) || entries.some(path => typeof path !== 'string' ||
-          !resolve(path).startsWith(join(unit, 'out') + sep) || !regular(path))) return basename(manifest);
+      if (!Array.isArray(entries)) return file;
+      for (const path of entries) {
+        if (typeof path !== 'string') return file;
+        const absolute = resolve(path);
+        const child = absolute.startsWith(recordedOut + sep) ? out + absolute.slice(recordedOut.length) : absolute;
+        if (!child.startsWith(out + sep) || !localDir(dirname(child)) || !regular(child)) return file;
+      }
     } catch {
-      return basename(manifest);
+      return file;
     }
   }
 }
@@ -43,7 +64,7 @@ export function checkTauriPermissions(target, repair = false) {
       const marker = join(fingerprint, 'run-build-script-build-script-build');
       if (!localDir(unit) || !localDir(fingerprint) || !regular(marker) || !regular(output)) continue;
       if (lstatSync(join(unit, 'out'), {throwIfNoEntry:false})?.isSymbolicLink()) continue;
-      const file = missingManifest(readFileSync(output, 'utf8'), unit);
+      const file = missingManifest(readFileSync(output, 'utf8'), root, profile, name);
       if (!file) continue;
       issues.push({profile, name, file});
       if (repair) renameSync(marker, marker + '.before-repair-' + randomUUID());

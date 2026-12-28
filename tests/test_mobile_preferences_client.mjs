@@ -102,6 +102,8 @@ test('settings pages, authentication and update fit phone, keyboard and desktop'
   assert.equal(await dialog.locator('.settings-shell [data-action=account-security]').isVisible(),true);
   await page.evaluate(()=>{commands['close-settings']();commands.settings();});
   await page.setViewportSize({width:1280,height:800});
+  // The media query changes before the settings navigation moves to the rail.
+  await dialog.locator('.settings-shell[data-wide][data-page="appearance"]').waitFor({timeout:1500});
   assert.ok(await dialog.locator('.settings-nav').isVisible());
   assert.ok(await dialog.locator('.appearance-scope').isVisible());
   assert.ok(await fitsExample());

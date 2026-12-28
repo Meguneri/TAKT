@@ -77,9 +77,20 @@ test('short direct and group messages, edit hint and keyboard menus fit narrow a
       const pos=await rows.first().locator('.message-body').boundingBox();
       const point={x:pos.x+4,y:pos.y+6};
       const touch=(type,points)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+      // Keep driver latency out of the long-press interval on busy runners.
+      const now=new Date('2026-01-01T00:00:00Z');
+      await page.clock.install({time:now});
+      await page.clock.pauseAt(new Date(now.getTime()+60000));
+      await page.evaluate(()=>{
+        window.dragDelivered=false;
+        document.addEventListener('pointermove',event=>{
+          if(event.pointerType==='touch') window.dragDelivered=true;
+        },{once:true});
+      });
       await touch('touchStart',[point]);
       await touch('touchMove',[{x:point.x+35,y:point.y}]);
-      await page.waitForTimeout(550);
+      await page.waitForFunction(()=>window.dragDelivered,null,{timeout:2000});
+      await page.clock.runFor(550);
       await touch('touchEnd',[]);
       assert.ok(await page.locator('.message-menu').isHidden());
       await page.evaluate(()=>{
@@ -87,8 +98,9 @@ test('short direct and group messages, edit hint and keyboard menus fit narrow a
         document.addEventListener('click',()=>window.holdClicks++);
       });
       await touch('touchStart',[point]);
-      await page.waitForTimeout(680);
+      await page.clock.runFor(680);
       await touch('touchEnd',[]);
+      await page.clock.resume();
       await page.waitForTimeout(200);
       assert.ok(await page.locator('.message-menu').isVisible(),'holding a message must keep its menu open after release');
       assert.equal(await page.evaluate(()=>window.holdClicks),0,'lifting a finger must not activate the action now under it');

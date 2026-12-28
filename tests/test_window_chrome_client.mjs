@@ -1,3 +1,4 @@
+import {setAppearanceMedia} from '../scripts/audit-appearance-media.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -229,6 +230,7 @@ test('Windows controls share one glass capsule with independent highlights and f
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1100, height:700}, reducedMotion:'reduce'});
+  await setAppearanceMedia(page, {reducedMotion:'reduce'});
   const bar = pageHtml.match(/<div class="windows-titlebar"[\s\S]+?<\/div>\s*<\/div>/)[0];
   await page.setContent(`<html data-app-shell="native" data-native-platform="windows" data-theme="dark"><style>${css}</style>${bar}</html>`);
   const group = page.locator('.windows-window-controls');

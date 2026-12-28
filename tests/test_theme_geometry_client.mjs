@@ -1,3 +1,4 @@
+import {setAppearanceMedia} from '../scripts/audit-appearance-media.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -17,6 +18,7 @@ test('theme changes preserve Aestryon panel, navigation and list geometry', asyn
     await t.test(platform + width, async t => {
       const phone = platform === 'android';
       const page = await browser.newPage({viewport:{width,height},hasTouch:phone,reducedMotion:'reduce'});
+      await setAppearanceMedia(page, {reducedMotion:'reduce'});
       t.after(() => page.close());
       await page.setContent(`<!doctype html><html data-app-shell="native" data-native-platform="${platform}"
         data-mobile-wallpaper="akali" data-desktop-wallpaper="akali"
@@ -153,6 +155,7 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
   for (const [platform,width,height] of [['android',390,844],['windows',1440,900]]) {
     const mobile = platform === 'android';
     const page = await browser.newPage({viewport:{width,height},hasTouch:mobile,reducedMotion:'reduce'});
+    await setAppearanceMedia(page, {reducedMotion:'reduce'});
     await page.setContent(`<!doctype html><html data-app-shell="native" data-native-platform="${platform}"
       data-mobile-wallpaper="akali" data-desktop-wallpaper="akali"
       style="--takt-native-safe-top:34px;--takt-native-safe-bottom:16px">
@@ -218,6 +221,7 @@ test('desktop history avoids blur on flat bubbles and hidden actions, retains fr
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await setAppearanceMedia(page, {reducedMotion:'reduce'});
   await page.setContent(`<html data-theme="dark" class="has-glass-fog"><style>${css}</style>
     <div class="messenger-app"><div class="message-area"><time class="date-divider">Сегодня</time>
     <article class="message-row outgoing"><div class="message-bubble">Текст
@@ -238,6 +242,7 @@ test('scrolling does not repaint the glass highlight on every bubble passing und
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await setAppearanceMedia(page, {reducedMotion:'no-preference'});
   await page.setContent('<div id="messenger-app"><div class="app-shell"><div class="message-area"><div class="message-row"><div class="message-bubble">Привет</div></div></div></div></div>');
   await page.addScriptTag({content: read('static/js/glass-pointer.js')});
   const light = await page.evaluate(async () => {
@@ -260,6 +265,7 @@ test('desktop list hover stays aligned while scrolling over the Aurora backgroun
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await setAppearanceMedia(page, {reducedMotion:'no-preference'});
   await page.setContent(`<html class="has-glass-fog" data-theme="dark" data-theme-variant="aurora"><style>${css}</style>
     <div class="messenger-app"><div class="app-shell"><div class="glass-fog"></div><div class="list-panel">
     <div class="inbox-list"><div class="view-card">Чат</div></div></div></div></div></html>`);

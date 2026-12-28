@@ -12,6 +12,7 @@ test('feedback discloses the outgoing fields and sends a sanitized screenshot on
   try {
     for (const width of [360, 1250]) {
       const page = await browser.newPage({viewport:{width,height:800}});
+      page.setDefaultTimeout(10000);
       await page.setContent('<html data-shell-version="0.8.204" data-native-platform="android"><main></main></html>');
       for (const css of ['messenger','account-security']) await page.addStyleTag({content:read('static/css/'+css+'.css')});
       await page.addScriptTag({content:read('static/js/account-security.js')});
@@ -62,6 +63,7 @@ test('console escapes untrusted text, filters and keeps CSRF on notes', async ()
   const browser = await launch();
   try {
     const page = await browser.newPage({viewport:{width:360,height:800}});
+    page.setDefaultTimeout(10000);
     const edits = [];
     await page.route('https://test.invalid/**', async route => {
       const req = route.request(), url = new URL(req.url());
@@ -97,6 +99,7 @@ test('console notifies about every new registration and hides private data on ac
   const browser = await launch();
   try {
     const page = await browser.newPage({viewport:{width:360,height:800}});
+    page.setDefaultTimeout(10000);
     let account = 1;
     const registrations = [];
     await page.addInitScript(() => {
