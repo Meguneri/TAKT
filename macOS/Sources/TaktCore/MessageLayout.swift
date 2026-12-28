@@ -1,5 +1,22 @@
 import Foundation
 
+/// Logical points, matching the macOS breakpoints and drag limits of the
+/// desktop client. Keep the preferred width intact when the window shrinks.
+public struct DesktopSplit:Sendable {
+    public let rail,initial,maximum:CGFloat
+    public init(size:CGSize) {
+        let wide = size.width >= 1800 && size.height >= 900
+        let narrow = size.width <= 1180
+        rail = wide ? 100 : 88
+        initial = wide ? min(420,max(340,size.width*0.165)) : (narrow ? 268 : 304)
+        let minimumChat:CGFloat = wide ? 720 : (narrow ? 400 : 500)
+        maximum = max(240,min(560,(size.width-rail-minimumChat).rounded(.down)))
+    }
+    public func width(preferred:CGFloat?) -> CGFloat {
+        min(maximum,max(240,preferred ?? initial)).rounded()
+    }
+}
+
 /// Geometry changes each frame. Publish only transitions that affect the
 /// visible marks, read receipts, page boundaries or the jump-to-latest button.
 public struct MessageViewport:Equatable,Sendable {

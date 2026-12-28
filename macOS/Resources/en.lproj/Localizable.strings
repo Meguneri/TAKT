@@ -640,6 +640,7 @@
 "Последние события" = "Recent events";
 "Послушать" = "Play";
 "Потеряна связь с сервером звонков" = "Lost connection to the call server";
+"Потяните границу. Двойной щелчок вернёт исходную ширину." = "Drag the divider to resize. Double-click to reset.";
 "Правее" = "Move right";
 "Правый клик или Control и клик" = "Right-click or Control-click";
 "Предыдущий фон" = "Previous background";
@@ -961,6 +962,7 @@
 "Черновик пока не сохранён. Проверьте место на диске." = "Draft hasn’t been saved yet. Check free disk space.";
 "Черновики, очередь, сообщения и сохранённые файлы останутся." = "Drafts, queue, messages and saved files will stay.";
 "Что произошло?" = "What happened?";
+"Ширина списка чатов" = "Chat list width";
 "Эвелинн · ALL OUT" = "Evelynn · ALL OUT";
 "Эвелинн · POP/STARS" = "Evelynn · POP/STARS";
 "Экспорт данных" = "Export data";

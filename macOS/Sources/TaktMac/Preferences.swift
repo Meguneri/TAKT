@@ -5,8 +5,9 @@ import TaktCore
 import UserNotifications
 
 struct TaktMark: View {
+    var size:CGFloat = 40
     var body: some View {
-        Image(nsImage:TaktIcon.icon("takt-mark") ?? NSApplication.shared.applicationIconImage)
+        Image(nsImage:TaktIcon.icon("takt-mark",size:size) ?? NSApplication.shared.applicationIconImage)
             .renderingMode(.original).resizable().scaledToFit().accessibilityLabel("Такт")
     }
 }

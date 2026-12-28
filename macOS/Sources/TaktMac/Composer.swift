@@ -357,7 +357,7 @@ private struct AttachmentOptions:View {
             }
         } label: {
             TaktIcon(symbol:"paperclip",size:19).frame(width:32,height:32)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .frame(width:32,height:32)
             .accessibilityLabel("Прикрепить файлы").help("Файлы и качество фотографий")
     }

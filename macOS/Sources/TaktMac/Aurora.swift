@@ -159,12 +159,26 @@ private final class AuroraRenderer:NSObject,@unchecked Sendable {
         }
         skyPass = try pipeline("fullScreen","skyColor",blend:false)
         starPass = try pipeline("twinkle","starColor",blend:true)
-        let loader = MTKTextureLoader(device:device)
         func texture(_ name:String) throws -> MTLTexture {
             let url = try asset(name)
             guard let source = CGImageSourceCreateWithURL(url as CFURL,nil),
-                  let image = CGImageSourceCreateImageAtIndex(source,0,nil) else { throw Failure.unavailable }
-            return try loader.newTexture(cgImage:image,options:[.SRGB:false,.generateMipmaps:false])
+                  let image = CGImageSourceCreateImageAtIndex(source,0,nil),
+                  let space = CGColorSpace(name:CGColorSpace.sRGB) else { throw Failure.unavailable }
+            // The forest compositing equation and the star pipeline both use
+            // premultiplied RGB. Normalize before filtering, including pixels
+            // with zero alpha. ImageIO input may have straight alpha.
+            let w = image.width, h = image.height
+            let flags = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            guard let context = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,
+                bytesPerRow:w*4,space:space,bitmapInfo:flags) else { throw Failure.unavailable }
+            context.setBlendMode(.copy)
+            context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:w,height:h,mipmapped:false)
+            desc.storageMode = .shared
+            desc.usage = .shaderRead
+            guard let result = device.makeTexture(descriptor:desc), let bytes = context.data else { throw Failure.unavailable }
+            result.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:bytes,bytesPerRow:context.bytesPerRow)
+            return result
         }
         base = try texture("aurora-sky.webp")
         forest = try texture("aurora-forest.webp")

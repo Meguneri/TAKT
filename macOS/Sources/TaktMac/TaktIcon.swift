@@ -30,21 +30,24 @@ struct TaktIcon:View {
     }()
     @MainActor private static var cache:[String:NSImage] = [:]
 
-    @MainActor static func icon(_ symbol:String) -> NSImage? {
+    @MainActor static func icon(_ symbol:String,size:CGFloat) -> NSImage? {
         let name = web[symbol] ?? symbol
-        if let cached = cache[name] { return cached }
+        // An AppKit menu can use the NSImage intrinsic size while ignoring
+        // the SwiftUI label's frame. 128 is the atlas resolution in pixels.
+        let key = "\(name)-\(size)"
+        if let cached = cache[key] { return cached }
         guard let i = index[name] else { return nil }
         let rect = CGRect(x:(i%8)*128,y:(i/8)*128,width:128,height:128)
         guard let tile = sheet?.cropping(to:rect) else { return nil }
-        let image = NSImage(cgImage:tile,size:NSSize(width:128,height:128))
+        let image = NSImage(cgImage:tile,size:NSSize(width:size,height:size))
         image.isTemplate = name != "takt-mark"
-        cache[name] = image
+        cache[key] = image
         return image
     }
 
     var body:some View {
         Group {
-            if let image = Self.icon(symbol) {
+            if let image = Self.icon(symbol,size:size) {
                 Image(nsImage:image).renderingMode(symbol == "takt-mark" ? .original : .template)
                     .resizable().interpolation(.high).scaledToFit()
             } else {

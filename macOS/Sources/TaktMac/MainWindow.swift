@@ -136,22 +136,51 @@ private struct ToolbarGlyph:View {
     }
 }
 
+private struct SidebarGrip:NSViewRepresentable {
+    final class Handle:NSView {
+        override func resetCursorRects() { addCursorRect(bounds,cursor:.resizeLeftRight) }
+    }
+    func makeNSView(context:Context) -> Handle { Handle() }
+    func updateNSView(_ view:Handle,context:Context) {}
+}
+
 struct MainWindow:View {
     @ObservedObject var client:MacClient
     @EnvironmentObject var app:AppState
+    @AppStorage("takt.chat-list-width.v1") private var preferredWidth = 0.0
+    @GestureState private var change:CGFloat = 0
+
+    private func grip(_ layout:DesktopSplit,_ start:CGFloat,_ width:CGFloat) -> some View {
+        SidebarGrip().frame(width:9)
+            .overlay(client.palette.outline.frame(width:1))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:2,coordinateSpace:.global)
+                .updating($change) { value,state,_ in state = value.translation.width }
+                .onEnded { value in preferredWidth = Double(layout.width(preferred:start+value.translation.width)) })
+            .onTapGesture(count:2) { preferredWidth = 0 }
+            .accessibilityLabel("Ширина списка чатов")
+            .accessibilityValue(Text(verbatim:String(Int(width))))
+            .accessibilityAdjustableAction { direction in
+                preferredWidth = Double(layout.width(preferred:width + (direction == .increment ? 10 : -10)))
+            }
+            .help("Потяните границу. Двойной щелчок вернёт исходную ширину.")
+    }
     var body:some View {
         let palette = client.palette
         GeometryReader { window in
+            let layout = DesktopSplit(size:window.size)
+            let start = layout.width(preferred:(240...560).contains(preferredWidth) ? CGFloat(preferredWidth) : nil)
+            let width = layout.width(preferred:start+change)
             HStack(spacing:0) {
-                NavigationRail().frame(width:88)
+                NavigationRail().frame(width:layout.rail).clipped()
                     .background(palette.canvas.opacity(0.46))
                     .overlay(alignment:.trailing) { palette.outline.frame(width:1) }
-                HSplitView {
-                    Sidebar().id("\(client.account.id)-\(client.generation)")
-                        .frame(minWidth:window.size.width < 900 ? 248 : 276,idealWidth:window.size.width <= 1180 ? 276 : 304,maxWidth:420)
-                        .background(palette.canvas.opacity(palette.base.light ? 0.94 : (client.settings.theme == "cosmos" ? 0.72 : 0.38)))
-                    ConversationPane(window:window.size).frame(minWidth:window.size.width < 900 ? 462 : 500,maxWidth:.infinity,maxHeight:.infinity)
-                }
+                Sidebar().id("\(client.account.id)-\(client.generation)")
+                    .frame(width:width).clipped()
+                    .background(palette.canvas.opacity(palette.base.light ? 0.94 : (client.settings.theme == "cosmos" ? 0.72 : 0.38)))
+                ConversationPane(window:window.size).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }.overlay(alignment:.leading) {
+                grip(layout,start,width).offset(x:layout.rail+width-4.5)
             }
         }.background { TaktBackdrop() }.ignoresSafeArea(.container,edges:.top)
         .foregroundStyle(palette.ink)
@@ -264,7 +293,7 @@ private struct NavigationRail:View {
                 TaktIcon(symbol:themeIcon,size:25).frame(width:40,height:40)
                     .background(p.panel,in:RoundedRectangle(cornerRadius:12))
                     .overlay(RoundedRectangle(cornerRadius:12).stroke(p.outline))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(width:40,height:40)
                 .accessibilityLabel("Тема").help("Тема")
             Button { client.panel = .settings(.account) } label: {
                 Portrait(row:client.account,size:40,online:true)
@@ -280,12 +309,12 @@ private struct NavigationRail:View {
             VStack(spacing:9) {
                 Menu { links } label: {
                     VStack(spacing:2) {
-                        TaktMark().frame(width:compact ? 30 : 40,height:compact ? 30 : 40)
+                        TaktMark(size:compact ? 30 : 40).frame(width:compact ? 30 : 40,height:compact ? 30 : 40)
                         Text("Такт").font(.takt(size:12.5,weight:.bold))
                     }.frame(width:66,height:compact ? 56 : 66)
                         .background(p.panel.opacity(0.62),in:RoundedRectangle(cornerRadius:19))
                         .overlay(RoundedRectangle(cornerRadius:19).stroke(p.outline))
-                }.buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(width:66,height:compact ? 56 : 66)
                     .accessibilityLabel("Настройки").help("Настройки")
                 destinations(compact,p)
                 Spacer(minLength:2)
@@ -378,7 +407,7 @@ private struct Sidebar:View {
                     Text(tab.name).font(.takt(size:21,weight:.bold)).lineLimit(1).minimumScaleFactor(0.76)
                     if unread { Image(systemName:"line.3.horizontal.decrease.circle.fill").foregroundStyle(p.primary) }
                 }
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:false,vertical:true)
+            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(p.ink)
                 .frame(maxWidth:.infinity,alignment:.leading)
             ToolbarGlyph(icon:"tray",title:ui("Входящие"),selected:tab == .inbox) {
                 client.destination = tab == .inbox ? .chats : .inbox
@@ -701,7 +730,7 @@ private struct ConversationTop:View {
                 TaktIcon(symbol:"ellipsis",size:19).frame(width:32,height:32)
                     .foregroundStyle(p.muted).background(p.canvas.opacity(0.35),in:shape)
                     .overlay(shape.stroke(p.outline))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Действия с чатом")
+            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(width:32,height:32).help("Действия с чатом")
                 .accessibilityLabel("Действия с чатом")
         }.fixedSize()
     }

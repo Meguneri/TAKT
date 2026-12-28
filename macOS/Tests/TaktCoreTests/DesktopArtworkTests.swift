@@ -2,6 +2,21 @@ import XCTest
 @testable import TaktCore
 
 final class DesktopArtworkTests:XCTestCase {
+    func testDesktopSplitMatchesMacStylesAndKeepsRoomForTheChat() {
+        let desktop = DesktopSplit(size:CGSize(width:1464,height:851))
+        XCTAssertEqual(desktop.rail,88)
+        XCTAssertEqual(desktop.width(preferred:nil),304)
+        XCTAssertEqual(desktop.width(preferred:412),412)
+        XCTAssertEqual(desktop.width(preferred:590),560)
+        XCTAssertEqual(desktop.width(preferred:0),240)
+        let small = DesktopSplit(size:CGSize(width:860,height:560))
+        XCTAssertEqual(small.width(preferred:nil),268)
+        XCTAssertEqual(small.width(preferred:560),372)
+        let wide = DesktopSplit(size:CGSize(width:2560,height:1440))
+        XCTAssertEqual(wide.rail,100)
+        XCTAssertEqual(wide.width(preferred:nil),420)
+        XCTAssertEqual(DesktopSplit(size:CGSize(width:1800,height:900)).width(preferred:nil),340)
+    }
     func testPreserveExistingImagesAndDesktopOrder() {
         XCTAssertEqual(DesktopArtwork.allCases.map(\.rawValue),[2,7,1,5,4,0,6,8,3,9])
         XCTAssertEqual(DesktopArtwork.allCases.map(\.key),[
