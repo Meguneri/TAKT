@@ -9,7 +9,8 @@ CHECK = SOURCE.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
 
 @pytest.mark.parametrize('stage,free_mib,passes', [
     ('before-backup', 1400, False), ('before-backup', 7000, True),
-    ('before-switch', 100, False), ('before-switch', 800, True),
+    ('before-switch', 100, False), ('before-switch', 800, False),
+    ('before-switch', 5008, False), ('before-switch', 5009, True),
 ])
 def test_capacity_uses_application_available_blocks(stage, free_mib, passes):
     stats = SimpleNamespace(f_bavail=free_mib*256, f_frsize=4096, f_bfree=99999999)
@@ -23,6 +24,39 @@ def test_capacity_uses_application_available_blocks(stage, free_mib, passes):
 def test_capacity_checks_precede_backup_and_switch():
     assert SOURCE.index('check_space before-backup') < SOURCE.index('scripts/takt-data.py backup')
     assert SOURCE.index('docker-compose.vps.yml build') < SOURCE.index('check_space before-switch') < SOURCE.index('docker-compose.vps.yml up -d --no-build')
+
+
+@pytest.mark.parametrize("wal_mib", [0, 55])
+def test_backup_and_switch_keep_the_same_reserve_after_the_build(tmp_path, monkeypatch, wal_mib):
+    size = 1024**2
+    files = {"takt.sqlite3": 281 * size}
+    if wal_mib:
+        files["takt.sqlite3-wal"] = wal_mib * size
+    total = (281 + wal_mib) * size
+    free = SimpleNamespace(f_bavail=0, f_frsize=1)
+    image = tmp_path / "main"
+    image.write_bytes(b"image")
+    stat = Path.stat
+
+    def measure(path, *args, **kwargs):
+        if path.name in files:
+            return SimpleNamespace(st_size=files[path.name])
+        if path.name == "takt.sqlite3-wal":
+            raise FileNotFoundError
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr("os.statvfs", lambda path: free, raising=False)
+    monkeypatch.setattr(Path, "stat", measure)
+    monkeypatch.setattr(Path, "rglob", lambda *args: [image])
+    remaining = (4096 + 512) * size + 2 * total
+    full = remaining + total + 5 + (total + 5) // 100 + 4096 + 64 * size
+    for stage, threshold in [("before-backup", full), ("before-switch", remaining)]:
+        monkeypatch.setattr(sys, "argv", ["check", stage])
+        free.f_bavail = threshold
+        with pytest.raises(SystemExit, match="Insufficient disk space"):
+            exec(CHECK, {})
+        free.f_bavail += 1
+        exec(CHECK, {})
 
 
 def test_server_archive_contains_every_docker_input_without_native_caches():

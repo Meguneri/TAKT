@@ -114,9 +114,6 @@ def report(paths):
     for vol in plan["volumes"]:
         items = vol["components"]
         need = vol["required"]
-        if "backup" in items:
-            # Archive plus migration snapshot and journal (3 DBs), plus 512 MiB.
-            need += max(0, plan["full_snapshot_bytes"] + 512*MIB - items["backup"])
         free = vol["available"]
         volumes.append(dict(roles=list(items), free_mib=free//MIB, reserve_mib=vol["reserve"]//MIB,
                             need_mib=(need+MIB-1)//MIB, ok=free > need))

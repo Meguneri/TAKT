@@ -113,13 +113,27 @@ check_space() {
 import os, sys
 from pathlib import Path
 stage = sys.argv[1]
+if stage not in ('before-backup', 'before-switch'):
+    raise SystemExit('Unknown capacity check stage')
+MIB = 1024**2
 db_bytes = Path('/data/takt.sqlite3').stat().st_size
-available = os.statvfs('/data').f_bavail * os.statvfs('/data').f_frsize
-required = 2 * db_bytes + 512 * 1024**2
+try:
+    db_bytes += Path('/data/takt.sqlite3-wal').stat().st_size
+except FileNotFoundError:
+    pass
+# Match vps_storage.capacity even if the image build consumed extra space.
+required = (4096 + 512) * MIB + 2 * db_bytes
 if stage == 'before-backup':
-    required += sum(p.stat().st_size for p in Path('/data/uploads').rglob('*') if p.is_file()) + 4 * 1024**3
+    count = payload = 0
+    for item in Path('/data/uploads').rglob('*'):
+        if item.is_file():
+            count += 1
+            payload += item.stat().st_size
+    required += db_bytes + payload + (payload + db_bytes) // 100 + count * 4096 + 64 * MIB
+stats = os.statvfs('/data')
+available = stats.f_bavail * stats.f_frsize
 print(f'TAKT_DEPLOY_SPACE stage={stage} available={available} required={required}', flush=True)
-if available < required:
+if available <= required:
     raise SystemExit('Insufficient disk space; existing application remains running. No files deleted.')
 PY
 }

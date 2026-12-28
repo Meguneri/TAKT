@@ -316,8 +316,9 @@ def capacity(inventory, args, roots):
         check(args.package_bytes > 0, "missing_package_size")
     if profile == "server":
         check(args.source_bytes > 0, "missing_source_size")
-        # Same minimum as deploy-vps.ps1, plus room for snapshot verification.
-        allocate("backup", data, max(snapshot, 2 * db + payload + 512 * MIB), 4 * GIB)
+        # Keep the 512 MiB deployment allowance in addition to the full
+        # verified snapshot. Use the same budget as the in-container gate.
+        allocate("backup", data, snapshot + 512 * MIB, 4 * GIB)
         allocate("release", releases, args.source_bytes + 64 * MIB, floor)
         # In the container, /tmp lives on Docker's filesystem. Two verification
         # databases can coexist there even if the data volume has its own device.

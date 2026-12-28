@@ -175,6 +175,7 @@ def test_capacity_shared_and_independent_devices_use_f_bavail_and_aggregate_peak
     assert report["full_snapshot_bytes"] > 6 * GIB
     assert len(report["volumes"]) == 1
     volume = report["volumes"][0]
+    assert volume["components"]["backup"] == report["full_snapshot_bytes"] + 512 * MIB
     assert volume["available"] == 11 * GIB and not volume["ok"] and volume["reserve"] == 4 * GIB
     assert volume["required"] == 4 * GIB + sum(volume["components"].values())
     common.free = 20 * GIB
