@@ -16,11 +16,17 @@ def test_offline_shell_only_opts_in_anonymous_template(tmp_path):
     assert f'data-release="{version}"' in page.text
     assert page.data == browser.get("/").data
     assert "Set-Cookie" not in page.headers
+    probe = browser.head(shell)
+    assert probe.data == b""
+    assert probe.headers["X-Takt-Offline-Shell"] == version
+    assert probe.headers["Cache-Control"] == "public, no-cache"
+    assert "Set-Cookie" not in probe.headers
     for private in [browser.get("/"), browser.get("/messenger"), browser.get("/?source=installed"),
                     browser.get(shell, headers={"Authorization": "fixture"})]:
         assert "X-Takt-Offline-Shell" not in private.headers
         assert private.headers["Cache-Control"] == "no-store"
     demo_login(browser)
+    assert "X-Takt-Offline-Shell" not in browser.head(shell).headers
     for path in (shell, "/api/session", "/api/state"):
         response = browser.get(path)
         assert "X-Takt-Offline-Shell" not in response.headers

@@ -45,11 +45,12 @@ async function stop() {
   await once(server,'exit');
 }
 const release = async step => assert.ok((await fetch(base+'/__audit/pwa/'+step,{method:'POST'})).ok);
+const shellRequests = () => fetch(base+'/__audit/pwa/shell').then(r=>r.json());
 const registrations = () => fetch(base+'/__audit/pwa').then(r=>r.json());
 const device = 'takt-pwa-browser-0123456789';
 const chat = '.view-card[data-chat-id="1"]';
 const editor = '[data-message-input]';
-let browser, page;
+let context, page;
 const errors = [];
 const action = name => page.locator('[data-action="'+name+'"]').first().evaluate(button=>button.click());
 // This Playwright version tests a predicate before awaiting its result, so
@@ -78,8 +79,32 @@ async function waitForStoredState(page, expected) {
   assert.fail('Expected ' + JSON.stringify(expected) + ', observed ' + JSON.stringify(actual));
 }
 const waitForOwner = (page, owner) => waitForStoredState(page, {owner});
-const waitForRelease = (page, version, shell = version) =>
-  waitForStoredState(page, {controller:version, active:version, status:'activated', shell});
+const waitForRelease = (page, version) => waitForStoredState(page, {
+  controller:version, active:version, status:'activated', shell:version, installing:null, waiting:null,
+});
+const shellEntries = page => page.evaluate(async()=>{
+  const cache=await caches.open('takt-public-shell-v1');
+  return (await cache.keys()).map(entry=>entry.url).sort();
+});
+async function checkChat(page, version, draft) {
+  await page.waitForFunction(value=>document.querySelector('#messenger-app')?.dataset.release===value
+    && document.documentElement.dataset.auditScript===value
+    && getComputedStyle(document.documentElement).getPropertyValue('--takt-audit-style').trim()===value,version);
+  await page.locator(chat).waitFor({state:'attached'});
+  if (!await page.locator(editor).isVisible()) await page.locator(chat).click();
+  if (draft!==undefined) await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
+  await page.locator(editor).waitFor();
+}
+async function acceptUpdate(page, width, draft, previous, version) {
+  await page.waitForFunction(()=>Boolean(document.querySelector('[data-update-banner]:not([hidden])')));
+  assert.equal(await page.locator(editor).evaluate(input=>input.value),draft);
+  assert.equal(await page.locator('#messenger-app').getAttribute('data-release'),previous);
+  // The existing mobile design reserves the update strip for the chat list.
+  if (width<800) await page.locator('[data-action="mobile-back"]').click();
+  await page.locator('[data-action="reload-app"]:visible').first().click();
+  await checkChat(page,version,draft);
+  await waitForRelease(page,version);
+}
 async function switchThroughMenu(page, width) {
   const firstDraft = await page.locator(editor).evaluate(element => element.value);
   assert.ok(firstDraft);
@@ -93,9 +118,15 @@ async function switchThroughMenu(page, width) {
       await page.locator('[data-profile-popover] [data-action="switch-account"]').click();
     }
     await page.locator('[data-cancel-account-switch]').waitFor();
+    // Wait for the menu's deferred focus before filling the second field.
+    await page.locator('[data-auth-form] [name="username"]:focus').waitFor();
     await page.locator('[data-auth-form] [name="username"]').fill(username);
     await page.locator('[data-auth-form] [name="password"]').fill('demo12345');
-    await page.locator('[data-auth-submit]').click();
+    const [login] = await Promise.all([
+      page.waitForResponse(base+'/api/auth/login'),
+      page.locator('[data-auth-submit]').click(),
+    ]);
+    assert.equal(login.status(),200);
     await waitForOwner(page,id);
     await page.waitForFunction(id=>localStorage.getItem('takt.startup.account.v1')===String(id), id);
     await page.locator(chat).click();
@@ -153,7 +184,8 @@ async function pushAndSwitch(context, page) {
   assert.ok(registrationId);
   const deliver = user => cdp.send('ServiceWorker.deliverPushMessage', {origin:base,registrationId,
     data:JSON.stringify({type:'message',user_id:user,chat_id:1,message_id:401,force_show:true,title:'Fixture '+user,body:'Receiver '+user})});
-  const worker = context.serviceWorkers().find(w => w.url().endsWith('v=qa-second'));
+  const controller = await page.evaluate(()=>navigator.serviceWorker.controller.scriptURL);
+  const worker = context.serviceWorkers().find(w => w.url()===controller);
   assert.ok(worker);
   await worker.evaluate(()=>{
     // Some headless notification centres dismiss alerts immediately. Observe
@@ -243,40 +275,53 @@ async function pushAndSwitch(context, page) {
   assert.equal(await page.locator(chat).count(),0);
   console.log('Verified local push, failed and completed logout/switch, opt-out, older API and signed-out offline reload');
 }
+async function openBrowser(width) {
+  context = await chromium.launchPersistentContext(join(dir,'profile-'+width), {
+    executablePath:resolveAuditBrowser(),headless:true,
+    viewport:{width,height:800},isMobile:width<800,hasTouch:width<800,
+    args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+  });
+  context.setDefaultTimeout(15000);
+  await context.route('**/*',route=>new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+  await context.grantPermissions(['notifications'],{origin:base});
+  await context.addInitScript(device=>{
+    localStorage.setItem('takt.device.id',device);
+    // Keep PushManager itself off the network. Subscription storage, session
+    // cookies, server registration, SW activation and fetches remain real.
+    const subscription = () => {
+      const endpoint = localStorage.getItem('fixture.endpoint');
+      return endpoint ? {endpoint,options:{applicationServerKey:new Uint8Array([1,2,3,4]).buffer},
+        toJSON:()=>({endpoint,keys:{p256dh:'F'.repeat(88),auth:'A'.repeat(23)}}),
+        unsubscribe:async()=>{localStorage.removeItem('fixture.endpoint');return true;}} : null;
+    };
+    const manager = {getSubscription:async()=>subscription(),subscribe:async()=>{
+      localStorage.setItem('fixture.endpoint','https://fcm.googleapis.com/fcm/send/isolated-'+device);
+      return subscription();
+    }};
+    Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{get:()=>manager});
+  },device);
+  page = context.pages()[0] || await context.newPage();
+  page.on('pageerror',err=>errors.push(err.message.slice(0,140)));
+}
 try {
   await start();
-  browser = await chromium.launch({executablePath:resolveAuditBrowser(),headless:true,
-    args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for (const width of [1280,390]) {
-    await release('first');
-    const context = await browser.newContext({viewport:{width,height:800},isMobile:width<800,hasTouch:width<800});
-    context.setDefaultTimeout(15000);
-    await context.route('**/*',route=>new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-    await context.grantPermissions(['notifications'],{origin:base});
-    await context.addInitScript(device=>{
-      localStorage.setItem('takt.device.id',device);
-      // Keep PushManager itself off the network. Subscription storage, session
-      // cookies, server registration, SW activation and fetches remain real.
-      const subscription = () => {
-        const endpoint = localStorage.getItem('fixture.endpoint');
-        return endpoint ? {endpoint,options:{applicationServerKey:new Uint8Array([1,2,3,4]).buffer},
-          toJSON:()=>({endpoint,keys:{p256dh:'F'.repeat(88),auth:'A'.repeat(23)}}),
-          unsubscribe:async()=>{localStorage.removeItem('fixture.endpoint');return true;}} : null;
-      };
-      const manager = {getSubscription:async()=>subscription(),subscribe:async()=>{
-        localStorage.setItem('fixture.endpoint','https://fcm.googleapis.com/fcm/send/isolated-'+device);
-        return subscription();
-      }};
-      Object.defineProperty(ServiceWorkerRegistration.prototype,'pushManager',{get:()=>manager});
-    },device);
+    await release('initial');
+    await openBrowser(width);
     const login = await context.request.post(base+'/api/auth/demo',{headers:{'X-Takt-Device-Id':device}});
     assert.equal(login.status(),200);
-    page=await context.newPage();
-    page.on('pageerror',err=>errors.push(err.message.slice(0,140)));
     await page.goto(base+'/?source=installed',{waitUntil:'domcontentloaded'});
     await page.locator(chat).click();
     await page.waitForFunction(()=>localStorage.getItem('takt.startup.account.v1')==='1');
+    await waitForStoredState(page,{controller:'qa-first',active:'qa-first',status:'activated',shell:undefined});
+    assert.deepEqual(await shellRequests(),{templates:1,errors:1});
+    await release('first');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await waitForRelease(page,'qa-first');
+    assert.deepEqual(await shellRequests(),{templates:2,errors:1});
+    // A warm launch must not fetch the complete bundle again.
+    await page.reload({waitUntil:'domcontentloaded'});
+    await checkChat(page,'qa-first');
     const resources=await page.evaluate(async()=>{
       const shell=await caches.open('takt-public-shell-v1');
       const entries=(await shell.keys()).map(r=>r.url);
@@ -297,45 +342,51 @@ try {
       const status = await page.evaluate(async () => (await fetch('/static/qa-delayed.js?v=qa-first')).status);
       assert.equal(status,200);
     }
+    const legacy = width===1280 ? 'legacy' : 'legacy405';
+    await release(legacy);
+    await Promise.all([
+      page.waitForResponse(r=>r.url().startsWith(base+'/api/version?t=') && r.status()===(width===1280 ? 404 : 405)),
+      page.waitForResponse(r=>r.url()===base+'/api/session' && r.ok()),
+      page.evaluate(()=>window.dispatchEvent(new Event('online'))),
+    ]);
+    assert.deepEqual(await shellRequests(),{templates:2,errors:1});
+    await acceptUpdate(page,width,draft,'qa-first','qa-'+legacy);
     await release('second');
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-    const reload = page.locator('[data-action="reload-app"]:visible').first();
-    await page.waitForFunction(()=>Boolean(document.querySelector('[data-update-banner]:not([hidden])')));
-    assert.equal(await page.locator(editor).evaluate(input => input.value),draft);
-    // The existing mobile design reserves the update strip for the chat list.
-    if (width<800) await page.locator('[data-action="mobile-back"]').click();
-    await reload.waitFor();
-    assert.equal(await page.locator('#messenger-app').getAttribute('data-release'),'qa-first');
-    await reload.click();
-    await page.waitForFunction(()=>document.querySelector('#messenger-app')?.dataset.release==='qa-second');
-    if (width<800) await page.locator(chat).click();
-    await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
-    await page.locator(editor).waitFor();
+    await acceptUpdate(page,width,draft,'qa-'+legacy,'qa-second');
+    const before = await shellEntries(page);
+    assert.equal(before.length,resources.count);
+    await release('incomplete');
+    await page.evaluate(()=>navigator.serviceWorker.register('/service-worker.js?v=qa-incomplete',
+      {scope:'/',updateViaCache:'none'}).then(()=>true));
     await waitForRelease(page,'qa-second');
-    assert.equal(await page.locator(editor).evaluate(input => input.value),draft);
-    if (width===1280) {
-      await release('incomplete');
-      await page.evaluate(()=>navigator.serviceWorker.register('/service-worker.js?v=qa-incomplete',{scope:'/'}).then(()=>true));
-      await waitForRelease(page,'qa-incomplete','qa-second');
-      const changed=await page.evaluate(async()=>{
-        const cache=await caches.open('takt-public-shell-v1');
-        return (await cache.keys()).filter(r=>r.url.includes('qa-incomplete')).length;
-      });
-      assert.equal(changed,0);
-    }
+    assert.equal((await shellRequests()).errors,2);
+    assert.deepEqual(await shellEntries(page),before);
     // Page-level network emulation can leave worker fetches online.
     await stop();
     await context.setOffline(true);
     const offline = await page.reload({waitUntil:'domcontentloaded'});
     assert.equal(offline.headers()['x-takt-offline-shell'],'qa-second');
-    await page.locator(chat).waitFor({state:'attached'});
-    if (!await page.locator(editor).isVisible()) await page.locator(chat).click();
-    await page.waitForFunction(text=>document.querySelector('[data-message-input]')?.value===text,draft);
-    await start('qa-second');
+    await checkChat(page,'qa-second',draft);
+    // A real browser and backend restart, same profile, same release and
+    // worker URL. A repaired stylesheet must reach both the page and the cache.
+    await context.close();
+    await start('qa-incomplete');
+    await openBrowser(width);
+    await page.goto(base+'/?source=installed',{waitUntil:'domcontentloaded'});
+    await checkChat(page,'qa-incomplete',draft);
+    await waitForRelease(page,'qa-incomplete');
+    assert.deepEqual(await shellEntries(page),before.map(url=>url.replace('v=qa-second','v=qa-incomplete')));
+    await stop();
+    await context.setOffline(true);
+    const repaired = await page.reload({waitUntil:'domcontentloaded'});
+    assert.equal(repaired.headers()['x-takt-offline-shell'],'qa-incomplete');
+    await checkChat(page,'qa-incomplete',draft);
+    await start('qa-incomplete');
     await context.setOffline(false);
     await page.waitForFunction(()=>!document.querySelector('#messenger-app')?.classList.contains('is-connection-lost'));
     assert.deepEqual(errors,[]);
-    console.log('Verified',width,resources.count,'shell entries, visible chat, draft and offline recovery');
+    console.log('Verified',width,resources.count,'shell entries, old API, draft, incomplete rollout and JS/CSS after restart and offline');
     await switchThroughMenu(page,width);
     if (width===1280) await verifyReplacedCookie(context,page);
     if (width===390) await pushAndSwitch(context,page);
@@ -351,6 +402,6 @@ try {
   })).catch(()=>null));
   throw error;
 } finally {
-  await browser?.close();
+  await context?.close();
   await stop();
 }

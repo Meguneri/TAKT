@@ -19,6 +19,54 @@ test('release-specific cached script starts while network is stalled',async()=>{
  listeners.get('fetch')({request:new Request('https://example.test/static/js/messenger.js?v=release'),waitUntil(){},respondWith:p=>response=p});assert.equal(await response,cached);
 });
 
+test('a failed shell keeps the previous worker for retry but does not block first-time push', async()=>{
+  const source = readFileSync(new URL('../static/js/service-worker.js',import.meta.url),'utf8');
+  for (const active of [null,{}]) {
+    const handlers = {};
+    let skipped = false, installation;
+    vm.runInNewContext(source,{
+      URL, AbortController, setTimeout, clearTimeout,
+      self:{location:new URL('https://example.test/service-worker.js?v=new'),registration:{active},
+        addEventListener:(event,handler)=>{handlers[event]=handler;}, skipWaiting:()=>{skipped=true;}},
+      fetch:async()=>{throw new Error('disconnected');},
+    });
+    handlers.install({waitUntil:promise=>{installation=promise;}});
+    if (active) await assert.rejects(installation,/disconnected/);
+    else await installation;
+    assert.equal(skipped,!active);
+  }
+});
+
+test('offline shell repair shares a retry and skips warm, external and superseded requests', async()=>{
+  const source = readFileSync(new URL('../static/js/service-worker.js',import.meta.url),'utf8');
+  const location = new URL('https://example.test/service-worker.js?v=current');
+  const registration = {active:{scriptURL:location.href}};
+  const handlers = {};
+  let stored, checks=0, fetches=0;
+  vm.runInNewContext(source,{
+    URL, AbortController, setTimeout, clearTimeout,
+    self:{location,registration,addEventListener:(event,handler)=>{handlers[event]=handler;}},
+    caches:{match:async()=>{checks++;return stored;}},
+    fetch:async()=>{fetches++;return new Response(null,{status:503});},
+  });
+  const report = (release='current', url=location.origin) => {
+    let task;
+    handlers.message({data:{type:'takt-check-offline-shell',release},source:{url},waitUntil:p=>{task=p;}});
+    return task;
+  };
+  await report('older');
+  await report('current','https://other.test');
+  registration.installing = {};
+  await report();
+  registration.installing = null;
+  assert.equal(checks,0);
+  await Promise.all([report(),report()]);
+  assert.deepEqual([checks,fetches],[1,1]);
+  stored = new Response(null,{headers:{'X-Takt-Offline-Shell':'current'}});
+  await report();
+  assert.deepEqual([checks,fetches],[2,1]);
+});
+
 test('update gives immediate feedback and leaves database closure to navigation',async()=>{
  const source = readFileSync(new URL('../static/js/settings-commands.js', import.meta.url), 'utf8');
  const classes=new Set();const button={setAttribute(){}};let finish,reloads=0;const saving=new Promise(resolve=>finish=resolve);

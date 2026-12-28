@@ -294,8 +294,21 @@ window.TaktAppUpdateUI = ({
       const response = await fetch(`/api/version?t=${Date.now()}`, {
         cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
       });
-      if (!response.ok) return;
-      const data = await response.json();
+      let data;
+      if (response.ok) data = await response.json();
+      else if (response.status === 404 || response.status === 405) {
+        // An older API can share an origin with a newer web client. Only the
+        // explicit public shell identifies that release without a session.
+        const shell = await fetch('/?source=offline-shell', {
+          method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal,
+        });
+        const control = shell.headers.get('cache-control') || '';
+        const release = shell.headers.get('x-takt-offline-shell');
+        if (shell.status !== 200 || shell.redirected || !shell.headers.get('content-type')?.startsWith('text/html')
+            || !/\bpublic\b/i.test(control) || /\b(?:private|no-store)\b/i.test(control)
+            || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(release || '') || release === 'dev') return;
+        data = {release};
+      } else return;
       if (typeof data.release === 'string' && data.release && clientRelease !== 'dev'
           && webUpdateAvailable !== (data.release !== clientRelease)) {
         webUpdateAvailable = data.release !== clientRelease;
@@ -310,13 +323,21 @@ window.TaktAppUpdateUI = ({
     }
   };
 
+  const checkOfflineShell = () => {
+    if (clientRelease === 'dev' || document.documentElement?.dataset.appShell === 'native') return;
+    try {
+      window.navigator?.serviceWorker?.controller?.postMessage({type:'takt-check-offline-shell', release:clientRelease});
+    } catch { /* controller was replaced */ }
+  };
   const resumeWebUpdateChecks = () => { if (!document.hidden) void checkForUpdate(); };
   const resumeUpdateChecks = (event) => {
+    if (event?.type === 'online') checkOfflineShell();
     resumeWebUpdateChecks();
     checkNativeAppUpdate(false, event?.type);
   };
 
   const bindUpdateEvents = () => {
+    checkOfflineShell();
     window.addEventListener('takt-native-update', syncNativeUpdateUI);
     if (packagedAndroid) {
       nativeUpdateDialog.addEventListener('close', syncNativeUpdateUI);

@@ -4277,6 +4277,34 @@ test('version checks reveal both notices only for a new release and retry networ
   assert.ok(h.requests.every((request) => request.cache === 'no-store' && request.credentials === 'same-origin'));
 });
 
+test('legacy version checks trust only the explicit anonymous shell and reuse the check timeout', async () => {
+  const headers = {'X-Takt-Offline-Shell':'release-2', 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'public, no-cache'};
+  const h = updateHarness();
+  for (const status of [404,405]) {
+    h.useFetch((url)=>url.startsWith('/api/') ? {status} : new Response(null,{headers}));
+    await h.check();
+    assert.ok(h.banners.every(banner=>!banner.hidden));
+    const [version,shell] = h.requests.slice(-2);
+    assert.equal(shell.url,'/?source=offline-shell');
+    assert.equal(shell.method,'HEAD');
+    assert.equal(shell.credentials,'omit');
+    assert.equal(shell.cache,'no-store');
+    assert.equal(shell.redirect,'error');
+    assert.equal(shell.signal,version.signal);
+  }
+  for (const override of [{'Content-Type':'application/json'}, {'Cache-Control':'private'}, {'X-Takt-Offline-Shell':''}]) {
+    h.useFetch(url=>url.startsWith('/api/') ? {status:404} : new Response(null,{
+      headers:{...headers,'X-Takt-Offline-Shell':'current',...override},
+    }));
+    await h.check();
+    assert.ok(h.banners.every(banner=>!banner.hidden),'unverified shell must not dismiss an update');
+  }
+  h.useFetch(()=>({status:503}));
+  const before = h.requests.length;
+  await h.check();
+  assert.equal(h.requests.length,before+1);
+});
+
 test('returning to the app or reconnecting checks for updates without parallel requests', async () => {
   const h = updateHarness();
   h.document.hidden = true;

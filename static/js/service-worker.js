@@ -44,7 +44,9 @@ const shellURL = () => new URL('/?source=offline-shell', self.location.origin).h
 const publicResponse = response => response.status === 200 && !response.redirected && response.type === 'basic'
   && !/\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') || '');
 
-const prepareOfflineShell = async () => {
+const canRepairShell = () => !self.registration.installing && !self.registration.waiting
+  && self.registration.active?.scriptURL === self.location.href;
+const prepareOfflineShell = async (repair = false) => {
   const version = new URL(self.location.href).searchParams.get('v');
   if (!version || version === 'dev') return;
   const controller = new AbortController();
@@ -52,6 +54,7 @@ const prepareOfflineShell = async () => {
   const options = {credentials:'omit', redirect:'error', signal:controller.signal};
   try {
     const response = await fetch(shellURL(), {...options, cache:'no-store'});
+    if (response.status >= 500) throw new Error('Offline shell unavailable');
     if (!publicResponse(response) || response.headers.get('x-takt-offline-shell') !== version
         || !response.headers.get('content-type')?.startsWith('text/html')) return;
     const html = await response.clone().text();
@@ -87,20 +90,43 @@ const prepareOfflineShell = async () => {
     await Promise.all(Array.from({length:4}, fill));
     const previous = new Set((await cache.keys()).map(entry => entry.url));
     try {
-      for (const [url,item] of staged) await cache.put(url,item);
+      for (const [url,item] of staged) {
+        if (repair && !canRepairShell()) return;
+        await cache.put(url,item);
+      }
+      if (repair && !canRepairShell()) return;
       await cache.put(shellURL(), response);
     } catch (error) {
       for (const url of assets) if (!previous.has(url)) await cache.delete(url);
       throw error;
     }
     for (const entry of await cache.keys()) {
+      if (repair && !canRepairShell()) return;
       if (entry.url !== shellURL() && !assets.has(entry.url)) await cache.delete(entry);
     }
   } finally { clearTimeout(timer); controller.abort(); }
 };
 
+// The first worker can be active for push after a failed download. A page
+// launch or reconnect repairs it, without reinstalling or downloading a warm shell.
+let repairingShell;
+const checkOfflineShell = async version => {
+  if (!version || version !== new URL(self.location.href).searchParams.get('v') || !canRepairShell()) return;
+  if (!repairingShell) {
+    repairingShell = caches.match(shellURL(), {cacheName:shellCache}).then(stored => {
+      if (stored?.headers.get('x-takt-offline-shell') !== version && canRepairShell()) return prepareOfflineShell(true);
+    }).catch(() => {}).finally(() => { repairingShell = null; });
+  }
+  return repairingShell;
+};
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(prepareOfflineShell().catch(() => {}).then(() => self.skipWaiting()));
+  event.waitUntil(prepareOfflineShell().catch(error => {
+    // An unchanged worker URL and script will not install again. Keep the
+    // working registration on a failed update so a repaired release can retry.
+    // A first registration must still be available for push without a shell.
+    if (self.registration.active) throw error;
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -221,8 +247,12 @@ const readOwner = async () => {
 };
 const matchesOwner = payload => pushOwner == null || (pushOwner > 0 && pushDeliveryId(payload?.user_id) === pushOwner);
 self.addEventListener('message', event => {
-  if (event.data?.type !== 'takt-push-account' || !event.source?.url
-      || new URL(event.source.url).origin !== self.location.origin) return;
+  if (!event.source?.url || new URL(event.source.url).origin !== self.location.origin) return;
+  if (event.data?.type === 'takt-check-offline-shell') {
+    event.waitUntil(checkOfflineShell(event.data.release));
+    return;
+  }
+  if (event.data?.type !== 'takt-push-account') return;
   const next = event.data.disabled ? 0 : pushDeliveryId(event.data.user_id);
   const previous = pushDeliveryId(event.data.previous_user_id);
   const pendingNotification = pushNotificationWork;

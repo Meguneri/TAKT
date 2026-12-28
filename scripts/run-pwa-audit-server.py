@@ -1,4 +1,5 @@
 """Loopback only. Disposable web release switches and a local Web Push sink."""
+import gzip
 import os
 from pathlib import Path
 import sys
@@ -18,6 +19,7 @@ server.push_configured = lambda config: True
 server.send_web_push = lambda *args: None
 phase = "first"
 slow_release = threading.Event()
+shell_requests = {"templates": 0, "errors": 0}
 
 
 @app.get("/static/qa-delayed.js")
@@ -33,20 +35,54 @@ def delayed_asset():
 @app.post("/__audit/pwa/<step>")
 def change_version(step):
     global phase
-    assert step in {"first", "second", "legacy", "incomplete"}
+    assert step in {"initial", "first", "second", "legacy", "legacy405", "incomplete"}
     phase = step
-    server.APP_RELEASE = "qa-" + phase
+    server.APP_RELEASE = "qa-first" if phase == "initial" else "qa-" + phase
+    if phase == "initial":
+        shell_requests.update(templates=0, errors=0)
     if phase == "incomplete":
         slow_release.set()
     return jsonify(ok=True)
 
 
 @app.before_request
-def older_server():
+def simulate_rollout():
+    if request.method == "GET" and request.path == "/" and request.args.get("source") == "offline-shell":
+        shell_requests["templates"] += 1
+        if phase == "initial" and shell_requests["templates"] == 1:
+            shell_requests["errors"] += 1
+            return jsonify(error="Temporarily unavailable"), 503
     if phase == "incomplete" and request.path == "/static/css/messenger.css":
+        shell_requests["errors"] += 1
         return jsonify(error="Missing stylesheet"), 503
-    if phase == "legacy" and request.path in {"/api/push/config", "/api/version"}:
-        return jsonify(error="Unavailable"), 404
+    if phase in {"legacy", "legacy405"} and request.path in {"/api/push/config", "/api/version"}:
+        return jsonify(error="Unavailable"), 405 if phase == "legacy405" else 404
+
+
+@app.get("/__audit/pwa/shell")
+def audit_shell_fetches():
+    return jsonify(shell_requests)
+
+
+@app.after_request
+def mark_served_assets(response):
+    # A new query string alone does not prove the browser applied new bytes.
+    if request.method != "GET" or response.status_code != 200:
+        return response
+    version = server.APP_RELEASE
+    if request.path == "/static/js/boot.js":
+        marker = f'\n;document.documentElement.dataset.auditScript="{version}";\n'
+    elif request.path == "/static/css/messenger.css":
+        marker = f'\n:root{{--takt-audit-style:{version}}}\n'
+    else:
+        return response
+    response.direct_passthrough = False
+    body = response.get_data()
+    compressed = response.headers.get("Content-Encoding") == "gzip"
+    body = (gzip.decompress(body) if compressed else body) + marker.encode("ascii")
+    response.set_data(gzip.compress(body, mtime=0) if compressed else body)
+    response.add_etag(overwrite=True)
+    return response
 
 
 @app.get("/__audit/pwa")
