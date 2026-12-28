@@ -244,7 +244,18 @@ test('refreshing an unchanged history leaves mounted rows, controls and measured
       const top = messageArea.querySelector('.is-top'), bottom = messageArea.querySelector('.is-bottom');
       const observer = new MutationObserver(()=>{});
       observer.observe(messageArea, {attributes:true, subtree:true, childList:true, characterData:true});
+      // A newly mounted confirmed row already has its actions and receipt.
+      // The first scroll must not walk that subtree again for an identical reply.
+      const fresh = messageArea.querySelector('[data-message-id="26"]');
+      let receiptQueries = 0;
+      fresh.querySelector = function(selector) {
+        if (selector === '.message-receipt') receiptQueries++;
+        return Element.prototype.querySelector.call(this, selector);
+      };
+      opts.messagesById.clear();
       refresh();
+      delete fresh.querySelector;
+      if (receiptQueries || !opts.messagesById.has('26')) throw Error('Unchanged row was patched or lost');
       const writes = observer.takeRecords().map(m=>m.attributeName || m.target.className);
       observer.disconnect();
       const stable = top === messageArea.querySelector('.is-top') && bottom === messageArea.querySelector('.is-bottom')

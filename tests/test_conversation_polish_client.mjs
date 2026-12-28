@@ -48,6 +48,20 @@ test('short direct and group messages, edit hint and keyboard menus fit narrow a
   for(const width of [320,1280]){
     const page=await fixture(browser,width);
     const rows=page.locator('.message-row');
+    if (width === 320) {
+      const transforms = await rows.first().evaluate(row => {
+        const stack = row.querySelector('.message-bubble-stack');
+        const read = () => getComputedStyle(stack).transform;
+        const rest = read();
+        row.style.setProperty('--message-reply-swipe-x','32px');
+        row.classList.add('is-reply-swiping');
+        const movement = new DOMMatrix(read()).m41;
+        row.classList.remove('is-reply-swiping');
+        row.style.removeProperty('--message-reply-swipe-x');
+        return [rest, movement, read()];
+      });
+      assert.deepEqual(transforms, ['none', 32, 'none']);
+    }
     assert.equal(await page.locator('.is-direct > .message-author-avatar[data-action="open-peer-profile"]').count(),2);
     assert.equal(await page.locator('.is-direct .message-author').count(),0);
     assert.equal(await page.locator('.message-row:not(.is-direct) .message-author-avatar').count(),2);

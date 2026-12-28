@@ -532,7 +532,7 @@ test('the floating date follows the current conversation without a full DOM sear
 
 // Flinging across a short page used to discard most of the target buffer
 // only to rebuild the same rows on the next animation frame.
-function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=>false, hasActiveEndMotion, nextAfter, growth=0}) {
+function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=>false, hasActiveEndMotion, nextAfter, nextBefore, growth=0}) {
   const source = readFileSync(new URL('../static/js/conversation-window.js', import.meta.url), 'utf8');
   const messages = Array.from({length:total}, (_, i) => ({id:i + 1}));
   const state = {start, end: start + limit, messages, recentRowCost:cost,
@@ -543,13 +543,13 @@ function jumpHarness({total, limit, start, cost, top, height=600, followsEnd=()=
   const row = i => ({dataset:{messageId:String(i + 1)},matches:()=>true,
     getBoundingClientRect:()=>({top:i*100-area.scrollTop, bottom:(i+1)*100-area.scrollTop})});
   const area = {scrollHeight:total*100, clientHeight:height, scrollTop:top,
-    getBoundingClientRect:()=>({top:0,bottom:height,height}),
+    getBoundingClientRect:()=>({top:0,bottom:area.clientHeight,height:area.clientHeight}),
     querySelectorAll:()=>messages.slice(state.start,state.end).map((_, i)=>row(state.start+i)),
     querySelector:selector=>selector==='.earlier-messages' ? null : row(Number(selector.match(/data-message-id="(\d+)"/)[1])-1),
     get firstElementChild(){return row(state.start)}, get lastElementChild(){return row(state.end-1)}};
   vm.runInNewContext(source,{window,CSS:{escape:String}});
   const {scheduleConversationWindow: schedule}=window.TaktConversationWindow({
-    messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages,next_after:nextAfter}]]),
+    messageArea:area,conversationWindows:new Map([[7,state]]),conversationCache:new Map([[7,{messages,next_after:nextAfter,next_before:nextBefore}]]),
     conversationRenderLimit:limit,conversationRenderChunkSize:18,conversationRenderStart:starts,
     getActiveChatId:()=>chat,getRenderedChatId:()=>chat,isClosing:()=>false,followsEnd,hasActiveEndMotion,
     isLoadingEarlier:()=>loading,setLoadingEarlier:value=>{loading=value;},
@@ -683,6 +683,32 @@ test('a slow chat reduces overscan at the oldest edge but keeps recent messages 
   h.flush();
   assert.equal(h.state.end, 500);
   assert.ok(500 - h.state.start >= 28 && 500 - h.state.start <= 36);
+});
+
+test('a jump to earlier history prioritizes the preceding page once the viewport is covered',()=>{
+  const jump=()=>{
+    const h=jumpHarness({total:500,limit:36,start:150,cost:8,top:60,nextBefore:100});
+    Object.assign(h.state,{typicalHeight:72,rowSpacing:100});
+    h.schedule();h.frame();
+    return h;
+  };
+  const h=jump();
+  h.flush();
+  assert.equal(h.renders.length,1);
+  assert.equal(h.state.start,0);
+  assert.equal(h.state.prependLimit,h.state.end+h.state.prependCount);
+  assert.ok(h.state.end*100>=h.area.clientHeight+h.area.scrollTop);
+  h.area.scrollTop=300;
+  h.schedule();h.flush();
+  assert.ok(h.renders.length>1,'scrolling back down must resume overscan');
+  const reversed=jump();
+  reversed.area.scrollTop=175;
+  reversed.flush();
+  assert.ok(reversed.renders.length>1);
+  const resized=jump();
+  resized.area.clientHeight=840;
+  resized.flush();
+  assert.ok(resized.state.end*100>=900,'never leave a blank slice after resize');
 });
 
 test('a costly measured history keeps a full viewport while limiting the next prepend',()=>{

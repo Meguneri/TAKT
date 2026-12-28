@@ -326,6 +326,20 @@ window.TaktConversationWindow = ({
           scheduleConversationWindow();
           return;
         }
+        // At the start of a cached page the scroll handler is waiting for
+        // this frame to finish before fetching older messages. Avoid laying
+        // out rows below the viewport just to move them on the next prepend.
+        // Check the actual last row in the slice, not a retained editor or
+        // the spacer. A short first paint or a reversed fling still expands.
+        if (atStart && spacing && currentAnchor && currentTop <= 140 && previousStart === 0
+            && conversationCache.get(chatId)?.next_before) {
+          const edge = CSS.escape(String(mounted[count - 1].id));
+          const row = messageArea.querySelector(`.message-row[data-message-id="${edge}"]:not(.is-window-retained)`);
+          if (row && row.getBoundingClientRect().bottom >= messageArea.getBoundingClientRect().bottom) {
+            state.prependLimit = Math.min(conversationRenderLimit, count + increment);
+            return;
+          }
+        }
         const extra = Math.min(paintBudget(state, slice), capacity - count);
         count += extra;
         previousStart = Math.max(fullStart, previousStart - extra);

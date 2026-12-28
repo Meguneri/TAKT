@@ -220,6 +220,8 @@ window.TaktMessageRows = ({
   };
 
   const rowStateSignatures = new WeakMap();
+  const rowStateSignature = (message, chatKind) =>
+    JSON.stringify([getLocale(), chatKind, canReachServer(), message]);
   const syncReceipt = (receipt, message) => {
     const saved = isSavedChat(message.chat_id);
     const receiptStatus = message.failed ? 'failed' : message.queued ? 'queued' : message.pending ? 'sending' : saved ? 'saved' : message.read_at ? 'read' : message.delivered_at ? 'delivered' : 'sent';
@@ -236,7 +238,7 @@ window.TaktMessageRows = ({
   const syncMessageRowState = (row, message, chatKind = 'direct', contentSignature) => {
     if (!row) return;
     if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
-    const stateSignature = JSON.stringify([getLocale(), chatKind, canReachServer(), message]);
+    const stateSignature = rowStateSignature(message, chatKind);
     if (rowStateSignatures.get(row) === stateSignature) return;
     rowStateSignatures.set(row, stateSignature);
     const visibleBody = message.body;
@@ -263,7 +265,7 @@ window.TaktMessageRows = ({
     if (nextReactions) {
       const footer = oldFooter || make('div', 'message-footer');
       if (!oldReactions) footer.prepend(nextReactions);
-      if (meta && bubble) bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
+      if (meta && bubble && meta.parentElement !== bubble) bubble.insertBefore(meta, bubble.querySelector('.message-quick-actions'));
       if (!oldFooter) bubbleStack?.append(footer);
     } else {
       oldReactions?.querySelectorAll('.message-reaction').forEach(animateReactionRemoval);
@@ -336,7 +338,7 @@ window.TaktMessageRows = ({
     row.dataset.messageGroupStart = String(showIdentity);
     row.dataset.messageCreatedAt = message.created_at || '';
     row.dataset.messageBody = visibleBody || '';
-    if (message.client_id && (message.pending || message.failed)) row.dataset.outboxClientId = message.client_id;
+    if (message.client_id) row.dataset.outboxClientId = message.client_id;
     if (message.failed) {
       row.dataset.chatId = message.chat_id;
       row.dataset.retryBody = message.body;
@@ -499,7 +501,14 @@ window.TaktMessageRows = ({
     if (showIdentity && (dialogue || chatKind !== 'direct')) row.append(messagePortrait(message, senderName));
     else if (chatKind !== 'direct') row.append(make('span', 'message-author-spacer'));
     row.append(content);
-    if (!message.pending && !message.failed) messagesById.set(String(message.id), message);
+    if (!message.pending && !message.failed) {
+      messagesById.set(String(message.id), message);
+      // The first overlapping scroll slice can reuse the controls we just
+      // created. Upload badges still need their initial progress sync.
+      if (!message.attachment && !message.attachments?.length && !message.media) {
+        rowStateSignatures.set(row, rowStateSignature(message, chatKind));
+      }
+    }
     return row;
   };
 
