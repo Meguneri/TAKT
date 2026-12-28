@@ -88,6 +88,35 @@ def test_selected_sources_and_tracked_resources():
     assert native.resource('macOS/Resources/ru.lproj/InfoPlist.strings') == 'ru.lproj/InfoPlist.strings'
 
 
+def test_native_theme_assets_are_whitelisted_and_required_in_the_installed_bundle():
+    expected = {
+        'macOS/Resources/Onest.ttf': 'Onest.ttf',
+        'static/fonts/onest/OFL.txt': 'OFL.txt',
+        **{'macOS/Resources/'+name:name for name in (
+            'aurora-desktop.webp','aurora-sky.webp','aurora-forest.webp',
+            'aurora-atlas.png','aurora-stars.bin','Aurora.metal','takt-symbols.png','takt-symbols.json'
+        )}
+    }
+    assert not native.include('macOS/Resources/other.ttf')
+    assert not native.include('macOS/Resources/export.bin')
+    paths = {path for path in native.output('git','-C',ROOT,'ls-files','-z').split('\0') if native.include(path)}
+    for source,name in expected.items():
+        assert native.include(source) and native.resource(source) == name
+        assert source in paths and (ROOT/source).is_file()
+        with pytest.raises(SystemExit):
+            native.validate(paths-{source})
+    assert native.sha((ROOT/'macOS/Resources/Onest.ttf').read_bytes()) == '966c5c29b4755da84b6854d5c21dd4eaa2420225d0e9874de602de176d4a9f31'
+    assert 'SIL OPEN FONT LICENSE' in (ROOT/'static/fonts/onest/OFL.txt').read_text()
+    assert (ROOT/'macOS/Resources/aurora-stars.bin').stat().st_size % 32 == 0
+    icons = json.loads((ROOT/'macOS/Resources/takt-symbols.json').read_bytes())
+    assert icons == re.findall(r'<symbol id="icon-([a-z0-9-]+)"', (ROOT/'templates/messenger.html').read_text(encoding='utf8'))
+    png = (ROOT/'macOS/Resources/takt-symbols.png').read_bytes()
+    assert int.from_bytes(png[16:20], 'big') == 8 * 128
+    assert int.from_bytes(png[20:24], 'big') == ((len(icons) + 7) // 8) * 128
+    for path in ('aurora-desktop.webp','aurora-sky.webp','aurora-forest.webp'):
+        assert (ROOT/'macOS/Resources'/path).read_bytes()[8:12] == b'WEBP'
+
+
 def test_private_storage_and_updates_have_distinct_scopes():
     meta = {"version":"0.8.210","revision":1098,"commit":"f"*40}
     normal = native.info(meta,native.options([]))

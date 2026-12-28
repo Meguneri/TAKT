@@ -45,7 +45,16 @@ def run(*args, **kwargs):
     subprocess.run([str(a) for a in args], check=True, **kwargs)
 
 
+THEME_ASSETS = {"static/fonts/onest/OFL.txt", "macOS/Resources/Onest.ttf",
+                "macOS/Resources/takt-symbols.png", "macOS/Resources/takt-symbols.json",
+                "macOS/Resources/aurora-desktop.webp", "macOS/Resources/aurora-sky.webp",
+                "macOS/Resources/aurora-forest.webp", "macOS/Resources/aurora-atlas.png",
+                "macOS/Resources/aurora-stars.bin", "macOS/Resources/Aurora.metal"}
+
+
 def include(name):
+    if name in THEME_ASSETS:
+        return True
     if name in {"macOS/Package.swift", "src-tauri/icons/icon.icns", "src-tauri/src/private_transport.rs",
                 "static/images/cosmos-real-sky-fast.jpg", "static/packs/emoji.json"}:
         return True
@@ -76,6 +85,7 @@ def validate(names):
                 "src-tauri/src/private_transport.rs", RUST + "/Cargo.lock", "crypto/takt-mls/src/lib.rs",
                 "static/images/cosmos-real-sky-fast.jpg", "src-tauri/icons/icon.icns",
                 "static/packs/takt/catalog.json","static/packs/hots/catalog.json","static/packs/emoji.json"}
+    required.update(THEME_ASSETS)
     required.update(f"macOS/Resources/{language}.lproj/{table}.strings"
                     for language in ("ru","en") for table in ("InfoPlist","Localizable"))
     check(required.issubset(names), "В комплекте отсутствуют необходимые файлы")
