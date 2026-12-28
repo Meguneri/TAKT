@@ -11,7 +11,14 @@ const script=`${imageSources}
 ${mediaPreviews}
 ${cache}
 const area=document.querySelector('main'), noop=()=>{};
-const previews=TaktMediaPreviews({...TaktImageSources,messageArea:area,recordUiMetric:noop,motionPreference:{matches:false}});
+const previews=TaktMediaPreviews({...TaktImageSources,messageArea:area,recordUiMetric:noop,motionPreference:{matches:false},
+  loadImageSource(image,url,options) {
+    // A different request mode forces a memory-cache miss for the detached
+    // copy even when Chromium would normally share the visible response.
+    if(url.endsWith('/5?preview=display')) image.crossOrigin='anonymous';
+    TaktImageSources.loadImageSource(image,url,options);
+  }
+});
 const views=TaktConversationCache({
   messageArea:area,getRenderedChatId:()=>1,setRenderedChatId:noop,followsEnd:()=>true,setFollowsEnd:noop,
   releaseObservedMedia:previews.releaseObservedMedia,captureConversationViewport:noop,captureInlineMessageDraft:noop,
@@ -83,6 +90,11 @@ test('returning to a cached chat restarts interrupted photo and video previews, 
     await page.evaluate(()=>document.querySelector('main').scrollTop=4000);
     await page.waitForFunction(()=>clearReady(),null,{timeout:4500});
     assert.equal(requests.filter(path=>path==='/api/attachments/4-720').length,1);
+    await page.evaluate(()=>mount(5,false));
+    await page.waitForFunction(()=>clearReady(),null,{timeout:4500});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(requests.filter(path=>path==='/api/attachments/5-720').length,1,
+      'a detached cache copy must not download the full preview again at '+width+'px');
     await page.close();
   }
 });

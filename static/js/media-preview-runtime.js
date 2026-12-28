@@ -6,6 +6,15 @@ window.TaktMediaPreviewRuntime = () => {
   const previewProbes = new Map();
   let readyMediaPreviewBytes = 0;
   let readyMediaPreviewEpoch = 0;
+  // A detached cache entry can reuse a decoded response. On a memory-cache
+  // miss it must wait for a visible consumer instead of starting a second GET.
+  const detachedCopy = (url) => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.loading = 'lazy';
+    image.src = url;
+    return image;
+  };
   const cachedMediaPreview = (url) => {
     const cached = readyMediaPreviews.get(url);
     if (!cached) return null;
@@ -35,10 +44,7 @@ window.TaktMediaPreviewRuntime = () => {
       return frame;
     }
     entry.releasedFrame = null;
-    const next = new Image();
-    next.decoding = 'async';
-    next.src = url;
-    entry.image = next;
+    entry.image = detachedCopy(url);
     return image;
   };
   const rememberMediaPreview = (url, image, epoch, isUpgrade = false) => {
@@ -53,9 +59,8 @@ window.TaktMediaPreviewRuntime = () => {
     // Never retain a message DOM node (or an animated original) through this cache.
     const now = Date.now();
     const reusable = previous && previous.bytes === bytes && now - previous.at <= 86400000
-      && (!previous.image.complete || previous.image.naturalWidth > 0);
-    const retained = reusable ? previous.image : new Image();
-    if (!reusable) { retained.decoding = 'async'; retained.src = url; }
+      && previous.image.complete && previous.image.naturalWidth > 0;
+    const retained = reusable ? previous.image : detachedCopy(url);
     // The cache must never keep the message, its listeners or its parent alive.
     const releasedFrame = isUpgrade && typeof WeakRef === 'function' ? new WeakRef(image) : null;
     readyMediaPreviews.set(url, { image: retained, bytes, at: now, releasedFrame });

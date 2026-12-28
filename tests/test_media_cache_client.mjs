@@ -22,7 +22,13 @@ test('warm cards start with the clear preview and retain no message DOM node',()
   const node={naturalWidth:960,naturalHeight:540};
   api.rememberMediaPreview(url,node,0);
   assert.notEqual(api.cachedMediaPreview(url),node);
+  const deferred = api.cachedMediaPreview(url);
+  assert.equal(deferred.loading,'lazy');
+  deferred.complete = false;
+  api.rememberMediaPreview(url, node, 0);
   const retained = api.cachedMediaPreview(url);
+  assert.notEqual(retained,deferred,'A new visible load gets a fresh opportunity to share its decoded frame');
+  Object.assign(retained,node,{complete:true});
   api.rememberMediaPreview(url, { ...node }, 0);
   assert.equal(api.cachedMediaPreview(url), retained, 'A repeated load keeps the existing cached image');
   retained.complete = true;
@@ -74,6 +80,7 @@ for (const kind of ['image','video']) test('remounting a decoded '+kind+' tile i
   assert.equal(visible,frame);
   assert.equal(loads.length,0);
   assert.notEqual(api.cachedMediaPreview(url),frame,'the cache must never hold a mounted row');
+  assert.equal(api.cachedMediaPreview(url).loading,'lazy','Replenishing the cache must not force another transfer');
 });
 
 test('a scroll back through large previews can immediately use a small cached poster',()=>{

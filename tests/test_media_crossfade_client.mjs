@@ -27,7 +27,11 @@ const firstDisplay=new MutationObserver(records=>{
     // cache request with the decoded frame. The displayed image stays intact.
     if (innerWidth === 1280) {
       const copy = cachedMediaPreview(img.src);
-      if (copy) copy.src = img.src + '&cache-copy=1';
+      if (copy) {
+        // Force a real failure on the otherwise lazy, detached cache entry.
+        copy.src = img.src + '&cache-copy=1';
+        copy.loading = 'eager';
+      }
     }
     firstDisplay.disconnect();
     return;
