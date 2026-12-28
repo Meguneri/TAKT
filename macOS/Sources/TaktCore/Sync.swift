@@ -1,6 +1,23 @@
 import Foundation
 
 public enum NotificationPolicy {
+    // A catch-up page should produce one alert, even when its final chats are muted.
+    static func latest(_ batch:[(Int,Int,Value)], chats:[Value], account:Int,
+                       settings:Value, now:Date = Date()) -> Notice? {
+        guard account > 0, case .object = settings else { return nil }
+        let rooms = Dictionary(chats.map { ($0.id,$0) },uniquingKeysWith:{ _,last in last })
+        for (id,sequence,payload) in batch.reversed() {
+            let message = payload["message_id"].int, sender = payload["sender_id"].int
+            guard message > 0, sender != account, let room = rooms[id],
+                  room.admission.map({ sequence > $0 && message > room["history_after"].int }) ?? true,
+                  allow(chat:room,payload:payload,settings:settings,now:now) else { continue }
+            return Notice(id:message,chat:id,user:sender,
+                          name:payload["sender"].string.nilIfEmpty ?? room.title,
+                          text:payload["body"].string.nilIfEmpty ?? ui("Новое сообщение"),mention:payload["mentioned"].flag)
+        }
+        return nil
+    }
+
     public static func allow(chat: Value, payload: Value, settings: Value, now: Date = Date()) -> Bool {
         let mode = chat["notification_mode"].string.nilIfEmpty ?? (chat.isFeed ? "muted" : "all")
         guard chat.id > 0, !chat["muted"].flag, mode != "muted",
@@ -146,7 +163,7 @@ extension Workspace {
         guard phase != .ended, active != value else { return }
         active = value
         supportTimings.setForeground(value)
-        if !value { stopTyping() }
+        if !value { previewUntil = nil; stopTyping() }
         else { flush() }
         Task { [weak self] in await self?.heartbeat() }
         changed()
@@ -168,6 +185,7 @@ extension Workspace {
         guard token == epoch, start == cursor else { return }
         let events = page["events"].items
         let reset = page["resync_required"].flag || page["reset"].flag || page["resync"].flag || page["cursor"].int < start
+        if reset || events.contains(where:{ $0.kind == "message" || $0.kind == "chat" }) { previewUntil = nil }
         reconcileGroupEvents(events,reset:reset)
         reconcileHistoryEvents(events)
         if reset {
@@ -219,15 +237,9 @@ extension Workspace {
         guard token == epoch else { return }
         if !notices.isEmpty && !active {
             // Read once per batch. With unknown preferences, suppress the banner.
-            if let prefs = try? await api.send("notifications/settings")["settings"], epoch == token && !active {
-                for (id,sequence,payload) in notices.suffix(3) {
-                    guard let item = chats.first(where: { $0.id == id }),
-                          item.admission.map({ sequence > $0 && payload["message_id"].int > item["history_after"].int }) ?? true,
-                          NotificationPolicy.allow(chat:item,payload:payload,settings:prefs) else { continue }
-                    received(Notice(id:payload["message_id"].int,chat:id,user:payload["sender_id"].int,
-                        name:payload["sender"].string.nilIfEmpty ?? item.title,
-                        text:payload["body"].string.nilIfEmpty ?? ui("Новое сообщение"),mention:payload["mentioned"].flag))
-                }
+            if let prefs = try? await api.send("notifications/settings")["settings"], epoch == token && !active,
+               let notice = NotificationPolicy.latest(notices,chats:chats,account:account.id,settings:prefs) {
+                received(notice)
             }
         }
         guard token == epoch else { return }

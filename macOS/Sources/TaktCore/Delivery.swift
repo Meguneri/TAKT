@@ -67,8 +67,9 @@ extension Workspace {
         throw CancellationError()
     }
     public func updateDraft(_ value: Draft, files: [LocalUpload]? = nil, announce: Bool = false) {
-        guard current.id == selected else { return }
-        editDraft(in:current,value,files:files,announce:announce)
+        let room = current
+        guard room.id == selected else { return }
+        editDraft(in:room,value,files:files,announce:announce)
     }
     private func editDraft(in room:Value,_ value:Draft,files:[LocalUpload]?,announce:Bool = false) {
         let key = room.id
@@ -80,7 +81,10 @@ extension Workspace {
         guard new.text != old.text || new.files != old.files else { return }
         pending.edit(chat:key,draft:new)
         saveDelivery()
-        changed()
+        if key == selected, files == nil, new.text.replyingTo == old.text.replyingTo,
+           new.text.excerpt == old.text.excerpt {
+            draftChanged(key)
+        } else { changed() }
         if announce {
             if value.body.trimmed.isEmpty { stopTyping() }
             else { notifyTyping() }

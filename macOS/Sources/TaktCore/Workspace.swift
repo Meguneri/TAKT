@@ -92,10 +92,34 @@ public struct Notice: Sendable {
     var saveJob: Task<Void,Error>?
     var draftSyncing = Set<Int>()
     var visible = true
+    var previewUntil:ContinuousClock.Instant?
     var typingSentTo = 0
+
+    /// Only the current sidebar summary is eligible, never an earlier history
+    /// page. The view does not treat this text as a row, a read or a delivery.
+    public var openingPreview:String? {
+        guard phase == .ready, active, loading, focus == 0, selected > 0,
+              chat.chatID == selected, chat.messages.isEmpty,
+              let previewUntil, ContinuousClock().now < previewUntil,
+              account.id > 0, session["authenticated"].flag, session["user"].id == account.id,
+              state["current_user"].id == account.id,
+              let room = chats.first(where:{ $0.id == selected }),
+              room.kind != "group" || (room["events_after"].present && room["history_after"].present),
+              room["last_message_id"].int > max(0,room["history_after"].int),
+              !room["blocked_by_me"].flag, !room["blocked_me"].flag, !room["peer_deleted"].flag,
+              let text = room["last_message"].string.nilIfEmpty else { return nil }
+        // An upload's server-generated body can be a filename, including a
+        // concealed one. Use the same attachment decision as the sidebar.
+        if room["last_attachment"].present {
+            return String(room.synopsis.prefix(160)).trimmed.nilIfEmpty
+        }
+        return RichText.preview(text,limit:160).trimmed.nilIfEmpty
+    }
 
     public init(api: TaktAPI, disk: any LocalStorage) { self.api = api; self.disk = disk }
     open func changed() {}
+    /// Only the selected draft's body changed. Other clients can keep their normal refresh.
+    open func draftChanged(_ chatID:Int) { changed() }
     open func received(_ notification: Notice) {}
     open func incomingCall(_ call: Value) {}
     open func signedOut(revoked: Bool) {}
@@ -164,11 +188,11 @@ public struct Notice: Sendable {
         changed()
         signedOut(revoked:revoked)
     }
-    public func boot() async throws {
+    public func boot(after signIn:Value? = nil) async throws {
         let token = epoch
         let stored = await api.ownerID
         do {
-            let info = try await api.send("session")
+            let info = try await api.sessionForBoot(after:signIn)
             guard token == epoch else { return }
             if !info["authenticated"].flag {
                 if stored > 0 { finish(revoked:true); return }
@@ -186,7 +210,7 @@ public struct Notice: Sendable {
             session = info
             account = user
             pending = queue
-            applyState(remote,mergeDrafts:true)
+            applyState(remote,mergeDrafts:true,verified:true)
             cursor = remote["event_cursor"].int
             phase = .ready
             authenticated()
@@ -194,8 +218,11 @@ public struct Notice: Sendable {
             if let last = try? await disk.read("last-chat"), let key = Int(String(decoding:last,as:UTF8.self)),
                selected == 0, token == epoch, chats.contains(where:{ $0.id == key }) { openChat(key) }
             startLoops()
+        } catch let failure as ServiceError where failure.status == 401 && stored > 0 {
+            // A session can be revoked between /session and /state.
+            if token == epoch { finish(revoked:true) }
         } catch let error as URLError {
-            guard stored > 0, let data = try await disk.read("snapshot"),
+            guard signIn == nil, stored > 0, let data = try await disk.read("snapshot"),
                   let cache = try? JSONDecoder().decode(Snapshot.self,from:data), cache.owner == stored,
                   cache.state["current_user"].id == stored, token == epoch else { throw error }
             let queue = try await disk.read("delivery").map { try JSONDecoder().decode(DeliveryState.self,from:$0) }
@@ -215,8 +242,10 @@ public struct Notice: Sendable {
             startLoops()
         }
     }
-    func applyState(_ next: Value, mergeDrafts: Bool) {
+    func applyState(_ next: Value, mergeDrafts: Bool, verified:Bool = false) {
         guard next["current_user"].id == account.id, account.id > 0 else { return }
+        // Only a fresh /state can authorize previews for the next polling interval.
+        previewUntil = verified ? ContinuousClock().now.advanced(by:.seconds(20)) : nil
         if state["appearance"] != next["appearance"] { appearanceChanged(next["appearance"]) }
         let previous = current
         let inspected = inspectedGroup
@@ -266,7 +295,7 @@ public struct Notice: Sendable {
         let ticket = refreshTicket, token = epoch, draftVersion = revision
         let latest = try await api.state()
         guard token == epoch, refreshTicket == ticket else { return }
-        applyState(latest,mergeDrafts:draftVersion == revision && draftSyncing.isEmpty)
+        applyState(latest,mergeDrafts:draftVersion == revision && draftSyncing.isEmpty,verified:true)
         changed()
     }
     public func refreshSecurity() async throws {
@@ -322,9 +351,16 @@ public struct Notice: Sendable {
         pageTicket += 1
         let serial = pageTicket
         let timing = supportTimings.begin(.history)
-        let data = try await api.history(id,at:position)
+        let data:Value
+        do { data = try await api.history(id,at:position) }
+        catch {
+            // A denied room must not show its previous summary on the next click.
+            if ticket == selection, serial == pageTicket { previewUntil = nil }
+            throw error
+        }
         guard ticket == selection, serial == pageTicket else { return }
         guard channel.sameAdmission(as:current), current.sameAdmission(as:data["chat"]) else {
+            previewUntil = nil
             try await refresh()
             return
         }

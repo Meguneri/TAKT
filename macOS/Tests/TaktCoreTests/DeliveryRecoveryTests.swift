@@ -32,9 +32,20 @@ private actor RecoverableDisk:LocalStorage {
     func release() { suspended?.resume(); suspended = nil }
 }
 
+@MainActor private final class DraftWorkspace:Workspace {
+    var refreshes = 0
+    var previews:[Int:String] = [:]
+    var edits = 0
+    override func changed() { refreshes += 1 }
+    override func draftChanged(_ chatID:Int) {
+        edits += 1
+        previews[chatID] = composer.text.body
+    }
+}
+
 @MainActor final class DeliveryRecoveryTests:XCTestCase {
-    private func workspace(_ disk:RecoverableDisk) -> Workspace {
-        let client = Workspace(api:TaktAPI(),disk:disk)
+    private func workspace(_ disk:RecoverableDisk) -> DraftWorkspace {
+        let client = DraftWorkspace(api:TaktAPI(),disk:disk)
         client.phase = .offline
         client.account = ["id":7]
         client.pending = DeliveryState(owner:7)
@@ -53,6 +64,51 @@ private actor RecoverableDisk:LocalStorage {
     private func snapshot(_ disk:RecoverableDisk) async throws -> DeliveryState {
         let bytes = try await disk.read("delivery")
         return try JSONDecoder().decode(DeliveryState.self,from:XCTUnwrap(bytes))
+    }
+
+    func testTypingOnlyRefreshesTheDraftAndKeepsTheLatestTextAcrossSwitchAndSend() async throws {
+        let disk = RecoverableDisk(), client = workspace(disk)
+        await disk.recover()
+        client.state = ["chats":[["id":41,"kind":"direct"],["id":42,"kind":"direct"]]]
+        let edits = ["П","Пр","Привет","**Привет**","**Привет** 👋"]
+        for text in edits {
+            client.updateDraft(Draft(text),announce:true)
+            XCTAssertEqual(client.previews[41],text)
+        }
+        client.updateDraft(client.composer.text,announce:true)
+        XCTAssertEqual(client.edits,edits.count)
+        XCTAssertEqual(client.refreshes,0)
+        client.selected = 42
+        client.updateDraft(Draft("Другой чат"))
+        XCTAssertEqual(client.previews[42],"Другой чат")
+        client.selected = 41
+        XCTAssertEqual(client.composer.text.body,edits.last)
+        client.sendComposer()
+        XCTAssertEqual(client.refreshes,1)
+        XCTAssertTrue(client.composer.text.empty)
+        try await client.saveForUserAction()
+        let saved = try await snapshot(disk)
+        XCTAssertEqual(saved.items.first?.draft.body,edits.last)
+        XCTAssertEqual(saved.items.first?.chat,41)
+        XCTAssertEqual(saved.drafts[42]?.text.body,"Другой чат")
+    }
+
+    func testReplyAndDiskFailuresStillRefreshTheWorkspace() async throws {
+        let disk = RecoverableDisk(), client = workspace(disk)
+        client.updateDraft(Draft("Ответ",replyingTo:7,excerpt:"Цитата"))
+        XCTAssertEqual(client.refreshes,1)
+        client.updateDraft(Draft("Ответ!",replyingTo:7,excerpt:"Цитата"),announce:true)
+        XCTAssertEqual(client.previews[41],"Ответ!")
+        XCTAssertEqual(client.refreshes,1)
+        do { try await client.waitForWrites(); XCTFail("Expected disk failure") }
+        catch RecoverableDisk.Failure.full {}
+        XCTAssertTrue(client.deliveryWriteFailed)
+        XCTAssertEqual(client.refreshes,2)
+        await disk.recover()
+        try await client.saveForUserAction()
+        XCTAssertEqual(client.refreshes,3)
+        let saved = try await snapshot(disk)
+        XCTAssertEqual(saved.drafts[41]?.text,Draft("Ответ!",replyingTo:7,excerpt:"Цитата"))
     }
 
     func testUserRetryOnlyPersistsAndDoesNotRestartAnUnsentMessage() async throws {

@@ -74,6 +74,15 @@ public struct AccessForm: Sendable {
 }
 
 public extension NotificationPolicy {
+    static func foreground(active:Bool, hidden:Bool, visible:Bool, minimized:Bool) -> Bool {
+        active && !hidden && visible && !minimized
+    }
+    static func shouldPresent(_ identifier:String, recipient:Int?, chat:Int?, account:Int?,
+                              signingIn:Bool, enabled:Bool, foreground:Bool) -> Bool {
+        if acceptsTest(identifier,account:account,signingIn:signingIn,enabled:enabled) { return true }
+        return enabled && !foreground && (chat ?? 0) > 0 &&
+            acceptsRecipient(recipient ?? 0,account:account,signingIn:signingIn)
+    }
     static func acceptsRecipient(_ recipient:Int, account:Int?, signingIn:Bool) -> Bool {
         !signingIn && recipient > 0 && recipient == account
     }

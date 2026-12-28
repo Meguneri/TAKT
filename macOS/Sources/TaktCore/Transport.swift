@@ -12,6 +12,11 @@ public struct DeviceSession: Codable, Equatable, Sendable {
         self.cookie = cookie
         self.owner = owner
     }
+    func matchesSignIn(_ identity:Value,csrf:String) -> Bool {
+        let device = identity["session_id"].string
+        return owner > 0 && !cookie.isEmpty && identity["authenticated"].flag && identity["user"].id == owner
+            && !csrf.isEmpty && identity["csrf_token"].string == csrf && (device.isEmpty || device == deviceID)
+    }
 }
 
 public enum Method: String, Sendable { case get = "GET", post = "POST", patch = "PATCH", put = "PUT", delete = "DELETE" }
@@ -184,6 +189,16 @@ public actor TaktAPI {
     private let boundary = OriginBoundary()
     public var ownerID: Int { login.owner }
     public var deviceID: String { login.deviceID }
+
+    // authorize already verified /session on this transport. Restored credentials
+    // and reconnects still need a fresh check before any authenticated request.
+    func sessionForBoot(after signIn:Value?) async throws -> Value {
+        guard let signIn else { return try await send("session") }
+        guard !closed, confirmed, login.matchesSignIn(signIn,csrf:csrf) else {
+            throw ServiceError(ui("Требуется повторный вход"),status:401,code:"SESSION_REVOKED")
+        }
+        return signIn
+    }
 
     public init(credentials: DeviceSession = DeviceSession(), persist: @escaping Persist = { _ in }) {
         self.init(base: Self.origin, credentials: credentials, persist: persist)
