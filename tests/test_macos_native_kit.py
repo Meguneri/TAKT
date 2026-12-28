@@ -229,6 +229,16 @@ def test_private_build_folder_refuses_link_and_shared_writes(tmp_path):
         native.private_folder(cache)
 
 
+def test_clt_views_use_the_swiftui_property_wrapper_without_the_state_macro():
+    folder = ROOT / "macOS/Sources/TaktMac"
+    assert "typealias LocalState<Value> = SwiftUI.State<Value>" in (folder / "TaktApp.swift").read_text()
+    for path in folder.glob("*.swift"):
+        text = path.read_text()
+        assert not re.search(r"@(?:SwiftUI\.)?State\b", text), path.name
+        assert "import SwiftUICore" not in text
+        assert not re.search(r":\s*Method\b", text), path.name
+
+
 def test_swiftui_frame_keeps_fixed_and_flexible_overloads_separate():
     arguments = re.compile(r'"(?:\\.|[^"\\])*"|[()]|(\w+)\s*:')
     fixed = {"width", "height"}

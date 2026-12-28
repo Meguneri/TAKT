@@ -6,9 +6,9 @@ import TaktCore
 @MainActor struct PrivateConversation:View {
     @EnvironmentObject var client:MacClient
     @EnvironmentObject var rooms:MacRooms
-    @State private var query = ""
-    @State private var atBottom = true
-    @State private var focus:Value = .none
+    @LocalState private var query = ""
+    @LocalState private var atBottom = true
+    @LocalState private var focus:Value = .none
     private var room:Value { rooms.room }
     private var rows:[Value] {
         let items = room["messages"].items
@@ -146,8 +146,8 @@ import TaktCore
     let quoted:Value
     let first:Bool
     let jump:(Value)->Void
-    @State private var preview:NSImage?
-    @State private var over = false
+    @LocalState private var preview:NSImage?
+    @LocalState private var over = false
     private var own:Bool { row["author"] == rooms.me }
     private var surface:Pigment { client.palette.swatch(own) }
     private var file:Value { row["file"] }

@@ -5,10 +5,10 @@ import WebKit
 struct LinkCards:View {
     @EnvironmentObject var client:MacClient
     let source:String
-    @State private var item:PreviewLink?
-    @State private var title = ""
-    @State private var subtitle = ""
-    @State private var art:NSImage?
+    @LocalState private var item:PreviewLink?
+    @LocalState private var title = ""
+    @LocalState private var subtitle = ""
+    @LocalState private var art:NSImage?
     var body:some View {
         Group {
             if let item {
@@ -135,9 +135,9 @@ private struct EmbeddedPage:NSViewRepresentable {
 struct ProviderView:View {
     @EnvironmentObject var client:MacClient
     @StateObject private var page:ExternalPage
-    @State private var pasted = ""
-    @State private var share = 0
-    @State private var sending = false
+    @LocalState private var pasted = ""
+    @LocalState private var share = 0
+    @LocalState private var sending = false
     init(url:URL) {
         let site:ExternalPage.Site = LinkPolicy.pinterest(url) ? .pinterest : .youtube
         _page = StateObject(wrappedValue:ExternalPage(url,site:site,storage:.nonPersistent()))

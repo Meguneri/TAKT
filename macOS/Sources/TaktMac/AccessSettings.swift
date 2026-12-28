@@ -28,10 +28,10 @@ private enum MethodChange:String {
 
 struct AccessSettings:View {
     @EnvironmentObject var client:MacClient
-    @State private var method:MethodChange?
-    @State private var checking = false
-    @State private var waitUntil = Date.distantPast
-    @State private var detail = ""
+    @LocalState private var method:MethodChange?
+    @LocalState private var checking = false
+    @LocalState private var waitUntil = Date.distantPast
+    @LocalState private var detail = ""
     private var info:Value { client.latestSecurity }
     private var watch:Value { info["password_monitor"] }
     private var extra:Value { watch["xon"] }
@@ -147,21 +147,21 @@ struct AccessSettings:View {
 
 private struct MethodForm:View {
     @EnvironmentObject var client:MacClient
-    @State var operation:MethodChange
+    @LocalState var operation:MethodChange
     let done:()->Void
-    @State private var old = ""
-    @State private var new = ""
-    @State private var verify = ""
-    @State private var confirmation = ""
-    @State private var otp = ""
-    @State private var consent = false
-    @State private var issue = ""
-    @State private var risk = false
-    @State private var accept = false
-    @State private var busy = false
-    @State private var recovery = ""
-    @State private var ticket:Value = .none
-    @State private var task:Task<Void,Never>?
+    @LocalState private var old = ""
+    @LocalState private var new = ""
+    @LocalState private var verify = ""
+    @LocalState private var confirmation = ""
+    @LocalState private var otp = ""
+    @LocalState private var consent = false
+    @LocalState private var issue = ""
+    @LocalState private var risk = false
+    @LocalState private var accept = false
+    @LocalState private var busy = false
+    @LocalState private var recovery = ""
+    @LocalState private var ticket:Value = .none
+    @LocalState private var task:Task<Void,Never>?
     @Environment(\.scenePhase) private var scenePhase
     private var twoFactor:Bool { client.latestSecurity["two_factor"].flag || operation == .confirmOTP }
     private var ready:Bool {
@@ -326,8 +326,8 @@ private struct MethodForm:View {
 
 struct PrivacySettings:View {
     @EnvironmentObject var client:MacClient
-    @State private var deleting = false
-    @State private var exporting = false
+    @LocalState private var deleting = false
+    @LocalState private var exporting = false
     var body:some View {
         if deleting { MethodForm(operation:.delete) { deleting = false } }
         else {

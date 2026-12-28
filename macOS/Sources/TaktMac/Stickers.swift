@@ -109,8 +109,8 @@ struct SymbolTile:View {
     let item:Value
     let edge:CGFloat
     var active = false
-    @State private var picture:NSImage?
-    @State private var failed = false
+    @LocalState private var picture:NSImage?
+    @LocalState private var failed = false
     var animate:Bool { active && client.active && !client.settings.reduceMotion && !reduced }
     var body:some View {
         Group {
@@ -176,7 +176,7 @@ extension Value {
 struct StickerMessage:View {
     @EnvironmentObject var client:MacClient
     let media:Value
-    @State private var enlarged = false
+    @LocalState private var enlarged = false
     var body:some View {
         let entry = PackLibrary.packs.entry(media)
         Button { enlarged.toggle() } label: {
@@ -203,12 +203,12 @@ struct StickerMessage:View {
 
 struct EmojiPanel:View {
     @EnvironmentObject var client:MacClient
-    @State var source = "emoji"
-    @State private var filter = ""
-    @State private var remote:[Value] = []
-    @State private var error = ""
-    @State private var loading = false
-    @State private var hovered = ""
+    @LocalState var source = "emoji"
+    @LocalState private var filter = ""
+    @LocalState private var remote:[Value] = []
+    @LocalState private var error = ""
+    @LocalState private var loading = false
+    @LocalState private var hovered = ""
     private var groups: [String: String] { ["emoji":ui("Эмодзи"),"special":ui("Такт"),"hots":ui("Герои"),"sticker":ui("Стикеры"),"gif":"GIF","giphy":"GIPHY","favorite":ui("Избранное")] }
     private var external:Bool { ["gif","giphy"].contains(source) }
     private var selected:[Value] {

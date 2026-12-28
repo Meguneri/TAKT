@@ -60,8 +60,8 @@ enum SettingsPage:String,CaseIterable,Identifiable {
 struct PreferencesView:View {
     @EnvironmentObject var client:MacClient
     @EnvironmentObject var app:AppState
-    @State var page:SettingsPage
-    @State private var query = ""
+    @LocalState var page:SettingsPage
+    @LocalState private var query = ""
     @FocusState private var focus:SettingsPage?
     private var choices:[SettingsPage] {
         SettingsPage.allCases.filter { query.trimmed.isEmpty || ($0.name+" "+$0.hints).localizedCaseInsensitiveContains(query.trimmed) }
@@ -163,8 +163,8 @@ struct SettingAction:View {
 private struct AppearanceSettings:View {
     @ObservedObject var settings:Preferences
     @EnvironmentObject var client:MacClient
-    @State private var custom = PersonalTheme()
-    @State private var creating = false
+    @LocalState private var custom = PersonalTheme()
+    @LocalState private var creating = false
     var body:some View {
         let p = settings.palette
         VStack(alignment:.leading,spacing:7) {
@@ -352,8 +352,8 @@ private struct InputSettings:View {
 private struct DataSettings:View {
     @EnvironmentObject var client:MacClient
     @ObservedObject var settings:Preferences
-    @State private var bytes:Int?
-    @State private var detail = ""
+    @LocalState private var bytes:Int?
+    @LocalState private var detail = ""
     var body:some View {
         ListPanel {
             Text("Кэш на этом Mac").font(.headline)

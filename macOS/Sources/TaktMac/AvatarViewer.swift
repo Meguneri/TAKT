@@ -7,7 +7,7 @@ struct ProfilePortrait:View {
     let row:Value
     let size:CGFloat
     var online = false
-    @State private var selected:AvatarRequest?
+    @LocalState private var selected:AvatarRequest?
     private var request:AvatarRequest? {
         AvatarRequest(row,owner:client.account.id,generation:client.generation)
     }
@@ -33,11 +33,11 @@ private struct AvatarViewer:View {
     let source:AvatarRequest
     let title:String
     let username:String
-    @State private var photo:ProfilePicture?
-    @State private var problem = ""
-    @State private var retry = 0
-    @State private var zoom:CGFloat = 1
-    @State private var turns = 0
+    @LocalState private var photo:ProfilePicture?
+    @LocalState private var problem = ""
+    @LocalState private var retry = 0
+    @LocalState private var zoom:CGFloat = 1
+    @LocalState private var turns = 0
     private var current:Bool {
         client.currentRecipient && source.owner == client.account.id && source.generation == client.generation
     }

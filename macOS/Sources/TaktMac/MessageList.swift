@@ -18,16 +18,16 @@ private struct Bounds:View {
 struct MessageList:View {
     @EnvironmentObject var client:MacClient
     let window:CGSize
-    @State private var highlight = 0
-    @State private var visible = Set<Int>()
-    @State private var hasLocation = false
-    @State private var latestVisible = 0
-    @State private var fetching = false
-    @State private var delayedRead:Task<Void,Never>?
-    @State private var fade:Task<Void,Never>?
-    @State private var seek:Task<Void,Never>?
-    @State private var autoBefore = 0
-    @State private var autoAfter = 0
+    @LocalState private var highlight = 0
+    @LocalState private var visible = Set<Int>()
+    @LocalState private var hasLocation = false
+    @LocalState private var latestVisible = 0
+    @LocalState private var fetching = false
+    @LocalState private var delayedRead:Task<Void,Never>?
+    @LocalState private var fade:Task<Void,Never>?
+    @LocalState private var seek:Task<Void,Never>?
+    @LocalState private var autoBefore = 0
+    @LocalState private var autoAfter = 0
     private var last:Int { client.chat.messages.last?.id ?? 0 }
     private var pending:[Outgoing] { client.pending.items.filter { $0.owner == client.account.id && $0.visible(in:client.current) } }
 
@@ -207,7 +207,7 @@ private struct TimeMarks:View {
     let points:[MessageLayout.TimeMark]
     let visible:Set<Int>
     let height:CGFloat
-    @State private var hover = 0
+    @LocalState private var hover = 0
     @FocusState private var focused:Int?
     var body:some View {
         let session = client.generation, source = client.current

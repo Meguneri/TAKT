@@ -5,8 +5,8 @@ import AppKit
 struct EditPanel:View {
     @EnvironmentObject var client:MacClient
     let row:Value
-    @State private var bodyText = ""
-    @State private var busy = false
+    @LocalState private var bodyText = ""
+    @LocalState private var busy = false
     var body:some View {
         VStack(alignment:.leading) {
             TextEditor(text:$bodyText).font(.body).frame(minHeight:180).padding(7)
@@ -35,7 +35,7 @@ struct EditPanel:View {
 struct ExcerptPanel:View {
     @EnvironmentObject var client:MacClient
     let row:Value
-    @State private var quote = ""
+    @LocalState private var quote = ""
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             Text("Выделите фрагмент, на который отвечаете").font(.callout).foregroundStyle(.secondary)
@@ -90,10 +90,10 @@ private struct ReadSelection:NSViewRepresentable {
 struct LaterPanel:View {
     @EnvironmentObject var client:MacClient
     let row:Value
-    @State private var when = Date.now.addingTimeInterval(3600)
-    @State private var note = ""
-    @State private var onLaunch = false
-    @State private var busy = false
+    @LocalState private var when = Date.now.addingTimeInterval(3600)
+    @LocalState private var note = ""
+    @LocalState private var onLaunch = false
+    @LocalState private var busy = false
     private var inbox:Bool { row["message_id"].int > 0 }
     var body:some View {
         ListPanel {
@@ -140,9 +140,9 @@ struct LaterPanel:View {
 struct ForwardPanel:View {
     @EnvironmentObject var client:MacClient
     let rows:[Value]
-    @State private var filter = ""
-    @State private var selected = ForwardTargets()
-    @State private var busy = false
+    @LocalState private var filter = ""
+    @LocalState private var selected = ForwardTargets()
+    @LocalState private var busy = false
     private var dialogs:[Value] { client.chats.filter { $0.writable && (filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter)) } }
     var body:some View {
         VStack {
@@ -195,9 +195,9 @@ struct ForwardPanel:View {
 struct ReportPanel:View {
     @EnvironmentObject var client:MacClient
     let row:Value
-    @State private var reason = "harassment"
-    @State private var details = ""
-    @State private var busy = false
+    @LocalState private var reason = "harassment"
+    @LocalState private var details = ""
+    @LocalState private var busy = false
     var body:some View {
         ListPanel {
             Text(verbatim:row["sender"].string).font(.headline)
@@ -228,12 +228,12 @@ struct ReportPanel:View {
 
 struct AnalysisPanel:View {
     @EnvironmentObject var client:MacClient
-    @State private var quotes:ReviewedQuotes
-    @State private var config:Value = .none
-    @State private var result:Value = .none
-    @State private var loading = false
-    @State private var failure = ""
-    init(rows:[Value]) { _quotes = State(initialValue:ReviewedQuotes(rows)) }
+    @LocalState private var quotes:ReviewedQuotes
+    @LocalState private var config:Value = .none
+    @LocalState private var result:Value = .none
+    @LocalState private var loading = false
+    @LocalState private var failure = ""
+    init(rows:[Value]) { _quotes = LocalState(initialValue:ReviewedQuotes(rows)) }
     var body:some View {
         ScrollView {
             if result.present { response }

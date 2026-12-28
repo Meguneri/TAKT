@@ -315,7 +315,7 @@ private struct DraftReply:View {
     @EnvironmentObject var client:MacClient
     let draft:Draft
     let original:Value
-    @State private var expanded = false
+    @LocalState private var expanded = false
     var body:some View {
         let preview = MessageExcerpt(original,selection:draft.excerpt,fallback:ui("Перейти к сообщению"))
         let jump = Button { client.jump(draft.replyingTo) } label: {
@@ -337,7 +337,7 @@ private struct DraftReply:View {
 
 struct DeliveryRecovery:View {
     @EnvironmentObject var client:MacClient
-    @State private var working = false
+    @LocalState private var working = false
     var body:some View {
         HStack {
             Label("Черновик пока не сохранён. Проверьте место на диске.",systemImage:"exclamationmark.triangle")
@@ -358,10 +358,10 @@ struct DeliveryRecovery:View {
 
 struct Composer:View {
     @EnvironmentObject var client:MacClient
-    @State private var height:CGFloat = 32
-    @State private var wrap = ""
-    @State private var wrapID = 0
-    @State private var hover = false
+    @LocalState private var height:CGFloat = 32
+    @LocalState private var wrap = ""
+    @LocalState private var wrapID = 0
+    @LocalState private var hover = false
     private var ready:Bool { !client.composer.text.body.trimmed.isEmpty || !client.composer.files.isEmpty }
     private var words:Int { client.composer.text.body.unicodeScalars.count }
     var body:some View {
@@ -477,7 +477,7 @@ private struct DraftFiles:View {
 private struct UploadPicture:View {
     @EnvironmentObject var client:MacClient
     let file:LocalUpload
-    @State private var image:NSImage?
+    @LocalState private var image:NSImage?
     var body:some View {
         Group {
             if file.spoiler { Image(systemName:"eye.slash") }

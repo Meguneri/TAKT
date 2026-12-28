@@ -65,8 +65,8 @@ struct Portrait: View {
     let row:Value
     var size:CGFloat = 36
     var online = false
-    @State private var picture:NSImage?
-    @State private var displayed = ""
+    @LocalState private var picture:NSImage?
+    @LocalState private var displayed = ""
     private var key:String { row.avatarPath?.key ?? "" }
     var body:some View {
         let tone = [0x347275,0x66569a,0x405ca1,0x97556a,0x426756][max(0,row.authorID)%5]
@@ -108,7 +108,7 @@ struct Glyph:View {
         self.label = label
         self.action = action
     }
-    @State private var over = false
+    @LocalState private var over = false
     var body:some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:15,weight:.medium)).frame(width:32,height:32)
@@ -249,10 +249,10 @@ struct ChatActions:View {
 
 private struct Sidebar:View {
     @EnvironmentObject var client:MacClient
-    @State private var search = ""
-    @State private var inboxFilter = "active"
-    @State private var clearing = false
-    @State private var unread = false
+    @LocalState private var search = ""
+    @LocalState private var inboxFilter = "active"
+    @LocalState private var clearing = false
+    @LocalState private var unread = false
     @FocusState private var focused:Bool
     private func rows(_ review:InboxReview?) -> [Value] {
         let source:[Value]
@@ -406,7 +406,7 @@ private struct SidebarRow:View {
     @EnvironmentObject var client:MacClient
     let row:Value
     let tab:Destination
-    @State private var over = false
+    @LocalState private var over = false
     var chatID:Int { tab == .inbox || tab == .calls ? row["chat_id"].int : row.id }
     var chat:Value { tab == .inbox || tab == .calls ? client.chats.first { $0.id == chatID } ?? row : row }
     var line:String {
@@ -530,7 +530,7 @@ private struct ConversationPane:View {
 
 private struct ConversationTop:View {
     @EnvironmentObject var client:MacClient
-    @State private var index = 0
+    @LocalState private var index = 0
     var body:some View {
         let row = client.current, p = client.palette, pins = client.chat.pins
         VStack(spacing:0) {

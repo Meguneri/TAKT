@@ -16,13 +16,13 @@ import TaktCore
 
 @MainActor struct RoomEnrollment:View {
     @EnvironmentObject var rooms:MacRooms
-    @State private var title = ""
-    @State private var alias = ""
-    @State private var packet = ""
-    @State private var code = ""
-    @State private var personal = false
-    @State private var transfer:Value = .none
-    @State private var joining = false
+    @LocalState private var title = ""
+    @LocalState private var alias = ""
+    @LocalState private var packet = ""
+    @LocalState private var code = ""
+    @LocalState private var personal = false
+    @LocalState private var transfer:Value = .none
+    @LocalState private var joining = false
     private var name:Value { .text(alias.trimmingCharacters(in:.whitespacesAndNewlines)) }
     private var trimmed:Value { .text(packet.trimmingCharacters(in:.whitespacesAndNewlines)) }
     var body:some View {
@@ -108,7 +108,7 @@ import TaktCore
 
 @MainActor struct RoomMembers:View {
     @EnvironmentObject var rooms:MacRooms
-    @State private var code = ""
+    @LocalState private var code = ""
     private var room:Value { rooms.room }
     private var owner:Bool { room["owner"] == rooms.me && !room["removed"].flag }
     private func change(_ op:String,_ extra:Value = [:]) {

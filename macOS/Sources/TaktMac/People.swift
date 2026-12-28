@@ -4,12 +4,12 @@ import TaktCore
 struct StartChat:View {
     @EnvironmentObject var client:MacClient
     let group:Bool
-    @State private var title = ""
-    @State private var query = ""
-    @State private var people:[Value] = []
-    @State private var selected:[Value] = []
-    @State private var busy = false
-    @State private var error = ""
+    @LocalState private var title = ""
+    @LocalState private var query = ""
+    @LocalState private var people:[Value] = []
+    @LocalState private var selected:[Value] = []
+    @LocalState private var busy = false
+    @LocalState private var error = ""
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             if group { TextField("Название группы",text:$title) }
@@ -148,10 +148,10 @@ private struct ProfileMaterials:View {
     let room:Value
     let owner:Int
     let generation:Int
-    @State private var kind = "media"
-    @State private var rows:[SearchItem]?
-    @State private var failed = false
-    @State private var retry = 0
+    @LocalState private var kind = "media"
+    @LocalState private var rows:[SearchItem]?
+    @LocalState private var failed = false
+    @LocalState private var retry = 0
     private var current:Bool {
         client.currentRecipient && client.account.id == owner && client.generation == generation &&
             client.chats.contains(where:{ $0.sameAdmission(as:room) })
@@ -206,8 +206,8 @@ private struct ProfileMaterials:View {
 
 struct FeedsPanel:View {
     @EnvironmentObject var client:MacClient
-    @State private var rows:[Value] = []
-    @State private var ready = false
+    @LocalState private var rows:[Value] = []
+    @LocalState private var ready = false
     var body:some View {
         VStack {
             if ready && rows.isEmpty { EmptyList(ui("Сервер пока не предлагает лент")) }
@@ -263,13 +263,13 @@ private extension Value {
 struct GroupPanel:View {
     @EnvironmentObject var client:MacClient
     let id:Int
-    @State private var data:Value = .none
-    @State private var moderation:Value = .none
-    @State private var tab = 0
-    @State private var username = ""
-    @State private var busy = false
-    @State private var loaded:UUID?
-    @State private var failed:UUID?
+    @LocalState private var data:Value = .none
+    @LocalState private var moderation:Value = .none
+    @LocalState private var tab = 0
+    @LocalState private var username = ""
+    @LocalState private var busy = false
+    @LocalState private var loaded:UUID?
+    @LocalState private var failed:UUID?
     private var policy:Value { data["group_policy"] }
     private var owner:Bool { canManage && policy["owner_id"].int == client.account.id && client.account.id > 0 }
     private var canManage:Bool { data["current_role"].string == "admin" }
@@ -488,7 +488,7 @@ struct GroupPanel:View {
 struct JoinPanel:View {
     @EnvironmentObject var client:MacClient
     let token:String
-    @State private var busy = false
+    @LocalState private var busy = false
     var body:some View {
         VStack(spacing:16) {
             Image(systemName:"person.badge.plus").font(.system(size:44)).foregroundStyle(client.palette.primary)
@@ -515,10 +515,10 @@ struct JoinPanel:View {
 struct ReportsPanel:View {
     @EnvironmentObject var client:MacClient
     let team:Bool
-    @State private var status = "open"
-    @State private var rows = [Value]()
-    @State private var cursor = 0
-    @State private var token = UUID()
+    @LocalState private var status = "open"
+    @LocalState private var rows = [Value]()
+    @LocalState private var cursor = 0
+    @LocalState private var token = UUID()
     var body:some View {
         if team {
             Picker("Статус",selection:$status) {

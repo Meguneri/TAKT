@@ -123,7 +123,7 @@ private struct SearchThumbnail:View {
     @EnvironmentObject var client:MacClient
     let file:Value
     let origin:MediaOrigin
-    @State private var image:NSImage?
+    @LocalState private var image:NSImage?
     var body:some View {
         ZStack {
             if let image {
@@ -197,29 +197,29 @@ struct ResultLine:View {
 private struct FindPanel:View {
     @EnvironmentObject var client:MacClient
     let shared:Bool
-    @State private var chat:Int
-    @State private var query:String
+    @LocalState private var chat:Int
+    @LocalState private var query:String
     init(chat:Int,shared:Bool = false,query:String = "",restore:SharedReturn? = nil) {
         self.shared = shared
-        _chat = State(initialValue:chat)
-        _query = State(initialValue:query)
-        _kind = State(initialValue:restore?.kind ?? (shared ? "media" : "all"))
-        _restore = State(initialValue:restore)
+        _chat = LocalState(initialValue:chat)
+        _query = LocalState(initialValue:query)
+        _kind = LocalState(initialValue:restore?.kind ?? (shared ? "media" : "all"))
+        _restore = LocalState(initialValue:restore)
     }
-    @State private var sender = ""
-    @State private var kind:String
-    @State private var restore:SharedReturn?
-    @State private var anchor:Int?
-    @State private var failed = false
-    @State private var useFrom = false
-    @State private var useUntil = false
-    @State private var from = Calendar.current.date(byAdding:.day,value:-7,to:.now) ?? Date.now
-    @State private var until = Date.now
-    @State private var rows = [SearchItem]()
-    @State private var filteredShared = [SearchItem]()
-    @State private var before = 0
-    @State private var busy = false
-    @State private var token = UUID()
+    @LocalState private var sender = ""
+    @LocalState private var kind:String
+    @LocalState private var restore:SharedReturn?
+    @LocalState private var anchor:Int?
+    @LocalState private var failed = false
+    @LocalState private var useFrom = false
+    @LocalState private var useUntil = false
+    @LocalState private var from = Calendar.current.date(byAdding:.day,value:-7,to:.now) ?? Date.now
+    @LocalState private var until = Date.now
+    @LocalState private var rows = [SearchItem]()
+    @LocalState private var filteredShared = [SearchItem]()
+    @LocalState private var before = 0
+    @LocalState private var busy = false
+    @LocalState private var token = UUID()
     @FocusState private var focus:Bool
     private struct Filters:Equatable {
         let generation:Int, chat:Int, kind:String, query:String, sender:String, dates:SearchDates
@@ -420,8 +420,8 @@ private struct FindPanel:View {
 private struct PinsPanel:View {
     @EnvironmentObject var client:MacClient
     let chat:Int
-    @State private var pins = [Value]()
-    @State private var busy = true
+    @LocalState private var pins = [Value]()
+    @LocalState private var busy = true
     var body:some View {
         if busy { ProgressView().controlSize(.small) }
         else if pins.isEmpty { EmptyList(ui("Нет закреплённых сообщений")) }
@@ -453,7 +453,7 @@ private struct PinsPanel:View {
 private struct SummaryPanel:View {
     @EnvironmentObject var client:MacClient
     let chat:Int
-    @State private var result:Value = .none
+    @LocalState private var result:Value = .none
     private var labels: [String: String] { ["decisions":ui("Решения"),"actions":ui("Следующие шаги"),"files":ui("Материалы")] }
     var body:some View {
         ScrollView {

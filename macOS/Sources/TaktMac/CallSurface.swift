@@ -6,7 +6,7 @@ import TaktCore
 struct CallSurface:View {
     @EnvironmentObject var client:MacClient
     @ObservedObject var call:CallController
-    @State private var compact = false
+    @LocalState private var compact = false
     private var status:String {
         switch call.stage {
         case .idle: return ""
@@ -106,7 +106,7 @@ struct CallSurface:View {
 struct CallSettings:View {
     @EnvironmentObject var client:MacClient
     @ObservedObject var settings:Preferences
-    @State private var cameras:[AVCaptureDevice] = []
+    @LocalState private var cameras:[AVCaptureDevice] = []
     var body:some View {
         Toggle("Начинать звонок с выключенным микрофоном",isOn:$settings.startMuted)
         Toggle("Показывать узор во время аудиозвонка",isOn:$settings.callWaves)

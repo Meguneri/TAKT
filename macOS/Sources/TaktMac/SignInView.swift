@@ -4,12 +4,12 @@ import TaktCore
 struct SignInView: View {
     @ObservedObject var app: AppState
     @AppStorage(InterfaceLanguage.key) private var language = "ru"
-    @State private var mode: AccessMode = .login
-    @State private var form = AccessForm()
-    @State private var error = ""
-    @State private var risk = false
-    @State private var busy = false
-    @State private var task: Task<Void,Never>?
+    @LocalState private var mode: AccessMode = .login
+    @LocalState private var form = AccessForm()
+    @LocalState private var error = ""
+    @LocalState private var risk = false
+    @LocalState private var busy = false
+    @LocalState private var task: Task<Void,Never>?
     @FocusState private var focused: Field?
     enum Field { case name, password, code }
     private var action: String {

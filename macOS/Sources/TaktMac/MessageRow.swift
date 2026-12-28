@@ -6,8 +6,8 @@ private struct ChatText:View {
     let source:String
     let surface:Pigment
     let inlineStamp:Value?
-    @State private var revealed = false
-    @State private var runs:[RichText.Run] = []
+    @LocalState private var revealed = false
+    @LocalState private var runs:[RichText.Run] = []
     private var formatted:Text {
         var result = Text(verbatim:"")
         var masked = false
@@ -76,7 +76,7 @@ private struct ChatText:View {
 private struct ExcerptThumbnail:View {
     @EnvironmentObject var client:MacClient
     let file:Value
-    @State private var image:NSImage?
+    @LocalState private var image:NSImage?
     var body:some View {
         ZStack {
             if let image {
@@ -151,8 +151,8 @@ struct MessageRow:View {
     let first:Bool
     let limit:CGFloat
     let highlighted:Bool
-    @State private var hover = false
-    @State private var actions = false
+    @LocalState private var hover = false
+    @LocalState private var actions = false
     var body:some View {
         let selected = client.selectedMessages.contains(row.id), p = client.palette
         HStack(alignment:.top,spacing:9) {
@@ -309,7 +309,7 @@ private struct BubbleActions:View {
     let close:()->Void
     static let reactions = ["❤️","👍","😂","🔥","👎","🌚","🥰","👏","😮","😢","🙏","🎯","🙌","🤝","🗑️"]
     private var pinned:Bool { client.chat.pins.contains { $0.id == row.id } }
-    @State private var savedStatus:SavedMessageAction?
+    @LocalState private var savedStatus:SavedMessageAction?
     var body:some View {
         if popup {
             VStack(alignment:.leading,spacing:5) {

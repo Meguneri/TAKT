@@ -3,6 +3,11 @@ import AppKit
 import UserNotifications
 import TaktCore
 
+// SDK 27 also exports a macro named State. Command Line Tools ship the
+// SwiftUI property wrapper without the macro plugin. Select that same wrapper
+// explicitly on every toolchain, retaining SwiftUI's storage and Binding.
+typealias LocalState<Value> = SwiftUI.State<Value>
+
 private final class SessionSlot: @unchecked Sendable {
     private let lock = NSLock()
     private var session: DeviceSession

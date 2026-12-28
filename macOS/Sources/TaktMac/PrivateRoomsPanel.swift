@@ -109,9 +109,9 @@ import TaktCore
 @MainActor private struct RoomsUnlock:View {
     @EnvironmentObject var rooms:MacRooms
     @EnvironmentObject var client:MacClient
-    @State private var first = false
-    @State private var passphrase = ""
-    @State private var confirm = ""
+    @LocalState private var first = false
+    @LocalState private var passphrase = ""
+    @LocalState private var confirm = ""
     private func submit() {
         guard !first || passphrase == confirm else { rooms.tell(ui("Фразы не совпадают")); return }
         let pass = passphrase, owner = client.account.id, mode = first

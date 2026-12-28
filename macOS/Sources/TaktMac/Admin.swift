@@ -24,20 +24,20 @@ private func caseTime(_ row:Value) -> String {
 struct AdminPanel:View {
     @EnvironmentObject var client:MacClient
     @Environment(\.scenePhase) private var scenePhase
-    @State private var page:ConsolePage = .overview
-    @State private var kind = ""
-    @State private var status = ""
-    @State private var stats:Value = .none
-    @State private var rows:[Value] = []
-    @State private var more = false
-    @State private var working = false
-    @State private var issue = ""
-    @State private var token = UUID()
-    @State private var refresh = UUID()
-    @State private var edits:[String:AdminEdit] = [:]
-    @State private var registrations = RegistrationUpdates()
-    @State private var registrationError = false
-    @State private var needsVerification = false
+    @LocalState private var page:ConsolePage = .overview
+    @LocalState private var kind = ""
+    @LocalState private var status = ""
+    @LocalState private var stats:Value = .none
+    @LocalState private var rows:[Value] = []
+    @LocalState private var more = false
+    @LocalState private var working = false
+    @LocalState private var issue = ""
+    @LocalState private var token = UUID()
+    @LocalState private var refresh = UUID()
+    @LocalState private var edits:[String:AdminEdit] = [:]
+    @LocalState private var registrations = RegistrationUpdates()
+    @LocalState private var registrationError = false
+    @LocalState private var needsVerification = false
     private var active:Bool {
         guard case .admin? = client.panel else { return false }
         return client.currentRecipient && client.active && scenePhase == .active && client.latestSecurity["admin"].flag
@@ -266,12 +266,12 @@ private struct AdminCase:View {
     let row:Value
     @Binding var edit:AdminEdit
     let changed:()->Void
-    @State private var screenshot:NSImage?
-    @State private var entries:[Value] = []
-    @State private var more = false
-    @State private var pending = false
-    @State private var expanded = false
-    @State private var errorText = ""
+    @LocalState private var screenshot:NSImage?
+    @LocalState private var entries:[Value] = []
+    @LocalState private var more = false
+    @LocalState private var pending = false
+    @LocalState private var expanded = false
+    @LocalState private var errorText = ""
     private var source:String { row["source"].string }
     private var message:Bool { source == "message" }
     var body:some View {

@@ -4,8 +4,8 @@ import TaktCore
 struct TaktBackdrop:View {
     @EnvironmentObject var client:MacClient
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @State private var image:NSImage?
-    @State private var loadedKey = ""
+    @LocalState private var image:NSImage?
+    @LocalState private var loadedKey = ""
     private var artKey:String {
         let s = client.settings
         return s.ownWallpaper ? "local-\(s.imageRevision)" : "\(s.theme)-\(s.wallpaper)-\(s.artSlot)"

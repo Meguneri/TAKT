@@ -34,10 +34,10 @@ private struct MediaTile:View {
     let crop:Bool
     let origin:MediaOrigin?
     let open:()->Void
-    @State private var revealed = false
-    @State private var picture:NSImage?
-    @State private var unavailable = false
-    @State private var retry = 0
+    @LocalState private var revealed = false
+    @LocalState private var picture:NSImage?
+    @LocalState private var unavailable = false
+    @LocalState private var retry = 0
     var concealed:Bool { file["spoiler"].flag && !revealed }
     var preview:AttachmentPreview { compact ? .thumb : .display }
     @MainActor private func loadPreview() async {
@@ -406,18 +406,18 @@ struct Viewer:View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     let files:[Value]
     let origin:MediaOrigin
-    @State private var position:Int
-    @State private var zoom:CGFloat = 1
-    @State private var angle:Double = 0
-    @State private var revealed = false
-    @State private var picture:NSImage?
-    @State private var error = ""
-    @State private var retry = 0
+    @LocalState private var position:Int
+    @LocalState private var zoom:CGFloat = 1
+    @LocalState private var angle:Double = 0
+    @LocalState private var revealed = false
+    @LocalState private var picture:NSImage?
+    @LocalState private var error = ""
+    @LocalState private var retry = 0
     @StateObject private var movie = Movie()
     init(_ files:[Value],at:Int,origin:MediaOrigin) {
         self.files = files
         self.origin = origin
-        _position = State(initialValue:max(0,min(files.count-1,at)))
+        _position = LocalState(initialValue:max(0,min(files.count-1,at)))
     }
     var file:Value { files.indices.contains(position) ? files[position] : .none }
     var shouldReveal:Bool { file["spoiler"].flag && !revealed }

@@ -7,10 +7,10 @@ import TaktCore
 struct NotificationSettings: View {
     @EnvironmentObject var client:MacClient
     @ObservedObject var settings:Preferences
-    @State private var status:UNAuthorizationStatus = .notDetermined
-    @State private var preview:NSSound?
-    @State private var problem = ""
-    @State private var testing = false
+    @LocalState private var status:UNAuthorizationStatus = .notDetermined
+    @LocalState private var preview:NSSound?
+    @LocalState private var problem = ""
+    @LocalState private var testing = false
     private let choices = [
         ("default",ui("Системный")),("classic-v1",ui("Классика")),("crystal-v1",ui("Кристалл")),("dew-v1",ui("Роса")),
         ("drop-v1",ui("Капля")),("dusk-v1",ui("Сумерки")),("north-v1",ui("Север")),("orbit-v1",ui("Орбита")),
@@ -106,14 +106,14 @@ struct NotificationSettings: View {
 struct NoticeForm:View {
     @EnvironmentObject var client:MacClient
     let id:Int
-    @State private var loaded = false
-    @State private var saving = false
-    @State private var enabled = false
-    @State private var start = Date()
-    @State private var end = Date()
-    @State private var zone = TimeZone.current.identifier
-    @State private var mode = "all"
-    @State private var problem = ""
+    @LocalState private var loaded = false
+    @LocalState private var saving = false
+    @LocalState private var enabled = false
+    @LocalState private var start = Date()
+    @LocalState private var end = Date()
+    @LocalState private var zone = TimeZone.current.identifier
+    @LocalState private var mode = "all"
+    @LocalState private var problem = ""
     private var zones:[String] { Array(Set(TimeZone.knownTimeZoneIdentifiers + [TimeZone.current.identifier,zone,"UTC"])).sorted() }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {

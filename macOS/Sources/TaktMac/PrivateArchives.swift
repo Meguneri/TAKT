@@ -6,16 +6,16 @@ import TaktCore
 @MainActor struct PrivateArchives:View {
     @EnvironmentObject var client:MacClient
     @EnvironmentObject var rooms:MacRooms
-    @State private var pass = ""
-    @State private var repeated = ""
-    @State private var withFiles = false
-    @State private var title = ""
-    @State private var selected = Set<Int>()
-    @State private var consent = false
-    @State private var query = ""
+    @LocalState private var pass = ""
+    @LocalState private var repeated = ""
+    @LocalState private var withFiles = false
+    @LocalState private var title = ""
+    @LocalState private var selected = Set<Int>()
+    @LocalState private var consent = false
+    @LocalState private var query = ""
     private var restoring:Bool { rooms.screen == .restore }
-    @State private var source:[Value] = []
-    @State private var chatID = 0
+    @LocalState private var source:[Value] = []
+    @LocalState private var chatID = 0
     private var available:[Value] {
         Array(client.chat.messages.filter {
             $0.id > 0 && !$0.deleted && !$0["body"].string.isEmpty && !$0["media"].present

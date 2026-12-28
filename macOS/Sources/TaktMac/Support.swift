@@ -36,18 +36,18 @@ struct HelpPanel:View {
 
 struct SupportSettings:View {
     @EnvironmentObject var client:MacClient
-    @State private var kind = "bug"
-    @State private var subject = ""
-    @State private var details = ""
-    @State private var attachment:Upload?
-    @State private var preview:NSImage?
-    @State private var pending = false
-    @State private var timings = ""
-    @State private var attachTimings = false
+    @LocalState private var kind = "bug"
+    @LocalState private var subject = ""
+    @LocalState private var details = ""
+    @LocalState private var attachment:Upload?
+    @LocalState private var preview:NSImage?
+    @LocalState private var pending = false
+    @LocalState private var timings = ""
+    @LocalState private var attachTimings = false
     private var submission: String {
         SupportDetails.compose(details,kind:kind,snapshot:timings,include:attachTimings)
     }
-    @State private var result = ""
+    @LocalState private var result = ""
     private var version:String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "" }
     private var valid:Bool {
         (kind != "account" || !subject.trimmed.isEmpty) && (1...2000).contains(submission.unicodeScalars.count) && !pending

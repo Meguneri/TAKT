@@ -64,11 +64,11 @@ private struct CropPhoto:View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var client:MacClient
     let photo:ProfilePhoto
-    @State private var x = 0.5
-    @State private var y = 0.5
-    @State private var zoom = 1.0
-    @State private var working = false
-    @State private var problem = ""
+    @LocalState private var x = 0.5
+    @LocalState private var y = 0.5
+    @LocalState private var zoom = 1.0
+    @LocalState private var working = false
+    @LocalState private var problem = ""
     var body:some View {
         let rect = photo.crop(x:x,y:y,zoom:zoom)
         VStack(spacing:14) {
@@ -105,10 +105,10 @@ private struct CropPhoto:View {
 struct ProfileSettings:View {
     @EnvironmentObject var app:AppState
     @EnvironmentObject var client:MacClient
-    @State private var name = ""
-    @State private var bio = ""
-    @State private var photo:ProfilePhoto?
-    @State private var busy = false
+    @LocalState private var name = ""
+    @LocalState private var bio = ""
+    @LocalState private var photo:ProfilePhoto?
+    @LocalState private var busy = false
     var body:some View {
         HStack(spacing:16) {
             ProfilePortrait(row:client.account,size:78)
@@ -162,10 +162,10 @@ struct ProfileSettings:View {
 
 struct SessionSettings: View {
     @EnvironmentObject var client:MacClient
-    @State private var sessions:[Value] = []
-    @State private var canRevoke = false
-    @State private var loaded = false
-    @State private var working = false
+    @LocalState private var sessions:[Value] = []
+    @LocalState private var canRevoke = false
+    @LocalState private var loaded = false
+    @LocalState private var working = false
     var body:some View {
         HStack {
             Text("Активные сеансы").font(.headline)
@@ -228,9 +228,9 @@ struct SessionSettings: View {
 
 struct TrashPanel: View {
     @EnvironmentObject var client:MacClient
-    @State private var items:[Value] = []
-    @State private var ready = false
-    @State private var pending = Set<Int>()
+    @LocalState private var items:[Value] = []
+    @LocalState private var ready = false
+    @LocalState private var pending = Set<Int>()
     var body:some View {
         HStack {
             Text("Удалённые чаты").font(.headline)
