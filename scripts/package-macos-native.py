@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -328,6 +329,18 @@ def application_name(args):
     return "Такт Native Review.app" if args.private_review else NAME
 
 
+def launch_hint(bundle):
+    # A command copied from a redacted build log must still resolve the user's home.
+    try:
+        relative = bundle.relative_to(Path.home())
+    except ValueError:
+        target = shlex.quote(str(bundle))
+    else:
+        target = '"$HOME"/' + shlex.quote(str(relative))
+    print("Чтобы открыть приложение, выполните в Терминале")
+    print("open",target)
+
+
 def is_running():
     result = subprocess.run(["pgrep","-x",BINARY],stdout=subprocess.DEVNULL)
     check(result.returncode in (0,1), "Не удалось проверить открытые окна")
@@ -359,6 +372,7 @@ def swap(source,current,store,identifier,rollback=False,expected=None):
     if previous:
         print("Предыдущая версия сохранена",previous)
     print("Готово",current)
+    launch_hint(current)
 
 
 def private_folder(folder):
@@ -519,6 +533,7 @@ def install(source,meta,args,props):
         if args.build_only:
             record_build(candidate,bundle,meta,identifier)
             print("Проверенная сборка",bundle)
+            launch_hint(bundle)
             print("Для установки повторите команду с --install-built вместо --build-only")
         else:
             swap(bundle,current,store,identifier)

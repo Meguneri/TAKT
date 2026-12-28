@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
+import subprocess
 import zipfile
 
 import pytest
@@ -129,7 +131,7 @@ def test_manifest_tampering_and_extra_entries_stop_before_extraction():
 
 
 @pytest.mark.parametrize("fail", [True,False])
-def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,monkeypatch,fail):
+def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,monkeypatch,fail,capsys):
     current = tmp_path / "App.app"
     build = tmp_path / "new"
     build.mkdir()
@@ -150,6 +152,7 @@ def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,mon
             native.swap(candidate,current,tmp_path,"id")
         assert (current/"version").read_text()=="old"
         assert (candidate/"version").read_text()=="fresh"
+        assert not any(line.startswith("open ") for line in capsys.readouterr().out.splitlines())
     else:
         native.swap(candidate,current,tmp_path,"id")
         assert (current/"version").read_text()=="fresh"
@@ -160,6 +163,24 @@ def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,mon
         assert (current/"version").read_text()=="fresh"
         native.swap(old,current,tmp_path,"id",rollback=True)
         assert (current/"version").read_text()=="old"
+        commands = [shlex.split(line) for line in capsys.readouterr().out.splitlines() if line.startswith("open ")]
+        assert commands == [["open",str(current)]] * 2
+
+
+@pytest.mark.parametrize("review",[False,True])
+def test_native_launch_command_points_only_to_the_verified_bundle(tmp_path,review,capsys,monkeypatch):
+    home = tmp_path / "Тестовый Mac's $HOME"
+    monkeypatch.setenv("HOME",str(home))
+    name = native.application_name(native.options(["--private-review"] if review else []))
+    apps = home / "Applications"
+    for app in (apps / name, apps / ".takt-native" / "candidate-1" / name):
+        native.launch_hint(app)
+        command = capsys.readouterr().out.splitlines()[-1]
+        assert command.startswith("open ") and str(home) not in command
+        # Stub the macOS open utility. The shell must pass exactly one path.
+        result = subprocess.check_output(["/bin/sh","-c",
+            'open() { test "$#" = 1 && printf %s "$1"; }\n' + command],text=True)
+        assert result == str(app)
 
 
 def test_signer_uses_apple_chain_and_team_instead_of_display_name(monkeypatch,tmp_path):
