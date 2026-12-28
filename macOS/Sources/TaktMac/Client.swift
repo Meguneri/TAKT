@@ -201,6 +201,7 @@ enum Panel: Identifiable {
     }
     override func appearanceChanged(_ next:Value) { settings.matchRemote(next,client:self) }
     override func authenticated() {
+        settings.changeWallpaper(self)
         settings.matchRemote(state["appearance"],client:self)
         perform { [self] in _ = try await media.limit(settings.storageLimit*1024*1024) }
         perform { [weak self] in try await self?.refreshSecurity() }
@@ -233,6 +234,7 @@ enum Panel: Identifiable {
     override func signedOut(revoked: Bool) {
         cancelDownloads { _ in true }
         coordinator?.drainDownloads(self)
+        settings.stopWallpapers()
         settings.stopAppearance()
         recorder.cancel()
         call.reset()

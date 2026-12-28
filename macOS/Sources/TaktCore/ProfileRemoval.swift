@@ -27,8 +27,8 @@ public struct ProfileRemoval:Sendable {
         guard name.hasSuffix(".sealed"), name.count <= 157 else { return false }
         let key = name.dropLast(7)
         guard key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return false }
-        return ["snapshot","last-chat","delivery","wallpaper"].contains(String(key)) ||
-            key.hasPrefix("blob-") || key.hasPrefix("media-")
+        return ["snapshot","last-chat","delivery"].contains(String(key)) ||
+            WallpaperGallery.ownsVaultKey(String(key)) || key.hasPrefix("blob-") || key.hasPrefix("media-")
     }
 
     /// Remove regular files belonging to this SwiftUI vault, without traversing

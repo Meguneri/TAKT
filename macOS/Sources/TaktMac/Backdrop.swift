@@ -9,7 +9,10 @@ struct TaktBackdrop:View {
     private var artKey:String {
         let s = client.settings
         if !s.ownWallpaper && s.chosen != nil { return "personal-theme" }
-        return s.ownWallpaper ? "local-\(s.imageRevision)" : "\(s.theme)-\(s.wallpaper)-\(s.artSlot)"
+        if s.ownWallpaper { return "local-\(s.imageRevision)" }
+        if s.theme == "aestryon" { return "aestryon-\(s.artSlot)" }
+        if s.theme == "kda-firestar" { return s.wallpaper.asset }
+        return s.theme
     }
     var body:some View {
         let s = client.settings
@@ -18,6 +21,11 @@ struct TaktBackdrop:View {
                 s.palette.canvas
                 if !s.ownWallpaper && s.chosen == nil && s.theme == "aurora" {
                     Aurora(animate:!reduceMotion && !s.reduceMotion,active:client.active && client.panel == nil)
+                } else if artKey == "cosmos" {
+                    Cosmos(animate:!reduceMotion && !s.reduceMotion && client.active && client.panel == nil,dim:s.dim)
+                } else if artKey == DesktopArtwork.firestar.asset {
+                    QuartetPicture(preview:false)
+                    Color(red:27/255,green:6/255,blue:23/255).opacity(s.dim)
                 } else if let image, loadedKey == artKey || (s.theme == "aestryon" && !s.ownWallpaper && s.chosen == nil && loadedKey.hasPrefix("aestryon-")) {
                     Image(nsImage:image).resizable().scaledToFill()
                         .frame(width:geo.size.width,height:geo.size.height).clipped()
@@ -26,12 +34,12 @@ struct TaktBackdrop:View {
             }.frame(width:geo.size.width,height:geo.size.height)
         }
         .task(id:artKey) { await load() }
-        .task(id:"\(s.theme)-\(s.customID)-\(s.rotation)-\(s.ownWallpaper)-\(s.reduceMotion)-\(reduceMotion)-\(client.active)") {
-            guard !s.ownWallpaper, s.chosen == nil, !s.reduceMotion, !reduceMotion, s.rotation, client.active, ["aestryon","kda-firestar"].contains(s.theme) else { return }
+        .task(id:"\(s.theme)-\(s.customID)-\(s.automaticArtwork)-\(s.ownWallpaper)-\(s.reduceMotion)-\(reduceMotion)-\(client.active)") {
+            guard !s.ownWallpaper, s.chosen == nil, !s.reduceMotion, !reduceMotion, s.automaticArtwork, client.active, ["aestryon","kda-firestar"].contains(s.theme) else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(300)) } catch { break }
                 if s.theme == "aestryon" { await load() }
-                else { s.wallpaper = (s.wallpaper+1)%Preferences.wallpapers.count }
+                else { s.wallpaper = s.wallpaper.step(1) }
             }
         }
     }
@@ -45,11 +53,11 @@ struct TaktBackdrop:View {
             return
         }
         if s.ownWallpaper {
-            if let data = try? await client.vault.read("wallpaper") { next = Visuals.image(data,limit:4096) }
-        } else if s.theme == "cosmos" {
-            next = Visuals.bundled("cosmos-real-sky-fast.jpg")
-        } else if s.theme == "kda-firestar" {
-            next = Visuals.bundled(Preferences.wallpapers[s.wallpaper])
+            if let data = try? await client.vault.read(s.personalWallpaperKey), !Task.isCancelled {
+                next = await BackgroundImages.shared.photo(data,limit:4096)
+            }
+        } else if s.theme == "kda-firestar", s.wallpaper != .firestar {
+            next = await BackgroundImages.shared.bundled(s.wallpaper.asset)
         } else if s.theme == "aestryon" {
             do {
                 let (info,result) = try await client.media.wallpaper(s.artSlot)
@@ -57,7 +65,9 @@ struct TaktBackdrop:View {
                 client.artInfo = info
                 next = result
             } catch {
-                if let data = try? await client.vault.read("media-wallpaper") { next = Visuals.image(data,limit:4096) }
+                if let data = try? await client.vault.read("media-wallpaper"), !Task.isCancelled {
+                    next = await BackgroundImages.shared.photo(data,limit:4096)
+                }
                 if !Task.isCancelled && mark == artKey {
                     client.artInfo = .none
                     if next == nil { client.show(ui("Иллюстрации Aestryon временно недоступны")) }

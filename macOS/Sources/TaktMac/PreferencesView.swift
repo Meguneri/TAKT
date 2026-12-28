@@ -324,7 +324,7 @@ struct SettingAction:View {
 
 // Only packaged wallpapers are shared between accounts. Aestryon thumbnails
 // come from the active frame or this account's encrypted media cache.
-private actor ThemeThumbnails {
+actor ThemeThumbnails {
     static let shared = ThemeThumbnails()
     private var icons:[String:CGImage] = [:]
     private var lastPreview:(key:String,image:CGImage)?
@@ -358,18 +358,18 @@ private struct ThemePicture:View {
     @LocalState private var photo:NSImage?
     @LocalState private var loaded = ""
     private var source:String {
-        if !miniature && settings.ownWallpaper { return "wallpaper" }
+        if !miniature && settings.ownWallpaper { return settings.personalWallpaperKey }
         switch key {
         case "aurora": return "aurora-desktop.webp"
         case "cosmos": return "cosmos-real-sky-fast.jpg"
-        case "kda-firestar": return Preferences.wallpapers[settings.wallpaper]
+        case "kda-firestar": return settings.wallpaper.asset
         case "aestryon": return settings.aestryonArtwork == nil ? "media-wallpaper" : ""
         default: return ""
         }
     }
     private var identity:String {
         let file = source
-        let revision = file == "wallpaper" ? settings.imageRevision : 0
+        let revision = file == settings.personalWallpaperKey ? settings.imageRevision : ""
         return "\(client.account.id)/\(file)/\(revision)"
     }
     private var displayed:NSImage? {
@@ -378,7 +378,9 @@ private struct ThemePicture:View {
     }
     var body:some View {
         Color.clear.overlay {
-            if let displayed {
+            if source == DesktopArtwork.firestar.asset {
+                QuartetPicture(preview:true)
+            } else if let displayed {
                 Image(nsImage:displayed).resizable().scaledToFill()
             }
         }.clipped().accessibilityHidden(true).task(id:identity) { await load() }
@@ -388,10 +390,10 @@ private struct ThemePicture:View {
         guard loaded != token else { return }
         photo = nil
         loaded = ""
-        guard !file.isEmpty else { return }
+        guard !file.isEmpty, file != DesktopArtwork.firestar.asset else { return }
         let size = miniature ? 88 : 1180
         let thumbnail:CGImage?
-        if file == "wallpaper" || file == "media-wallpaper" {
+        if file == settings.personalWallpaperKey || file == "media-wallpaper" {
             guard let data = try? await client.vault.read(file), !Task.isCancelled else { return }
             thumbnail = await ThemeThumbnails.shared.image(bytes:data,size:size)
         } else {
@@ -591,33 +593,17 @@ private struct AppearanceSettings:View {
     @ViewBuilder private var wallpaper:some View {
         ListPanel {
             Text("Фон диалогов").settingsHeading()
-            HStack {
-                Button("Выбрать фото…") {
-                    let sheet = NSOpenPanel()
-                    sheet.allowedContentTypes = [.png,.jpeg,.heic,.webP]
-                    sheet.canChooseDirectories = false
-                    if sheet.runModal() == .OK, let file = sheet.url {
-                        client.perform {
-                            let data = try await Visuals.data(file,maximum:16*1024*1024)
-                            guard Visuals.image(data,limit:512) != nil else { throw ServiceError(ui("Файл не открывается")) }
-                            try await client.vault.write(data,to:"wallpaper")
-                            settings.imageRevision += 1
-                            settings.ownWallpaper = true
-                        }
-                    }
-                }
-                if settings.ownWallpaper {
-                    Button("Вернуть фон темы") {
-                        settings.ownWallpaper = false
-                        client.perform { try await client.vault.write(nil,to:"wallpaper") }
-                    }
-                }
-            }
+            PersonalWallpaperPicker(settings:settings)
             if settings.ownWallpaper || ["kda-firestar","cosmos","aestryon"].contains(settings.theme) {
                 HStack { Text("Затемнение"); Slider(value:$settings.dim,in:0...0.85) }
             }
             if !settings.ownWallpaper && ["kda-firestar","aestryon"].contains(settings.theme) {
-                Toggle("Менять фон каждые пять минут",isOn:$settings.rotation)
+                if settings.theme == "kda-firestar" {
+                    Toggle("Чередовать при запуске",isOn:$settings.rotateAtLaunch)
+                    Toggle("Менять фон каждые пять минут",isOn:$settings.timedWallpaper)
+                } else {
+                    Toggle("Менять фон каждые пять минут",isOn:$settings.rotation)
+                }
                 HStack {
                     Glyph("chevron.left",ui("Предыдущий фон")) { changeImage(-1) }
                     Glyph("chevron.right",ui("Следующий фон")) { changeImage(1) }
@@ -629,7 +615,16 @@ private struct AppearanceSettings:View {
                             DownloadButton(file:["name":.text(name)],path:download)
                         }
                     } else {
-                        Text("\(settings.wallpaper+1)/\(Preferences.wallpapers.count)").monospacedDigit()
+                        Picker(ui("Фон диалогов"),selection:Binding<DesktopArtwork>(
+                            get:{ settings.wallpaper },set:{ value in
+                                settings.wallpaper = value
+                                settings.rotateAtLaunch = false
+                                settings.timedWallpaper = false
+                            })) {
+                            ForEach(DesktopArtwork.allCases,id:\.self) { option in
+                                Text(verbatim:option.title).tag(option)
+                            }
+                        }.labelsHidden()
                     }
                 }
             }
@@ -640,8 +635,7 @@ private struct AppearanceSettings:View {
             let count = max(1,min(8,client.artInfo["slots"].int))
             settings.artSlot = (settings.artSlot+delta+count)%count
         } else {
-            let count = Preferences.wallpapers.count
-            settings.wallpaper = (settings.wallpaper+delta+count)%count
+            settings.wallpaper = settings.wallpaper.step(delta)
         }
     }
     @ViewBuilder private var customPalette:some View {

@@ -46,6 +46,10 @@ def run(*args, **kwargs):
 
 
 THEME_ASSETS = {"static/fonts/onest/OFL.txt", "macOS/Resources/Onest.ttf",
+                "static/data/gaia-nearby-stars.csv", "static/images/cosmos-real-sky-fast.jpg",
+                "static/images/cosmos-real-sky.jpg", "static/images/cosmos-real-sky-6000.webp",
+                "static/images/wallpaper-akali.png", "static/images/wallpaper-ahri.png",
+                "static/images/wallpaper-evelynn.png", "static/images/wallpaper-kaisa.png",
                 "macOS/Resources/takt-symbols.png", "macOS/Resources/takt-symbols.json",
                 "macOS/Resources/aurora-desktop.webp", "macOS/Resources/aurora-sky.webp",
                 "macOS/Resources/aurora-forest.webp", "macOS/Resources/aurora-atlas.png",
@@ -56,7 +60,7 @@ def include(name):
     if name in THEME_ASSETS:
         return True
     if name in {"macOS/Package.swift", "src-tauri/icons/icon.icns", "src-tauri/src/private_transport.rs",
-                "static/images/cosmos-real-sky-fast.jpg", "static/packs/emoji.json"}:
+                "static/packs/emoji.json"}:
         return True
     return bool(re.fullmatch(
         r"(?:macOS/(?:Sources/(?:TaktCore|TaktMac)|Checks|Tests/TaktCoreTests)/\w+\.swift"
@@ -83,7 +87,7 @@ def validate(names):
                 "macOS/Checks/Contract.swift", "macOS/Checks/OfflineContract.swift",
                 "macOS/PrivateBridge/TaktPrivate.h",
                 "src-tauri/src/private_transport.rs", RUST + "/Cargo.lock", "crypto/takt-mls/src/lib.rs",
-                "static/images/cosmos-real-sky-fast.jpg", "src-tauri/icons/icon.icns",
+                "src-tauri/icons/icon.icns",
                 "static/packs/takt/catalog.json","static/packs/hots/catalog.json","static/packs/emoji.json"}
     required.update(THEME_ASSETS)
     required.update(f"macOS/Resources/{language}.lproj/{table}.strings"

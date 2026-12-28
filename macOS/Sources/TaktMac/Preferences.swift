@@ -44,9 +44,7 @@ extension Palette {
 @MainActor final class Preferences: ObservableObject {
     nonisolated static var themes: [(String, String)] { Palette.themes }
     nonisolated static var colors: [(String, Int, String)] { Palette.colors }
-    nonisolated static let wallpapers = ["kda-desktop-ahri.webp","kda-desktop-akali.jpg","kda-desktop-evelynn.webp",
-        "kda-desktop-kaisa.jpg","kda-desktop-ahri-baddest.webp","kda-desktop-akali-metro.webp",
-        "kda-desktop-kda-allout.jpg","kda-desktop-evelynn-allout.webp","kda-desktop-kda-rooftop.webp"]
+    private static var opened = Set<Int>()
     private let prefix: String
     private let owner: Int
     private var retired = false
@@ -75,7 +73,10 @@ extension Palette {
     @Published var sound = true { didSet { store(sound,"sound") } }
     @Published var soundName = "default" { didSet { store(soundName,"sound-name") } }
     @Published var rotation = false { didSet { store(rotation,"rotation") } }
-    @Published var wallpaper = 0 { didSet { store(wallpaper,"wallpaper") } }
+    @Published var rotateAtLaunch = true { didSet { store(rotateAtLaunch,"rotate-at-launch") } }
+    @Published var timedWallpaper = false { didSet { store(timedWallpaper,"kda-timer") } }
+    @Published var wallpaper = DesktopArtwork.evelynn { didSet { store(wallpaper.rawValue,"wallpaper") } }
+    var automaticArtwork:Bool { theme == "kda-firestar" ? timedWallpaper : rotation }
     @Published var cameraID = "" { didSet { store(cameraID,"camera") } }
     @Published var startMuted = false { didSet { store(startMuted,"start-muted") } }
     @Published var callWaves = true { didSet { store(callWaves,"waves") } }
@@ -85,8 +86,13 @@ extension Palette {
     @Published var customThemes: [PersonalTheme] = [] {
         didSet { if let data = try? JSONEncoder().encode(customThemes) { store(data,"palettes") } }
     }
-    @Published var ownWallpaper = false { didSet { store(ownWallpaper,"own-wall") } }
-    @Published var imageRevision = 0
+    private var legacyWallpaper = false
+    private var wallpaperTask:Task<Void,Never>?
+    @Published private(set) var personalGallery:WallpaperGallery?
+    @Published private(set) var wallpaperBusy = false
+    private(set) var imageRevision = UUID().uuidString
+    var ownWallpaper:Bool { personalGallery?.selected != nil }
+    var personalWallpaperKey:String { personalGallery?.selected ?? "wallpaper" }
     @Published var artSlot = 0
     @Published private(set) var aestryonArtwork:NSImage?
     private var artworkColors = AestryonPalette.fallback
@@ -108,7 +114,7 @@ extension Palette {
     }
     private var resolved:(key:PaletteKey,value:Palette)?
     var palette:Palette {
-        let key = PaletteKey(theme:theme,color:color,wallpaper:Self.wallpapers[wallpaper],
+        let key = PaletteKey(theme:theme,color:color,wallpaper:wallpaper.asset,
                              custom:chosen,art:ownWallpaper ? .fallback : artworkColors)
         if let resolved, resolved.key == key { return resolved.value }
         let value = Palette.make(theme,choice:color,custom:key.custom,wallpaper:key.wallpaper,art:key.art)
@@ -117,7 +123,7 @@ extension Palette {
     }
 
     func preview(_ name:String) -> Palette {
-        Palette.make(name,choice:"auto",custom:nil,wallpaper:Self.wallpapers[wallpaper],art:artworkColors)
+        Palette.make(name,choice:"auto",custom:nil,wallpaper:wallpaper.asset,art:artworkColors)
     }
 
     func setAestryonArtwork(_ image:NSImage?) {
@@ -167,7 +173,16 @@ extension Palette {
         sound = read("sound",true)
         soundName = read("sound-name","default")
         rotation = read("rotation",false)
-        wallpaper = max(0,min(Self.wallpapers.count-1,read("wallpaper",0)))
+        let last = prefs.object(forKey:p+"wallpaper") as? Int
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "local"
+        rotateAtLaunch = read("rotate-at-launch",last == nil)
+        timedWallpaper = read("kda-timer",rotation)
+        wallpaper = DesktopArtwork.launch(previous:last,rotate:rotateAtLaunch,
+            updated:version != read("wallpaper-version",""),first:Self.opened.insert(owner).inserted)
+        prefs.set(rotateAtLaunch,forKey:p+"rotate-at-launch")
+        prefs.set(timedWallpaper,forKey:p+"kda-timer")
+        prefs.set(wallpaper.rawValue,forKey:p+"wallpaper")
+        prefs.set(version,forKey:p+"wallpaper-version")
         profile = read("cover","cosmos")
         callWaves = read("waves",true)
         startMuted = read("start-muted",false)
@@ -175,7 +190,7 @@ extension Palette {
         dim = read("dim",0.45)
         customID = read("custom","")
         if let data = prefs.data(forKey:p+"palettes"), let saved = try? JSONDecoder().decode([PersonalTheme].self,from:data) { customThemes = saved }
-        ownWallpaper = read("own-wall",false)
+        legacyWallpaper = read("own-wall",false)
         reduceMotion = read("reduce-motion",false)
         videoQuality = read("video","auto")
         storageLimit = max(0,min(2048,read("cache-limit",512)))
@@ -194,8 +209,43 @@ extension Palette {
     func retire(_ removal:ProfileRemoval) {
         guard removal.owner == owner else { return }
         retired = true
+        stopWallpapers()
         stopAppearance()
         removal.clearPreferences(.standard)
+    }
+
+    func stopWallpapers() {
+        wallpaperTask?.cancel()
+        personalGallery = nil
+    }
+
+    /// A single writer per profile, independent of how many settings views are open.
+    func changeWallpaper(_ client:MacClient,_ edit:WallpaperGallery.Edit? = nil) {
+        guard !retired, !wallpaperBusy, client.phase != .ended, client.account.id == owner,
+              client.settings === self, client.vault.owner == owner else { return }
+        let token = client.generation, revision = imageRevision
+        wallpaperBusy = true
+        wallpaperTask = Task { [weak self,weak client] in
+            guard let self else { return }
+            defer { self.wallpaperBusy = false; self.wallpaperTask = nil }
+            guard let client, !Task.isCancelled, token == client.generation else { return }
+            do {
+                let next:WallpaperGallery
+                if let edit {
+                    guard let current = self.personalGallery else { return }
+                    next = try await current.updating(edit,in:client.vault,owner:self.owner)
+                } else {
+                    next = try await WallpaperGallery.restore(from:client.vault,owner:self.owner,legacy:self.legacyWallpaper)
+                }
+                guard !Task.isCancelled, !self.retired, token == client.generation, revision == self.imageRevision,
+                      client.phase != .ended, client.account.id == self.owner else { return }
+                self.imageRevision = UUID().uuidString
+                self.personalGallery = next
+            } catch {
+                guard !Task.isCancelled, !self.retired, token == client.generation, client.account.id == self.owner else { return }
+                if edit != nil { client.show(ui("Не удалось сохранить изменения фона")) }
+            }
+        }
     }
 
     private func persistChoices() {

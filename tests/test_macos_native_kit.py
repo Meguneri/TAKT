@@ -105,6 +105,11 @@ def test_native_theme_assets_are_whitelisted_and_required_in_the_installed_bundl
     expected = {
         'macOS/Resources/Onest.ttf': 'Onest.ttf',
         'static/fonts/onest/OFL.txt': 'OFL.txt',
+        'static/data/gaia-nearby-stars.csv': 'gaia-nearby-stars.csv',
+        **{'static/images/'+name:name for name in (
+            'cosmos-real-sky-fast.jpg','cosmos-real-sky.jpg','cosmos-real-sky-6000.webp',
+            'wallpaper-akali.png','wallpaper-ahri.png','wallpaper-evelynn.png','wallpaper-kaisa.png'
+        )},
         **{'macOS/Resources/'+name:name for name in (
             'aurora-desktop.webp','aurora-sky.webp','aurora-forest.webp',
             'aurora-atlas.png','aurora-stars.bin','Aurora.metal','takt-symbols.png','takt-symbols.json'
@@ -112,6 +117,8 @@ def test_native_theme_assets_are_whitelisted_and_required_in_the_installed_bundl
     }
     assert not native.include('macOS/Resources/other.ttf')
     assert not native.include('macOS/Resources/export.bin')
+    assert not native.include('static/images/wallpaper-personal.png')
+    assert not native.include('static/data/other.csv')
     paths = {path for path in native.output('git','-C',ROOT,'ls-files','-z').split('\0') if native.include(path)}
     for source,name in expected.items():
         assert native.include(source) and native.resource(source) == name

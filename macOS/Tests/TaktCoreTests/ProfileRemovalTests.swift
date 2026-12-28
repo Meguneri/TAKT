@@ -44,13 +44,16 @@ final class ProfileRemovalTests:XCTestCase {
             try fm.createDirectory(at:dir,withIntermediateDirectories:true)
             try Data("test".utf8).write(to:dir.appendingPathComponent("snapshot.sealed"))
         }
-        let files = ["snapshot.sealed","last-chat.sealed","delivery.sealed","wallpaper.sealed","blob-test-123.sealed","media-a-1-display.sealed"]
+        let files = ["snapshot.sealed","last-chat.sealed","delivery.sealed","wallpaper.sealed","blob-test-123.sealed","media-a-1-display.sealed",
+                     "wallpaper-gallery.sealed","wallpaper-\(UUID().uuidString).sealed"]
         for name in files.dropFirst() { try Data([1]).write(to:root.appendingPathComponent(name)) }
         let external = other.appendingPathComponent("snapshot.sealed")
         let saved = root.appendingPathComponent("My external copy.jpg")
         try Data([2]).write(to:saved)
         let foreign = root.appendingPathComponent("archive.sealed")
         try Data([3]).write(to:foreign)
+        let export = root.appendingPathComponent("wallpaper-manual-export.sealed")
+        try Data([4]).write(to:export)
         let link = root.appendingPathComponent("media-link.sealed")
         try fm.createSymbolicLink(at:link,withDestinationURL:external)
         let subdir = root.appendingPathComponent("media-folder.sealed",isDirectory:true)
@@ -61,7 +64,7 @@ final class ProfileRemovalTests:XCTestCase {
         XCTAssertTrue(action.clearVault(root,namespace:namespace))
         XCTAssertTrue(action.clearVault(root,namespace:namespace))
         for name in files { XCTAssertFalse(fm.fileExists(atPath:root.appendingPathComponent(name).path)) }
-        for kept in [saved,foreign,external,review.appendingPathComponent("snapshot.sealed"),link,subdir] {
+        for kept in [saved,foreign,export,external,review.appendingPathComponent("snapshot.sealed"),link,subdir] {
             XCTAssertTrue(fm.fileExists(atPath:kept.path))
         }
     }

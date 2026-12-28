@@ -4,6 +4,9 @@
 "%@ МБ" = "%@ MB";
 "%@ получит права владельца. Вы останетесь администратором." = "%@ will become the owner. You’ll remain an administrator.";
 "6 цифр из аутентификатора" = "6 digits from your authenticator";
+"K/DA · Вместе с Серафиной" = "K/DA · With Seraphine";
+"K/DA · Квартет" = "K/DA · Quartet";
+"K/DA · На крыше" = "K/DA · Rooftop";
 "macOS блокирует уведомления Такта" = "macOS is blocking Takt notifications";
 "Авто" = "Auto";
 "Автор" = "Author";
@@ -12,6 +15,8 @@
 "Администрирование" = "Administration";
 "Адрес входа Google недоступен" = "Google sign-in URL unavailable";
 "Адрес чата недоступен. История осталась на устройстве." = "This chat address is unavailable. The history remains on this device.";
+"Акали · Метро" = "Akali · Subway";
+"Акали · На закате" = "Akali · Sunset";
 "Аккаунт" = "Account";
 "Аккаунт удалён" = "Account deleted";
 "Аккаунт удалён. Не удалось полностью очистить данные этого профиля на Mac." = "Account deleted. Some local profile data could not be removed from this Mac.";
@@ -23,6 +28,8 @@
 "Активные сеансы" = "Active sessions";
 "Акцент" = "Accent";
 "Анимация GIF сохранится" = "GIF animation will be preserved";
+"Ари · THE BADDEST" = "Ahri · THE BADDEST";
+"Ари · Неоновый портрет" = "Ahri · Neon portrait";
 "Архив" = "Archive";
 "Аудио" = "Audio";
 "Аутентификатор" = "Authenticator";
@@ -37,6 +44,7 @@
 "Быстрый поиск" = "Quick search";
 "В активном окне меняется только счётчик непрочитанных." = "In the active window only the unread count changes.";
 "В архиве только история. Ключи и права доступа останутся на устройствах. Открытая копия появится отдельно, только для чтения." = "The archive only contains history. Keys and access stay on the devices. The copy opens as a separate read-only archive.";
+"В галерее 8 фонов. Удалите один, чтобы добавить новый." = "You have 8 wallpapers. Delete one to add another.";
 "В избранное" = "Add to favorites";
 "В корзину" = "Move to Trash";
 "В корзину?" = "Move to Trash?";
@@ -273,6 +281,7 @@
 "К ответу" = "To reply";
 "К последнему сообщению" = "Jump to latest message";
 "Каждые 6 ч" = "Every 6 hours";
+"Кай’Са · Портрет" = "Kai’Sa · Portrait";
 "Камера" = "Camera";
 "Камера не поддерживает формат звонка" = "Camera doesn’t support this call format";
 "Камера недоступна. Звук остаётся включён по вашим настройкам." = "Camera unavailable. Your audio setting is unchanged.";
@@ -389,6 +398,7 @@
 "Не удалось открыть Связку ключей. Код %@." = "Couldn’t open Keychain. Code %@.";
 "Не удалось открыть браузер" = "Couldn’t open browser";
 "Не удалось открыть вложение" = "Couldn’t open the attachment";
+"Не удалось открыть галерею фонов" = "Could not open the wallpaper gallery";
 "Не удалось открыть соединение" = "Couldn’t open a connection";
 "Не удалось открыть ссылку" = "Couldn’t open the link";
 "Не удалось отправить. Проверьте вложение." = "Couldn’t send. Check the attachment.";
@@ -401,6 +411,7 @@
 "Не удалось согласовать параметры звонка" = "Couldn’t negotiate call settings";
 "Не удалось соединиться. Проверьте доступ к сети и повторите звонок." = "Couldn’t connect. Check your network and try calling again.";
 "Не удалось сохранить %@" = "Couldn’t save %@";
+"Не удалось сохранить изменения фона" = "Could not save the wallpaper changes";
 "Не удалось сохранить копию на диске" = "Couldn’t save a copy to disk";
 "Не удалось сохранить файл" = "Couldn’t save file";
 "Недействительна" = "Expired";
@@ -822,6 +833,7 @@
 "Сохранить как…" = "Save as…";
 "Сохранить файл" = "Save file";
 "Сохраняем…" = "Saving…";
+"Сохранённые фоны" = "Saved wallpapers";
 "Сохранённый фрагмент жалобы. Исходное сообщение изменено или недоступно." = "Saved report excerpt. The original message changed or is unavailable.";
 "Спам" = "Spam";
 "Спойлер" = "Spoiler";
@@ -891,6 +903,8 @@
 "Удалить сообщение для всех?" = "Delete this message for everyone?";
 "Удалить сообщения?" = "Delete messages?";
 "Удалить тему?" = "Delete theme?";
+"Удалить фон" = "Delete wallpaper";
+"Удалить фон?" = "Delete wallpaper?";
 "Удалить чат из корзины?" = "Remove chat from Trash?";
 "Удалённые чаты" = "Deleted chats";
 "Уменьшить" = "Zoom out";
@@ -917,6 +931,7 @@
 "Файлы и качество фотографий" = "Files and photo quality";
 "Фиолетовый" = "Violet";
 "Фон" = "Background";
+"Фон %@" = "Wallpaper %@";
 "Фон диалогов" = "Chat background";
 "Формат изображения не поддерживается" = "Unsupported image format";
 "Формат не поддерживается" = "Unsupported format";
@@ -924,6 +939,7 @@
 "Фото" = "Photos";
 "Фото, видео и файлы…" = "Photos, videos and files…";
 "Фотографии, аватары, видео и голосовые. Файлы кэша зашифрованы для этого аккаунта." = "Photos, avatars, video and voice messages. Cached files are encrypted for this account.";
+"Фотография исчезнет из галереи на этом Mac. Исходный файл останется на месте." = "This will remove the photo from the gallery on this Mac. The original file will stay where it is.";
 "Фотография профиля" = "Profile photo";
 "Фраза архива от 12 символов" = "Archive passphrase, at least 12 characters";
 "Фразы не совпадают" = "The passphrases don’t match";
@@ -936,6 +952,7 @@
 "Часто используемые пароли" = "Common passwords";
 "Часть данных ждёт сверки" = "Some data needs verification";
 "Чаты" = "Chats";
+"Чередовать при запуске" = "Rotate on launch";
 "Через %@ с" = "In %@ s";
 "Через час" = "In an hour";
 "Черновик · " = "Draft · ";
@@ -944,6 +961,8 @@
 "Черновик пока не сохранён. Проверьте место на диске." = "Draft hasn’t been saved yet. Check free disk space.";
 "Черновики, очередь, сообщения и сохранённые файлы останутся." = "Drafts, queue, messages and saved files will stay.";
 "Что произошло?" = "What happened?";
+"Эвелинн · ALL OUT" = "Evelynn · ALL OUT";
+"Эвелинн · POP/STARS" = "Evelynn · POP/STARS";
 "Экспорт данных" = "Export data";
 "Эмодзи" = "Emoji";
 "Эмодзи и стикеры" = "Emoji and stickers";
