@@ -32,9 +32,13 @@ async function start(version='qa-first') {
   server = spawn(resolveAuditPython(root),['-I','-B','scripts/run-pwa-audit-server.py'],{
     cwd:root,env:{...env,TAKT_RELEASE:version},stdio:['pipe',log,log]});
   closeSync(log);
-  for (let attempt=0;attempt<100;attempt++) {
+  // Flask has to import the whole application on each cold restart. Keep
+  // this fixture budget separate from the page and worker assertions.
+  const deadline = Date.now()+30000;
+  while (Date.now()<deadline) {
     assert.equal(server.exitCode,null);
-    try { if ((await fetch(base+'/api/version')).ok) return; } catch {}
+    assert.equal(server.signalCode,null);
+    try { if ((await fetch(base+'/api/version',{signal:AbortSignal.timeout(2000)})).ok) return; } catch {}
     await pause(100);
   }
   throw new Error('Local audit server did not start');
@@ -55,8 +59,8 @@ const errors = [];
 const action = name => page.locator('[data-action="'+name+'"]').first().evaluate(button=>button.click());
 // This Playwright version tests a predicate before awaiting its result, so
 // waitForFunction(async () => false) can resolve on the first poll.
-async function waitForStoredState(page, expected) {
-  const deadline = Date.now() + 15000;
+async function waitForStoredState(page, expected, timeout=15000) {
+  const deadline = Date.now() + timeout;
   let actual;
   do {
     actual = await page.evaluate(async () => {
@@ -79,9 +83,11 @@ async function waitForStoredState(page, expected) {
   assert.fail('Expected ' + JSON.stringify(expected) + ', observed ' + JSON.stringify(actual));
 }
 const waitForOwner = (page, owner) => waitForStoredState(page, {owner});
+// Shell downloads have their own 20 s deadline. Also allow Chromium to
+// finish installing, activate the worker and claim the existing client.
 const waitForRelease = (page, version) => waitForStoredState(page, {
   controller:version, active:version, status:'activated', shell:version, installing:null, waiting:null,
-});
+},30000);
 const shellEntries = page => page.evaluate(async()=>{
   const cache=await caches.open('takt-public-shell-v1');
   return (await cache.keys()).map(entry=>entry.url).sort();
@@ -351,6 +357,7 @@ try {
     ]);
     assert.deepEqual(await shellRequests(),{templates:2,errors:1});
     await acceptUpdate(page,width,draft,'qa-first','qa-'+legacy);
+    // Only now let the server finish the outstanding desktop asset.
     await release('second');
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await acceptUpdate(page,width,draft,'qa-'+legacy,'qa-second');
@@ -402,6 +409,6 @@ try {
   })).catch(()=>null));
   throw error;
 } finally {
-  await context?.close();
   await stop();
+  await context?.close();
 }

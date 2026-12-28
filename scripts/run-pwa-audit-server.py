@@ -26,7 +26,9 @@ shell_requests = {"templates": 0, "errors": 0}
 def delayed_asset():
     def chunks():
         yield b"// pending static\n" * 512
-        slow_release.wait(timeout=30)
+        # The browser must activate with this body still pending. Teardown
+        # also releases the fixture if an assertion fails.
+        slow_release.wait()
         yield b"// completed"
 
     return Response(chunks(), mimetype="application/javascript", headers={"Cache-Control": "public, max-age=600"})
@@ -40,7 +42,7 @@ def change_version(step):
     server.APP_RELEASE = "qa-first" if phase == "initial" else "qa-" + phase
     if phase == "initial":
         shell_requests.update(templates=0, errors=0)
-    if phase == "incomplete":
+    if phase == "second":
         slow_release.set()
     return jsonify(ok=True)
 
