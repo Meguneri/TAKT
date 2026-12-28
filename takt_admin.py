@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS support_log (
 );
 CREATE INDEX IF NOT EXISTS support_log_report ON support_log(report_id,id);
 CREATE INDEX IF NOT EXISTS support_log_support ON support_log(support_id,id);
+CREATE INDEX IF NOT EXISTS support_requests_reporter ON support_requests(reporter_id,id);
+CREATE TABLE IF NOT EXISTS support_replies (
+    support_id INTEGER PRIMARY KEY REFERENCES support_requests(id) ON DELETE CASCADE,
+    log_id INTEGER NOT NULL UNIQUE REFERENCES support_log(id) ON DELETE CASCADE,
+    reply TEXT NOT NULL CHECK(length(reply) BETWEEN 1 AND 1500)
+);
 """
 PLATFORMS = {'android', 'windows', 'macos', 'ios', 'linux', 'native', 'web'}
 STATUSES = {'open', 'in_progress', 'done'}
@@ -62,6 +68,8 @@ PEOPLE = """
 # cutoff, including legacy timestamps with a timezone offset.
 CURRENT_SCREENSHOT = """CAST(strftime('%s', r.created_at) AS INTEGER)
     >= CAST(strftime('%s', 'now', '-30 days') AS INTEGER)"""
+SUPPORT_STATUS = """COALESCE(
+    (SELECT status FROM support_log WHERE support_id=r.id ORDER BY id DESC LIMIT 1),'open')"""
 
 # Leave message decisions with the existing moderation routes, including the
 # reporter-visible resolution and its audit trail. Only workflow notes are private.
@@ -75,7 +83,7 @@ QUEUE = f"""
  UNION ALL
  SELECT r.id,'support',r.kind,u.username,s.username,'','',r.details,r.created_at,NULL,
      r.platform,r.version,r.screenshot IS NOT NULL AND COALESCE(({CURRENT_SCREENSHOT}),0),
-     COALESCE((SELECT status FROM support_log WHERE support_id=r.id ORDER BY id DESC LIMIT 1),'open')
+     {SUPPORT_STATUS}
  FROM support_requests r JOIN users u ON u.id=r.reporter_id LEFT JOIN users s ON s.id=r.subject_user_id
 """
 
@@ -203,6 +211,20 @@ def _load_reported_messages(db, items):
             dict(name=row['original_name'], mime_type=row['content_type'], size=row['size']))
 
 
+def _load_support_replies(db, tickets):
+    """Enrich only the tickets on this page. Message reports have an independent ID space."""
+    by_id = {item['id']: item for item in tickets}
+    if not by_id:
+        return
+    for item in by_id.values():
+        item.update(reply=None, reply_at=None)
+    marks = ','.join('?' for _ in by_id)
+    for row in db.execute(f'''SELECT a.support_id,a.reply,l.created_at FROM support_replies a
+            JOIN support_log l ON l.id=a.log_id AND l.support_id=a.support_id
+            WHERE a.support_id IN ({marks})''', tuple(by_id)):
+        by_id[row['support_id']].update(reply=row['reply'], reply_at=row['created_at'])
+
+
 def register(app, *, get_db, login_required, csrf_required, current_user_id,
              session_credentials_revoked, utc_now, normalize_username):
     def admin(view):
@@ -306,10 +328,31 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
             return jsonify(error='Снимок недоступен'), 404
         return Response(row[0], mimetype='image/jpeg')
 
-    def page(sql, args=()):
+    def page(sql, args=(), *, tickets=False):
         offset = min(2**31, max(0, request.args.get('offset', 0, type=int)))
-        rows = get_db().execute(sql + ' LIMIT 41 OFFSET ?', (*args, offset)).fetchall()
-        return jsonify(items=[dict(row) for row in rows[:40]], more=len(rows) > 40)
+        db = get_db()
+        rows = db.execute(sql + ' LIMIT 41 OFFSET ?', (*args, offset)).fetchall()
+        items = [dict(row) for row in rows[:40]]
+        if tickets:
+            _load_support_replies(db, items)
+        return jsonify(items=items, more=len(rows) > 40)
+
+    @app.get('/api/support')
+    @login_required
+    def support_history():
+        # A browser tab can outlive its original login. Honor a supplied
+        # session token on reads as well, just as the administrator queue does.
+        read = csrf_required(page) if 'X-CSRF-Token' in request.headers else page
+        db, uid = get_db(), current_user_id()
+        with db:
+            db.execute('BEGIN')
+            if session_credentials_revoked(db, uid):
+                return jsonify(error='Сеанс завершён'), 401
+            result = make_response(read(f'''SELECT r.id,r.kind,r.details,r.created_at,{SUPPORT_STATUS} status
+                FROM support_requests r WHERE r.reporter_id=? ORDER BY r.id DESC''', (uid,), tickets=True))
+        result.cache_control.no_store = True
+        result.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+        return result
 
     @app.get('/api/admin/registrations')
     @admin
@@ -380,6 +423,7 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
                      (kind, kind, status, status, offset)).fetchall()
             items = [dict(row) for row in rows[:40]]
             _load_reported_messages(db, items)
+            _load_support_replies(db, (item for item in items if item['source'] == 'support'))
         return jsonify(items=items, more=len(rows) > 40)
 
     @app.get('/api/admin/log')
@@ -393,6 +437,7 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
     @admin
     @csrf_required
     def update_case(source, case_id):
+        request.max_content_length = 64 * 1024
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or not isinstance(body.get('note', ''), str):
             return jsonify(error='Проверьте данные'), 400
@@ -400,6 +445,14 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
         if (source not in ('message','support') or status not in STATUSES or len(note) > 1500
                 or (source == 'message' and status == 'done')):
             return jsonify(error='Проверьте статус и заметку'), 400
+        reply = None
+        if 'reply' in body:
+            value, previous = body['reply'], body.get('previous')
+            if (source != 'support' or status != 'done' or not isinstance(previous, str)
+                    or previous not in STATUSES or not isinstance(value, str)
+                    or not 1 <= len(value.strip()) <= 1500 or re.search(r'[\x00\ud800-\udfff]', value)):
+                return jsonify(error='Укажите итоговый ответ от 1 до 1500 символов и проверьте статус'), 400
+            reply = value.strip()
         db = get_db()
         with db:
             db.execute('BEGIN IMMEDIATE')
@@ -410,7 +463,13 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
                 return jsonify(error='Заявка не найдена'), 404
             if (source == 'message' and row['status'] == 'done') or body.get('previous', row['status']) != row['status']:
                 return jsonify(error='Статус уже изменился. Обновите список'), 409
-            db.execute('''INSERT INTO support_log(support_id,report_id,actor_id,status,note,created_at)
+            if source == 'support' and (reply is not None or status != 'done') and db.execute(
+                    'SELECT 1 FROM support_replies WHERE support_id=?', (case_id,)).fetchone():
+                return jsonify(error='Ответ уже отправлен. Обновите список'), 409
+            log = db.execute('''INSERT INTO support_log(support_id,report_id,actor_id,status,note,created_at)
                         VALUES(?,?,?,?,?,?)''', (case_id if source=='support' else None,
                         case_id if source=='message' else None, current_user_id(), status, note, utc_now()))
+            if reply is not None:
+                db.execute('INSERT INTO support_replies(support_id,log_id,reply) VALUES(?,?,?)',
+                           (case_id, log.lastrowid, reply))
         return jsonify(ok=True)

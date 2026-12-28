@@ -105,6 +105,7 @@ def register_routes(app, *, get_db, login_required, csrf_required, current_user_
             'recovery_created_at': row['recovery_created_at'] if row else None,
             'service_moderator': is_service_moderator(user_id),
             'admin': takt_admin.is_admin(user_id),
+            'support_replies': True,
         })
 
     @app.post('/api/account/recovery-code')

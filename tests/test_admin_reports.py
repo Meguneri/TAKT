@@ -51,12 +51,19 @@ def test_queue_full_text_only_for_the_reported_row(console):
     rid = reader.post(f'/api/messages/{mid}/reports', headers=rh, json={'reason': 'spam'}).json['report_id']
     support = reader.post('/api/support', headers=rh, data={'kind': 'bug', 'details': 'App froze'})
     assert support.json['id'] == rid
+    auth = {'X-CSRF-Token': admin.get('/api/session').json['csrf_token']}
+    assert admin.patch(f'{QUEUE}/support/{rid}', headers=auth, json={
+        'previous': 'open', 'status': 'done', 'reply': 'Fixed in the latest release',
+    }).status_code == 200
     assert reader.get(QUEUE).status_code == 403
     result = admin.get(QUEUE)
     assert result.cache_control.no_store and 'private neighbour' not in result.text
     assert 'Hidden name' not in result.text
     rows = {row['source']: row for row in result.json['items']}
     assert 'message' not in rows['support']
+    assert rows['support']['reply'] == 'Fixed in the latest release'
+    assert 'reply' not in rows['message'] and 'reply_at' not in rows['message']
+    assert 'Fixed in the latest release' not in reader.get('/api/reports').text
     assert rows['message']['excerpt'] == re.sub(r'\s+', ' ', text)[:500]
     assert rows['message']['message'] == dict(status='original', body=text, media=None, attachments=[])
 
