@@ -290,13 +290,13 @@ extension Value {
             guard let self else { return }
             self.perform { [self] in
                 for item in items {
-                    guard owner == account.id, epoch == generation, current.sameAdmission(as:source),
-                          current.canDeleteMessages([item]) else { return }
-                    try await api.send("messages/\(item.id)",.delete,query:TaktAPI.scope(source.admission))
-                    selectedMessages.remove(item.id)
+                    guard owner == self.account.id, epoch == self.generation, self.current.sameAdmission(as:source),
+                          self.current.canDeleteMessages([item]) else { return }
+                    try await self.api.send("messages/\(item.id)",.delete,query:TaktAPI.scope(source.admission))
+                    self.selectedMessages.remove(item.id)
                 }
-                if token == selected, let first = items.first { try await reloadVisible(first) }
-                try await refresh()
+                if token == self.selected, let first = items.first { try await self.reloadVisible(first) }
+                try await self.refresh()
             }
         }
     }
