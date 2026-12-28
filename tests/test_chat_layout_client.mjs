@@ -270,12 +270,14 @@ test('glass menu leaves the chat untouched and keeps every action and reaction r
   const controls = readFileSync(new URL('../static/js/conversation-menus.js',import.meta.url),'utf8');
   for (const [width,height,touch] of [[320,568,true],[390,844,true],[785,360,true],[1024,768,true],[1360,760,false]]) {
     const page = await browser.newPage({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce'});
-    page.setDefaultTimeout(1800);
     await page.setContent(`<!doctype html><html data-theme="dark" data-theme-variant="aurora"><head><style>${css}</style></head>
       <body><main class="messenger-app"><div id="area"><div class="message-row outgoing is-direct" data-message-id="1">
       <div class="message-bubble" style="position:fixed;right:12px;top:90px;width:149px;height:47px;">Test</div>
       </div></div>${menu}</main></body></html>`);
     await page.addScriptTag({content:controls});
+    // The interaction timeout starts once the fixture is loaded. Parsing
+    // the entire stylesheet can take longer on a busy browser worker.
+    page.setDefaultTimeout(1800);
     await page.evaluate(()=>{
       const none=()=>{}, area=document.querySelector('#area');
       window.controls=TaktConversationMenus({
