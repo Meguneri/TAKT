@@ -39,9 +39,19 @@ public extension Value {
     }
     var synopsis:String {
         if deleted { return ui("Сообщение удалено") }
+        let files = attachments
+        let file = files.first ?? self["last_attachment"]
+        if file.present {
+            let count = max(1,files.count,self[files.isEmpty ? "last_attachment_count" : "attachment_count"].int)
+            let raw = first("body","last_message")
+            if self["quote"].string.isEmpty && file.suppliesBody(raw,count:count) {
+                if file["spoiler"].flag || files.contains(where:{ $0["spoiler"].flag }) { return ui("Вложение под спойлером") }
+                if raw.isEmpty && !self["transcript"].string.isEmpty { return RichText.preview(self["transcript"].string) }
+                return file.attachmentSummary(count)
+            }
+        }
         let body = first("quote","body","last_message","transcript")
         if !body.isEmpty { return RichText.preview(body) }
-        let file = attachments.first ?? self["last_attachment"]
         if file["spoiler"].flag { return ui("Вложение под спойлером") }
         switch first("kind","last_kind") {
         case "voice": return ui("Голосовое сообщение")

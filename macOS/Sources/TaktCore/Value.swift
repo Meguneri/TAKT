@@ -104,10 +104,12 @@ public extension String {
     }
     var nilIfEmpty: String? { isEmpty ? nil : self }
     static var newID: String { UUID().uuidString.lowercased() }
+    // Rows, the day separator, delivery stamps and the time ruler all parse
+    // the same wire format. These immutable styles are safe on any executor.
+    private static let seconds = Date.ISO8601FormatStyle()
+    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds:true)
     var taktDate: Date? {
-        let iso = ISO8601DateFormatter()
-        if let date = iso.date(from: self) { return date }
-        iso.formatOptions.insert(.withFractionalSeconds)
-        return iso.date(from: self)
+        guard !isEmpty else { return nil }
+        return try? (utf8.contains(46) ? Self.fractional : Self.seconds).parse(self)
     }
 }

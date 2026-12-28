@@ -28,16 +28,11 @@ public struct MessageExcerpt:Sendable {
                 text = Self.clean(name)
                 return
             }
-            // Existing album captions can come from either sender locale.
-            let automatic = ["Медиа","Media"].contains { body == $0 + " · \(files.count)" }
-            if selected.isEmpty && (body.isEmpty || body == name || automatic) {
-                let mime = first["content_type"].string.lowercased()
-                if files.count > 1 { text = ui("Медиа") + " · \(files.count)" }
-                else if mime.hasPrefix("image/") { text = ui("Фото") }
-                else if mime.hasPrefix("video/") { text = ui("Видео") }
-                else if first.kind == "voice" { text = ui("Голосовое сообщение") }
-                else if mime.hasPrefix("audio/") { text = ui("Аудио") }
-                else { text = Self.clean(name).nilIfEmpty ?? ui("Файл") }
+            let count = max(files.count,row["attachment_count"].int)
+            if selected.isEmpty && first.suppliesBody(body,count:count) {
+                if count == 1 && !first.imageFile && !first.audioFile && !first.videoFile {
+                    text = Self.clean(name).nilIfEmpty ?? ui("Файл")
+                } else { text = first.attachmentSummary(count) }
                 return
             }
         } else if provider.present {

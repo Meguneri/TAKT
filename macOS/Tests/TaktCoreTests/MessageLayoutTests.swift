@@ -2,6 +2,48 @@ import XCTest
 @testable import TaktCore
 
 final class MessageLayoutTests:XCTestCase {
+    func testVisibilityChangesOnlyAtMessageAndTailBoundaries() {
+        func sample(_ id:Int,_ top:CGFloat,_ bottom:CGFloat) -> MessageViewport {
+            MessageViewport(id:id,top:top,bottom:bottom,height:600)
+        }
+        XCTAssertEqual(sample(1,12,50),sample(1,18,56))
+        XCTAssertEqual(sample(1,591,611).visible,[1])
+        XCTAssertEqual(sample(1,591,611).through,0)
+        XCTAssertEqual(sample(1,592,612).visible,[])
+        XCTAssertEqual(sample(2,-35,7).visible,[])
+        XCTAssertEqual(sample(2,-35,8).through,2)
+        XCTAssertEqual(sample(3,580,602).through,3)
+        XCTAssertEqual(sample(3,580,603).through,0)
+        var viewport = sample(2,10,85)
+        viewport.merge(sample(4,500,612))
+        viewport.merge(sample(3,140,273))
+        viewport.merge(sample(-1,637,638))
+        XCTAssertEqual(viewport.visible,[2,3,4])
+        XCTAssertEqual(viewport.through,3)
+        XCTAssertTrue(viewport.nearTail)
+        XCTAssertFalse(sample(-1,638,639).nearTail)
+        XCTAssertEqual(sample(-1,390,391).through,0)
+    }
+
+    func testIndexedTimelineRetainsItsOwnSnapshotAndOrdering() {
+        var rows:[Value] = [["id":1],["id":11],["id":12]]
+        let entries = TimelineRows(rows)
+        rows.removeFirst()
+        XCTAssertEqual(entries.map(\.element.id), [1,11,12])
+        XCTAssertEqual(entries.reversed().map(\.offset),[2,1,0])
+        XCTAssertTrue(TimelineRows([]).isEmpty)
+    }
+
+    func testTimelineDatesWithAndWithoutSubsecondsAndOffsets() throws {
+        let utc = try XCTUnwrap("2026-12-28T06:15:33Z".taktDate)
+        XCTAssertEqual(utc,"2026-12-28T09:15:33+03:00".taktDate)
+        let fraction = try XCTUnwrap("2026-12-28T06:15:33.125+00:00".taktDate)
+        XCTAssertEqual(fraction.timeIntervalSince(utc),0.125,accuracy:0.001)
+        XCTAssertNil("".taktDate)
+        XCTAssertNil("missing".taktDate)
+        XCTAssertEqual(utc,"2026-12-28T06:15:33Z".taktDate)
+    }
+
     private let direct:Value = ["id":1,"kind":"direct"]
     private let group:Value = ["id":2,"kind":"group"]
 

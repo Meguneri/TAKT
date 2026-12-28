@@ -1,5 +1,36 @@
 import Foundation
 
+/// Geometry changes each frame. Publish only transitions that affect the
+/// visible marks, read receipts, page boundaries or the jump-to-latest button.
+public struct MessageViewport:Equatable,Sendable {
+    public private(set) var visible = Set<Int>()
+    public private(set) var through = 0
+    public private(set) var nearTail = false
+
+    public init() {}
+    public init(id:Int,top:CGFloat,bottom:CGFloat,height:CGFloat) {
+        if id == -1 { nearTail = top < height+38; return }
+        guard id > 0, bottom >= 8, top < height-8 else { return }
+        visible.insert(id)
+        if bottom <= height+2 { through = id }
+    }
+    public mutating func merge(_ other:Self) {
+        visible.formUnion(other.visible)
+        through = max(through,other.through)
+        nearTail = nearTail || other.nearTail
+    }
+}
+
+/// Index a single immutable history snapshot without allocating the entire
+/// enumerated tuple array on every SwiftUI update.
+public struct TimelineRows:RandomAccessCollection,Sendable {
+    private let rows:[Value]
+    public init(_ rows:[Value]) { self.rows = rows }
+    public var startIndex:Int { rows.startIndex }
+    public var endIndex:Int { rows.endIndex }
+    public subscript(index:Int) -> (offset:Int,element:Value) { (index,rows[index]) }
+}
+
 /// Derive the day separator and portrait from the same snapshot and local date.
 public struct MessageLayout:Sendable {
     public let date:Date?

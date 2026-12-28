@@ -2,6 +2,22 @@ import XCTest
 @testable import TaktCore
 
 final class AttachmentPreviewTests:XCTestCase {
+    func testSingleMediaMatchesWebBoundsWithoutWideSideBarsOrCropping() {
+        let picture:Value = ["width":800,"height":1280,"content_type":"image/jpeg"]
+        XCTAssertEqual(AttachmentPreview.size(picture,limit:420),CGSize(width:237.5,height:380))
+        XCTAssertEqual(AttachmentPreview.size(picture,limit:200),CGSize(width:200,height:320))
+        XCTAssertEqual(AttachmentPreview.size(picture.updated(["width":3000,"height":1500]),limit:420),
+                       CGSize(width:380,height:190))
+        XCTAssertEqual(AttachmentPreview.size(picture.updated(["width":88,"height":100]),limit:420),
+                       CGSize(width:88,height:100))
+        let movie:Value = ["content_type":"video/mp4"]
+        XCTAssertEqual(AttachmentPreview.size(movie,limit:420),CGSize(width:340,height:191.25))
+        XCTAssertEqual(AttachmentPreview.size(movie,limit:420,decoded:CGSize(width:500,height:1000)),
+                       CGSize(width:210,height:420))
+        XCTAssertEqual(AttachmentPreview.size(picture.updated(["height":0]),limit:248),CGSize(width:248,height:248))
+        XCTAssertEqual(AttachmentPreview.display.pixelLimit,1140)
+        XCTAssertEqual(AttachmentPreview.thumb.pixelLimit,700)
+    }
     func testTileCropsOnlyPhotoAlbums() {
         let photo:Value = ["id":1,"content_type":"image/jpeg"]
         let second:Value = ["id":2,"content_type":"image/webp"]

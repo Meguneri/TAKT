@@ -92,7 +92,9 @@ actor MediaStore {
     }
     private func get(_ key:String,path:String,query:[String:String],playback:(Value,MediaVariant)? = nil) async throws -> Data {
         let cacheKey = "media-" + key
+        if let task = loading[key] { return try await task.value }
         if let hit = try? await vault.read(cacheKey) { return hit }
+        try Task.checkCancellation()
         if let task = loading[key] { return try await task.value }
         let token = generation
         let task = Task { [api] in
@@ -116,6 +118,9 @@ actor MediaStore {
         }
     }
     private func decode(_ data:Data,key:String,limit:Int) -> NSImage? {
+        // Multiple cells may await the same fetch. The first resumed cell
+        // decoded the file on this actor; reuse that exact image in the others.
+        if let hit = images.object(forKey:key as NSString) { return hit }
         guard let picture = Visuals.image(data,limit:limit) else { return nil }
         images.setObject(picture,forKey:key as NSString,cost:Int(picture.size.width * picture.size.height * 4))
         return picture
@@ -123,7 +128,9 @@ actor MediaStore {
     func portrait(_ profile:Value) async -> NSImage? {
         guard let request = profile.avatarPath else { return nil }
         if let picture = images.object(forKey:request.key as NSString) { return picture }
-        guard let data = try? await get(request.key,path:request.path,query:["v":request.version]) else { return nil }
+        let token = generation
+        guard let data = try? await get(request.key,path:request.path,query:["v":request.version]),
+              token == generation, !Task.isCancelled else { return nil }
         return decode(data,key:request.key,limit:384)
     }
     func fullPortrait(_ request:AvatarRequest) async throws -> ProfilePicture {
@@ -153,7 +160,7 @@ actor MediaStore {
         let data = try await get(key,path:"attachments/\(file.id)",query:preview?.query ?? [:])
         try Task.checkCancellation()
         guard token == generation else { throw CancellationError() }
-        guard let picture = decode(data,key:key,limit:variant == "thumb" ? 700 : 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }
+        guard let picture = decode(data,key:key,limit:preview?.pixelLimit ?? 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }
         return picture
     }
     func viewerPicture(_ file:Value) async throws -> NSImage {
@@ -193,8 +200,6 @@ actor MediaStore {
 
 extension Value {
     var animatedGIF:Bool { self["content_type"].string.lowercased().split(separator:";").first == "image/gif" }
-    var imageFile:Bool { self["content_type"].string.hasPrefix("image/") || ["photo","image"].contains(kind) }
-    var audioFile:Bool { self["content_type"].string.hasPrefix("audio/") || kind == "voice" }
     var safeName:String {
         let candidate = first("name","title","original_name").split(whereSeparator:{ $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
         let safe = candidate.filter { !$0.isNewline && !$0.isBidiControl && !$0.isASCIIControl }

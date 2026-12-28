@@ -11,18 +11,25 @@ struct MediaStrip:View {
     var body:some View {
         let files = row.attachments
         let origin = MediaOrigin(row,sharedChat:sharedChat,owner:client.account.id,rooms:client.chats)
-        let cols = files.count >= 5 ? 3 : files.count > 1 ? 2 : 1
-        let compact = cols > 1
-        let crop = AttachmentPreview.cropsToFill(files)
-        let w = compact ? (limit - CGFloat(cols-1)*4) / CGFloat(cols) : min(limit,342)
-        LazyVGrid(columns:Array(repeating:GridItem(.fixed(w),spacing:4),count:cols),alignment:.leading,spacing:4) {
-            ForEach(Array(files.enumerated()),id:\.element.id) { index,file in
-                MediaTile(file:file,width:w,compact:compact,crop:crop,origin:origin) {
-                    guard let origin, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
-                    client.panel = .viewer(files,index,origin)
+        if files.count == 1, let file = files.first {
+            let width = file.imageFile || file.videoFile ? limit : min(limit,342)
+            MediaTile(file:file,width:width,compact:false,crop:false,origin:origin) {
+                guard let origin, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
+                client.panel = .viewer(files,0,origin)
+            }.id(origin).id(file.id)
+        } else {
+            let cols = files.count >= 5 ? 3 : 2
+            let crop = AttachmentPreview.cropsToFill(files)
+            let w = (limit - CGFloat(cols-1)*4) / CGFloat(cols)
+            LazyVGrid(columns:Array(repeating:GridItem(.fixed(w),spacing:4),count:cols),alignment:.leading,spacing:4) {
+                ForEach(Array(files.enumerated()),id:\.element.id) { index,file in
+                    MediaTile(file:file,width:w,compact:true,crop:crop,origin:origin) {
+                        guard let origin, origin.visible(owner:client.account.id,rooms:client.chats) else { return }
+                        client.panel = .viewer(files,index,origin)
+                    }
                 }
-            }
-        }.frame(width:compact ? limit : w).id(origin)
+            }.frame(width:limit).id(origin)
+        }
     }
 }
 
@@ -59,19 +66,15 @@ private struct MediaTile:View {
             if current() { unavailable = true }
         }
     }
-    var height:CGFloat {
-        if compact { return width }
-        let x = max(1,file["width"].int), y = max(1,file["height"].int)
-        return min(360,max(100,width*CGFloat(y)/CGFloat(x)))
-    }
     var body:some View {
+        let size = compact ? CGSize(width:width,height:width) : AttachmentPreview.size(file,limit:width,decoded:picture?.size)
         Group {
             if concealed {
                 Button { revealed = true } label: {
                     VStack(spacing:9) {
                         Image(systemName:"eye.slash").font(.title2)
                         Text("Спойлер").font(.caption.bold())
-                    }.frame(width:width,height:min(160,height)).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12))
+                    }.frame(width:max(76,size.width),height:max(64,min(160,size.height))).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:12))
                 }.buttonStyle(.plain)
             } else if file.imageFile || file.videoFile {
                 ZStack(alignment:.bottomTrailing) {
@@ -87,7 +90,7 @@ private struct MediaTile:View {
                                 Image(systemName:"play.fill").foregroundStyle(.white).font(.title2)
                                     .frame(width:44,height:44).background(.black.opacity(0.56),in:Circle())
                             }
-                        }.frame(width:width,height:height).clipShape(RoundedRectangle(cornerRadius:11))
+                        }.frame(width:size.width,height:size.height).clipShape(RoundedRectangle(cornerRadius:11))
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(file.safeName)
                     DownloadButton(file:file,origin:origin).foregroundStyle(.white).background(.black.opacity(0.51),in:Capsule()).padding(6)
@@ -102,7 +105,7 @@ private struct MediaTile:View {
                     await loadPreview()
                 }
             } else if file.audioFile && !compact {
-                VoicePlayer(file:file,inlineOrigin:origin)
+                VoicePlayer(file:file,inlineOrigin:origin).frame(width:width)
             } else {
                 HStack {
                     Button(action:open) {

@@ -36,6 +36,36 @@ public struct MediaOrigin:Hashable,Sendable {
 
 public extension Value {
     var videoFile:Bool { self["content_type"].string.hasPrefix("video/") || kind == "video" }
+    var imageFile:Bool { self["content_type"].string.hasPrefix("image/") || ["photo","image"].contains(kind) }
+    var audioFile:Bool { self["content_type"].string.hasPrefix("audio/") || kind == "voice" }
+
+    // The server stores a generated body for captionless uploads, including
+    // older filenames truncated to 240 Unicode scalars. Never alter the wire value.
+    func suppliesBody(_ body:String,count:Int) -> Bool {
+        if body.isEmpty { return true }
+        if count > 1 {
+            return ["Медиа","Media"].contains { body == $0 || body == $0 + " · \(count)" }
+        }
+        if kind == "voice", body == "Голосовое сообщение" || body == "Voice message" { return true }
+        let name = first("name","original_name","filename")
+        return body == name || (body.unicodeScalars.count == 240 && name.unicodeScalars.starts(with:body.unicodeScalars))
+    }
+
+    var displayBody:String {
+        let body = self["body"].string
+        let files = attachments
+        guard let first = files.first else { return body }
+        return first.suppliesBody(body,count:max(files.count,self["attachment_count"].int)) ? "" : body
+    }
+
+    func attachmentSummary(_ count:Int) -> String {
+        if count > 1 { return ui("Медиа") + " · \(count)" }
+        if imageFile { return ui("Фото") }
+        if videoFile { return ui("Видео") }
+        if kind == "voice" { return ui("Голосовое сообщение") }
+        if audioFile { return ui("Аудио") }
+        return ui("Файл")
+    }
 }
 
 /// A tile can only ask for a preview. Original bytes belong to the viewer
@@ -43,6 +73,22 @@ public extension Value {
 public enum AttachmentPreview:String,Sendable {
     case thumb, display
     public var query:[String:String] { ["preview":rawValue] }
+    public var pixelLimit:Int { self == .thumb ? 700 : 1140 }
+
+    // Match applyAdaptiveMediaSize in static/js/message-media.js. For older
+    // uploads prefer the decoded preview over an arbitrary square placeholder.
+    public static func size(_ file:Value,limit:CGFloat,decoded:CGSize? = nil) -> CGSize {
+        let width = CGFloat(file["width"].int), height = CGFloat(file["height"].int)
+        let natural = width > 0 && height > 0 ? CGSize(width:width,height:height) : decoded ?? .zero
+        let measured = natural.width.isFinite && natural.height.isFinite && natural.width > 0 && natural.height > 0
+        let photo = file.imageFile && measured
+        let maximum = min(max(1,limit),photo ? 380 : 340)
+        guard measured else { return CGSize(width:maximum,height:file.videoFile ? maximum*9/16 : maximum) }
+        let maxHeight:CGFloat = photo ? 380 : 420
+        let aspect = natural.width / natural.height
+        let w = min(maximum,natural.width,maxHeight*aspect)
+        return CGSize(width:max(1,w),height:max(1,min(maxHeight,w/aspect)))
+    }
 
     public static func cropsToFill(_ files:[Value]) -> Bool {
         files.count > 1 && !files.contains(where:\.videoFile)
