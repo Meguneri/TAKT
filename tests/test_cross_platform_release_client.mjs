@@ -131,6 +131,15 @@ test('Mac can dispatch an exact commit to a cached Windows runner without signin
   assert.match(windows, /Provide all three desktop updater signing variables or none/);
 });
 
+test('macOS release allows a cold browser suite inside its parent deadline', () => {
+  const client = read('../scripts/check-client-regressions.mjs');
+  const gate = read('../scripts/check-release.mjs');
+  assert.match(client, /longSuite = process\.platform === 'darwin' \|\|/);
+  assert.match(client, /longSuite \? 1800000 : 300000/);
+  assert.match(client, /'--test-timeout=180000'/);
+  assert.match(gate, /process\.platform === 'darwin' \? 40 : 15/);
+});
+
 test('GitHub can build a macOS arm64 package without release secrets', () => {
   const workflow = read('../.github/workflows/build-macos.yml');
   const builder = read('../scripts/build-macos.sh');

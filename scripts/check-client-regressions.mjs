@@ -35,7 +35,10 @@ if (useVerifiedReleaseReceipt()) {
   try {
     // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
     const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_media_upgrade_handoff_client.mjs', 'tests/test_dispute_ui_client.mjs']);
-    const deadline = Date.now() + (process.env.TAKT_SLOW_CI === '1' ? 1800000 : 300000);
+    // Cold macOS browsers can take over five minutes across the whole suite.
+    // Keep the individual tests and their time limits unchanged.
+    const longSuite = process.platform === 'darwin' || process.env.TAKT_SLOW_CI === '1';
+    const deadline = Date.now() + (longSuite ? 1800000 : 300000);
     const run = async (files, concurrency) => {
       if (!files.length) return;
       const timeout = deadline - Date.now();
@@ -45,6 +48,7 @@ if (useVerifiedReleaseReceipt()) {
       });
     };
     await run(tests.filter(file => timings.has(file)), 1);
+    console.log('Isolated client timing checks passed. Running remaining client tests.');
     await run(tests.filter(file => !timings.has(file)), 4);
   } catch (error) {
     // Let the parent await its other checks. Keep the failing test in the CI log.

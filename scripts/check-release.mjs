@@ -112,7 +112,8 @@ const started = performance.now();
 console.log('\n== Shared stability checks ==');
 const common = spawnSync(process.execPath, [resolve(root, 'scripts', 'check-stability.mjs'), '--native'], {
   cwd: root, env: process.env, stdio: 'inherit', windowsHide: true,
-  timeout: 15 * 60 * 1000, killSignal: 'SIGKILL',
+  // The shared gate must outlive the 30-minute client suite on macOS.
+  timeout: (process.platform === 'darwin' ? 40 : 15) * 60 * 1000, killSignal: 'SIGKILL',
 });
 if (common.error || common.status !== 0) {
   throw common.error || new Error('Release gate stopped at shared stability checks.');
