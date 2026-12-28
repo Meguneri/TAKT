@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditPython, resolveAuditBrowser} from './audit-python.mjs';
 
-const root = process.cwd(), output = resolve(root, 'output/ui-audit', `account-security-${Date.now()}`);
+const root = process.cwd(), output = resolve(process.env.TAKT_AUDIT_OUTPUT || resolve(root, 'output/ui-audit'), `account-security-${Date.now()}`);
 mkdirSync(output, {recursive: true});
 const socket = createServer(); await new Promise(done => socket.listen(0, '127.0.0.1', done));
 const port = socket.address().port; await new Promise(done => socket.close(done));
@@ -16,7 +16,7 @@ const env = {...process.env, TAKT_AUDIT_FIXTURE: output, TAKT_DATABASE: resolve(
   TAKT_UPLOAD_FOLDER: resolve(output, 'uploads'), TAKT_BACKUP_FOLDER: resolve(output, 'backups'),
   TAKT_DEMO_MODE: '0', TAKT_PRODUCTION: '0', TAKT_COOKIE_SECURE: '0', TAKT_FEEDS_ENABLED: '0', TAKT_FEEDS_POLLING_ENABLED: '0',
   TAKT_HOST: '127.0.0.1', PORT: String(port), TAKT_SECRET_KEY: 'isolated-account-audit',
-  TAKT_SERVICE_MODERATOR_IDS: '1', TAKT_FCM_SERVICE_ACCOUNT_B64: '', TAKT_VAPID_PRIVATE_KEY: '', TAKT_ALERT_WEBHOOK_URL: ''};
+  TAKT_ADMIN_IDS:'2', TAKT_SERVICE_MODERATOR_IDS: '1', TAKT_FCM_SERVICE_ACCOUNT_B64: '', TAKT_VAPID_PRIVATE_KEY: '', TAKT_ALERT_WEBHOOK_URL: ''};
 const log = openSync(resolve(output, 'server.log'), 'w');
 const server = spawn(resolveAuditPython(root), ['scripts/run-audit-server.py'], {cwd: root, env, stdio: ['pipe', log, log], windowsHide: true});
 closeSync(log);
@@ -77,6 +77,40 @@ try {
       await page.locator('[data-confirm-accept]').click();
       await page.getByText('Сообщение удалено',{exact:true}).waitFor();
       await page.getByRole('button',{name:'← Безопасность',exact:true}).click();
+      // The reporter and the administrator have separate cookies, CSRF tokens and roles.
+      const account = page.locator('[data-account-security-dialog]');
+      await account.getByRole('button',{name:/Мои обращения/}).click();
+      await account.getByRole('button',{name:'Написать',exact:true}).click();
+      const issue = 'Support audit fixture', response = 'Проверили обращение.\nПопробуйте ещё раз.', internal = 'Admin note only';
+      await account.locator('.support-form textarea').fill(issue);
+      await account.locator('.support-form [type=submit]').click();
+      await account.getByText(/Обращение принято/).waitFor();
+      const consolePage = await peer.newPage();
+      consolePage.on('pageerror',error=>report.errors.push(error.message));
+      await consolePage.goto(base+'/admin');
+      const card = consolePage.locator('article').filter({hasText:issue});
+      await card.locator('summary').click();
+      await card.locator('.support-private textarea').fill(internal);
+      await card.locator('select').selectOption('in_progress');
+      await card.getByRole('button',{name:'Сохранить',exact:true}).click();
+      await consolePage.getByText('Изменения сохранены',{exact:true}).waitFor();
+      await card.locator('summary').click();
+      await card.getByRole('button',{name:'Ответить автору',exact:true}).click();
+      await card.locator('[name=reply]').fill(response);
+      consolePage.once('dialog',d=>d.accept());
+      await card.getByRole('button',{name:'Отправить ответ и закрыть',exact:true}).click();
+      await card.locator('.support-published').waitFor();
+      await card.locator('summary').click();
+      await card.getByText(internal,{exact:true}).waitFor();
+      assert.equal(await card.locator('[name=reply]').count(),0);
+      await page.bringToFront();
+      await account.getByRole('button',{name:'Мои обращения',exact:true}).click();
+      const reply = account.locator('.support-ticket-reply p');
+      await reply.waitFor();
+      assert.equal(await reply.textContent(),response);
+      assert.ok(!(await account.textContent()).includes(internal));
+      await account.locator('[data-security-tab="security"]').click();
+      report.supportReplies = {submitted:true, answered:true, notePrivate:true};
       await peer.close();
     }
     await page.getByRole('button', {name: 'Код восстановления', exact: false}).click();

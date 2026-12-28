@@ -17,6 +17,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Вправо — сжимать JPEG, HEIC и HEIF от 1 МБ. Остальные файлы не изменятся.', 'Right — compress JPEG, HEIC and HEIF from 1 MB. Other files stay unchanged.'],
     ['Влево — сжатие выключено. Фото отправляются без изменений, в исходном качестве.', 'Left — compression is off. Photos are sent unchanged, in their original quality.'],
     ['Сообщить об ошибке','Report a bug'],
+    ['Мои обращения','My requests'], ['Ответ поддержки','Support reply'], ['Есть ответ','Answered'],
     ['или', 'or'], ['Завершить все другие сеансы', 'End all other sessions'],
     ['Поделиться пином', 'Share a pin'], ['Открыть Pinterest ↗', 'Open Pinterest ↗'],
     ['Откройте Pinterest в браузере, где вы уже вошли в аккаунт. Скопируйте адрес пина и вставьте его сюда.', 'Open Pinterest in the browser where you are signed in. Copy the pin address and paste it here.'],

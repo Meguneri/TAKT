@@ -264,6 +264,23 @@ form.support-form .support-timing input[type=checkbox] {
   width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary);
 }
 .support-form .support-timing-preview { white-space: pre-line; font-variant-numeric: tabular-nums; }
+.account-security-content :is(.support-form,.support-history,.support-history button)[hidden] { display:none!important }
+.support-switch { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:4px;
+  padding:4px; border-radius:16px; background:var(--soft); }
+.support-switch button { border:1px solid transparent; padding:6px; font-size:.9rem; background:transparent; }
+.support-switch button[aria-pressed="true"] { color:var(--text); border-color:var(--line); background:var(--surface-solid); }
+.support-history,.support-list,.support-ticket,.support-ticket-reply { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.support-history .account-security-back { justify-self:end; padding-inline:8px; }
+.support-ticket { padding:14px; gap:8px; color:var(--text); border:1px solid var(--line); border-radius:16px; }
+.support-ticket-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.support-ticket-state { background:var(--soft); padding:4px 9px; font-size:.81rem; border-radius:10px; }
+.support-ticket time { color:var(--muted); font-size:.82rem; }
+.support-ticket :is(p,summary) { margin:0; font-size:.95rem; line-height:1.45; overflow-wrap:anywhere; }
+.support-ticket p { white-space:pre-wrap; user-select:text; }
+.support-question summary { cursor:pointer; padding-block:8px; }
+.support-ticket-reply { gap:6px; padding:12px; background:var(--soft); border-radius:12px; border-inline-start:3px solid var(--primary); }
+.support-ticket-reply strong { font-size:.86rem; }
+.account-security-content:has(.support-switch) { grid-template-columns:minmax(0,1fr); }
 
 /* Keep the pressed row in place while its first page is being prepared. */
 dialog[data-settings-dialog] .settings-shell > button[aria-busy="true"] {

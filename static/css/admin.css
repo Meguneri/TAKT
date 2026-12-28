@@ -51,6 +51,18 @@ summary { padding-top: 12px; font-size: .91rem; color: var(--accent); }
 textarea { display: block; width: 100%; margin: 14px 0; resize: vertical; font-size: 1rem; }
 details .line { margin-top: 12px; }
 .history { margin-top: 14px; padding-left: 14px; border-left: 2px solid var(--border); }
+.support-private, .support-editor { margin-top: 16px; }
+.support-private strong { font-size: .9rem; color: var(--muted); }
+.support-private textarea { margin-top: 6px; }
+.support-editor { padding-top: 14px; border-top: 1px solid var(--border); }
+.support-editor > button { color: var(--accent); }
+.support-editor label, .support-published strong { color: var(--accent); font-weight: 650; overflow-wrap: anywhere; }
+.support-editor .muted { font-size: .9rem; }
+.support-editor textarea { margin-bottom: 5px; border-color: #58858f; }
+.support-editor small { display: block; text-align: end; font-variant-numeric: tabular-nums; }
+.support-reply-error { color: #ffb3bb; }
+.support-published { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border-inline-start: 3px solid var(--accent); background: #19303f; }
+.support-published time { color: var(--muted); font-size: .84rem; }
 #updates, #notice { color: var(--accent); padding: 10px 0; }
 #notice.error { color: #ffb3bb; }
 footer { justify-content: space-between; margin-top: 18px; }
@@ -63,6 +75,7 @@ footer { justify-content: space-between; margin-top: 18px; }
   #filters { width: 100%; gap: 6px; }
   #filters select { flex: 1; padding: 8px; }
   .line time { flex-basis: 100%; }
+  .support-editor .line > button, .support-editor > button { width: 100%; min-height: 44px; }
 }
 .evidence { display: grid; gap: 8px; line-height: 1.5; }
 .reported-media { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

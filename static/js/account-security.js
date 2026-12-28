@@ -77,7 +77,119 @@
     };
     const activeTab = name => dialog.querySelectorAll('[data-security-tab]').forEach(
       tab => tab.classList.toggle('is-current',tab.dataset.securityTab === name));
-    const feedbackPage = () => {
+    const requestsLabel = () => tr('Мои обращения','My requests');
+    const supportTicket = item => {
+      const card = make('article','support-ticket');
+      const heading = make('div','support-ticket-heading');
+      const topics = {bug:tr('Ошибка','App issue'),account:tr('Жалоба на аккаунт','Account report'),
+        complaint:tr('Жалоба','Complaint')};
+      const states = {open:tr('Принято','Received'),in_progress:tr('В работе','In progress'),done:tr('Закрыто','Closed')};
+      const stamp = value => {
+        const date = new Date(value);
+        return make('time','',Number.isFinite(date.getTime()) ? date.toLocaleString(tr('ru-RU','en-US'),
+          {dateStyle:'medium',timeStyle:'short'}) : '');
+      };
+      const answered = typeof item.reply === 'string' && item.reply.trim().length > 0;
+      const label = answered ? tr('Есть ответ','Answered') : states[item.status];
+      heading.append(make('strong','',(topics[item.kind] || tr('Обращение','Request')) + ' №' + item.id),
+        make('span','support-ticket-state',label));
+      card.append(heading,stamp(item.created_at));
+      const text = make('p','',item.details);
+      if (text.textContent.length > 210) {
+        const question = make('details','support-question');
+        const summary = make('summary','',text.textContent.slice(0,110)+'…');
+        question.addEventListener('toggle',()=>{
+          summary.textContent = question.open ? tr('Свернуть обращение','Collapse request') : text.textContent.slice(0,110)+'…';
+        });
+        question.append(summary,text);
+        card.append(question);
+      } else card.append(text);
+      if (answered) {
+        const reply = make('section','support-ticket-reply');
+        reply.append(make('strong','',tr('Ответ поддержки','Support reply')),make('p','',item.reply));
+        if (item.reply_at) reply.append(stamp(item.reply_at));
+        card.append(reply);
+      }
+      return card;
+    };
+    const supportNavigation = (form,token,historyFirst) => {
+      title.textContent = tr('Поддержка','Support');
+      const bar = make('div','support-switch'), history = make('section','support-history');
+      const list = make('div','support-list'), seen = new Set();
+      let serial = 0, offset = 0;
+      const writing = button(tr('Написать','Write'),()=>choose(false));
+      const reading = button(requestsLabel(),()=>choose(true));
+      const refresh = button(tr('Обновить','Refresh'),()=>void load(0),'account-security-back');
+      const more = button(tr('Показать ещё','Show more'),()=>void load(offset));
+      bar.append(writing,reading);
+      history.hidden = true;
+      history.append(refresh,list,more);
+      content.prepend(bar); content.append(history);
+      const clear = () => {
+        ++serial; seen.clear(); offset = 0;
+        list.replaceChildren(); more.hidden = true;
+      };
+      const load = async start => {
+        if (start === 0) clear();
+        if (!current(token) || history.hidden || document.hidden) return;
+        const id = ++serial;
+        const valid = () => id === serial && current(token) && !history.hidden && !document.hidden;
+        refresh.disabled = more.disabled = true;
+        list.setAttribute('aria-busy','true'); notice('');
+        try {
+          const page = await request('/api/support?offset='+start,{cache:'no-store'});
+          if (!valid()) return;
+          if (!Array.isArray(page?.items)) throw new Error();
+          for (const item of page.items) {
+            if (!Number.isSafeInteger(item?.id) || item.id < 1 || seen.has(item.id)) continue;
+            seen.add(item.id);
+            list.append(supportTicket(item));
+          }
+          if (!seen.size) list.append(make('p','account-security-copy',tr('Обращений пока нет','No requests yet')));
+          offset = start + 40;
+          more.hidden = !page.more || !page.items.length;
+        } catch (error) {
+          if (!valid()) return;
+          if (error.status === 401 || error.status === 403) {
+            reset();
+            notice(tr('Сеанс изменился. Войдите в Такт заново.','Your session changed. Sign in again.'),true);
+          } else if ([404,405].includes(error.status)) {
+            // A previous server version can still receive the current draft.
+            stopWatch(); bar.remove(); history.remove(); form.hidden = false;
+            security = null;
+            title.textContent = tr('Сообщить об ошибке','Report a bug');
+          } else notice(tr('Не удалось загрузить обращения. Повторите попытку.','Could not load requests. Try again.'),true);
+        } finally {
+          if (valid()) {
+            refresh.disabled = more.disabled = false;
+            list.removeAttribute('aria-busy');
+          }
+        }
+      };
+      function choose(showHistory) {
+        if (!current(token) || busy) return;
+        writing.setAttribute('aria-pressed',String(!showHistory));
+        reading.setAttribute('aria-pressed',String(showHistory));
+        // Hide the form in place so that its text, screenshot and consent survive.
+        form.hidden = showHistory; history.hidden = !showHistory;
+        shell.scrollTop = 0; notice('');
+        if (showHistory) void load(0); else clear();
+      }
+      const visibility = () => {
+        if (document.hidden || !current(token)) clear();
+        else if (!history.hidden) void load(0);
+      };
+      document.addEventListener('visibilitychange',visibility);
+      window.addEventListener('pagehide',clear);
+      stopWatch = () => {
+        clear();
+        document.removeEventListener('visibilitychange',visibility);
+        window.removeEventListener('pagehide',clear);
+        stopWatch = () => {};
+      };
+      choose(historyFirst);
+    };
+    const feedbackPage = (historyFirst = false) => {
       activeTab('feedback');
       stopWatch();
       const token = ++generation;
@@ -211,12 +323,23 @@
             'Подтверждение не получено. Обращение могло дойти. При повторной отправке возможен дубликат.',
             'No confirmation received. Your report may have arrived. Sending it again could create a duplicate.'));
         }, result => {
-          clearImage();
+          clearImage(); stopWatch();
           content.replaceChildren(button(tr('Готово','Done'), () => dialog.close(), 'primary-action'));
+          if (security?.support_replies === true) content.prepend(button(requestsLabel(),()=>feedbackPage(true)));
           notice(tr('Обращение принято','Report received') + ' №' + result.id);
         }, token);
       });
       content.append(form);
+      if (security?.support_replies === true) supportNavigation(form,token,historyFirst);
+      else if (!security) {
+        // Opening "Report a bug" directly must not wait for capabilities.
+        void request('/api/account/security').then(snapshot => {
+          if (!current(token) || snapshot?.support_replies !== true) return;
+          security = snapshot;
+          if (form.isConnected) supportNavigation(form,token,historyFirst);
+          else content.prepend(button(requestsLabel(),()=>feedbackPage(true)));
+        }).catch(()=>{}); // Reporting remains available on older or offline servers.
+      }
     };
     const passwordPage = () => {
       page(tr('Сменить пароль', 'Change password'), tr('Другие устройства выйдут из аккаунта. На этом устройстве вход сохранится.', 'Other devices will be signed out. This device will stay signed in.'));
@@ -687,6 +810,7 @@
           }
         }
         group(tr('Управление аккаунтом','Account controls'));
+        if (security.support_replies === true) row('mail',requestsLabel(),'',()=>feedbackPage(true));
         row('mail', tr('Мои жалобы', 'My reports'), '', () => void reportsPage());
         if (security.admin && document.documentElement.dataset.appShell !== 'native')
           row('shield', tr('Админ-консоль','Admin console'), '', () => window.open('/admin','_blank','noopener'));
@@ -702,11 +826,15 @@
       }
     };
     dialog.addEventListener('feedbackpage', () => {
-      if (!busy && !content.querySelector('.support-form')) feedbackPage();
+      if (busy) return;
+      const form = content.querySelector('.support-form');
+      if (!form) feedbackPage();
+      else if (form.hidden) content.querySelector('.support-switch button')?.click();
     });
     dialog.addEventListener('securityhome', () => { if (!busy) void home(security); });
     return {open: (section, initial) => { owner = Number(user()?.id);
       window.TaktSettingsNav?.(dialog,root.querySelector('[data-settings-dialog]'),user(),tr);
+      if (section === 'feedback') security = initial || null;
       openDialog(dialog); return section === 'feedback' ? feedbackPage() : home(initial); }, reset: () => { reset(); if (dialog.open) dialog.close(); }};
   };
 })();

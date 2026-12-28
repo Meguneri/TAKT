@@ -2,8 +2,26 @@
   'use strict';
   const $ = selector => document.querySelector(selector);
   const list = $('#list'), filter = $('#filters'), notice = $('#notice'), updates = $('#updates');
-  const names = {message:'Сообщение', account:'Аккаунт', complaint:'Жалоба', bug:'Ошибка', support:'Обращение'};
-  const actions = {open:'Новая', in_progress:'В работе', done:'Закрыта', submitted:'Создана',
+  let english = false;
+  try { english = localStorage.getItem('takt.locale') === 'en'; } catch {}
+  const tr = (ru,en) => english ? en : ru;
+  if (english) {
+    document.documentElement.lang = 'en';
+    document.title = 'Admin console · Takt';
+    const labels = {'header span':'Admin console','#refresh':'Refresh','[data-tab=overview]':'Overview',
+      '[data-tab=queue]':'Requests','[data-tab=registrations]':'Registrations','[data-tab=log]':'Log',
+      'h1':'Requests','#previous':'Back','#next':'Next'};
+    for (const [selector,text] of Object.entries(labels)) $(selector).textContent = text;
+    $('nav').setAttribute('aria-label','Sections');
+    $('#kind').setAttribute('aria-label','Category'); $('#status').setAttribute('aria-label','Status');
+    const categories = {kind:['All categories','Messages','Accounts','Other complaints','Bugs'],
+      status:['All statuses','New','In progress','Closed']};
+    for (const [key,options] of Object.entries(categories)) options.forEach((text,i)=>$('#'+key).options[i].text=text);
+  }
+  const names = english ? {message:'Message',account:'Account',complaint:'Complaint',bug:'Bug',support:'Request'}
+    : {message:'Сообщение', account:'Аккаунт', complaint:'Жалоба', bug:'Ошибка', support:'Обращение'};
+  const actions = english ? {open:'New',in_progress:'In progress',done:'Closed',submitted:'Submitted',
+    dismiss:'Dismissed',remove_message:'Message removed'} : {open:'Новая', in_progress:'В работе', done:'Закрыта', submitted:'Создана',
     dismiss:'Отклонена', remove_message:'Сообщение удалено'};
   const reason = {spam:'Спам', scam:'Мошенничество', harassment:'Травля', other:'Другое'};
   let tab = 'queue', offset = 0, revision = 0, csrf, timer, newest, locked = false;
@@ -18,7 +36,8 @@
     elem.addEventListener('click',fn);
     return elem;
   };
-  const date = time => new Date(time).toLocaleString('ru-RU');
+  const date = time => new Date(time).toLocaleString(tr('ru-RU','en-US'));
+  const denied = tr('Доступ закрыт. Войдите в Такт и обновите страницу.','Access denied. Sign in to Takt and refresh this page.');
   const alert = (message, error = false) => {
     notice.textContent = message; notice.classList.toggle('error', error);
   };
@@ -28,16 +47,16 @@
     list.replaceChildren(); updates.textContent = '';
     $('footer').hidden = true;
     document.querySelectorAll('button,select').forEach(elem=>{elem.disabled=true;});
-    alert('Доступ закрыт. Войдите в Такт и обновите страницу.',true);
+    alert(denied,true);
   };
-  const api = async (path, body) => {
+  const api = async (path, body, method='PATCH') => {
     const response = await fetch(path,{credentials:'same-origin', mode:'same-origin', cache:'no-store',
-      ...(body ? {method:'PATCH', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body)}
+      ...(body ? {method, headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body)}
         : csrf ? {headers:{'X-CSRF-Token':csrf}} : {})});
     if (response.status===401 || response.status===403) lock();
-    const data = await response.json();
-    if (locked) throw new Error('Доступ закрыт. Войдите в Такт и обновите страницу.');
-    if (!response.ok) throw new Error(data.error || 'Не удалось загрузить данные');
+    const data = await response.json().catch(()=>null);
+    if (locked) throw new Error(denied);
+    if (!response.ok || !data) throw Object.assign(new Error(data?.error || tr('Не удалось загрузить данные','Could not load data')),{status:response.status});
     return data;
   };
   const reference = (source,id) => names[source] + ' №' + id;
@@ -146,23 +165,110 @@
     if (!media && !message.body && !message.attachments?.length) quote.append(node('p','Нет сохранённого содержимого'));
     return quote;
   };
+  const replyEditor = (item,privateTools) => {
+    const panel = node('section','','support-editor');
+    const draft = node('div','','support-reply-draft'), field = node('textarea');
+    const label = node('label',tr('Ответ для @','Reply to @')+item.reporter);
+    field.name = 'reply'; field.rows = 4; field.autocomplete = 'off';
+    field.id = 'reply-'+item.id; label.htmlFor = field.id;
+    const hint = node('p',tr('Автор увидит этот текст. После отправки обращение закроется, изменить ответ будет нельзя.',
+      'The author will see this text. Sending closes the request. Replies cannot be edited.'),'muted');
+    hint.id = field.id+'-hint'; field.setAttribute('aria-describedby',hint.id);
+    const count = node('small','0 / 1500');
+    const problem = node('p','','support-reply-error'); problem.setAttribute('role','alert');
+    const tools = node('div','','line');
+    let sending = false;
+    const ready = () => !locked && !sending && !document.hidden && !list.hidden && panel.isConnected && !list.hasAttribute('aria-busy');
+    const write = button(tr('Ответить автору','Reply to author'),()=>{
+      if (!ready()) return;
+      const note = privateTools.querySelector('textarea'), status = privateTools.querySelector('select');
+      if (note.value.trim() || status.value !== item.status) {
+        alert(tr('Сначала сохраните заметку или статус','Save the note or status first'),true);
+        (note.value.trim() ? note : status).focus(); return;
+      }
+      alert(''); privateTools.hidden = write.hidden = true; draft.hidden = false;
+      field.focus();
+    });
+    const cancel = button(tr('Отмена','Cancel'),()=>{
+      if (!ready() || draft.hidden) return;
+      if (field.value.trim() && !confirm(tr('Удалить черновик ответа?','Discard this draft reply?'))) return;
+      field.value = ''; validate(); draft.hidden = true;
+      privateTools.hidden = write.hidden = false; write.focus();
+    });
+    const send = button(tr('Отправить ответ и закрыть','Send reply and close'),async()=>{
+      if (!ready() || draft.hidden || !validate()) return;
+      const reply = field.value.trim();
+      if (!confirm(tr('Отправить окончательный ответ для @','Send the final reply to @')+item.reporter+
+        tr(' и закрыть обращение №',' and close request #')+item.id+'?')) return;
+      if (!ready()) return;
+      const view = revision;
+      sending = field.readOnly = send.disabled = cancel.disabled = true;
+      try {
+        // Older servers ignore unknown PATCH fields and could close a ticket silently.
+        const result = await api('/api/admin/queue/support/'+item.id+'/reply',
+          {previous:item.status,status:'done',reply},'POST');
+        if (result.ok !== true || result.reply_sent !== true) throw new Error();
+        if (view === revision && panel.isConnected && !locked) await load(tr('Ответ отправлен','Reply sent'));
+      } catch (error) {
+        if (locked || !panel.isConnected || view !== revision) return;
+        if (error.status === 400 || error.status === 429) {
+          sending = field.readOnly = cancel.disabled = false;
+          validate();
+          problem.textContent = english ? (error.status === 429
+            ? 'Too many requests. Try again later.' : 'Check your reply before sending it again.') : error.message;
+        } else if (error.status === 404 || error.status === 405) {
+          problem.textContent = tr('Ответы для этого обращения недоступны. Скопируйте текст перед обновлением страницы.',
+            'Replies are unavailable for this request. Copy your text before refreshing.');
+        } else {
+          // An interrupted POST may already have committed. Require a fresh read.
+          problem.textContent = error.status === 409
+            ? tr('Обращение уже изменилось. Обновите список, чтобы увидеть результат.',
+              'This request has changed. Refresh the list to see the result.')
+            : tr('Отправка не подтверждена. Обновите список перед повторной попыткой.',
+              'Delivery is unconfirmed. Refresh the list before trying again.');
+        }
+      }
+    },'primary');
+    function validate() {
+      const text = field.value.trim(), n = Array.from(text).length;
+      const tooLong = n > 1500;
+      count.textContent = n+' / 1500';
+      field.setAttribute('aria-invalid',String(tooLong));
+      problem.textContent = tooLong ? tr('Сократите ответ до 1500 символов.','Shorten the reply to 1,500 characters.') : '';
+      send.disabled = sending || !n || tooLong;
+      return !send.disabled;
+    }
+    field.addEventListener('input',validate);
+    send.disabled = draft.hidden = true;
+    tools.append(send,cancel); draft.append(label,hint,field,count,problem,tools);
+    panel.append(write,draft);
+    return panel;
+  };
   const ticket = item => {
     const card = node('article'), line = node('div','','line');
     const isMessage = item.source==='message', resolved = isMessage && item.status==='done';
+    const supportsReply = item.source === 'support' && Object.hasOwn(item,'reply');
+    const answered = supportsReply && item.reply !== null;
     line.append(node('strong',reference(item.kind,item.id)),node('span',actions[item.status],'badge '+item.status),node('time',date(item.created_at)));
-    const subtitle = ['@'+item.reporter,item.subject?'на @'+item.subject:'',reason[item.reason],item.platform,item.version].filter(Boolean);
+    const subtitle = ['@'+item.reporter,item.subject?tr('на @','about @')+item.subject:'',reason[item.reason],item.platform,item.version].filter(Boolean);
     card.append(line,node('p',subtitle.join(' · '),'muted'));
     if (isMessage && item.message) card.append(evidence(item.message));
     else if (item.excerpt) card.append(node('blockquote',item.excerpt));
     card.append(node('p',item.details));
     if (item.has_image) {
-      const img = node('a','Открыть снимок');
+      const img = node('a',tr('Открыть снимок','Open screenshot'));
       img.target = '_blank'; img.rel = 'noopener noreferrer'; img.href = '/api/admin/screenshots/' + item.id;
       card.append(img);
     }
+    if (answered) {
+      const published = node('section','','support-published');
+      published.append(node('strong',tr('Ответ автору','Reply to author')),node('p',item.reply));
+      if (item.reply_at) published.append(node('time',date(item.reply_at)));
+      card.append(published);
+    }
     if (resolved) card.append(node('p',item.resolution==='no_violation'?'Нарушений нет':'Сообщение удалено','muted'));
     const details = node('details'), history = node('section');
-    details.append(node('summary',resolved?'История':'Обработка и история'),history);
+    details.append(node('summary',resolved?tr('История','History'):tr('Обработка и история','Actions and history')),history);
     card.append(details);
     let loaded = false;
     const loadHistory = async (start=0) => {
@@ -171,23 +277,24 @@
       try {
         const data = await api('/api/admin/log?'+query);
         for (const entry of data.items) history.append(log(entry,true));
-        if (data.more) history.append(button('Ещё записи',event=>{event.currentTarget.remove();void loadHistory(start+40);}));
+        if (data.more) history.append(button(tr('Ещё записи','More entries'),event=>{event.currentTarget.remove();void loadHistory(start+40);}));
       } catch (err) { loaded = false; alert(err.message,true); }
     };
     details.addEventListener('toggle',()=>{if (details.open && !loaded) void loadHistory();});
     if (resolved) return card;
     const note = node('textarea'), tools = node('div','','line'), status = node('select');
-    note.placeholder = 'Заметка только для администраторов'; note.setAttribute('aria-label',note.placeholder);
+    note.placeholder = tr('Заметка только для администраторов','Note for administrators only'); note.setAttribute('aria-label',note.placeholder);
     note.maxLength = 1500; note.rows = 2;
-    status.setAttribute('aria-label','Новый статус');
-    for (const key of isMessage?['open','in_progress']:['open','in_progress','done']) status.append(new Option(actions[key],key));
+    status.setAttribute('aria-label',tr('Новый статус','New status'));
+    for (const key of isMessage?['open','in_progress']:answered?['done']:['open','in_progress','done']) status.append(new Option(actions[key],key));
     status.value = item.status;
+    if (answered) status.disabled = true;
     const submit = async (path,data) => {
-      const controls = details.querySelectorAll('button,textarea,select');
+      const controls = details.querySelectorAll('button:enabled,textarea:enabled,select:enabled');
       controls.forEach(el=>{el.disabled=true;});
       try {
         await api(path,data);
-        if (card.isConnected) await load('Изменения сохранены');
+        if (card.isConnected) await load(tr('Изменения сохранены','Changes saved'));
       } catch (err) { alert(err.message,true); }
       finally { controls.forEach(el=>{el.disabled=false;}); }
     };
@@ -195,8 +302,13 @@
       if (status.value===item.status && !note.value.trim()) { note.focus(); return; }
       void submit('/api/admin/queue/'+item.source+'/'+item.id,{previous:item.status,status:status.value,note:note.value.trim()});
     };
-    tools.append(status,button('Сохранить',save,'primary'));
-    details.append(note,tools);
+    tools.append(status,button(tr('Сохранить','Save'),save,'primary'));
+    if (supportsReply) {
+      const privateTools = node('section','','support-private');
+      privateTools.append(node('strong',tr('Внутренняя заметка','Internal note')),note,tools);
+      details.append(privateTools);
+      if (!answered) details.append(replyEditor(item,privateTools));
+    } else details.append(note,tools);
     if (isMessage) {
       const decide = action => {
         if (note.value.trim() || status.value!==item.status) { alert('Сначала сохраните заметку или статус',true); return; }
@@ -211,10 +323,11 @@
     if (tab==='overview') return overview(data);
     const entries = data.items.map(item=>tab==='queue'?ticket(item):tab==='log'?log(item):registration(item));
     list.replaceChildren(...entries);
-    if (!entries.length) list.append(node('p',tab==='queue'?'Нет обращений с такими параметрами':'Пока нет записей','muted'));
+    if (!entries.length) list.append(node('p',tab==='queue'?tr('Нет обращений с такими параметрами','No matching requests')
+      :tr('Пока нет записей','No entries yet'),'muted'));
     $('footer').hidden = !offset && !data.more;
     $('#previous').disabled = offset===0; $('#next').disabled = !data.more;
-    $('#page').textContent = 'Страница ' + (offset/40+1);
+    $('#page').textContent = tr('Страница ','Page ') + (offset/40+1);
   };
   const load = async (message='') => {
     const token = ++revision, query = new URLSearchParams({offset});
@@ -233,7 +346,7 @@
   };
   // Keep drafts intact on registration notifications. Only refresh the registration list.
   let visibility = 0, polling = null;
-  const unavailable = 'Регистрации временно недоступны';
+  const unavailable = tr('Регистрации временно недоступны','Registrations are temporarily unavailable');
   const poll = async () => {
     if (document.hidden || locked || polling===visibility) return;
     const token = revision, view = visibility;
