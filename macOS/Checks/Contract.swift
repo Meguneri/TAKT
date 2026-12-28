@@ -39,6 +39,11 @@ private final class CancelDownload:@unchecked Sendable {
     static func main() async {
         #if DEBUG
         do {
+            if Array(CommandLine.arguments.dropFirst()) == ["--offline"] {
+                try checkOffline()
+                print("TaktCore offline checks OK")
+                return
+            }
             #if PRIVATE_REVIEW
             if Array(CommandLine.arguments.dropFirst()) == ["--private"] { try await checkPrivate(); return }
             #endif

@@ -70,7 +70,8 @@ def resource(name):
 
 def validate(names):
     required = {"macOS/Package.swift", "macOS/Sources/TaktMac/TaktApp.swift",
-                "macOS/Checks/Contract.swift", "macOS/PrivateBridge/TaktPrivate.h",
+                "macOS/Checks/Contract.swift", "macOS/Checks/OfflineContract.swift",
+                "macOS/PrivateBridge/TaktPrivate.h",
                 "src-tauri/src/private_transport.rs", RUST + "/Cargo.lock", "crypto/takt-mls/src/lib.rs",
                 "static/images/cosmos-real-sky-fast.jpg", "src-tauri/icons/icon.icns",
                 "static/packs/takt/catalog.json","static/packs/hots/catalog.json","static/packs/emoji.json"}
@@ -421,6 +422,39 @@ def install_built(store,current,meta,identifier):
 
 
 
+def has_xctest(swift, env):
+    # Full Xcode must always run XCTest. Only the stand-alone macOS toolchain
+    # can legitimately have an SDK and SwiftUI, but no test framework.
+    tools = Path("/Library/Developer/CommandLineTools")
+    if not Path(swift).is_relative_to(tools):
+        return True
+    search = []
+    for path in (tools / "Library/Developer/Frameworks", tools / "Developer/Library/Frameworks"):
+        if path.is_dir():
+            search.extend(("-F", path))
+    probe = '#if canImport(XCTest)\nprint("available")\n#else\nprint("missing")\n#endif'
+    status = output(swift, *search, "-e", probe, env=env)
+    check(status in ("available", "missing"), "Не удалось проверить наличие XCTest")
+    return status == "available"
+
+
+def check_native_core(swift, flags, args, env):
+    available = has_xctest(swift, env)
+    if available:
+        run(swift, "test", *flags, env=env)
+    else:
+        check(args.identity == "-", "Для выпуска с Developer ID нужен полный Xcode с XCTest")
+        print("В Command Line Tools нет XCTest. Для локальной сборки выполняю автономную проверку Такта.",
+              flush=True)
+    if not available or args.private_review:
+        run(swift, "build", *flags, "--product", "TaktContract", env=env)
+        binary = Path(output(swift, "build", *flags, "--show-bin-path", env=env)) / "TaktContract"
+        if not available:
+            run(binary, "--offline", env=env)
+        if args.private_review:
+            run(binary, "--private", env=env)
+
+
 def install(source,meta,args,props):
     check(platform.system() == "Darwin" and platform.machine() in ("arm64","x86_64"),
           "Запустите на Mac с macOS 14 или новее")
@@ -476,11 +510,7 @@ def install(source,meta,args,props):
             # Never link the isolated in-process integration test relay.
             run(cargo,"build","--locked","--release","--manifest-path",src / RUST / "Cargo.toml",env=env)
             flags += ["-Xlinker","-L"+str(cache / "rust/release")]
-        run(swift,"test",*flags,env=env)
-        if args.private_review:
-            run(swift,"build",*flags,"--product","TaktContract",env=env)
-            debug = Path(output(swift,"build",*flags,"--show-bin-path",env=env))
-            run(debug / "TaktContract","--private",env=env)
+        check_native_core(swift, flags, args, env)
         release = [*flags,"-c","release","-Xlinker","-rpath","-Xlinker","@executable_path/../Frameworks"]
         run(swift,"build",*release,"--product",BINARY,env=env)
         build = Path(output(swift,"build",*release,"--show-bin-path",env=env))

@@ -15,6 +15,65 @@ native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 
 
+CLT_SWIFT = "/Library/Developer/CommandLineTools/usr/bin/swift"
+
+
+@pytest.mark.parametrize("swift,probe,full,review", [
+    ("/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift", None, True, False),
+    (CLT_SWIFT, "available", True, False),
+    (CLT_SWIFT, "available", True, True),
+    (CLT_SWIFT, "missing", False, False),
+    (CLT_SWIFT, "missing", False, True),
+])
+def test_xctest_and_offline_build_paths(monkeypatch, tmp_path, swift, probe, full, review):
+    ran = []
+    env = {"HOME": str(tmp_path)}
+    flags = ["--package-path", tmp_path / "macOS", "--scratch-path", tmp_path / "swiftpm", "-j", "3"]
+
+    def output(*cmd, **kwargs):
+        assert kwargs["env"] == env
+        if "-e" in cmd:
+            assert probe and "canImport(XCTest)" in cmd[-1]
+            return probe
+        assert cmd == (swift, "build", *flags, "--show-bin-path")
+        return str(tmp_path)
+
+    def run(*cmd, **kwargs):
+        assert kwargs["env"] == env
+        ran.append(cmd)
+
+    monkeypatch.setattr(native, "run", run)
+    monkeypatch.setattr(native, "output", output)
+    args = native.options(["--private-review"] if review else ["--build-only"])
+    native.check_native_core(swift, flags, args, env)
+    expected = [(swift, "test", *flags)] if full else []
+    if review or not full:
+        expected.append((swift, "build", *flags, "--product", "TaktContract"))
+    if not full:
+        expected.append((tmp_path / "TaktContract", "--offline"))
+    if review:
+        expected.append((tmp_path / "TaktContract", "--private"))
+    assert ran == expected
+
+
+def test_missing_xctest_only_allows_local_checks_and_real_failures_propagate(monkeypatch):
+    monkeypatch.setattr(native, "output", lambda *_args, **_kwargs: "missing")
+    with pytest.raises(SystemExit, match="Developer ID"):
+        native.check_native_core(CLT_SWIFT, [], native.options(["--identity", "test"]), {})
+    monkeypatch.setattr(native, "output", lambda *_args, **_kwargs: "unknown")
+    with pytest.raises(SystemExit, match="XCTest"):
+        native.check_native_core(CLT_SWIFT, [], native.options([]), {})
+
+    def fail(*cmd, **kw):
+        raise native.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(native, "output", lambda *_args, **_kwargs: "available")
+    monkeypatch.setattr(native, "run", fail)
+    with pytest.raises(native.subprocess.CalledProcessError) as failure:
+        native.check_native_core(CLT_SWIFT, [], native.options([]), {})
+    assert failure.value.cmd == (CLT_SWIFT, "test")
+
+
 def test_selected_sources_and_tracked_resources():
     paths = [path for path in native.output('git','-C',ROOT,'ls-files','-z').split('\0') if native.include(path)]
     native.validate(paths)
