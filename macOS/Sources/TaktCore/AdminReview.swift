@@ -76,8 +76,11 @@ public struct SupportReply:Sendable {
         previous = row["status"].string
         text = answer
     }
-    var path:String { "admin/queue/support/\(id)" }
+    // A v47 server ignores new fields on the status endpoint. A dedicated
+    // action cannot inadvertently close a ticket when the server rolls back.
+    var path:String { "admin/queue/support/\(id)/reply" }
     var payload:Value { ["previous":.text(previous),"status":"done","reply":.text(text)] }
+    func accepts(_ result:Value) -> Bool { result["ok"].flag && result["reply_sent"].flag }
 }
 
 /// Use the server offset even if newer submissions have shifted page boundaries.
@@ -127,8 +130,8 @@ public struct AdminReview:Sendable {
 
 public extension TaktAPI {
     func replyToSupport(_ decision:SupportReply) async throws {
-        let result = try await send(decision.path,.patch,decision.payload)
-        guard result["ok"].flag else { throw ServiceError(ui("Сервер не подтвердил ответ")) }
+        let result = try await send(decision.path,.post,decision.payload)
+        guard decision.accepts(result) else { throw ServiceError(ui("Сервер не подтвердил ответ")) }
     }
     @discardableResult func review(_ decision:AdminReview) async throws -> Value {
         let result = try await send(decision.path,.patch,decision.payload)

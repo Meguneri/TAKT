@@ -13,7 +13,10 @@ final class AdminReviewTests:XCTestCase {
         XCTAssertTrue(edit.hasDraft(ticket))
         XCTAssertFalse(edit.changed(ticket))
         let decision = try SupportReply(row:ticket,edit:edit,security:admin)
-        XCTAssertEqual(decision.path,"admin/queue/support/42")
+        XCTAssertEqual(decision.path,"admin/queue/support/42/reply")
+        XCTAssertTrue(decision.accepts(["ok":true,"reply_sent":true]))
+        XCTAssertFalse(decision.accepts(["ok":true]))
+        XCTAssertFalse(decision.accepts(["ok":false,"reply_sent":true]))
         XCTAssertEqual(decision.payload,["previous":"in_progress","status":"done","reply":"Sent"])
         for unsupported in [rights,.none,admin.updated(["admin":false])] {
             XCTAssertThrowsError(try SupportReply(row:ticket,edit:edit,security:unsupported))

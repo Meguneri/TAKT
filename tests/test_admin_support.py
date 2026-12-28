@@ -37,9 +37,11 @@ def test_support_reply_visible_only_to_reporter_and_console(ticket):
     assert admin.patch(endpoint, headers=headers, json={'status': 'in_progress', 'note': 'Private triage'}).status_code == 200
     assert client.get('/api/support').json['items'] == [dict(row, status='in_progress')]
     reply = 'Обновите приложение.\nФайл сохранён.'
-    send = {'status': 'done', 'previous': 'in_progress', 'note': 'Internal only', 'reply': ' ' + reply + ' '}
-    assert client.patch(endpoint, headers=auth, json=send).status_code == 403
-    assert admin.patch(endpoint, headers=headers, json=send).status_code == 200
+    send = {'status': 'done', 'previous': 'in_progress', 'reply': ' ' + reply + ' '}
+    assert client.post(endpoint + '/reply', headers=auth, json=send).status_code == 403
+    assert admin.post(endpoint + '/reply', json=send).status_code == 403
+    sent = admin.post(endpoint + '/reply', headers=headers, json=send)
+    assert sent.status_code == 200 and sent.json == {'ok': True, 'reply_sent': True}
     queued, = admin.get('/api/admin/queue').json['items']
     assert queued['reply'] == reply and queued['reply_at']
     public = dict(row, status='done', reply=reply, reply_at=queued['reply_at'])
@@ -63,16 +65,21 @@ def test_support_reply_visible_only_to_reporter_and_console(ticket):
 def test_public_answer_requires_explicit_final_status_and_matching_revision(ticket):
     _, admin, headers, client, _, _, rid = ticket
     endpoint = f'/api/admin/queue/support/{rid}'
+    answer = endpoint + '/reply'
     valid = {'previous': 'open', 'status': 'done', 'reply': 'А' * 1500}
+    assert admin.patch(endpoint, headers=headers, json=valid).status_code == 400
+    for note in ('Internal', '', None):
+        assert admin.post(answer, headers=headers, json=dict(valid, note=note)).status_code == 400
+    assert admin.post(answer, headers=headers, json={'previous': 'open', 'status': 'done'}).status_code == 400
     for invalid in (None, True, {}, 42, '', ' \n ', 'А' * 1501, 'bad\x00text'):
-        assert admin.patch(endpoint, headers=headers, json=dict(valid, reply=invalid)).status_code == 400
-    assert admin.patch(endpoint, headers=headers, json={'status': 'done', 'reply': 'Missing previous'}).status_code == 400
-    assert admin.patch(endpoint, headers=headers, json=dict(valid, status='open')).status_code == 400
-    assert admin.patch(endpoint, headers=headers, json=dict(valid, previous='in_progress')).status_code == 409
+        assert admin.post(answer, headers=headers, json=dict(valid, reply=invalid)).status_code == 400
+    assert admin.post(answer, headers=headers, json={'status': 'done', 'reply': 'Missing previous'}).status_code == 400
+    assert admin.post(answer, headers=headers, json=dict(valid, status='open')).status_code == 400
+    assert admin.post(answer, headers=headers, json=dict(valid, previous='in_progress')).status_code == 409
     assert admin.patch(f'/api/admin/queue/message/{rid}', headers=headers, json=dict(valid, status='in_progress')).status_code == 400
     assert client.get('/api/support').json['items'][0]['status'] == 'open'
-    assert admin.patch(endpoint, headers=headers, json=valid).status_code == 200
-    assert admin.patch(endpoint, headers=headers, json=valid).status_code == 409
+    assert admin.post(answer, headers=headers, json=valid).status_code == 200
+    assert admin.post(answer, headers=headers, json=valid).status_code == 409
     assert admin.patch(endpoint, headers=headers, json={'previous': 'done', 'status': 'open'}).status_code == 409
     assert client.get('/api/support').json['items'][0]['reply'] == valid['reply']
 
@@ -83,13 +90,14 @@ def test_only_one_admin_can_answer_even_if_ticket_was_already_closed(ticket):
     app.config['ADMIN_IDS'] += ',' + str(aid)
     endpoint = f'/api/admin/queue/support/{rid}'
     # A v47 admin could close a ticket without publishing any answer.
-    assert admin.patch(endpoint, headers=headers, json={'status': 'done'}).status_code == 200
+    legacy = admin.patch(endpoint, headers=headers, json={'status': 'done'})
+    assert legacy.status_code == 200 and legacy.json == {'ok': True}
     ready = Barrier(2)
 
     def send(browser, session, answer):
         ready.wait(timeout=10)
-        return browser.patch(endpoint, headers=session, json={
-            'previous': 'done', 'status': 'done', 'reply': answer, 'note': 'Internal ' + answer,
+        return browser.post(endpoint + '/reply', headers=session, json={
+            'previous': 'done', 'status': 'done', 'reply': answer,
         }).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -100,7 +108,7 @@ def test_only_one_admin_can_answer_even_if_ticket_was_already_closed(ticket):
     expected = 'First' if first.result() == 200 else 'Second'
     assert row['reply'] == expected
     log = admin.get(f'/api/admin/log?source=support&case_id={rid}').json['items']
-    assert [item['note'] for item in log if item['note']] == ['Internal ' + expected]
+    assert len(log) == 3 and not any(item['note'] for item in log)
 
 
 def test_support_history_pages_existing_tickets_across_schema_47_upgrade(ticket, tmp_path):

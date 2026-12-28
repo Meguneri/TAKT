@@ -423,7 +423,11 @@ private struct AdminCase:View {
             } catch {
                 guard client.currentRecipient else { return }
                 errorText = error.localizedDescription
-                if let issue = error as? ServiceError, [401,403,404,409].contains(issue.status) {
+                if let issue = error as? ServiceError, [404,405].contains(issue.status) {
+                    // The server could have rolled back while this sheet was open.
+                    // Keep the draft in place. Never retry through the status API.
+                    errorText = ui("Сервер не подтвердил ответ") + ". " + ui("Обновите список обращений")
+                } else if let issue = error as? ServiceError, [401,403,409].contains(issue.status) {
                     client.handle(error)
                     changed()
                 }

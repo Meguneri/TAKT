@@ -439,20 +439,32 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
     def update_case(source, case_id):
         request.max_content_length = 64 * 1024
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or not isinstance(body.get('note', ''), str):
+        if not isinstance(body, dict) or 'reply' in body or not isinstance(body.get('note', ''), str):
             return jsonify(error='Проверьте данные'), 400
         note, status = body.get('note', '').strip(), str(body.get('status', ''))
         if (source not in ('message','support') or status not in STATUSES or len(note) > 1500
                 or (source == 'message' and status == 'done')):
             return jsonify(error='Проверьте статус и заметку'), 400
-        reply = None
-        if 'reply' in body:
-            value, previous = body['reply'], body.get('previous')
-            if (source != 'support' or status != 'done' or not isinstance(previous, str)
-                    or previous not in STATUSES or not isinstance(value, str)
-                    or not 1 <= len(value.strip()) <= 1500 or re.search(r'[\x00\ud800-\udfff]', value)):
-                return jsonify(error='Укажите итоговый ответ от 1 до 1500 символов и проверьте статус'), 400
-            reply = value.strip()
+        return save_case(source, case_id, body, status, note=note)
+
+    # A v47 server ignores additional fields in the status PATCH. A separate
+    # route makes an answer sent during rollback fail without closing the case.
+    @app.post('/api/admin/queue/support/<int:case_id>/reply')
+    @admin
+    @csrf_required
+    def reply_to_support(case_id):
+        request.max_content_length = 64 * 1024
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {'previous', 'status', 'reply'}:
+            return jsonify(error='Проверьте данные ответа'), 400
+        value, previous = body['reply'], body['previous']
+        if (body['status'] != 'done' or not isinstance(previous, str)
+                or previous not in STATUSES or not isinstance(value, str)
+                or not 1 <= len(value.strip()) <= 1500 or re.search(r'[\x00\ud800-\udfff]', value)):
+            return jsonify(error='Укажите итоговый ответ от 1 до 1500 символов и проверьте статус'), 400
+        return save_case('support', case_id, body, 'done', reply=value.strip())
+
+    def save_case(source, case_id, body, status, *, note='', reply=None):
         db = get_db()
         with db:
             db.execute('BEGIN IMMEDIATE')
@@ -472,4 +484,6 @@ def register(app, *, get_db, login_required, csrf_required, current_user_id,
             if reply is not None:
                 db.execute('INSERT INTO support_replies(support_id,log_id,reply) VALUES(?,?,?)',
                            (case_id, log.lastrowid, reply))
+        if reply is not None:
+            return jsonify(ok=True, reply_sent=True)
         return jsonify(ok=True)

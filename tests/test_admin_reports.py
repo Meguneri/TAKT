@@ -52,7 +52,7 @@ def test_queue_full_text_only_for_the_reported_row(console):
     support = reader.post('/api/support', headers=rh, data={'kind': 'bug', 'details': 'App froze'})
     assert support.json['id'] == rid
     auth = {'X-CSRF-Token': admin.get('/api/session').json['csrf_token']}
-    assert admin.patch(f'{QUEUE}/support/{rid}', headers=auth, json={
+    assert admin.post(f'{QUEUE}/support/{rid}/reply', headers=auth, json={
         'previous': 'open', 'status': 'done', 'reply': 'Fixed in the latest release',
     }).status_code == 200
     assert reader.get(QUEUE).status_code == 403
