@@ -7,17 +7,39 @@ window.TaktConversationMenus = ({
   scheduleDraftSave, hasSelectedTextWithin, isEditableOwnMessage, syncFavoriteMessageMenu, mobileLayoutPreference,
   clearMobileMessageSelection, dismissMobileKeyboard, tr, canSaveMessage, syncSavedAction,
 }) => {
-  const positionPopover = (popover, anchor) => {
+  let headerMenuSource = null;
+  const closeHeaderMenu = (options) => {
+    const source = headerMenuSource;
+    headerMenuSource = null;
+    const restore = options?.restoreFocus && source?.userId && !headerMenu.hidden
+      && headerMenu.contains(document.activeElement);
+    source?.anchor.setAttribute('aria-expanded', 'false');
+    hidePopover(headerMenu);
+    if (restore && source.anchor.isConnected && source.userId === getState()?.current_user?.id
+        && source.chatId === getActiveChatId()) source.anchor.focus({ preventScroll: true });
+  };
+
+  const toggleHeaderMenu = (anchor, event) => {
+    if (!headerMenu.hidden && headerMenu.dataset.closing !== 'true') return closeHeaderMenu();
+    headerMenuSource = { anchor, userId: getState()?.current_user?.id, chatId: getActiveChatId() };
+    anchor.setAttribute('aria-expanded', 'true');
     const rect = anchor.getBoundingClientRect();
-    showPopover(popover);
-    const menuRect = popover.getBoundingClientRect();
-    const width = popover.offsetWidth || menuRect.width || 210;
-    const height = Math.min(popover.offsetHeight || menuRect.height || 280, window.innerHeight - 16);
+    showPopover(headerMenu);
+    const menuRect = headerMenu.getBoundingClientRect();
+    const width = headerMenu.offsetWidth || menuRect.width || 210;
+    const height = Math.min(headerMenu.offsetHeight || menuRect.height || 280, window.innerHeight - 16);
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
     const below = rect.bottom + 6;
     const above = rect.top - height - 6;
     const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, above);
-    popover.style.left = `${left}px`; popover.style.top = `${top}px`;
+    headerMenu.style.left = `${left}px`; headerMenu.style.top = `${top}px`;
+    if (event?.detail === 0) {
+      // Wallpaper and call controls may be absent in this theme or conversation.
+      headerMenu.scrollTop = 0;
+      const first = [...headerMenu.querySelectorAll('button:not(:disabled)')].find(button =>
+        button.getClientRects().length && getComputedStyle(button).visibility === 'visible');
+      first?.focus({ preventScroll: true });
+    }
   };
 
   const positionChatCardMenu = (x, y, alignRight = false) => {
@@ -29,12 +51,14 @@ window.TaktConversationMenus = ({
     chatCardMenu.querySelector('button')?.focus({ preventScroll: true });
   };
 
+  let cardMenuSource = null;
   const openChatCardMenu = (target, coordinates = null) => {
     const chatId = Number(target?.dataset.chatId || target?.closest?.('[data-chat-id]')?.dataset.chatId);
     if (!chatId) return;
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
     onChatMenu(chatId);
-    const chat = getState()?.chats.find((item) => Number(item.id) === chatId);
+    const state = getState();
+    const chat = state?.chats.find((item) => Number(item.id) === chatId);
     if (chat?.saved) return;
     const unread = chatCardMenu.querySelector('[data-card-unread]');
     if (unread) {
@@ -51,6 +75,7 @@ window.TaktConversationMenus = ({
     const profileAction = chatCardMenu.querySelector('[data-card-profile-action]');
     if (profileAction) profileAction.hidden = chat?.kind !== 'direct' || !chat.peer_user_id;
     const trigger = target?.matches?.('.view-card-menu-button') ? target : null;
+    cardMenuSource = { chatId, userId: state?.current_user?.id, button: Boolean(trigger) };
     trigger?.setAttribute('aria-expanded', 'true');
     if (coordinates) positionChatCardMenu(coordinates.x, coordinates.y);
     else {
@@ -59,9 +84,19 @@ window.TaktConversationMenus = ({
     }
   };
 
-  const closeChatCardMenu = () => {
+  const closeChatCardMenu = (options) => {
+    const source = cardMenuSource;
+    cardMenuSource = null;
+    const restore = options?.restoreFocus && source?.userId && !chatCardMenu.hidden
+      && chatCardMenu.contains(document.activeElement);
     hidePopover(chatCardMenu);
     app.querySelectorAll('.view-card-menu-button[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+    if (restore && source.userId === getState()?.current_user?.id) {
+      // Realtime updates may have replaced the opener while the menu was open.
+      const card = app.querySelector(`.view-card[data-chat-id="${source.chatId}"]`);
+      const button = source.button && card?.querySelector('.view-card-menu-button');
+      (button && button.getClientRects().length ? button : card)?.focus({ preventScroll: true });
+    }
   };
 
   const selectedReplyFragment = (message) => {
@@ -554,7 +589,7 @@ window.TaktConversationMenus = ({
   };
 
   const closeFloatingMenus = (options) => {
-    closeMessageMenu(options); hidePopover(headerMenu); closeChatCardMenu();
+    closeMessageMenu(options); closeHeaderMenu(options); closeChatCardMenu(options);
   };
 
 
@@ -564,7 +599,7 @@ window.TaktConversationMenus = ({
     return selected;
   };
 
-  return { positionPopover, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
+  return { toggleHeaderMenu, closeHeaderMenu, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
     openMessageMenu, closeMessageMenu, closeFloatingMenus, takeMenuReplySelection };
 };
 })();

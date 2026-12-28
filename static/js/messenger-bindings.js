@@ -53,7 +53,7 @@ window.TaktMessengerBindings = (runtime) => {
     openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview, getPeerWriteChatId, togglePeerBlock,
     closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu, moveChatToTrash, restoreTrashedChat,
     deleteTrashedChat, openForwardDialog, saveMessage, copyMessageToClipboard, updatePinnedMessage, openReportMessage,
-    startInlineMessageEdit, cancelInlineMessageEdit, deleteSelectedMessage, positionPopover, openSummary, openGroup,
+    startInlineMessageEdit, cancelInlineMessageEdit, deleteSelectedMessage, toggleHeaderMenu, closeHeaderMenu, openSummary, openGroup,
     closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction, configureCallDialog,
     toggleCallTrack, startOutgoingCall, acceptIncomingCall, endCurrentCall, pressMobileMessage,
     cancelPendingMobileMessageTap, forwardToChat, toggleReaction, handleMessageTap, handleReportAction,
@@ -107,13 +107,13 @@ window.TaktMessengerBindings = (runtime) => {
   settingsCommands['save-aestryon-original'] = button => {
     const item = wallpaperOriginal();
     if (!item) return;
-    hidePopover(headerMenu);
+    closeHeaderMenu();
     void downloadViewerMedia(item, button);
   };
   settingsCommands['open-aestryon-original'] = () => {
     const url = wallpaperSource();
     if (!url) return;
-    hidePopover(headerMenu);
+    closeHeaderMenu();
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke === 'function') {
       void invoke('open_external_url', { url }).catch(() => showToast(tr('Не удалось открыть источник обоев', 'Could not open the wallpaper source')));
@@ -134,7 +134,7 @@ window.TaktMessengerBindings = (runtime) => {
     deleteTrashedChat, replyFromMenu, openForwardDialog, saveMessage, navigateToSource, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
     pinnedMessageIds, pinnedListDialog, renderPinnedList, openAppDialog, jumpToReplySource, pinnedMessageBar, openReportMessage,
     getFavoriteMedia, mediaFavoriteKey, favoriteItem, toggleMediaFavorite, startInlineMessageEdit, cancelInlineMessageEdit,
-    deleteSelectedMessage, headerMenu, positionPopover, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
+    deleteSelectedMessage, toggleHeaderMenu, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
     createInvite, leaveGroup,
   });
   const handleAction = window.TaktMessengerActions({
@@ -257,7 +257,7 @@ window.TaktMessengerBindings = (runtime) => {
       [mediaPicker, '[data-media-picker], [data-action="emoji"], [data-action="media-picker"]', () => hidePopover(mediaPicker)],
       [profilePopover, '[data-profile-popover], [data-action="profile"]', () => hidePopover(profilePopover)],
       [messageMenu, '[data-message-menu], [data-action="message-menu"]', closeMessageMenu],
-      [headerMenu, '[data-header-menu], [data-action="chat-menu"]', () => hidePopover(headerMenu)],
+      [headerMenu, '[data-header-menu], [data-action="chat-menu"]', closeHeaderMenu],
       [chatCardMenu, '[data-chat-card-menu], [data-action="chat-card-menu"]', closeChatCardMenu],
       [themePicker, '[data-theme-control], [data-action="theme"]', () => setThemePickerOpen(false)],
     ]);

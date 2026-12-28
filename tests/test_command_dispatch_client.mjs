@@ -171,6 +171,35 @@ test('action dispatch keeps reply commands disabled and delegates calls, player 
   ]);
 });
 
+test('chat menu Escape finds a refreshed card only while its original account still owns focus', () => {
+  const document={activeElement:null, addEventListener(){}};
+  const state={current_user:{id:11},chats:[{id:7}]};
+  const action={focus(){ document.activeElement=this; }};
+  const card={dataset:{chatId:'7'},focus(){ document.activeElement=this; }};
+  const replacement={...card};
+  const chatCardMenu={style:{},hidden:true,contains:node=>node===action,
+    querySelector:key=>key==='button'?action:null,getBoundingClientRect:()=>({width:200,height:180})};
+  const app={addEventListener(){},querySelectorAll:()=>[],
+    querySelector:key=>key==='.view-card[data-chat-id="7"]'?replacement:null};
+  const {openChatCardMenu,closeChatCardMenu}=load('conversation-menus','TaktConversationMenus',
+    {document,window:{innerWidth:390,innerHeight:844}})({
+      app,chatCardMenu,getState:()=>state,onChatMenu(){},
+      showPopover:node=>{node.hidden=false;},hidePopover:node=>{node.hidden=true;},
+    });
+  const open=()=>openChatCardMenu(card,{x:10,y:50});
+  open();
+  closeChatCardMenu({restoreFocus:true});
+  assert.equal(document.activeElement,replacement);
+  open();
+  const other={};document.activeElement=other;
+  closeChatCardMenu({restoreFocus:true});
+  assert.equal(document.activeElement,other);
+  open();
+  state.current_user={id:12};
+  closeChatCardMenu({restoreFocus:true});
+  assert.notEqual(document.activeElement,replacement);
+});
+
 test('the chat menu toggles unread state and reads only through the message initially shown', async () => {
   const chat={id:7,kind:'group',last_message_id:41,unread_count:34};
   const session={startupViewGeneration:1,serverState:{current_user:{id:11},chats:[chat]}};

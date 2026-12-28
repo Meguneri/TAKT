@@ -15,7 +15,7 @@ window.TaktConversationCommands = ({
   deleteTrashedChat, replyFromMenu, openForwardDialog, saveMessage, navigateToSource, closeFloatingMenus, copyMessageToClipboard, updatePinnedMessage,
   pinnedMessageIds, pinnedListDialog, renderPinnedList, openAppDialog, jumpToReplySource, pinnedMessageBar, openReportMessage,
   getFavoriteMedia, mediaFavoriteKey, favoriteItem, toggleMediaFavorite, startInlineMessageEdit, cancelInlineMessageEdit,
-  deleteSelectedMessage, headerMenu, positionPopover, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
+  deleteSelectedMessage, toggleHeaderMenu, openSummary, openGroup, closeSummary, groupDialog, closeReportMessage,
   createInvite, leaveGroup,
 }) => {
   const pendingLegacyRetries = new Set();
@@ -243,7 +243,7 @@ window.TaktConversationCommands = ({
     'inline-edit-cancel': () => { cancelInlineMessageEdit({ restoreFocus: true }); },
     'menu-delete': () => { void deleteSelectedMessage(); },
     'transcript': (target) => { const transcript = target.parentElement.querySelector('[data-transcript]'); transcript.hidden = !transcript.hidden; target.setAttribute('aria-expanded', String(!transcript.hidden)); target.textContent = transcript.hidden ? tr('Показать расшифровку', 'Show transcript') : tr('Скрыть расшифровку', 'Hide transcript'); },
-    'chat-menu': (target) => { headerMenu.hidden ? positionPopover(headerMenu, target) : hidePopover(headerMenu); },
+    'chat-menu': toggleHeaderMenu,
     'summary': () => { void openSummary(); },
     'refresh-summary': () => { void openSummary(); },
     'group-info': () => { void openGroup(); },

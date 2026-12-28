@@ -23,11 +23,12 @@ window.TaktMessengerKeyboard = ({
       return true;
     }
     const floatingSurfaces = [attachmentPopover, mediaPicker, profilePopover, messageMenu, headerMenu, chatCardMenu];
-    const hasFloatingSurface = floatingSurfaces.some((surface) => surface && !surface.hidden)
-      || Boolean(themeControl?.classList.contains('is-open'));
-    if (hasFloatingSurface) {
+    const themeOpen = themeControl?.classList.contains('is-open');
+    if (themeOpen || floatingSurfaces.some((surface) => surface && !surface.hidden)) {
+      const restoreTheme = themeOpen && themeControl.contains(document.activeElement);
       hidePopover(attachmentPopover); hidePopover(mediaPicker); hidePopover(profilePopover);
-      closeFloatingMenus(); setThemePickerOpen(false, { restoreFocus: true });
+      closeFloatingMenus({ restoreFocus: true });
+      if (themeOpen) setThemePickerOpen(false, { restoreFocus: restoreTheme });
       return true;
     }
     if (getChatId()) {

@@ -178,7 +178,7 @@ window.TaktMessengerDialogs = (runtime) => {
     loadState: (render) => runtime.account.loadState(render), navigateToChat, switchView, getSessionGeneration,
   });
 
-  const { positionPopover, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
+  const { toggleHeaderMenu, closeHeaderMenu, openChatCardMenu, closeChatCardMenu, selectedReplyFragment,
     openMessageMenu, closeMessageMenu, closeFloatingMenus, takeMenuReplySelection } = window.TaktConversationMenus({
     app, messageArea, messageInput, chatCardMenu, messageMenu, headerMenu, messagesById, pinnedMessageIds,
     getState, getActiveChatId, canSaveMessage, syncSavedAction,
@@ -252,7 +252,7 @@ window.TaktMessengerDialogs = (runtime) => {
     openNewChat, closeNewChat, openTrash, closeTrash, openPeerProfile, getPeerAvatarDetails, loadPeerProfilePreview,
     getPeerWriteChatId, togglePeerBlock, closeForwardDialog, openMessageMenu, closeChatCardMenu, openChatCardMenu,
     moveChatToTrash, restoreTrashedChat, deleteTrashedChat, openForwardDialog, canSaveMessage, syncSavedAction, saveMessage, copyMessageToClipboard,
-    updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, positionPopover,
+    updatePinnedMessage, openReportMessage, startInlineMessageEdit, deleteSelectedMessage, toggleHeaderMenu, closeHeaderMenu,
     openSummary, openGroup, syncGroupPolicy, closeSummary, closeReportMessage, createInvite, leaveGroup, handlePinterestAction,
     configureCallDialog, toggleCallTrack, startOutgoingCall, acceptIncomingCall, pressMobileMessage,
     cancelPendingMobileMessageTap, forwardToChat, toggleReaction, handleMessageTap, handleReportAction,

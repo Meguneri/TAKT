@@ -252,7 +252,7 @@
             <button class="icon-button" type="button" data-action="notifications" data-feed-notifications hidden data-chat-notifications aria-label="Уведомления чата" title="Уведомления чата"><svg class="ui-icon"><use href="#icon-bell"/></svg></button>
             <button class="icon-button aestryon-save-desktop aestryon-action" type="button" data-action="save-aestryon-original" aria-label="Сохранить оригинал" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg></button>
             <button class="icon-button aestryon-original-desktop aestryon-action" type="button" data-action="open-aestryon-original" aria-label="Открыть источник" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg></button>
-            <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
+            <button class="icon-button" type="button" data-action="chat-menu" aria-label="Действия чата" aria-expanded="false" aria-controls="chat-header-actions"><svg class="ui-icon"><use href="#icon-more"/></svg></button>
           </div>
         </header>
         <div class="connection-notice" data-connection-notice hidden role="status" aria-live="polite" aria-atomic="true">
@@ -984,7 +984,7 @@
       </section>
     </dialog>
 
-    <div class="header-menu" hidden data-header-menu>
+    <div class="header-menu" hidden data-header-menu id="chat-header-actions">
       <div class="art-pager" role="group"><span>Обои</span></div>
       <button class="aestryon-save-mobile aestryon-action" type="button" data-action="save-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Сохранить оригинал</span></button>
       <button class="aestryon-original-mobile aestryon-action" type="button" data-action="open-aestryon-original" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span>Открыть источник</span></button>
