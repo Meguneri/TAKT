@@ -435,7 +435,7 @@ struct GroupPanel:View {
             }
         }
     }
-    private func change(_ suffix:String,_ method:Method,_ fields:Value) {
+    private func change(_ suffix:String,_ method:TaktCore.Method,_ fields:Value) {
         guard !busy, let revision = loaded, client.showingMembers(id,revision:revision), canManage else { return }
         busy = true
         client.perform {

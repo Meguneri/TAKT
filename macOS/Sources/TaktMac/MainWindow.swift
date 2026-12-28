@@ -44,7 +44,7 @@ extension Value {
         else if row.isSaved { panel = .shared(row.id) }
         else { panel = .profile(row.person) }
     }
-    func update(_ path:String, method:Method = .post, payload:Value = [:], success:String = "", reload:Bool = false) {
+    func update(_ path:String, method:TaktCore.Method = .post, payload:Value = [:], success:String = "", reload:Bool = false) {
         let chatID = selected
         perform { [self] in
             try await api.send(path,method,payload)

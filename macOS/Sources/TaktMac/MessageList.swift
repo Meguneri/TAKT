@@ -211,36 +211,47 @@ private struct TimeMarks:View {
     @FocusState private var focused:Int?
     var body:some View {
         let session = client.generation, source = client.current
-        let step = min(26,(height-108)/CGFloat(max(1,points.count)))
+        let step:CGFloat = min(26,(height-108)/CGFloat(max(1,points.count)))
         VStack(alignment:.trailing,spacing:0) {
             ForEach(points) { point in
-                let active = hover == point.id || focused == point.id
-                let showTime = active || point.id == points.first?.id || point.id == points.last?.id
-                let label = ui("Перейти к %@", point.date.formatted(date:.abbreviated,time:.shortened))
-                Button {
-                    guard session == client.generation, source.sameAdmission(as:client.current),
-                          client.selected == source.id, client.chat.chatID == source.id,
-                          client.chat.messages.contains(where:{ $0.id == point.id && !$0.deleted }) else { return }
-                    client.jump(point.id)
-                } label: {
-                    HStack(spacing:7) {
-                        if showTime {
-                            Text(point.date,style:.time).font(.system(size:11).monospacedDigit())
-                                .foregroundStyle(client.palette.ink).lineLimit(1).minimumScaleFactor(0.85)
-                        }
-                        Capsule().fill(point.mine ? client.palette.primary : client.palette.ink)
-                            .opacity(active || visible.contains(point.id) ? 1 : 0.68).frame(width:point.length,height:4)
-                    }.padding(.horizontal,4).frame(width:108,height:step,alignment:.trailing)
-                        .background(showTime ? client.palette.panel : Color.clear,in:RoundedRectangle(cornerRadius:7))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(label).accessibilityLabel(label)
-                    .focused($focused,equals:point.id)
-                    .onHover { inside in
-                        if inside { hover = point.id }
-                        else if hover == point.id { hover = 0 }
-                    }
+                markButton(point,step:step,session:session,source:source)
             }
         }.accessibilityElement(children:.contain).accessibilityLabel("Переход по времени")
+    }
+
+    private func markButton(_ point:MessageLayout.TimeMark,step:CGFloat,session:Int,source:Value) -> some View {
+        let label = ui("Перейти к %@",point.date.formatted(date:.abbreviated,time:.shortened))
+        return Button {
+            guard session == client.generation, source.sameAdmission(as:client.current),
+                  client.selected == source.id, client.chat.chatID == source.id,
+                  client.chat.messages.contains(where:{ $0.id == point.id && !$0.deleted }) else { return }
+            client.jump(point.id)
+        } label: {
+            markLabel(point,step:step)
+        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+            .focused($focused,equals:point.id)
+            .onHover { inside in updateHover(point.id,inside:inside) }
+    }
+
+    private func markLabel(_ point:MessageLayout.TimeMark,step:CGFloat) -> some View {
+        let active = hover == point.id || focused == point.id
+        let showTime = active || point.id == points.first?.id || point.id == points.last?.id
+        let color:Color = point.mine ? client.palette.primary : client.palette.ink
+        let opacity:Double = active || visible.contains(point.id) ? 1 : 0.68
+        return HStack(spacing:7) {
+            if showTime {
+                Text(point.date,style:.time).font(.system(size:11).monospacedDigit())
+                    .foregroundStyle(client.palette.ink).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            Capsule().fill(color).opacity(opacity).frame(width:point.length,height:4)
+        }.padding(.horizontal,4).frame(width:108,height:step,alignment:.trailing)
+            .background(showTime ? client.palette.panel : Color.clear,in:RoundedRectangle(cornerRadius:7))
+            .contentShape(Rectangle())
+    }
+
+    private func updateHover(_ id:Int,inside:Bool) {
+        if inside { hover = id }
+        else if hover == id { hover = 0 }
     }
 }
 
