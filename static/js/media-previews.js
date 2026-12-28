@@ -155,7 +155,7 @@ window.TaktMediaPreviews = ({
       display.addEventListener('load', async () => {
         try { await display.decode?.(); } catch {}
         if (!finish() || !current()) return;
-        rememberMediaPreview(previewUrl, display, cacheEpoch);
+        rememberMediaPreview(previewUrl, display, cacheEpoch, attachment.content_type !== 'image/gif');
         image.closest?.('.message-media')?.classList.remove('is-preview-retry', 'is-unavailable');
         // A visible animated GIF may already have upgraded to its original.
         if (!originalVisible()) {

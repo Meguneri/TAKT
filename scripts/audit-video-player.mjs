@@ -718,6 +718,9 @@ try {
     assert.equal(await page.locator('[data-media-viewer-video-controls]').isVisible(), false, 'Video controls leaked into an image');
     if (mobile) {
       const cdp = await context.newCDPSession(page);
+      // A decoded thumbnail can still be moving from the chat into the viewer.
+      // Require a stationary touch target before sampling swipe coordinates.
+      await image.tap({trial:true});
       const center = await image.evaluate(image => {
         const r = image.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });

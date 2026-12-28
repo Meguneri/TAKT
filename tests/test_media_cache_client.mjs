@@ -100,3 +100,20 @@ test('failed detached frames release their bytes and cannot mask the thumbnail',
   assert.equal(api.cachedMediaPreview('test'),null);
   assert.equal(api.getMediaPreviewBytes(),0);
 });
+
+test('an evicted no-store preview can hand off the released sharp frame exactly once',()=>{
+  for (const state of ['failed','loading','mounted','parented','stale','different','fading','cleared']) {
+    const {api,tick}=setup(),url='https://takt.test/api/attachments/8?preview=display';
+    const frame={src:url,complete:true,naturalWidth:960,naturalHeight:540,dataset:{previewQuality:'display'},
+      isConnected:state==='mounted',parentNode:state==='parented'?{}:null,classList:{contains:()=>state==='fading'}};
+    api.rememberMediaPreview(url,frame,0,true);
+    const copy=api.cachedMediaPreview(url);
+    Object.assign(copy,{complete:state!=='loading',naturalWidth:0});
+    if(state==='stale')tick();
+    if(state==='different')frame.src='https://takt.test/other';
+    if(state==='cleared')api.clearReadyMediaPreviews();
+    const ready=api.takeMediaPreview(url);
+    assert.equal(ready,['failed','loading'].includes(state)?frame:null,state);
+    assert.equal(api.takeMediaPreview(url),null,state+' cannot reuse a handed-off frame');
+  }
+});

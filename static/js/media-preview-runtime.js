@@ -20,16 +20,28 @@ window.TaktMediaPreviewRuntime = () => {
   // Hand a decoded frame to the row before its first paint. Only a clean,
   // detached image stays in the cache; row listeners and references never do.
   const takeMediaPreview = (url) => {
-    const image = cachedMediaPreview(url);
-    if (!image?.complete || !image.naturalWidth || image.isConnected) return null;
     const entry = readyMediaPreviews.get(url);
+    const image = cachedMediaPreview(url);
+    if (!image?.complete || !image.naturalWidth || image.isConnected) {
+      // A browser can refetch a no-store URL for the cache copy and get a
+      // network error. Use the decoded upgrade once, only after a row has
+      // released it. Never pull a child out of a live or parked conversation.
+      const frame = entry?.releasedFrame?.deref();
+      if (!frame || Date.now() - entry.at > 86400000 || frame.parentNode || frame.isConnected
+          || frame.src !== url || !frame.complete || !frame.naturalWidth || frame.dataset.previewQuality !== 'display'
+          || frame.classList.contains('attachment-preview-upgrade')) return null;
+      entry.releasedFrame = null;
+      frame.style?.removeProperty('opacity');
+      return frame;
+    }
+    entry.releasedFrame = null;
     const next = new Image();
     next.decoding = 'async';
     next.src = url;
     entry.image = next;
     return image;
   };
-  const rememberMediaPreview = (url, image, epoch) => {
+  const rememberMediaPreview = (url, image, epoch, isUpgrade = false) => {
     // Outbox Blob URLs are revoked on acknowledgement. Keeping a second Image
     // here cannot warm a later visit and needlessly retains its decoded frame.
     if (String(url).startsWith('blob:')) return;
@@ -44,7 +56,9 @@ window.TaktMediaPreviewRuntime = () => {
       && (!previous.image.complete || previous.image.naturalWidth > 0);
     const retained = reusable ? previous.image : new Image();
     if (!reusable) { retained.decoding = 'async'; retained.src = url; }
-    readyMediaPreviews.set(url, { image: retained, bytes, at: now });
+    // The cache must never keep the message, its listeners or its parent alive.
+    const releasedFrame = isUpgrade && typeof WeakRef === 'function' ? new WeakRef(image) : null;
+    readyMediaPreviews.set(url, { image: retained, bytes, at: now, releasedFrame });
     readyMediaPreviewBytes += bytes;
     while (readyMediaPreviewBytes > 16 * 1024 * 1024 || readyMediaPreviews.size > 64) {
       let oldest = readyMediaPreviews.keys().next().value;

@@ -8,7 +8,7 @@ import {resolveAuditBrowser} from '../scripts/audit-python.mjs';
 const script=`${imageSources}
 ${mediaPreviews}
 const recordUiMetric=()=>{};
-const { attachmentPreviewImage } = window.TaktMediaPreviews({
+const { attachmentPreviewImage, cachedMediaPreview } = window.TaktMediaPreviews({
   ...window.TaktImageSources, recordUiMetric,
 });
 
@@ -23,6 +23,12 @@ const firstDisplay=new MutationObserver(records=>{
     const visible=fading?baseImage:img;
     window.firstDisplay={fading,decoded:img.complete&&img.naturalWidth>0,
       visible:visible.isConnected&&visible.complete&&visible.naturalWidth>0&&getComputedStyle(visible).opacity==='1'};
+    // Exercise the no-store failure even when Chromium would coalesce the
+    // cache request with the decoded frame. The displayed image stays intact.
+    if (innerWidth === 1280) {
+      const copy = cachedMediaPreview(img.src);
+      if (copy) copy.src = img.src + '&cache-copy=1';
+    }
     firstDisplay.disconnect();
     return;
   }
@@ -46,6 +52,7 @@ for(const thumbFailed of [false,true]) test(`decoded display frame stays visible
       await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.addScriptTag({content:script});
       await page.waitForTimeout(1200);
       await page.waitForFunction(()=>window.sampledFrames.length>20);
+      if(width===1280) assert.ok(displayRequests>1,'The separate cache request must reach the rejecting server');
       const frames=await page.evaluate(()=>window.sampledFrames);
       const output=`output/ui-audit/crossfade-${Date.now()}-${width}`;mkdirSync(output,{recursive:true});
       await page.screenshot({path:output+'/frame.png'});writeFileSync(output+'/report.json',JSON.stringify({width,frames:frames.length,gaps:frames.filter(v=>!v).length,displayRequests}));
