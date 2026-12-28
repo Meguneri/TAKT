@@ -171,7 +171,10 @@ def check_witness(expected, folder, identity, current, original):
 def locked(folder):
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as busy:
+            raise backup.InvalidBackup('backup_busy') from busy
         yield
     finally:
         os.close(fd)

@@ -87,6 +87,9 @@ if os.environ['ACTION']=='check':
     print('OK check')
     raise SystemExit(0)
 mode=os.environ['REPLY']
+if mode=='busy':
+    print('{"blocked":"backup_busy","type":"InvalidBackup"}')
+    raise SystemExit(1)
 if mode=='blocked':
     print('{"blocked":"plan_changed"}')
     raise SystemExit(1)
@@ -108,6 +111,8 @@ print('OK complete')
                               (['-Apply'] if action=='apply' else []),env=env,cwd=tmp_path,
                               timeout=30,text=True,capture_output=True)
     assert run('check').returncode==0 and not any(downloads.iterdir())
+    busy=run('apply','busy')
+    assert busy.returncode and 'другой процесс' in busy.stderr and not any(downloads.iterdir())
     for mode in ('blocked','missing'):
         assert run('apply',mode).returncode and not any(downloads.iterdir())
     confirmed=run('apply')
@@ -144,6 +149,9 @@ if os.environ['ACTION']=='check':
     print('OK check')
     raise SystemExit(0)
 mode=os.environ['REPLY']
+if mode=='busy':
+    print('{"blocked":"backup_busy","type":"InvalidBackup"}')
+    raise SystemExit(1)
 if mode=='blocked':
     print('{"blocked":"plan_changed"}')
     raise SystemExit(1)
@@ -161,6 +169,8 @@ print('OK complete')
         return subprocess.run([shell,str(program),*args],env=env,cwd=tmp_path,timeout=15,text=True,capture_output=True)
     assert run().returncode==0 and not list(downloads.glob('*.sha256'))
     assert run('--apply','unexpected').returncode==2
+    busy=run('--apply',reply='busy')
+    assert busy.returncode and 'другой процесс' in busy.stderr and not list(downloads.glob('*.sha256'))
     for mode in ('blocked','missing'):
         assert run('--apply',reply=mode).returncode and not list(downloads.glob('*.sha256'))
     assert run('--apply').returncode==0

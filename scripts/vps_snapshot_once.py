@@ -164,7 +164,7 @@ param([switch] $Apply)
     } finally { $sha.Dispose() }
     if ($digest -ne '{{PAYLOAD_HASH}}') { throw 'Нарушена целостность программы. Подключение отменено.' }
     $OutputEncoding = [Text.Encoding]::ASCII
-    $result = @{ archive = ''; applied = $false; done = $false }
+    $result = @{ archive = ''; applied = $false; done = $false; busy = $false }
     if ($Commit) {
         Write-Host 'Такт проверит снимок, восстановит его отдельно и оставит один архив. Не закрывайте окно.'
     } else {
@@ -177,6 +177,7 @@ param([switch] $Apply)
         if ($line -eq 'OK complete' -or $line -eq 'OK check') { $result.done = $true }
         if ($line.StartsWith('{')) {
             $record = $line | ConvertFrom-Json
+            if ($record.blocked -eq 'backup_busy') { $result.busy = $true }
             if ($record.kept -eq 1 -and ($record.restored -or $record.already_kept) -and
                 $record.schema -eq 47 -and $record.upload_count -eq {{COUNT}} -and
                 $record.sha256 -cmatch '^[0-9a-f]{64}$') {
@@ -185,6 +186,9 @@ param([switch] $Apply)
         }
     }
     $code = $LASTEXITCODE
+    if ($result.busy) {
+        throw 'С копиями уже работает другой процесс. Этот запуск ничего не изменил. Дождись первого окна.'
+    }
     if ($result.archive -and (($Commit -and $result.applied) -or (!$Commit -and $result.done))) {
         # The independent digest stays on this PC, outside the VPS.
         Write-Host ('ZIP SHA256 ' + $result.archive)

@@ -87,6 +87,15 @@ def tree(root):
             for p in root.rglob('*') if p.is_file()}
 
 
+def test_competing_launch_reports_busy_without_modifying_any_file(store):
+    before = tree(store)
+    with rotation.locked(store / 'backups'):
+        with pytest.raises(backup.InvalidBackup, match='^backup_busy$'):
+            rotation.run(store, 'prepare')
+    assert tree(store) == before
+    assert rotation.run(store, 'prepare')['removed'] == 0
+
+
 @pytest.mark.parametrize('zip64',[False,True])
 def test_single_snapshot_is_independent_and_restores_everything(store,tmp_path,monkeypatch,zip64):
     if zip64:
