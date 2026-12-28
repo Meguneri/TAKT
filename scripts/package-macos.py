@@ -117,6 +117,7 @@ def run_kit(kit):
         '--build', action='store_true', help='Собрать DMG и обновление без отправки (по умолчанию)'
     )
     modes.add_argument('--publish', action='store_true', help='Опубликовать готовую проверенную сборку для Mac')
+    modes.add_argument('--release', action='store_true', help='Проверить, собрать и опубликовать на VPS')
     args = parser.parse_args()
     meta = inspect(kit)
     print('Такт', meta['version'], '· macOS Apple Silicon ·', meta['commit'][:12], flush=True)
@@ -130,7 +131,7 @@ def run_kit(kit):
     cache = Path.home() / 'Library/Caches/Takt-build'
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     repo = checkout(kit, meta, cache)
-    action = '--publish' if args.publish else '--check' if args.check else '--build'
+    action = next(('--' + name for name in ('publish', 'check', 'release') if getattr(args, name)), '--build')
     return subprocess.call([sys.executable, '-I', 'scripts/takt-mac.py', action], cwd=repo)
 
 

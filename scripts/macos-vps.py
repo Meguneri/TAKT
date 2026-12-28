@@ -148,7 +148,7 @@ app.config['PRIVATE_DOWNLOAD_FOLDER']='/data/downloads'
 register_download_routes(app,release='test',origin='https://151.243.181.177',login_required=lambda f:f,
     csrf_required=lambda f:f,current_user_id=lambda:None,enforce_request_limit=None,client_network_address=None)
 client=app.test_client()
-version,filename=sys.argv[1:]
+previous,version,filename=sys.argv[1:]
 url='/api/app-updates/desktop/darwin/aarch64/'
 response=client.get(url+'0.0.0')
 update=response.get_json()
@@ -156,6 +156,10 @@ if client.get(url+version).status_code!=204:
     raise RuntimeError('Wrong latest version')
 if response.status_code!=200 or update['version']!=version or not update['url'].endswith('/'+filename):
     raise RuntimeError('incorrect update route')
+if previous and previous!=version:
+    upgrade=client.get(url+previous)
+    if upgrade.status_code!=200 or upgrade.get_json()!=update:
+        raise RuntimeError('Wrong upgrade from previous release')
 print(json.dumps(update))
 """
 
@@ -228,12 +232,12 @@ def latest(folder):
     return max(versions, key=version_tuple)
 
 
-def verify_distribution(folder, version):
+def verify_distribution(folder, version, previous=''):
     dmg, archive = names(version)
     package(folder, dmg, 250 << 20)
     verify_mac(folder, archive)
     result = subprocess.run(
-        ['docker', 'exec', '-i', CONTAINER, 'python', '-', version, archive],
+        ['docker', 'exec', '-i', CONTAINER, 'python', '-', previous, version, archive],
         input=ROUTE_CHECK,
         capture_output=True,
         text=True,
@@ -281,7 +285,7 @@ def promote(folder, stage, version):
             added.append((folder / name, original))
             source.unlink()
         sync_directory(folder)
-        verify_distribution(folder, version)
+        verify_distribution(folder, version, previous)
     except BaseException:
         for path, identity in reversed(added):
             if path.exists() and not path.is_symlink() and os.path.samestat(path.stat(), identity):

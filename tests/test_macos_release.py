@@ -87,7 +87,7 @@ def signed(tmp_path, monkeypatch):
     def probe(args, *, input, **kwargs):
         assert args[:4] == ['docker', 'exec', '-i', 'takt-messenger']
         return original(
-            [sys.executable, '-', *args[-2:]],
+            [sys.executable, '-', *args[-3:]],
             cwd=ROOT,
             input=input.replace("'/data/downloads'", repr(str(tmp_path))),
             **kwargs
@@ -154,6 +154,29 @@ def test_publish_mac_only(tmp_path, monkeypatch, signed, case):
             vps.promote(tmp_path, stage, version)
         assert vps.latest(tmp_path) == '0.8.194'
     assert all(path.read_bytes() == data for path, data in before.items())
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason='Mac tool requires Python 3.11')
+def test_release_resume_rechecks_before_ssh(tmp_path, monkeypatch):
+    version, commit = '0.8.210', 'a' * 40
+    monkeypatch.setattr(mac, '__file__', str(tmp_path / 'scripts/takt-mac.py'))
+    monkeypatch.setattr(mac, 'CACHE', tmp_path)
+    monkeypatch.setattr(mac.platform, 'system', lambda: 'Darwin')
+    monkeypatch.setattr(mac.platform, 'machine', lambda: 'arm64')
+    monkeypatch.setattr(mac, 'git', lambda *args: commit if args[0] == 'rev-parse' else '')
+    monkeypatch.setattr(mac, 'preflight', lambda env: pytest.fail('unnecessary rebuild'))
+    monkeypatch.setattr(mac.subprocess, 'Popen', lambda *a, **kw: pytest.fail('unexpected SSH'))
+    monkeypatch.setattr(sys, 'argv', ['takt-mac.py', '--release'])
+    monkeypatch.chdir(tmp_path)
+    Path('package.json').write_text(json.dumps(dict(version=version)))
+    mac.GATE.parent.mkdir()
+    mac.OUT.mkdir(parents=True)
+    synthetic(mac.OUT, version)
+    mac.GATE.write_text(json.dumps(dict(commit=commit, version=version, nativeTests=True)))
+    mac.RECEIPT.write_text(json.dumps(mac.output_manifest(version, commit)))
+    (mac.OUT / vps.names(version)[0]).write_bytes(b'changed')
+    with pytest.raises(RuntimeError, match='изменилось'):
+        mac.run()
 
 
 def test_no_ssh_for_incomplete_build_or_changed_package(tmp_path, monkeypatch):

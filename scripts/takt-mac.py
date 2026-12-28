@@ -357,7 +357,7 @@ def publish(version, commit):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for action in ('build', 'publish', 'check'):
+    for action in ('build', 'publish', 'check', 'release'):
         modes.add_argument('--' + action, action='store_true')
     args = parser.parse_args()
     check(platform.system() == 'Darwin' and platform.machine() == 'arm64', 'Нужен Mac с Apple Silicon')
@@ -378,6 +378,11 @@ def run():
         version = json.loads(Path('package.json').read_bytes())['version']
         check(not git('status', '--porcelain'), 'В исходниках есть изменения. Сохрани их перед сборкой.')
         print('Такт', version, commit[:12], Path.cwd(), flush=True)
+        if args.release and RECEIPT.is_file():
+            receipt = json.loads(RECEIPT.read_bytes())
+            if receipt.get('commit') == commit and receipt.get('version') == version:
+                print('Есть готовая сборка. Сверяю результаты проверок и оба пакета.', flush=True)
+                return publish(version, commit)
         if args.publish:
             return publish(version, commit)
         env = os.environ.copy()
@@ -400,7 +405,10 @@ def run():
             )
             print('Инструменты проверены. Сборка и публикация не запускались.')
             return
-        print('Тестирую и собираю локально. Публикация выключена.', flush=True)
+        if args.release:
+            print('После проверок и сборки начнётся публикация на VPS.', flush=True)
+        else:
+            print('Тестирую и собираю локально. Публикация выключена.', flush=True)
         prepare(env)
         with video_browser(env) as player:
             env['TAKT_VIDEO_BROWSER'] = player
@@ -418,7 +426,9 @@ def run():
             json.dump(report, dest)
         os.replace(dest.name, RECEIPT)
         for name, _, checksum in report['files']:
-            print('SHA256', checksum, name)
+            print('SHA256', checksum, name, flush=True)
+        if args.release:
+            return publish(version, commit)
         print(
             'Готово. Пакеты находятся в', OUT.resolve(), '· Для публикации запусти ту же команду с --publish.'
         )

@@ -150,7 +150,12 @@ test('theme changes preserve Aestryon panel, navigation and list geometry', asyn
 // Sample the rendered background, not just declarations. An extra translucent
 // layer, a different crop or a selector on has-no-chat all change these pixels.
 test('wallpaper keeps its shade when entering and leaving a conversation', async t => {
-  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  // Hardware compositing can dither a gradient differently across layers on macOS.
+  // Use a single software sRGB path for both states and keep exact RGB comparisons.
+  const browser = await chromium.launch({
+    executablePath:resolveAuditBrowser(),
+    args:['--disable-gpu','--disable-gpu-compositing','--force-color-profile=srgb'],
+  });
   t.after(() => browser.close());
   for (const [platform,width,height] of [['android',390,844],['windows',1440,900]]) {
     const mobile = platform === 'android';
