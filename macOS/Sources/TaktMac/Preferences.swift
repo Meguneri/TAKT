@@ -6,7 +6,8 @@ import UserNotifications
 
 struct TaktMark: View {
     var body: some View {
-        Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().accessibilityLabel("Такт")
+        Image(nsImage:TaktIcon.icon("takt-mark") ?? NSApplication.shared.applicationIconImage)
+            .renderingMode(.original).resizable().scaledToFit().accessibilityLabel("Такт")
     }
 }
 
@@ -25,11 +26,19 @@ extension Pigment {
 
 extension Palette {
     var canvas: Color { base.color }
-    var ink: Color { base.ink }
-    var muted: Color { ink.opacity(0.68) }
-    var stroke: Color { ink.opacity(0.12) }
+    var ink: Color { inkTone.color }
+    var muted: Color { mutedTone.color }
+    var outline: Color { outlineTone.color.opacity(outlineOpacity) }
+    var stroke: Color { outline }
     var primary: Color { accent.color }
-    var panel: Color { base.mixed(base.light ? Pigment(0xffffff) : Pigment(0x778cba), base.light ? 0.70 : 0.11).color }
+    var panel: Color { panelTone.color.opacity(panelOpacity) }
+    func bubble(_ mine:Bool) -> LinearGradient {
+        let paint = mine ? sent : received
+        let colors = [paint.start.color.opacity(paint.startOpacity),paint.end.color.opacity(paint.endOpacity)]
+        let start = paint.diagonal ? UnitPoint.topLeading : UnitPoint(x:0.15,y:0)
+        let end = paint.diagonal ? UnitPoint.bottomTrailing : UnitPoint(x:0.85,y:1)
+        return LinearGradient(colors:colors,startPoint:start,endPoint:end)
+    }
 }
 
 @MainActor final class Preferences: ObservableObject {
@@ -79,6 +88,8 @@ extension Palette {
     @Published var ownWallpaper = false { didSet { store(ownWallpaper,"own-wall") } }
     @Published var imageRevision = 0
     @Published var artSlot = 0
+    @Published private(set) var aestryonArtwork:NSImage?
+    private var artworkColors = AestryonPalette.fallback
     @Published var reduceMotion = false { didSet { store(reduceMotion,"reduce-motion") } }
     @Published var videoQuality = "auto" { didSet { store(videoQuality,"video") } }
     @Published var storageLimit = 512 { didSet { store(storageLimit,"cache-limit") } }
@@ -88,7 +99,54 @@ extension Palette {
     @Published var transcribe = false { didSet { store(transcribe,"transcribe") } }
     @Published var sendOnReturn = true { didSet { store(sendOnReturn,"send-on-return") } }
     var chosen: PersonalTheme? { customThemes.first { $0.id.uuidString == customID } }
-    var palette: Palette { .make(theme,choice:color,custom:chosen) }
+    // Lists and message rows access this repeatedly. Sample only when the
+    // wallpaper changes, and resolve colours once per effective choice.
+    private struct PaletteKey:Equatable {
+        let theme, color, wallpaper:String
+        let custom:PersonalTheme?
+        let art:AestryonPalette
+    }
+    private var resolved:(key:PaletteKey,value:Palette)?
+    var palette:Palette {
+        let key = PaletteKey(theme:theme,color:color,wallpaper:Self.wallpapers[wallpaper],
+                             custom:chosen,art:ownWallpaper ? .fallback : artworkColors)
+        if let resolved, resolved.key == key { return resolved.value }
+        let value = Palette.make(theme,choice:color,custom:key.custom,wallpaper:key.wallpaper,art:key.art)
+        resolved = (key,value)
+        return value
+    }
+
+    func preview(_ name:String) -> Palette {
+        Palette.make(name,choice:"auto",custom:nil,wallpaper:Self.wallpapers[wallpaper],art:artworkColors)
+    }
+
+    func setAestryonArtwork(_ image:NSImage?) {
+        guard image !== aestryonArtwork else { return }
+        artworkColors = image.flatMap { Self.sample($0) } ?? .fallback
+        aestryonArtwork = image
+    }
+
+    static func sample(_ image:NSImage) -> AestryonPalette? {
+        guard let frame = image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+              let space = CGColorSpace(name:CGColorSpace.sRGB) else { return nil }
+        let size = AestryonPalette.edge
+        let flags = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let context = CGContext(data:nil,width:size,height:size,bitsPerComponent:8,
+                                      bytesPerRow:size*4,space:space,bitmapInfo:flags) else { return nil }
+        context.interpolationQuality = .medium
+        context.setBlendMode(.copy)
+        context.draw(frame,in:CGRect(x:0,y:0,width:CGFloat(size),height:CGFloat(size)))
+        guard let data = context.data else { return nil }
+        var rgba = Array(UnsafeBufferPointer(start:data.assumingMemoryBound(to:UInt8.self),count:size*size*4))
+        // Canvas getImageData supplies straight RGBA, whereas Core Graphics
+        // premultiplies translucent channels.
+        for i in stride(from:0,to:rgba.count,by:4) {
+            let alpha = Int(rgba[i+3])
+            guard alpha > 0 && alpha < 255 else { continue }
+            for j in i...i+2 { rgba[j] = UInt8(clamping:(Int(rgba[j])*255 + alpha/2)/alpha) }
+        }
+        return AestryonPalette.sample(rgba:rgba)
+    }
     var bannerSound: UNNotificationSound {
         soundName == "default" ? .default : UNNotificationSound(named:UNNotificationSoundName(rawValue:soundName + ".wav"))
     }

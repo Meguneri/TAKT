@@ -53,6 +53,12 @@ enum Panel: Identifiable {
     }
 }
 
+/// No duplicate text state. Only the editor and the active sidebar preview
+/// need a refresh for each keystroke. The delivery journal owns the draft.
+@MainActor final class DraftUpdates:ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+}
+
 @MainActor final class MacClient: Workspace, ObservableObject {
     weak var coordinator: AppState?
     let vault: Vault
@@ -60,6 +66,7 @@ enum Panel: Identifiable {
     let call = CallController()
     let settings: Preferences
     let recorder = VoiceMemo()
+    let draftUpdates = DraftUpdates()
     @Published var destination: Destination = .chats
     @Published var panel: Panel? {
         didSet {
@@ -109,12 +116,16 @@ enum Panel: Identifiable {
         super.init(api:api,disk:vault)
         zoom = settings.zoom
         call.attach(self)
-        for stream in [settings.objectWillChange,call.objectWillChange,recorder.objectWillChange] {
+        for stream in [settings.objectWillChange,call.objectWillChange] {
             stream.sink { [weak self] _ in self?.objectWillChange.send() }.store(in:&observations)
         }
     }
     var currentRecipient: Bool {
         phase != .ended && coordinator?.client === self && coordinator?.acceptsAlert(for:account.id) == true
+    }
+    override func draftChanged(_ chatID:Int) {
+        guard chatID == selected else { changed(); return }
+        draftUpdates.objectWillChange.send()
     }
     override func changed() {
         if !downloads.empty {
@@ -245,7 +256,7 @@ enum Panel: Identifiable {
     }
     func enter(_ chatID: Int, message: Int = 0) {
         guard chatID > 0 else { return }
-        recorder.cancel()
+        if selected != chatID { recorder.cancel() }
         selectedMessages = []
         editingID = 0
         editingText = ""

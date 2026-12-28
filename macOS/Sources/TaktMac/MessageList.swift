@@ -2,15 +2,17 @@ import SwiftUI
 import TaktCore
 
 private struct Positions:PreferenceKey {
-    static var defaultValue:[Int:CGRect] { [:] }
-    static func reduce(value:inout [Int:CGRect],nextValue:()->[Int:CGRect]) { value.merge(nextValue()) { _,last in last } }
+    static var defaultValue:MessageViewport { MessageViewport() }
+    static func reduce(value:inout MessageViewport,nextValue:()->MessageViewport) { value.merge(nextValue()) }
 }
 
 private struct Bounds:View {
     let id:Int
+    let height:CGFloat
     var body:some View {
         GeometryReader { box in
-            Color.clear.preference(key:Positions.self,value:[id:box.frame(in:.named("takt-history"))])
+            let rect = box.frame(in:.named("takt-history"))
+            Color.clear.preference(key:Positions.self,value:MessageViewport(id:id,top:rect.minY,bottom:rect.maxY,height:height))
         }
     }
 }
@@ -21,8 +23,10 @@ struct MessageList:View {
     @LocalState private var highlight = 0
     @LocalState private var visible = Set<Int>()
     @LocalState private var hasLocation = false
+    @LocalState private var mounted = false
     @LocalState private var latestVisible = 0
     @LocalState private var fetching = false
+    @LocalState private var showProgress = false
     @LocalState private var delayedRead:Task<Void,Never>?
     @LocalState private var fade:Task<Void,Never>?
     @LocalState private var seek:Task<Void,Never>?
@@ -35,7 +39,7 @@ struct MessageList:View {
         GeometryReader { area in
             let wide = MessageLayout.showsTimeMarks(window:window,conversationWidth:area.size.width)
             let marks = wide ? MessageLayout.timeMarks(client.chat.messages,in:client.current,height:area.size.height) : []
-            let gutter:CGFloat = marks.isEmpty ? 0 : 88
+            let gutter:CGFloat = marks.isEmpty ? 0 : 52
             ScrollViewReader { proxy in
                 ZStack(alignment:.trailing) {
                     ScrollView {
@@ -44,8 +48,9 @@ struct MessageList:View {
                             // Lazy rows may render after a refresh or a chat switch.
                             // Indices and neighbours must come from the same snapshot.
                             let timeline = client.chat
-                            ForEach(Array(timeline.messages.enumerated()),id:\.element.id) { index,row in
-                                entry(row,index,in:timeline,width:area.size.width-gutter).id(row.id).background(Bounds(id:row.id))
+                            ForEach(TimelineRows(timeline.messages),id:\.element.id) { index,row in
+                                entry(row,index,in:timeline,width:area.size.width-gutter)
+                                    .background(Bounds(id:row.id,height:area.size.height))
                             }
                             if let token = client.chat.newer { more(token,proxy) }
                             if timeline.newer == nil {
@@ -55,20 +60,17 @@ struct MessageList:View {
                                         previous:index > 0 ? queue[index-1] : nil,last:timeline.messages.last))
                                 }
                             }
-                            Color.clear.frame(height:1).id(-1).background(Bounds(id:-1))
-                        }.padding(.leading,17).padding(.trailing,38+gutter).padding(.vertical,14)
+                            Color.clear.frame(height:1).id(-1).background(Bounds(id:-1,height:area.size.height))
+                        }.padding(.leading,area.size.width > 800 ? 31 : 18).padding(.trailing,30+gutter).padding(.vertical,14)
                             .frame(maxWidth:.infinity,minHeight:area.size.height,alignment:.bottomLeading)
                     }.coordinateSpace(name:"takt-history").defaultScrollAnchor(.bottom)
-                        .onPreferenceChange(Positions.self) { rects in
-                            let height = area.size.height
-                            let within = rects.filter { $0.key > 0 && $0.value.maxY >= 8 && $0.value.minY < height-8 }
-                            let current = Set(within.keys)
+                        .onPreferenceChange(Positions.self) { viewport in
+                            let current = viewport.visible
                             if current != visible { visible = current }
-                            let newest = within.filter { $0.value.maxY <= height+2 }.keys.max() ?? 0
+                            let newest = viewport.through
                             if newest != latestVisible { latestVisible = newest; scheduleRead() }
                             if hasLocation && !fetching && client.scrollTarget == nil {
-                                let near = rects[-1].map { $0.minY < height+38 } ?? false
-                                let tail = near && client.chat.newer == nil
+                                let tail = viewport.nearTail && client.chat.newer == nil
                                 if client.atTail != tail { client.atTail = tail }
                                 if let top = client.chat.messages.first?.id, current.contains(top),
                                    let before = client.chat.older, !tail, before != autoBefore {
@@ -80,12 +82,19 @@ struct MessageList:View {
                                 }
                             }
                         }
+                    if client.currentRecipient, pending.isEmpty, let summary = client.openingPreview {
+                        Text(verbatim:summary).font(.takt(size:15)).lineLimit(2)
+                            .foregroundStyle(client.palette.ink).padding(.horizontal,13).padding(.vertical,8)
+                            .background(client.palette.panel,in:RoundedRectangle(cornerRadius:15))
+                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                            .padding(18).allowsHitTesting(false)
+                    }
                     if client.chat.messages.isEmpty && !client.loading && pending.isEmpty {
                         Text(client.phase == .offline ? ui("Нет сохранённых сообщений") : ui("Здесь начнётся ваша переписка"))
                             .font(.callout).padding(.horizontal,16).padding(.vertical,9)
                             .background(.regularMaterial,in:Capsule()).frame(maxWidth:.infinity).allowsHitTesting(false)
                     }
-                    if client.loading || fetching {
+                    if showProgress && (client.loading || fetching) {
                         ProgressView().controlSize(.small).padding(8).background(.regularMaterial,in:Circle())
                             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(10)
                     }
@@ -102,17 +111,29 @@ struct MessageList:View {
                             .frame(maxHeight:.infinity,alignment:.bottom)
                     }
                 }
-                .onAppear { settle(proxy) }
+                .onAppear { mounted = true; settle(proxy) }
+                .task(id:client.loading || fetching) {
+                    showProgress = false
+                    if client.loading || fetching {
+                        do { try await Task.sleep(for:.milliseconds(220)) } catch { return }
+                        if !Task.isCancelled && (client.loading || fetching) { showProgress = true }
+                    }
+                }
                 .onChange(of:client.loading) { _,loading in if !loading { settle(proxy) } }
                 .onChange(of:client.scrollTarget) { _,target in if target != nil { settle(proxy) } }
                 .onChange(of:last) { _,_ in
                     guard !fetching && !client.loading else { return }
                     if client.scrollTarget != nil || client.atTail { settle(proxy) }
                 }
-                .onChange(of:pending.map(\.id)) { _,next in if !next.isEmpty && client.chat.newer == nil { land(proxy,id:-1) } }
+                .onChange(of:pending.map(\.id)) { previous,next in
+                    if MessageViewport.followQueue(from:previous,to:next,busy:client.loading || fetching,
+                                                   target:client.scrollTarget,newer:client.chat.newer) {
+                        land(proxy,id:-1)
+                    }
+                }
                 .onChange(of:client.active) { _,_ in scheduleRead() }
                 .onChange(of:client.panel?.id) { _,_ in scheduleRead() }
-                .onDisappear { delayedRead?.cancel(); seek?.cancel(); fade?.cancel() }
+                .onDisappear { mounted = false; delayedRead?.cancel(); seek?.cancel(); fade?.cancel() }
             }
         }
     }
@@ -120,8 +141,12 @@ struct MessageList:View {
         let layout = MessageLayout(row:row,previous:timeline.previous(at:index))
         VStack(alignment:.leading,spacing:5) {
             if layout.startsDay, let date = layout.date {
-                Text(date.formatted(.dateTime.day().month(.wide).year())).font(.caption.weight(.medium))
-                    .padding(.horizontal,13).padding(.vertical,5).background(.thinMaterial,in:Capsule())
+                let calendar = Calendar.current
+                let label = calendar.isDateInToday(date) ? ui("Сегодня") : (calendar.isDateInYesterday(date)
+                    ? ui("Вчера") : date.formatted(.dateTime.day().month(.wide).year()))
+                Text(verbatim:label).font(.takt(size:11.5,weight:.semibold))
+                    .padding(.horizontal,13).padding(.vertical,4).background(client.palette.panel.opacity(0.68),in:Capsule())
+                    .overlay(Capsule().stroke(client.palette.outline))
                     .frame(maxWidth:.infinity).padding(.vertical,9)
             }
             if row.kind == "system" {
@@ -152,16 +177,30 @@ struct MessageList:View {
         }
     }
     private func load(_ position:HistoryPosition,proxy:ScrollViewProxy) {
-        guard !fetching, !client.loading else { return }
+        guard mounted, !fetching, !client.loading, client.scrollTarget == nil else { return }
         fetching = true
-        let first = visible.min(), selected = client.selected
+        let first = visible.min(), room = client.current, session = client.generation
         client.perform {
-            defer { fetching = false }
-            try await client.loadPage(at:position)
-            if case .before = position, let first, client.selected == selected {
-                await Task.yield()
-                proxy.scrollTo(first,anchor:.top)
+            @MainActor func currentPage() -> Bool {
+                mounted && !Task.isCancelled && !client.loading && client.generation == session &&
+                    client.selected == room.id && room.sameAdmission(as:client.current)
             }
+            var anchor:Int?
+            defer {
+                fetching = false
+                // A new target can arrive even if the page request failed.
+                if currentPage() {
+                    switch MessageViewport.PageLanding(previousTop:anchor,visible:visible,target:client.scrollTarget) {
+                    case .requested: settle(proxy)
+                    case .anchor(let id): proxy.scrollTo(id,anchor:.top)
+                    case .keep: break
+                    }
+                }
+            }
+            guard currentPage(), client.scrollTarget == nil else { return }
+            try await client.loadPage(at:position)
+            if case .before = position { anchor = first }
+            await Task.yield()
         }
     }
     private func settle(_ proxy:ScrollViewProxy) {
@@ -178,12 +217,17 @@ struct MessageList:View {
     }
     private func land(_ proxy:ScrollViewProxy,id:Int) {
         seek?.cancel()
+        let selected = client.selected, session = client.generation, target = client.scrollTarget
         seek = Task { @MainActor in
+            @MainActor func currentSeek() -> Bool {
+                mounted && !Task.isCancelled && client.generation == session && client.selected == selected &&
+                    client.scrollTarget == target && !client.loading
+            }
             await Task.yield()
-            if Task.isCancelled { return }
+            guard currentSeek() else { return }
             proxy.scrollTo(id,anchor:id == -1 ? .bottom : .center)
             try? await Task.sleep(for:.milliseconds(70))
-            if Task.isCancelled { return }
+            guard currentSeek() else { return }
             if id == -1 { proxy.scrollTo(-1,anchor:.bottom) }
             else if !visible.contains(id) { proxy.scrollTo(id,anchor:.center) }
             hasLocation = true
@@ -240,12 +284,12 @@ private struct TimeMarks:View {
         let opacity:Double = active || visible.contains(point.id) ? 1 : 0.68
         return HStack(spacing:7) {
             if showTime {
-                Text(point.date,style:.time).font(.system(size:11).monospacedDigit())
+                Text(point.date,style:.time).font(.takt(size:11).monospacedDigit())
                     .foregroundStyle(client.palette.ink).lineLimit(1).minimumScaleFactor(0.85)
             }
-            Capsule().fill(color).opacity(opacity).frame(width:point.length,height:4)
-        }.padding(.horizontal,4).frame(width:108,height:step,alignment:.trailing)
-            .background(showTime ? client.palette.panel : Color.clear,in:RoundedRectangle(cornerRadius:7))
+            Capsule().fill(color).opacity(opacity).frame(width:point.length*0.8,height:4)
+        }.padding(.horizontal,4).frame(width:86,height:step,alignment:.trailing)
+            .background(active ? client.palette.panel : Color.clear,in:RoundedRectangle(cornerRadius:7))
             .contentShape(Rectangle())
     }
 
@@ -262,7 +306,7 @@ private struct WaitingBubble:View {
     var body:some View {
         HStack(alignment:.top,spacing:9) {
             Group {
-                if first { Portrait(row:client.account,size:33) }
+                if first { Portrait(row:client.account,size:33,message:true) }
                 else { Color.clear }
             }.frame(width:33,height:33).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:5) {

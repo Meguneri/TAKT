@@ -82,7 +82,7 @@ import TaktCore
                   let self, let client, current(token), stage == .incoming,
                   client.currentRecipient, client.settings.notifications,
                   NotificationPolicy.allow(chat:chat,payload:.none,settings:settings["settings"]) else { return }
-            if NSApp.isActive {
+            if client.active {
                 if client.settings.sound { NSSound(named:"Glass")?.play() }
                 return
             }

@@ -65,23 +65,26 @@ struct Portrait: View {
     let row:Value
     var size:CGFloat = 36
     var online = false
+    var message = false
     @LocalState private var picture:NSImage?
     @LocalState private var displayed = ""
     private var key:String { row.avatarPath?.key ?? "" }
     var body:some View {
         let tone = [0x347275,0x66569a,0x405ca1,0x97556a,0x426756][max(0,row.authorID)%5]
+        let a = size*(message ? 0.36 : 0.5), b = size*(message ? 0.43 : 0.5)
+        let shape = UnevenRoundedRectangle(topLeadingRadius:a,bottomLeadingRadius:b,bottomTrailingRadius:a,topTrailingRadius:b)
         ZStack {
-            Circle().fill(LinearGradient(colors:[Pigment(tone).color, Pigment(tone).mixed(.init(0x090d19),0.28).color],startPoint:.topLeading,endPoint:.bottomTrailing))
+            shape.fill(LinearGradient(colors:[Pigment(tone).color,Pigment(tone).mixed(.init(0x090d19),0.28).color],startPoint:.topLeading,endPoint:.bottomTrailing))
             if row.isSaved { Image(systemName:"star.fill").foregroundStyle(.white) }
             else if let picture, displayed == key && !key.isEmpty {
                 Image(nsImage:picture).resizable().scaledToFill()
             } else {
-                Text(verbatim:row.monogram).font(.system(size:size * 0.36,weight:.semibold,design:.rounded))
+                Text(verbatim:row.monogram).font(.takt(size:size*0.36,weight:.semibold))
                     .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.55)
             }
         }
-        .frame(width:size,height:size).clipShape(Circle())
-        .overlay(Circle().stroke(.white.opacity(0.14)))
+        .frame(width:size,height:size).clipShape(shape)
+        .overlay(shape.stroke(.white.opacity(0.18)))
         .overlay(alignment:.bottomTrailing) {
             if online && row["online"].flag {
                 Circle().fill(.mint).frame(width:11,height:11).overlay(Circle().stroke(client.palette.panel,lineWidth:2))
@@ -111,10 +114,25 @@ struct Glyph:View {
     @LocalState private var over = false
     var body:some View {
         Button(action:action) {
-            Image(systemName:symbol).font(.system(size:15,weight:.medium)).frame(width:32,height:32)
+            TaktIcon(symbol:symbol,size:19).frame(width:32,height:32)
                 .background(.primary.opacity(over ? 0.1 : 0),in:RoundedRectangle(cornerRadius:10))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(label).help(label).onHover { over = $0 }
+    }
+}
+
+private struct ToolbarGlyph:View {
+    @EnvironmentObject private var client:MacClient
+    let icon:String
+    let title:String
+    var selected = false
+    var action:()->Void
+    var body:some View {
+        let p = client.palette
+        Glyph(icon,title,action:action)
+            .foregroundStyle(selected ? p.primary : p.muted)
+            .background(selected ? p.primary.opacity(0.15) : p.canvas.opacity(0.35),in:RoundedRectangle(cornerRadius:11))
+            .overlay(RoundedRectangle(cornerRadius:11).stroke(selected ? p.primary : p.outline))
     }
 }
 
@@ -125,15 +143,19 @@ struct MainWindow:View {
         let palette = client.palette
         GeometryReader { window in
             HStack(spacing:0) {
-                NavigationRail().frame(width:72)
-                Divider()
+                NavigationRail().frame(width:88)
+                    .background(palette.canvas.opacity(0.46))
+                    .overlay(alignment:.trailing) { palette.outline.frame(width:1) }
                 HSplitView {
                     Sidebar().id("\(client.account.id)-\(client.generation)")
-                        .frame(minWidth:236,idealWidth:306,maxWidth:460)
-                    ConversationPane(window:window.size).frame(minWidth:486,maxWidth:.infinity,maxHeight:.infinity)
+                        .frame(minWidth:window.size.width < 900 ? 248 : 276,idealWidth:window.size.width <= 1180 ? 276 : 304,maxWidth:420)
+                        .background(palette.canvas.opacity(palette.base.light ? 0.94 : (client.settings.theme == "cosmos" ? 0.72 : 0.38)))
+                    ConversationPane(window:window.size).frame(minWidth:window.size.width < 900 ? 462 : 500,maxWidth:.infinity,maxHeight:.infinity)
                 }
             }
-        }.background(palette.canvas).foregroundStyle(palette.ink)
+        }.background { TaktBackdrop() }.ignoresSafeArea(.container,edges:.top)
+        .foregroundStyle(palette.ink)
+        .font(.takt(size:14))
         .overlay(alignment:.topTrailing) { CallSurface(call:client.call) }
         .overlay(alignment:.top) { MainNotice(client:client) }
         .sheet(item:$client.panel) { panel in
@@ -149,8 +171,6 @@ struct MainWindow:View {
         .preferredColorScheme(palette.base.light ? .light : .dark)
         .tint(palette.primary)
         .environment(\.openURL,OpenURLAction { url in client.follow(url); return .handled })
-        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { _ in client.visibility(false) }
-        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didDeminiaturizeNotification)) { _ in client.visibility(NSApp.isActive) }
         .onChange(of:client.panel?.id) { _,panel in client.setChatVisible(panel == nil && client.selected > 0) }
     }
 }
@@ -190,30 +210,88 @@ private struct ConfirmAction:ViewModifier {
 
 private struct NavigationRail:View {
     @EnvironmentObject var client:MacClient
-    var body:some View {
-        let p = client.palette
-        VStack(spacing:9) {
-            TaktMark().frame(width:43,height:43).padding(.bottom,12)
-            ForEach(Destination.allCases) { tab in
+    private var themeIcon:String {
+        switch client.settings.theme {
+        case "light": return "sun"
+        case "aurora": return "aurora"
+        case "cosmos","kda-firestar": return "stars"
+        case "aestryon": return "aestryon"
+        default: return "moon"
+        }
+    }
+    private var links:some View {
+        Group {
+            Button(ui("Настройки")) { client.panel = .settings(.appearance) }
+            Button(ui("Мой профиль")) { client.panel = .settings(.account) }
+            Button(ui("Справка и поддержка")) { client.panel = .help }
+            Button("Pinterest") { client.panel = .web(URL(string:"https://www.pinterest.com/")!) }
+        }
+    }
+    private func destinations(_ compact:Bool, _ p:Palette) -> some View {
+        VStack(spacing:3) {
+            ForEach(Destination.allCases.filter { $0 != .inbox }) { tab in
                 let current = client.destination == tab
                 Button { client.destination = tab } label: {
-                    VStack(spacing:6) {
-                        Image(systemName:tab.symbol).font(.system(size:17,weight:.medium))
-                        Text(tab.name).font(.system(size:10,weight:.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    }.frame(width:62,height:54)
-                        .background(current ? p.primary.opacity(0.14) : Color.clear,in:RoundedRectangle(cornerRadius:14))
-                        .foregroundStyle(current ? p.primary : p.muted).contentShape(Rectangle())
-                }.buttonStyle(.plain).help(tab.name)
-                    .accessibilityAddTraits(current ? .isSelected : [])
+                    VStack(spacing:3) {
+                        TaktIcon(symbol:tab.symbol,size:compact ? 21 : 25)
+                        Text(tab.name).font(.takt(size:11,weight:.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }.frame(width:62,height:compact ? 50 : 62)
+                        .background(current ? p.primary.opacity(0.14) : Color.clear,in:RoundedRectangle(cornerRadius:15))
+                        .overlay(RoundedRectangle(cornerRadius:15).stroke(current ? p.outline : Color.clear))
+                        .foregroundStyle(current ? p.ink : p.muted).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(tab.name).accessibilityAddTraits(current ? .isSelected : [])
             }
-            Spacer()
-            Glyph("pin.circle","Pinterest") { client.panel = .web(URL(string:"https://www.pinterest.com/")!) }
-            Glyph("questionmark.circle",ui("Справка и поддержка")) { client.panel = .help }
-            Glyph("gearshape",ui("Настройки")) { client.panel = .settings(.appearance) }
+        }.padding(4).background(p.panel.opacity(0.65),in:RoundedRectangle(cornerRadius:20))
+            .overlay(RoundedRectangle(cornerRadius:20).stroke(p.outline))
+    }
+    private func accountTools(_ p:Palette) -> some View {
+        VStack(spacing:7) {
+            Menu {
+                ForEach(Preferences.themes,id:\.0) { theme in
+                    Button {
+                        client.settings.customID = ""
+                        client.settings.theme = theme.0
+                        client.settings.save("theme",client:client)
+                    } label: {
+                        if client.settings.theme == theme.0 && client.settings.chosen == nil {
+                            Label(theme.1,systemImage:"checkmark")
+                        } else { Text(theme.1) }
+                    }
+                }
+                Divider()
+                Button(ui("Оформление")) { client.panel = .settings(.appearance) }
+            } label: {
+                TaktIcon(symbol:themeIcon,size:25).frame(width:40,height:40)
+                    .background(p.panel,in:RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).stroke(p.outline))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Тема").help("Тема")
             Button { client.panel = .settings(.account) } label: {
-                Portrait(row:client.account,size:36)
+                Portrait(row:client.account,size:40,online:true)
             }.buttonStyle(.plain).help(client.account.title).accessibilityLabel("Мой профиль")
-        }.padding(.top,14).padding(.bottom,18)
+                .contextMenu { links }
+        }.padding(6).background(p.panel.opacity(0.64),in:RoundedRectangle(cornerRadius:19))
+            .overlay(RoundedRectangle(cornerRadius:19).stroke(p.outline))
+    }
+    var body:some View {
+        let p = client.palette
+        GeometryReader { area in
+            let compact = area.size.height < 610
+            VStack(spacing:9) {
+                Menu { links } label: {
+                    VStack(spacing:2) {
+                        TaktMark().frame(width:compact ? 30 : 40,height:compact ? 30 : 40)
+                        Text("Такт").font(.takt(size:12.5,weight:.bold))
+                    }.frame(width:66,height:compact ? 56 : 66)
+                        .background(p.panel.opacity(0.62),in:RoundedRectangle(cornerRadius:19))
+                        .overlay(RoundedRectangle(cornerRadius:19).stroke(p.outline))
+                }.buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Настройки").help("Настройки")
+                destinations(compact,p)
+                Spacer(minLength:2)
+                accountTools(p)
+            }.padding(.top,41).padding(.bottom,12).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
     }
 }
 
@@ -253,6 +331,7 @@ private struct Sidebar:View {
     @LocalState private var inboxFilter = "active"
     @LocalState private var clearing = false
     @LocalState private var unread = false
+    @LocalState private var filtering = false
     @FocusState private var focused:Bool
     private func rows(_ review:InboxReview?) -> [Value] {
         let source:[Value]
@@ -269,34 +348,92 @@ private struct Sidebar:View {
             }
         case .calls: source = client.calls
         }
+        let needle = search.trimmed
+        if !unread && needle.isEmpty { return source }
         return source.filter {
             (!unread || $0["unread_count"].int > 0 || $0["attention_count"].int > 0)
-            && (search.trimmed.isEmpty || [$0.title,$0.synopsis,$0.first("peer_username","sender","username")].contains {
-                $0.localizedCaseInsensitiveContains(search.trimmed)
+            && (needle.isEmpty || [$0.title,$0.synopsis,$0.first("peer_username","sender","username")].contains {
+                $0.localizedCaseInsensitiveContains(needle)
             })
         }
+    }
+    private func quickFilter(_ enabled:Bool) {
+        filtering = enabled
+        if !enabled { search = ""; return }
+        Task { @MainActor in await Task.yield(); if filtering { focused = true } }
+    }
+    private var header:some View {
+        let tab = client.destination, p = client.palette
+        let showFilter = tab == .chats || tab == .groups || tab == .feeds
+        let count = client.inboxReview.active.count
+        return HStack(spacing:7) {
+            Menu {
+                if showFilter {
+                    Toggle("Только непрочитанные",isOn:$unread)
+                }
+                Button(ui("Быстрый поиск")) { quickFilter(true) }
+                Button(ui("Настройки")) { client.panel = .settings(.appearance) }
+            } label: {
+                HStack(spacing:5) {
+                    Text(tab.name).font(.takt(size:21,weight:.bold)).lineLimit(1).minimumScaleFactor(0.76)
+                    if unread { Image(systemName:"line.3.horizontal.decrease.circle.fill").foregroundStyle(p.primary) }
+                }
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            ToolbarGlyph(icon:"tray",title:ui("Входящие"),selected:tab == .inbox) {
+                client.destination = tab == .inbox ? .chats : .inbox
+            }.overlay(alignment:.topTrailing) {
+                if count > 0 {
+                    Text(verbatim:count > 99 ? "99+" : String(count))
+                        .font(.takt(size:11,weight:.bold)).foregroundStyle(p.accent.ink)
+                        .padding(.horizontal,4).frame(minWidth:18,minHeight:18)
+                        .background(p.primary,in:Capsule()).offset(x:4,y:-5).allowsHitTesting(false)
+                }
+            }
+            if showFilter {
+                ToolbarGlyph(icon:"plus",title:ui("Добавить")) {
+                    client.panel = tab == .feeds ? .feeds : .create(tab == .groups)
+                }
+            }
+            ToolbarGlyph(icon:"magnifyingglass",title:ui("Поиск по сообщениям"),selected:filtering) {
+                client.panel = .search(0,query:search)
+            }.contextMenu { Button(ui("Быстрый поиск")) { quickFilter(true) } }
+        }.frame(height:48)
+    }
+    private var searchField:some View {
+        HStack {
+            TaktIcon(symbol:"search",size:17)
+            TextField("Быстрый поиск",text:$search).textFieldStyle(.plain).focused($focused)
+                .onSubmit { client.panel = .search(0,query:search) }
+                .onExitCommand { quickFilter(false) }
+            Button { quickFilter(false) } label: { TaktIcon(symbol:"close",size:17) }
+                .buttonStyle(.plain).accessibilityLabel("Закрыть")
+        }.font(.takt(size:14)).padding(9).foregroundStyle(client.palette.muted)
+            .background(client.palette.panel,in:RoundedRectangle(cornerRadius:11))
+    }
+    private var saved:some View {
+        let p = client.palette, chosen = client.selected == client.savedID
+        let shape = RoundedRectangle(cornerRadius:17)
+        return Button { client.enter(client.savedID) } label: {
+            HStack(spacing:10) {
+                TaktIcon(symbol:"star",size:17).foregroundStyle(p.primary)
+                    .frame(width:34,height:34).background(p.primary.opacity(0.14),in:Circle())
+                Text("Избранное").font(.takt(size:14,weight:.semibold))
+                Spacer()
+            }.padding(.horizontal,12).frame(minHeight:50)
+                .background(p.panel.opacity(0.78),in:shape)
+                .background(chosen ? p.primary.opacity(0.2) : Color.clear,in:shape)
+                .overlay(shape.strokeBorder(chosen ? p.primary : p.outline))
+                .contentShape(shape)
+        }.buttonStyle(.plain)
     }
     var body:some View {
         let tab = client.destination, p = client.palette
         let review = tab == .inbox ? client.inboxReview : nil
         let filtered = rows(review)
-        VStack(spacing:12) {
-            HStack(spacing:5) {
-                Text(tab.name).font(.system(size:21,weight:.bold,design:.rounded))
-                Spacer()
-                if tab == .chats || tab == .groups || tab == .feeds {
-                    Glyph(unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",ui("Только непрочитанные")) { unread.toggle() }
-                    Glyph("plus",ui("Добавить")) {
-                        client.panel = tab == .feeds ? .feeds : .create(tab == .groups)
-                    }
-                }
-                Glyph("magnifyingglass",ui("Поиск по сообщениям")) { client.panel = .search(0,query:search) }
-            }
-            HStack {
-                Image(systemName:"magnifyingglass")
-                TextField("Быстрый поиск",text:$search).textFieldStyle(.plain).focused($focused)
-                if !search.isEmpty { Button { search = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain) }
-            }.font(.callout).padding(9).foregroundStyle(p.muted).background(p.panel,in:RoundedRectangle(cornerRadius:11))
+        VStack(spacing:7) {
+            header
+            if filtering { searchField }
             if let review {
                 Picker("Статус",selection:$inboxFilter) {
                     Text(ui("Новые") + " \(review.active.count)").tag("active")
@@ -315,17 +452,7 @@ private struct Sidebar:View {
                     }
                 }
             }
-            if tab == .chats && client.savedID > 0 {
-                Button { client.enter(client.savedID) } label: {
-                    HStack {
-                        Image(systemName:"star.fill").foregroundStyle(p.primary)
-                        Text("Избранное").fontWeight(.semibold)
-                        Spacer()
-                        Image(systemName:"chevron.right").font(.caption2)
-                    }.padding(.horizontal,13).padding(.vertical,10)
-                        .background(p.primary.opacity(client.selected == client.savedID ? 0.18 : 0.08),in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain)
-            }
+            if tab == .chats && client.savedID > 0 { saved }
             if filtered.isEmpty {
                 Spacer()
                 ContentUnavailableView(search.isEmpty ? ui("Здесь пока пусто") : ui("Ничего не найдено"),systemImage:tab.symbol)
@@ -334,7 +461,7 @@ private struct Sidebar:View {
                 Spacer()
             } else {
                 ScrollView {
-                    LazyVStack(spacing:4) {
+                    LazyVStack(spacing:6) {
                         ForEach(filtered,id:\.feedRowKey) { row in
                             SidebarRow(row:row,tab:tab).disabled(tab == .inbox && clearing)
                             if tab == .inbox && !row["note"].string.isEmpty {
@@ -354,9 +481,9 @@ private struct Sidebar:View {
                     Button("Повторить") { client.perform { try await client.refresh() } }
                 }.font(.caption)
             }
-        }.padding(.horizontal,12).padding(.vertical,14)
-            .onChange(of:tab) { _,_ in search = ""; unread = false }
-            .onChange(of:client.searchFocus) { _,_ in focused = true }
+        }.padding(.horizontal,15).padding(.top,7).padding(.bottom,12)
+            .onChange(of:tab) { _,_ in quickFilter(false); unread = false }
+            .onChange(of:client.searchFocus) { _,_ in quickFilter(true) }
     }
     private func confirmInbox(_ review:InboxReview) {
         let session = client
@@ -427,41 +554,59 @@ private struct SidebarRow:View {
         let sender = own ? ui("Вы · ") : (row.isGroup && !row["last_sender"].string.isEmpty ? row["last_sender"].string + " · " : "")
         return sender + (row.synopsis.nilIfEmpty ?? ui("Начните переписку"))
     }
-    var body:some View {
+    private var card:some View {
         let chosen = client.selected == chatID, p = client.palette
         let count = row["unread_count"].int
-        Button { client.enter(chatID,message:row["message_id"].int) } label: {
-            HStack(spacing:10) {
-                Portrait(row:chat,size:41,online:true)
-                VStack(alignment:.leading,spacing:6) {
-                    HStack(spacing:4) {
-                        Text(verbatim:row.title).font(.system(size:14,weight:.semibold)).lineLimit(1)
-                        if row["muted"].flag { Image(systemName:"bell.slash.fill").font(.caption2).foregroundStyle(p.muted) }
-                        Spacer(minLength:3)
-                        Text(row.stamp(tab == .calls || tab == .inbox ? "created_at" : "updated_at")).font(.caption2).foregroundStyle(p.muted)
-                    }
-                    HStack(spacing:6) {
-                        Text(verbatim:line).lineLimit(2).font(.callout).foregroundStyle(p.muted)
-                        Spacer(minLength:0)
-                        if count > 0 {
-                            Text("\(count)").font(.caption.bold().monospacedDigit())
-                                .foregroundStyle(p.accent.ink).padding(.horizontal,6).frame(minWidth:20,minHeight:20)
-                                .background(row["muted"].flag ? p.muted : p.primary,in:Capsule())
-                        }
-                    }
-                    if tab == .inbox && (row["remind_at"].present || row.kind == "reminder") {
-                        let when = row["remind_at"].string
-                        let label = when.hasPrefix("next-session:") ? ui("При следующем открытии Такта")
-                            : when.taktDate?.formatted(date:.abbreviated,time:.shortened) ?? ui("Напоминание")
-                        Label(label,systemImage:"clock").font(.caption2).foregroundStyle(p.primary)
+        let shape = RoundedRectangle(cornerRadius:18)
+        let fill = chosen ? p.panelTone.mixed(p.accent,0.135).color.opacity(0.96)
+                          : p.panel.opacity(over ? 0.94 : 0.78)
+        return HStack(spacing:10) {
+            Portrait(row:chat,size:35,online:true)
+            VStack(alignment:.leading,spacing:6) {
+                HStack(spacing:4) {
+                    Text(verbatim:row.title).font(.takt(size:15,weight:.bold)).lineLimit(1)
+                    if row["muted"].flag { Image(systemName:"bell.slash.fill").font(.caption2).foregroundStyle(p.muted) }
+                    Spacer(minLength:3)
+                    Text(row.stamp(tab == .calls || tab == .inbox ? "created_at" : "updated_at")).font(.takt(size:11.5,weight:.medium)).foregroundStyle(p.muted).fixedSize()
+                }
+                HStack(spacing:6) {
+                    Group {
+                        if chosen && tab != .inbox && tab != .calls {
+                            DraftPreview(drafts:client.draftUpdates,line:{ line })
+                        } else { Text(verbatim:line) }
+                    }.lineLimit(1).font(.takt(size:14,weight:count > 0 ? .semibold : .regular)).foregroundStyle(count > 0 ? p.ink : p.muted)
+                    Spacer(minLength:0)
+                    if count > 0 {
+                        Text("\(count)").font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(p.accent.ink).padding(.horizontal,6).frame(minWidth:20,minHeight:20)
+                            .background(row["muted"].flag ? p.muted : p.primary,in:Capsule())
                     }
                 }
-            }.padding(10).frame(maxWidth:.infinity,minHeight:68,alignment:.leading)
-                .background(chosen ? p.primary.opacity(0.13) : (over ? p.ink.opacity(0.06) : Color.clear),in:RoundedRectangle(cornerRadius:15))
-                .overlay(alignment:.leading) {
-                    if chosen { Capsule().fill(p.primary).frame(width:3,height:30) }
-                }.contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { over = $0 }
+                if tab == .chats || tab == .groups {
+                    let status = row.detailLine
+                    if !status.isEmpty {
+                        Text(verbatim:status).font(.takt(size:12,weight:.semibold)).foregroundStyle(p.muted)
+                            .lineLimit(1)
+                    }
+                }
+                if tab == .inbox && (row["remind_at"].present || row.kind == "reminder") {
+                    let when = row["remind_at"].string
+                    let label = when.hasPrefix("next-session:") ? ui("При следующем открытии Такта")
+                        : when.taktDate?.formatted(date:.abbreviated,time:.shortened) ?? ui("Напоминание")
+                    Label(label,systemImage:"clock").font(.caption2).foregroundStyle(p.primary)
+                }
+            }
+        }.padding(.horizontal,12).padding(.vertical,10)
+            .frame(maxWidth:.infinity,minHeight:tab == .chats || tab == .groups ? 88 : 68,alignment:.leading)
+            .background(fill,in:shape)
+            .overlay(shape.strokeBorder(chosen ? p.primary.opacity(0.8) : p.outline))
+            .overlay(alignment:.leading) {
+                if chosen { shape.strokeBorder(p.primary,lineWidth:3).mask(alignment:.leading) { Rectangle().frame(width:4) } }
+            }.contentShape(shape)
+    }
+    var body:some View {
+        Button { client.enter(chatID,message:row["message_id"].int) } label: { card }
+            .buttonStyle(.plain).onHover { over = $0 }
             .contextMenu {
                 if tab == .inbox {
                     if row["status"].string == "active", row["message_id"].int > 0, chat.writable {
@@ -490,7 +635,7 @@ private struct ConversationPane:View {
     let window:CGSize
     var body:some View {
         ZStack {
-            TaktBackdrop()
+            Color.clear
             if client.selected > 0 {
                 VStack(spacing:0) {
                     ConversationTop()
@@ -506,7 +651,7 @@ private struct ConversationPane:View {
                             .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
                     }
                     if client.selectedMessages.isEmpty {
-                        if client.current.writable { Composer().id(client.selected) }
+                        if client.current.writable { Composer(drafts:client.draftUpdates).id(client.selected) }
                         else if client.current.isFeed {
                             Button("Управление лентами") { client.panel = .feeds }.padding()
                         } else if client.current.readOnly {
@@ -519,7 +664,7 @@ private struct ConversationPane:View {
             } else {
                 VStack(spacing:14) {
                     TaktMark().frame(width:72,height:72)
-                    Text("Такт").font(.system(size:30,weight:.bold,design:.rounded))
+                    Text("Такт").font(.takt(size:30,weight:.bold))
                     Text("Выберите диалог в боковом меню").font(.callout).foregroundStyle(.secondary)
                     Button("Новая переписка") { client.panel = .create(false) }.buttonStyle(.borderedProminent)
                 }.padding(28).background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
@@ -531,30 +676,51 @@ private struct ConversationPane:View {
 private struct ConversationTop:View {
     @EnvironmentObject var client:MacClient
     @LocalState private var index = 0
+    private func tools(_ row:Value,_ p:Palette) -> some View {
+        let callable = row.kind == "direct" && !row.isSaved && row.writable && !row["test_companion"].flag
+        let shape = RoundedRectangle(cornerRadius:11)
+        return HStack(spacing:8) {
+            if callable {
+                ToolbarGlyph(icon:"phone",title:ui("Позвонить")) { client.call.start(row,video:false) }
+                    .contextMenu {
+                        Button(ui("Позвонить")) { client.call.start(row,video:false) }
+                        Button(ui("Видеозвонок")) { client.call.start(row,video:true) }
+                    }
+            }
+            if !row.isSaved {
+                ToolbarGlyph(icon:row["muted"].flag ? "bell.slash" : "bell",title:ui("Уведомления")) {
+                    client.panel = .notifications(row.id)
+                }
+            }
+            Menu {
+                if callable {
+                    Button(ui("Видеозвонок"),systemImage:"video") { client.call.start(row,video:true) }
+                }
+                ChatActions(row:row)
+            } label: {
+                TaktIcon(symbol:"ellipsis",size:19).frame(width:32,height:32)
+                    .foregroundStyle(p.muted).background(p.canvas.opacity(0.35),in:shape)
+                    .overlay(shape.stroke(p.outline))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Действия с чатом")
+                .accessibilityLabel("Действия с чатом")
+        }.fixedSize()
+    }
     var body:some View {
         let row = client.current, p = client.palette, pins = client.chat.pins
         VStack(spacing:0) {
-            HStack(spacing:10) {
+            HStack(spacing:8) {
                 Button { client.mainInfo(row) } label: {
-                    HStack(spacing:11) {
-                        Portrait(row:row,size:41,online:true)
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(verbatim:row.title).font(.headline).lineLimit(1)
-                            Text(verbatim:row.detailLine).font(.caption).foregroundStyle(p.muted).lineLimit(1)
+                    HStack(spacing:9) {
+                        Portrait(row:row,size:36,online:true)
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(verbatim:row.title).font(.takt(size:15,weight:.bold)).lineLimit(1)
+                            Text(verbatim:row.detailLine).font(.takt(size:13)).foregroundStyle(p.muted).lineLimit(1)
                         }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Spacer(minLength:0)
-                if row.kind == "direct" && !row.isSaved && row.writable && !row["test_companion"].flag {
-                    Glyph("phone",ui("Позвонить")) { client.call.start(row,video:false) }
-                    Glyph("video",ui("Видеозвонок")) { client.call.start(row,video:true) }
-                }
-                Glyph("magnifyingglass",ui("Искать в переписке")) { client.panel = .search(row.id) }
-                if !row.isSaved { Glyph(row["muted"].flag ? "bell.slash" : "bell",ui("Уведомления")) { client.panel = .notifications(row.id) } }
-                Menu { ChatActions(row:row) } label: {
-                    Image(systemName:"ellipsis").font(.system(size:17,weight:.medium)).frame(width:30,height:30)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Действия с чатом")
-            }.padding(.horizontal,19).padding(.vertical,12)
+                tools(row,p)
+            }.padding(.horizontal,13).frame(height:54)
             if !pins.isEmpty {
                 let pin = pins[index % pins.count]
                 HStack {
@@ -563,7 +729,7 @@ private struct ConversationTop:View {
                         index = (index+1)%pins.count
                     } label: {
                         HStack(spacing:10) {
-                            Image(systemName:"pin.fill").foregroundStyle(p.primary)
+                            TaktIcon(symbol:"pin.fill",size:17).foregroundStyle(p.primary)
                             Text(ui("Закреплено · %@", pins.count)).bold().foregroundStyle(p.primary)
                             Text(verbatim:pin.synopsis).foregroundStyle(p.muted).lineLimit(1)
                             Spacer(minLength:0)
@@ -571,9 +737,10 @@ private struct ConversationTop:View {
                     }.buttonStyle(.plain)
                     Glyph("list.bullet",ui("Все закреплённые")) { client.panel = .pins(row.id) }
                 }.padding(.leading,12).padding(.trailing,6).padding(.vertical,2)
-                    .font(.caption).background(p.ink.opacity(0.04),in:RoundedRectangle(cornerRadius:10))
-                    .padding(.horizontal,14).padding(.bottom,10)
+                    .font(.takt(size:12,weight:.medium)).background(p.panel,in:RoundedRectangle(cornerRadius:13))
+                    .overlay(RoundedRectangle(cornerRadius:13).stroke(p.outline))
+                    .padding(.horizontal,12).padding(.bottom,7)
             }
-        }.background(p.canvas.opacity(0.88)).onChange(of:client.selected) { _,_ in index = 0 }
+        }.background(p.canvas.opacity(p.base.light ? 0.95 : 0.68)).onChange(of:client.selected) { _,_ in index = 0 }
     }
 }

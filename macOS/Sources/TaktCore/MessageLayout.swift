@@ -19,6 +19,23 @@ public struct MessageViewport:Equatable,Sendable {
         through = max(through,other.through)
         nearTail = nearTail || other.nearTail
     }
+
+    /// A quote or time mark tapped during a fetch wins over its scroll anchor.
+    /// Only restore the old top row when the reader has stayed there.
+    public enum PageLanding:Equatable,Sendable {
+        case keep, requested, anchor(Int)
+        public init(previousTop:Int?,visible:Set<Int>,target:Int?) {
+            if target != nil { self = .requested }
+            else if let previousTop, previousTop == visible.min() { self = .anchor(previousTop) }
+            else { self = .keep }
+        }
+    }
+
+    public static func followQueue(from previous:[String],to next:[String],busy:Bool,target:Int?,newer:Int?) -> Bool {
+        guard !busy, target == nil, newer == nil, !next.isEmpty else { return false }
+        let known = Set(previous)
+        return next.contains { !known.contains($0) }
+    }
 }
 
 /// Index a single immutable history snapshot without allocating the entire

@@ -192,7 +192,7 @@ import TaktCore
                 }.font(.caption2).opacity(0.8)
             }.padding(.horizontal,11).padding(.vertical,8)
                 .foregroundStyle(surface.ink)
-                .background(surface.color,in:RoundedRectangle(cornerRadius:15))
+                .background(client.palette.bubble(own),in:RoundedRectangle(cornerRadius:15))
                 .contextMenu { actions }
             Menu { actions } label:{ Image(systemName:"ellipsis") }
                 .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()

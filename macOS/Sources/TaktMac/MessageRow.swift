@@ -1,17 +1,21 @@
 import SwiftUI
 import TaktCore
 
-private struct ChatText:View {
-    @EnvironmentObject var client:MacClient
+private struct ChatText:View,Equatable {
+    let client:MacClient
+    let zoom:CGFloat
     let source:String
     let surface:Pigment
     let inlineStamp:Value?
     @LocalState private var revealed = false
-    @LocalState private var runs:[RichText.Run] = []
+    nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.client === rhs.client && lhs.source == rhs.source && lhs.surface == rhs.surface &&
+          lhs.zoom == rhs.zoom && lhs.inlineStamp == rhs.inlineStamp
+    }
     private var formatted:Text {
         var result = Text(verbatim:"")
         var masked = false
-        for run in runs {
+        for run in RichText.runs(source) {
             if run.styles.contains(.hidden) && !revealed {
                 guard !masked else { continue }
                 masked = true
@@ -26,12 +30,12 @@ private struct ChatText:View {
             for piece in RichText.inline(run) {
                 if piece.isToken, let entry = PackLibrary.packs.lookup[piece.text],
                    let symbol = PackLibrary.picture(entry)?.copy() as? NSImage {
-                    symbol.size = NSSize(width:18*client.zoom,height:18*client.zoom)
-                    result = result + Text(Image(nsImage:symbol)).baselineOffset(-3*client.zoom)
+                    symbol.size = NSSize(width:18*zoom,height:18*zoom)
+                    result = result + Text(Image(nsImage:symbol)).baselineOffset(-3*zoom)
                     continue
                 }
                 var part = AttributedString(piece.text)
-                var font:Font = .system(size:(code ? 13 : 14)*client.zoom,design:code ? .monospaced : .default)
+                var font:Font = code ? .system(size:13*zoom,design:.monospaced) : .takt(size:15*zoom)
                 if run.styles.contains(.strong) { font = font.bold() }
                 if run.styles.contains(.italic) { font = font.italic() }
                 part.font = font
@@ -47,7 +51,7 @@ private struct ChatText:View {
     }
     private var paragraph:some View {
         formatted
-            .font(.system(size:14*client.zoom)).lineSpacing(2.5).textSelection(.enabled)
+            .font(.takt(size:15*zoom)).lineSpacing(2.5).textSelection(.enabled)
             .lineLimit(nil).fixedSize(horizontal:false,vertical:true)
             .tint(surface.linkText.color)
             .environment(\.openURL,OpenURLAction { url in
@@ -63,12 +67,9 @@ private struct ChatText:View {
                 let stamp = Stamp(row:inlineStamp).foregroundStyle(surface.secondaryText.color)
                 ViewThatFits(in:.horizontal) {
                     HStack(alignment:.lastTextBaseline,spacing:9) { text; stamp }.fixedSize()
-                    VStack(alignment:.leading,spacing:4) { text; stamp }
+                    VStack(alignment:.trailing,spacing:4) { text; stamp }
                 }
             } else { paragraph }
-        }.onChange(of:source,initial:true) { _,next in
-            revealed = false
-            runs = RichText.runs(next)
         }
     }
 }
@@ -112,17 +113,16 @@ struct Quote:View {
     var compact = false
     var body:some View {
         HStack(spacing:9) {
-            Image(systemName:forwarding ? "arrowshape.turn.up.right" : "arrowshape.turn.up.left")
-                .font(.caption2).accessibilityHidden(true)
+            TaktIcon(symbol:forwarding ? "forward" : "reply",size:13).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:3) {
                 if !compact {
-                    Text(verbatim:sender).font(.system(size:11*client.zoom,weight:.bold)).lineLimit(1)
+                    Text(verbatim:sender).font(.takt(size:11*client.zoom,weight:.bold)).lineLimit(1)
                 }
                 if let host = preview?.host {
                     Label { Text(verbatim:host) } icon: { Image(systemName:"link") }
-                        .font(.system(size:11*client.zoom,weight:.medium)).lineLimit(1)
+                        .font(.takt(size:11*client.zoom,weight:.medium)).lineLimit(1)
                 }
-                Text(verbatim:excerpt).font(.system(size:13*client.zoom,weight:compact ? .medium : .regular))
+                Text(verbatim:excerpt).font(.takt(size:13*client.zoom,weight:compact ? .medium : .regular))
                     .lineLimit(expanded ? nil : 2)
                     .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
                     .accessibilityLabel(Text(verbatim:compact ? "\(sender). \(excerpt)" : excerpt))
@@ -145,6 +145,23 @@ struct Quote:View {
     }
 }
 
+/// Only the row under the pointer needs a secondary-click target. Let the
+/// text, media, links and the scroll view handle every other kind of event.
+private struct SecondaryClick:NSViewRepresentable {
+    let open:()->Void
+    final class Target:NSView {
+        var onOpen:(()->Void)?
+        override func hitTest(_ point:NSPoint) -> NSView? {
+            guard NSApp.currentEvent?.type == .rightMouseDown else { return nil }
+            return super.hitTest(point)
+        }
+        override func rightMouseDown(with event:NSEvent) { onOpen?() }
+    }
+    func makeNSView(context:Context) -> Target { Target(frame:.zero) }
+    func updateNSView(_ view:Target,context:Context) { view.onOpen = open }
+    static func dismantleNSView(_ view:Target,coordinator:()) { view.onOpen = nil }
+}
+
 struct MessageRow:View {
     @EnvironmentObject var client:MacClient
     let row:Value
@@ -164,21 +181,24 @@ struct MessageRow:View {
             Group {
                 if first {
                     Button { client.panel = .profile(row.person) } label: {
-                        Portrait(row:row,size:33)
+                        Portrait(row:row,size:33,message:true)
                     }.buttonStyle(.plain).help(row["sender"].string).accessibilityLabel(row["sender"].string)
                 } else { Color.clear }
             }.frame(width:33,height:33)
-            VStack(alignment:.leading,spacing:3) {
-                bubble(p.swatch(row.mine))
-                if !row["reactions"].items.isEmpty && !row.deleted { ReactionChips(row:row) }
-            }.frame(maxWidth:limit,alignment:.leading)
-            if !row.deleted {
-                Button { actions.toggle() } label: {
-                    Image(systemName:"ellipsis").frame(width:26,height:28).background(.thinMaterial,in:Circle())
-                }.buttonStyle(.plain).help("Действия").accessibilityLabel("Действия")
-                    .opacity(hover || actions ? 1 : 0)
-                    .popover(isPresented:$actions,arrowEdge:.trailing) { BubbleActions(row:row,popup:true,close:{ actions = false }) }
-            }
+            HStack(alignment:.top,spacing:6) {
+                VStack(alignment:.leading,spacing:3) {
+                    bubble(p.swatch(row.mine))
+                    if !row["reactions"].items.isEmpty && !row.deleted { ReactionChips(row:row,limit:limit) }
+                }
+                if !row.deleted {
+                    Button { actions.toggle() } label: {
+                        TaktIcon(symbol:"ellipsis",size:17).frame(width:28,height:28)
+                            .background(p.panel,in:Circle()).overlay(Circle().stroke(p.outline))
+                    }.buttonStyle(.plain).help("Действия").accessibilityLabel("Действия")
+                        .opacity(hover || actions ? 1 : 0)
+                        .popover(isPresented:$actions,arrowEdge:.trailing) { BubbleActions(row:row,popup:true,close:{ actions = false }) }
+                }
+            }.frame(maxWidth:limit+34,alignment:.leading)
             Spacer(minLength:0)
         }.frame(maxWidth:.infinity,alignment:.leading)
             .background((highlighted || selected) ? p.primary.opacity(0.19) : Color.clear,in:RoundedRectangle(cornerRadius:14))
@@ -187,9 +207,32 @@ struct MessageRow:View {
     private func bubble(_ surface:Pigment) -> some View {
         let reply = row["reply"], forwarded = row["forward"]
         let inline = MessageLayout.inlineStamp(row,in:client.current)
-        return VStack(alignment:.leading,spacing:6) {
+        let text = row.displayBody
+        let radius:CGFloat = first ? 18 : 14
+        let edge = UnevenRoundedRectangle(topLeadingRadius:first && !row.mine ? 5 : radius,
+            bottomLeadingRadius:first && row.mine ? 5 : radius,bottomTrailingRadius:radius,topTrailingRadius:radius)
+        return VStack(alignment:.trailing,spacing:4) {
+            content(surface,reply:reply,forwarded:forwarded,inline:inline,text:text)
+            if !inline { Stamp(row:row).foregroundStyle(surface.secondaryText.color) }
+        }.padding(.horizontal,13).padding(.top,8).padding(.bottom,7)
+            .foregroundStyle(surface.ink)
+            .background(client.palette.bubble(row.mine),in:edge)
+            .overlay(edge.stroke(client.palette.outline))
+            .contentShape(Rectangle())
+            .overlay {
+                if hover && !row.deleted {
+                    SecondaryClick { actions = true }.accessibilityHidden(true)
+                }
+            }
+            .contextMenu { if !row.deleted { BubbleActions(row:row,popup:false,close:{}) } }
+            .onTapGesture(count:2) { if !row.deleted && client.current.writable { client.reply(row) } }
+            .accessibilityElement(children:.contain)
+            .accessibilityLabel(row["sender"].string)
+    }
+    private func content(_ surface:Pigment,reply:Value,forwarded:Value,inline:Bool,text:String) -> some View {
+        VStack(alignment:.leading,spacing:6) {
             if client.current.isGroup && first {
-                let name = Text(verbatim:row["sender"].string).font(.system(size:11*client.zoom,weight:.bold)).lineLimit(1)
+                let name = Text(verbatim:row["sender"].string).font(.takt(size:11*client.zoom,weight:.bold)).lineLimit(1)
                 if row.mine { name }
                 else { Button { client.panel = .profile(row.person) } label: { name }.buttonStyle(.plain) }
             }
@@ -201,7 +244,7 @@ struct MessageRow:View {
                         if forwarded["chat_id"].int > 0 { client.enter(forwarded["chat_id"].int,message:forwarded.id) }
                     } label: {
                         Label(ui("От %@", forwarded["sender"].string),systemImage:"arrowshape.turn.up.right")
-                            .font(.system(size:11*client.zoom,weight:.medium)).lineLimit(1)
+                            .font(.takt(size:11*client.zoom,weight:.medium)).lineLimit(1)
                     }.buttonStyle(.plain).disabled(forwarded["chat_id"].int == 0)
                 }
                 if row["reply_to_id"].int > 0 {
@@ -216,24 +259,16 @@ struct MessageRow:View {
                 }
                 if !row.attachments.isEmpty { MediaStrip(row:row,limit:min(420,limit-26)) }
                 if row["media"].present { StickerMessage(media:row["media"]) }
-                if !row["body"].string.isEmpty && !row["media"].present {
-                    ChatText(source:row["body"].string,surface:surface,inlineStamp:inline ? row : nil)
-                    if row["body"].string.contains("https://") { LinkCards(source:row["body"].string) }
+                if !text.isEmpty && !row["media"].present {
+                    ChatText(client:client,zoom:client.zoom,source:text,surface:surface,inlineStamp:inline ? row : nil)
+                        .equatable().id(text)
+                    if text.contains("https://") { LinkCards(source:text) }
                 }
                 if !row["transcript"].string.isEmpty {
                     Button("Расшифровка",systemImage:"text.alignleft") { client.panel = .transcript(row) }.buttonStyle(.plain).font(.caption)
                 }
             }
-            if !inline { Stamp(row:row).foregroundStyle(surface.secondaryText.color) }
-        }.padding(.horizontal,12).padding(.vertical,8)
-            .foregroundStyle(surface.ink)
-            .background(surface.color,in:UnevenRoundedRectangle(topLeadingRadius:first ? 4 : 13,bottomLeadingRadius:13,bottomTrailingRadius:15,topTrailingRadius:15))
-            .overlay(RoundedRectangle(cornerRadius:13).stroke(surface.ink.opacity(0.08)))
-            .contentShape(Rectangle())
-            .contextMenu { if !row.deleted { BubbleActions(row:row,popup:false,close:{}) } }
-            .onTapGesture(count:2) { if !row.deleted && client.current.writable { client.reply(row) } }
-            .accessibilityElement(children:.contain)
-            .accessibilityLabel(row["sender"].string)
+        }
     }
 }
 
@@ -246,16 +281,19 @@ private struct Stamp:View {
             Text(row["created_at"].string.taktDate?.formatted(date:.omitted,time:.shortened) ?? "")
             if row.mine {
                 let read = row["read_at"].present, delivered = row["delivered_at"].present
-                Image(systemName:read ? "envelope.open" : delivered ? "envelope.fill" : "envelope")
+                TaktIcon(symbol:read ? "envelope.open" : "envelope",size:max(12,14*client.zoom))
+                    .foregroundStyle(read ? client.palette.detail.color : client.palette.swatch(true).secondaryText.color)
+                    .opacity(delivered || read ? 1 : 0.65)
                     .accessibilityLabel(read ? ui("Прочитано") : delivered ? ui("Доставлено") : ui("Отправлено"))
             }
-        }.font(.system(size:max(10,10*client.zoom),weight:.medium).monospacedDigit())
+        }.font(.takt(size:max(10,12*client.zoom),weight:.medium).monospacedDigit())
     }
 }
 
 private struct ReactionChips:View {
     @EnvironmentObject var client:MacClient
     let row:Value
+    let limit:CGFloat
     var body:some View {
         LazyVGrid(columns:[GridItem(.adaptive(minimum:51,maximum:70),spacing:4)],alignment:.leading,spacing:4) {
             ForEach(row["reactions"].items,id:\.emoji) { reaction in
@@ -272,7 +310,7 @@ private struct ReactionChips:View {
                     .accessibilityAddTraits(reaction["mine"].flag ? .isSelected : [])
                     .contextMenu { Button("Кто отреагировал") { client.panel = .reactions(row) } }
             }
-        }.frame(width:CGFloat(min(5,row["reactions"].items.count))*60)
+        }.frame(width:min(limit,CGFloat(min(5,row["reactions"].items.count))*60))
     }
 }
 
@@ -302,31 +340,83 @@ extension Value {
     }
 }
 
+private struct HoverAction:ViewModifier {
+    @LocalState private var inside = false
+    var selected = false
+    func body(content:Content) -> some View {
+        content.background(Color.primary.opacity(inside || selected ? 0.09 : 0),in:RoundedRectangle(cornerRadius:7))
+            .onHover { inside = $0 }
+    }
+}
+
 private struct BubbleActions:View {
     @EnvironmentObject var client:MacClient
     let row:Value
     let popup:Bool
     let close:()->Void
-    static let reactions = ["❤️","👍","😂","🔥","👎","🌚","🥰","👏","😮","😢","🙏","🎯","🙌","🤝","🗑️"]
+    static let quick = ["👎","❤️","👍","😂"]
+    static let reactions = [
+        ("❤️","heart"),("👎","thumbsdown"),("👍","thumbsup"),("🌚","new_moon_with_face"),
+        ("🔥","fire"),("🥰","smiling_hearts"),("👏","clap"),("😂","joy"),("😮","open_mouth"),
+        ("😢","cry"),("🙏","pray"),("🎯","dart"),("🙌","raised_hands"),("🤝","handshake"),("🗑️","wastebasket")
+    ]
     private var pinned:Bool { client.chat.pins.contains { $0.id == row.id } }
     @LocalState private var savedStatus:SavedMessageAction?
+    @LocalState private var picking = false
+    private var reactionList:some View {
+        ScrollView {
+            VStack(spacing:1) {
+                ForEach(Self.reactions,id:\.0) { item in
+                    Button {
+                        picking = false
+                        close()
+                        client.react(row,emoji:item.0)
+                    } label: {
+                        HStack(spacing:9) {
+                            Text(verbatim:item.0).font(.system(size:18)).frame(width:24)
+                            Text(verbatim:":"+item.1+":").font(.takt(size:13,weight:.medium))
+                        }.padding(.horizontal,10).frame(maxWidth:.infinity,minHeight:35,alignment:.leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).modifier(HoverAction())
+                }
+            }.padding(6)
+        }.frame(width:224,height:355)
+            .foregroundStyle(client.palette.ink)
+            .background(client.palette.panelTone.color)
+    }
+    private var reactionButton:some View {
+        Button { picking = true } label: {
+            HStack(spacing:11) {
+                TaktIcon(symbol:"smile",size:16)
+                Text("Добавить реакцию")
+                Spacer()
+                TaktIcon(symbol:"chevron-right",size:15)
+            }.padding(.horizontal,10).frame(height:35).contentShape(Rectangle())
+        }.modifier(HoverAction(selected:picking))
+            .popover(isPresented:$picking,arrowEdge:.trailing) { reactionList }
+    }
     var body:some View {
         if popup {
-            VStack(alignment:.leading,spacing:5) {
+            VStack(alignment:.leading,spacing:1) {
                 if client.current.canReact {
-                    HStack(spacing:11) {
-                        ForEach(Self.reactions.prefix(4),id:\.self) { emoji in
-                            Button(emoji) { close(); client.react(row,emoji:emoji) }
-                                .font(.system(size:19)).frame(width:41,height:37).background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                    HStack(spacing:18) {
+                        ForEach(Self.quick,id:\.self) { emoji in
+                            Button { close(); client.react(row,emoji:emoji) } label: {
+                                Text(verbatim:emoji).font(.system(size:20)).frame(width:44,height:44)
+                                    .background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                            }.modifier(HoverAction())
                         }
-                    }.frame(maxWidth:.infinity)
+                    }.frame(maxWidth:.infinity).padding(.vertical,6)
                 }
                 controls
-            }.padding(11).buttonStyle(.plain).frame(width:246)
+            }.padding(7).buttonStyle(.plain).frame(width:278)
+                .font(.takt(size:13,weight:.medium))
+                .foregroundStyle(client.palette.ink)
+                .background(client.palette.panelTone.color.opacity(0.94))
         } else {
             if client.current.canReact {
                 ControlGroup {
-                    ForEach(Self.reactions.prefix(4),id:\.self) { emoji in Button(emoji) { client.react(row,emoji:emoji) } }
+                    ForEach(Self.quick,id:\.self) { emoji in Button(emoji) { client.react(row,emoji:emoji) } }
                 }.controlGroupStyle(.compactMenu)
             }
             controls
@@ -334,9 +424,14 @@ private struct BubbleActions:View {
     }
     @ViewBuilder private var controls:some View {
         if client.current.canReact {
-            Menu {
-                ForEach(Self.reactions,id:\.self) { emoji in Button(emoji) { close(); client.react(row,emoji:emoji) } }
-            } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
+            if popup { reactionButton }
+            else {
+                Menu {
+                    ForEach(Self.reactions,id:\.0) { item in
+                        Button(item.0+"   :"+item.1+":") { close(); client.react(row,emoji:item.0) }
+                    }
+                } label: { Label("Добавить реакцию",systemImage:"face.smiling") }.menuStyle(.borderlessButton)
+            }
         }
         if !row["reactions"].items.isEmpty {
             action(ui("Кто отреагировал"),"person.2") { client.panel = .reactions(row) }
@@ -381,8 +476,10 @@ private struct BubbleActions:View {
         action(ui("Выбрать"),"checkmark.circle") { client.toggle(row) }
         if !row["body"].string.isEmpty { action(ui("Разобрать с ИИ"),"sparkles") { client.panel = .analysis([row]) } }
         if client.current.canDeleteMessages([row]) {
+            Divider()
             action(ui("Удалить"),"trash",danger:true) { client.deleteMessages([row]) }
         } else if client.offersReport(for:row) {
+            Divider()
             action(ui("Пожаловаться"),"flag",danger:true) { client.panel = .report(row) }
         }
     }
@@ -391,8 +488,14 @@ private struct BubbleActions:View {
             close()
             operation()
         } label: {
-            Label(label,systemImage:icon).frame(maxWidth:.infinity,alignment:.leading)
-                .padding(.horizontal,popup ? 5 : 0).frame(minHeight:popup ? 25 : 0).contentShape(Rectangle())
+            if popup {
+                HStack(spacing:11) {
+                    TaktIcon(symbol:icon,size:16)
+                    Text(label)
+                }.foregroundStyle(danger ? (client.palette.base.light ? Color.red : Pigment(0xffa4ae).color) : client.palette.ink)
+                    .padding(.horizontal,10).frame(maxWidth:.infinity,minHeight:34,alignment:.leading)
+                    .contentShape(Rectangle()).modifier(HoverAction())
+            } else { Label(label,systemImage:icon) }
         }
     }
 }

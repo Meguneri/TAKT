@@ -53,6 +53,7 @@
 "В этом чате звонок сейчас недоступен" = "Calling is currently unavailable in this chat";
 "Вам доступно только чтение" = "This chat is read-only";
 "Ваша камера" = "Your camera";
+"Введите ответ длиной до 1500 символов" = "Enter a reply of up to 1,500 characters";
 "Введите текст или выберите фильтр" = "Enter text or choose a filter";
 "Ввести ответ" = "Enter response";
 "Вернитесь в Такт. Вкладку можно закрыть." = "Return to Takt. You can close this tab.";
@@ -64,6 +65,7 @@
 "Видео" = "Video";
 "Видео собеседника" = "Remote video";
 "Видеозвонок" = "Video call";
+"Видно только команде" = "Only the team can see this";
 "Включение проверки пароля" = "Enable password checks";
 "Включить" = "Enable";
 "Включить вложения" = "Include attachments";
@@ -108,6 +110,7 @@
 "Входящий" = "Incoming";
 "Входящий видеозвонок" = "Incoming video call";
 "Входящий звонок" = "Incoming call";
+"Вчера" = "Yesterday";
 "Вы · " = "You · ";
 "Выберите JPG, PNG, WebP или GIF до 4 МБ" = "Choose a JPG, PNG, WebP or GIF up to 4 MB";
 "Выберите диалог в боковом меню" = "Choose a chat in the sidebar";
@@ -332,10 +335,12 @@
 "Модерация" = "Moderation";
 "Можно прикрепить до 20 файлов по 100 МБ" = "Attach up to 20 files of 100 MB each";
 "Мои жалобы" = "My reports";
+"Мои обращения" = "My requests";
 "Мои темы на этом Mac" = "My themes on this Mac";
 "Мой профиль" = "My profile";
 "Мошенничество" = "Scam";
 "Мятный" = "Mint";
+"На всех устройствах" = "On all devices";
 "На связи" = "Connected";
 "На этом Mac уже есть приватное хранилище." = "A private vault already exists on this Mac.";
 "Нажмите на цитату" = "Click the quote";
@@ -407,6 +412,7 @@
 "Некорректное подтверждение доставки" = "Invalid delivery receipt";
 "Некорректный адрес" = "Invalid address";
 "Некорректный путь запроса" = "Invalid request path";
+"Неотправленный черновик" = "Unsent draft";
 "Неподдерживаемый ключ доступа" = "Unsupported passkey";
 "Неподдерживаемый формат" = "Unsupported format";
 "Нет данных" = "No data";
@@ -441,6 +447,7 @@
 "О приложении" = "About";
 "О себе" = "About";
 "Обзор" = "Overview";
+"Обновите список обращений" = "Refresh the request list";
 "Обновить" = "Refresh";
 "Обновить данные о защите" = "Refresh security details";
 "Обновить ключи" = "Update keys";
@@ -467,6 +474,10 @@
 "От %@" = "From %@";
 "От 2 до 60 символов" = "2 to 60 characters";
 "Ответ" = "Reply";
+"Ответ отправлен" = "Reply sent";
+"Ответ поддержки" = "Support reply";
+"Ответ пользователю" = "Reply to user";
+"Ответ увидит автор обращения. После отправки изменить ответ нельзя." = "The person who opened the request will see this reply. You cannot edit it after sending.";
 "Ответ устройству" = "Reply to device";
 "Ответили на другом устройстве" = "Answered on another device";
 "Ответить" = "Reply";
@@ -495,6 +506,7 @@
 "Открыть архив" = "Open archive";
 "Открыть в браузере" = "Open in browser";
 "Открыть диалог" = "Open chat";
+"Открыть избранное" = "Open saved messages";
 "Открыть копию" = "Open a copy";
 "Открыть профиль" = "Open profile";
 "Открыть системные настройки" = "Open System Settings";
@@ -517,6 +529,8 @@
 "Отправить жалобу" = "Send report";
 "Отправить как файл без сжатия…" = "Send as an uncompressed file…";
 "Отправить обращение" = "Submit case";
+"Отправить ответ" = "Send reply";
+"Отправить ответ и закрыть обращение?" = "Send this reply and close the request?";
 "Отправить тест" = "Send test";
 "Отправить удаление всем участникам?" = "Send the deletion to all chat members?";
 "Отправка" = "Sending";
@@ -630,9 +644,11 @@
 "Приглашения" = "Invites";
 "Прикрепить файл" = "Attach file";
 "Прикрепить файлы" = "Attach files";
+"Приложение" = "App";
 "Приложить замеры задержек" = "Include timing measurements";
 "Приложить снимок" = "Attach screenshot";
 "Применить" = "Apply";
+"Применять тему и цвет сообщений" = "Apply theme and message color";
 "Принятые" = "Accepted";
 "Принять" = "Accept";
 "Причина" = "Reason";
@@ -715,9 +731,11 @@
 "Сеанс принадлежит другой учётной записи" = "This session belongs to another account";
 "Север" = "North";
 "Северное сияние" = "Northern Lights";
+"Сегодня" = "Today";
 "Сервер доставки недоступен. Сообщения в очереди останутся на этом Mac." = "Delivery server unavailable. Queued messages will stay on this Mac.";
 "Сервер не подтвердил доставку" = "Delivery not confirmed by the server";
 "Сервер не подтвердил звонок" = "The server did not confirm the call";
+"Сервер не подтвердил ответ" = "The server did not confirm the reply";
 "Сервер не подтвердил решение" = "The server did not confirm the decision";
 "Сервер не подтвердил удаление. Локальные данные сохранены." = "The server did not confirm deletion. Local data has been kept.";
 "Сервер не смог подготовить запись" = "The server couldn’t prepare this recording";
@@ -725,6 +743,7 @@
 "Сжимать фотографии" = "Compress photos";
 "Сигнал" = "Tone";
 "Синий" = "Blue";
+"Система" = "System";
 "Системный" = "System";
 "Скачать Такт для других устройств" = "Download Takt for other devices";
 "Скачивание" = "Downloading";
@@ -824,6 +843,7 @@
 "Такт" = "Takt";
 "Такт для macOS" = "Takt for macOS";
 "Такт отправляет XposedOrNot короткий префикс хеша. Сам пароль и логин туда не передаются. Совпадения возможны и для других паролей." = "Takt sends XposedOrNot a short hash prefix. It never sends your password or username. Other passwords may share that prefix.";
+"Текст ответа" = "Reply text";
 "Текст получат все устройства из группы «%@»." = "The text will be sent to all devices in “%@”.";
 "Текст цитаты" = "Quote text";
 "Текущий пароль" = "Current password";
@@ -910,6 +930,7 @@
 "Хранилище закроется при уходе из Такта или через 5 минут бездействия. Забытые фразы доступа восстановить нельзя." = "The vault locks when you leave Takt or after five inactive minutes. Forgotten passphrases can’t be recovered.";
 "Хранилище или чат не найден. При первом запуске создайте хранилище." = "Vault or chat not found. Create a vault on first use.";
 "Хранилище уже открыто в другом окне." = "The vault is open in another window.";
+"Цвет моих сообщений" = "My message color";
 "Цитата" = "Quote";
 "Часовой пояс" = "Time zone";
 "Часто используемые пароли" = "Common passwords";

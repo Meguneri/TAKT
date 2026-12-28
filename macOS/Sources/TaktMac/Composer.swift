@@ -5,11 +5,16 @@ import Speech
 import UniformTypeIdentifiers
 import TaktCore
 
+// Meter samples arrive every 120 ms. Only the progress indicator observes them.
+@MainActor final class MemoMeter:ObservableObject {
+    @Published var value:Float = 0
+}
+
 @MainActor final class VoiceMemo:NSObject,ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var processing = false
     @Published private(set) var began = Date()
-    @Published private(set) var level:Float = 0
+    let meter = MemoMeter()
     private var recorder:AVAudioRecorder?
     private var timer:Task<Void,Never>?
     private var transcription:SFSpeechRecognitionTask?
@@ -44,7 +49,7 @@ import TaktCore
                     guard let self, !Task.isCancelled, self.recording, let audio = self.recorder else { break }
                     if !audio.isRecording { self.finish(client); break }
                     audio.updateMeters()
-                    self.level = max(0,(audio.averagePower(forChannel:0)+60)/60)
+                    self.meter.value = max(0,(audio.averagePower(forChannel:0)+60)/60)
                 }
             }
         }
@@ -62,7 +67,7 @@ import TaktCore
         recorder = nil
         recording = false
         processing = false
-        level = 0
+        meter.value = 0
     }
     func finish(_ client:MacClient) {
         guard recording, let audio = recorder else { return }
@@ -161,7 +166,17 @@ import TaktCore
 
 @MainActor private final class EditorText:NSTextView {
     weak var client:MacClient?
+    var chatID = 0
+    var current:Bool { chatID > 0 && chatID == client?.selected }
+    override func setFrameSize(_ newSize:NSSize) {
+        let oldWidth = frame.width
+        super.setFrameSize(newSize)
+        if abs(oldWidth-frame.width) > 0.5 {
+            (delegate as? Editor.Driver)?.requestMeasure(self)
+        }
+    }
     override func keyDown(with event:NSEvent) {
+        guard current else { return }
         let flags = event.modifierFlags.intersection([.shift,.command,.option,.control])
         guard !hasMarkedText(), let client else { super.keyDown(with:event); return }
         if [36,76].contains(event.keyCode) {
@@ -184,6 +199,7 @@ import TaktCore
         super.keyDown(with:event)
     }
     func wrap(_ marker:String) {
+        guard current, !hasMarkedText() else { return }
         let selected = selectedRange()
         guard selected.location != NSNotFound, NSMaxRange(selected) <= (string as NSString).length else { return }
         let content = (string as NSString).substring(with:selected)
@@ -192,6 +208,7 @@ import TaktCore
         setSelectedRange(NSRange(location:selected.location+(marker as NSString).length,length:selected.length))
     }
     override func paste(_ sender:Any?) {
+        guard current else { return }
         let board = NSPasteboard.general
         if let files = board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL], !files.isEmpty {
             client?.pick(files)
@@ -206,7 +223,11 @@ import TaktCore
 
 private struct Editor:NSViewRepresentable {
     @ObservedObject var client:MacClient
+    @ObservedObject var drafts:DraftUpdates
     @Binding var height:CGFloat
+    @Binding var editing:Bool
+    @Binding var composing:Bool
+    let ink:Pigment
     let wrap:String
     let wrapID:Int
     final class Driver:NSObject,NSTextViewDelegate {
@@ -214,22 +235,42 @@ private struct Editor:NSViewRepresentable {
         var lastFocus = -1
         var applied = 0
         var updating = false
+        var fontSize:CGFloat = 0
+        private var measuring = false
         init(_ owner:Editor) { host = owner }
+        @MainActor func textDidBeginEditing(_ notification:Notification) {
+            if let view = notification.object as? EditorText, view.current { host.editing = true }
+        }
+        @MainActor func textDidEndEditing(_ notification:Notification) {
+            if let view = notification.object as? EditorText, view.current {
+                host.editing = false
+                host.composing = false
+            }
+        }
         @MainActor func textDidChange(_ notification:Notification) {
-            guard !updating, let view = notification.object as? EditorText else { return }
-            if !view.hasMarkedText() {
+            guard !updating, let view = notification.object as? EditorText, view.current else { return }
+            let marked = view.hasMarkedText()
+            if host.composing != marked { host.composing = marked }
+            if !marked {
                 var text = host.client.composer.text
                 text.body = view.string
                 host.client.updateDraft(text,announce:true)
             }
-            measure(view)
+            requestMeasure(view)
         }
-        @MainActor func measure(_ view:EditorText) {
-            guard let lm = view.layoutManager, let container = view.textContainer else { return }
-            lm.ensureLayout(for:container)
-            let needed = min(158,max(32,ceil(lm.usedRect(for:container).height)+15))
-            if abs(host.height-needed) > 0.5 {
-                DispatchQueue.main.async { [weak self] in self?.host.height = needed }
+        // Coalesce text and width changes. A queued pass must never resize a
+        // replacement composer or force a second layout for the same edit.
+        @MainActor func requestMeasure(_ view:EditorText) {
+            guard !measuring else { return }
+            measuring = true
+            DispatchQueue.main.async { [weak self,weak view] in
+                guard let self else { return }
+                self.measuring = false
+                guard let view, view.current, let lm = view.layoutManager,
+                      let container = view.textContainer else { return }
+                lm.ensureLayout(for:container)
+                let needed = min(158,max(34,ceil(lm.usedRect(for:container).height)+13))
+                if abs(self.host.height-needed) > 0.5 { self.host.height = needed }
             }
         }
     }
@@ -246,6 +287,7 @@ private struct Editor:NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isContinuousSpellCheckingEnabled = true
         editor.client = client
+        editor.chatID = client.selected
         editor.delegate = context.coordinator
         editor.isHorizontallyResizable = false
         editor.isVerticallyResizable = true
@@ -261,30 +303,39 @@ private struct Editor:NSViewRepresentable {
         return box
     }
     func updateNSView(_ view:NSScrollView,context:Context) {
-        guard let editor = view.documentView as? EditorText else { return }
+        guard let editor = view.documentView as? EditorText, editor.current else { return }
         let driver = context.coordinator
         driver.host = self
-        if client.composer.text.body != editor.string && !editor.hasMarkedText() {
+        let text = client.composer.text.body
+        if !editor.hasMarkedText(), text != editor.string {
             driver.updating = true
-            let text = client.composer.text.body
             editor.string = text
             editor.setSelectedRange(NSRange(location:(text as NSString).length,length:0))
             editor.undoManager?.removeAllActions(withTarget:editor)
             driver.updating = false
+            driver.requestMeasure(editor)
         }
-        editor.isContinuousSpellCheckingEnabled = client.settings.spelling
-        editor.font = .systemFont(ofSize:14*client.zoom)
-        editor.textColor = client.palette.base.light ? .black : .white
-        editor.insertionPointColor = client.palette.accent.channelColor
+        if !editor.hasMarkedText() {
+            let size = CGFloat(15*client.zoom), color = ink.channelColor
+            if driver.fontSize != size {
+                driver.fontSize = size
+                editor.font = NSFont.takt(size:size,weight:.regular)
+                driver.requestMeasure(editor)
+            }
+            if editor.textColor != color { editor.textColor = color }
+            if editor.insertionPointColor != color { editor.insertionPointColor = color }
+            if editor.isContinuousSpellCheckingEnabled != client.settings.spelling {
+                editor.isContinuousSpellCheckingEnabled = client.settings.spelling
+            }
+        }
         if driver.lastFocus != client.composerFocus {
             driver.lastFocus = client.composerFocus
-            DispatchQueue.main.async { [weak editor] in if let editor { editor.window?.makeFirstResponder(editor) } }
+            DispatchQueue.main.async { [weak editor] in if let editor, editor.current { editor.window?.makeFirstResponder(editor) } }
         }
         if driver.applied != wrapID {
             driver.applied = wrapID
             DispatchQueue.main.async { [weak editor] in editor?.wrap(wrap) }
         }
-        driver.measure(editor)
     }
 }
 
@@ -305,20 +356,22 @@ private struct AttachmentOptions:View {
                 }
             }
         } label: {
-            Image(systemName:"paperclip").font(.system(size:15,weight:.medium)).frame(width:32,height:32)
+            TaktIcon(symbol:"paperclip",size:19).frame(width:32,height:32)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .frame(width:32,height:32)
             .accessibilityLabel("Прикрепить файлы").help("Файлы и качество фотографий")
     }
 }
 
 private struct DraftReply:View {
     @EnvironmentObject var client:MacClient
-    let draft:Draft
-    let original:Value
+    let replyingTo:Int
+    let excerpt:String
     @LocalState private var expanded = false
     var body:some View {
-        let preview = MessageExcerpt(original,selection:draft.excerpt,fallback:ui("Перейти к сообщению"))
-        let jump = Button { client.jump(draft.replyingTo) } label: {
+        let original:Value = client.chat.messages.first { $0.id == replyingTo } ?? .none
+        let preview = MessageExcerpt(original,selection:excerpt,fallback:ui("Перейти к сообщению"))
+        let jump = Button { client.jump(replyingTo) } label: {
             Quote(sender:original["sender"].string.nilIfEmpty ?? ui("Ответ"),excerpt:preview.text,
                   swatch:client.palette.quote(true),preview:preview,expanded:expanded)
         }.buttonStyle(.plain).accessibilityHint(ui("Перейти к сообщению"))
@@ -330,8 +383,8 @@ private struct DraftReply:View {
             if preview.canExpand {
                 Button(expanded ? ui("Свернуть") : ui("Развернуть")) { expanded.toggle() }.font(.caption)
             }
-            Glyph("xmark",ui("Отменить ответ")) { client.updateDraft(Draft(draft.body)) }
-        }.onChange(of:draft.excerpt) { _,_ in expanded = false }
+            Glyph("xmark",ui("Отменить ответ")) { client.updateDraft(Draft(client.composer.text.body)) }
+        }.onChange(of:excerpt) { _,_ in expanded = false }
     }
 }
 
@@ -356,25 +409,63 @@ struct DeliveryRecovery:View {
     }
 }
 
+struct DraftPreview:View {
+    @ObservedObject var drafts:DraftUpdates
+    let line:()->String
+    var body:some View { Text(verbatim:line()) }
+}
+
+// Match the web composer's surface and keep custom colours readable when
+// mixing the surface and text would put them near the contrast threshold.
+private struct ComposerPaint {
+    let fill, label:Pigment
+    let opaque:Bool
+    init(_ palette:Palette, highContrast:Bool) {
+        let mixed = palette.panelTone.mixed(palette.inkTone,0.06)
+        let useBase = mixed.contrast(with:palette.inkTone) < 4.5
+        let solid = useBase ? palette.panelTone : mixed
+        let muted = solid.mixed(palette.inkTone,0.78)
+        fill = solid
+        label = highContrast || solid.contrast(with:muted) < 4.5 ? palette.inkTone : muted
+        opaque = highContrast || useBase
+    }
+}
+
 struct Composer:View {
     @EnvironmentObject var client:MacClient
-    @LocalState private var height:CGFloat = 32
+    let drafts:DraftUpdates
+    var body:some View {
+        ComposerPanel(drafts:drafts,recorder:client.recorder)
+    }
+}
+
+private struct ComposerPanel:View {
+    @EnvironmentObject var client:MacClient
+    @ObservedObject var drafts:DraftUpdates
+    @ObservedObject var recorder:VoiceMemo
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @LocalState private var height:CGFloat = 34
+    @LocalState private var editing = false
+    @LocalState private var composing = false
     @LocalState private var wrap = ""
     @LocalState private var wrapID = 0
     @LocalState private var hover = false
-    private var ready:Bool { !client.composer.text.body.trimmed.isEmpty || !client.composer.files.isEmpty }
-    private var words:Int { client.composer.text.body.unicodeScalars.count }
     var body:some View {
-        let palette = client.palette, draft = client.composer.text
+        let palette = client.palette, current = client.composer, draft = current.text
+        let paint = ComposerPaint(palette,highContrast:contrast == .increased)
+        let outline = editing ? palette.accent.mixed(palette.inkTone,0.4).color : palette.ink.opacity(0.23)
+        let shape = RoundedRectangle(cornerRadius:14)
+        let words = draft.body.unicodeScalars.count
+        let ready = !current.files.isEmpty || !draft.body.trimmed.isEmpty
         VStack(spacing:6) {
             if client.deliveryWriteFailed { DeliveryRecovery() }
             if draft.replyingTo > 0 {
-                let original = client.chat.messages.first { $0.id == draft.replyingTo }
-                DraftReply(draft:draft,original:original ?? .none)
+                DraftReply(replyingTo:draft.replyingTo,excerpt:draft.excerpt)
                     .id("\(client.account.id)-\(client.selected)-\(draft.replyingTo)")
             }
-            if !client.composer.files.isEmpty { DraftFiles() }
-            if client.preparingAttachments && !client.recorder.processing {
+            if !current.files.isEmpty { DraftFiles() }
+            if client.preparingAttachments && !recorder.processing {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text("Подготовка вложений…").font(.caption)
@@ -382,17 +473,18 @@ struct Composer:View {
                     Glyph("xmark",ui("Отменить")) { client.cancelPreparation() }
                 }
             }
-            if client.recorder.recording || client.recorder.processing {
-                Recording(controller:client.recorder)
+            if recorder.recording || recorder.processing {
+                Recording(controller:recorder)
             } else {
-                HStack(alignment:.bottom,spacing:3) {
+                HStack(alignment:.bottom,spacing:4) {
                     AttachmentOptions(settings:client.settings)
                     ZStack(alignment:.leading) {
-                        if draft.body.isEmpty {
-                            Text("Напишите сообщение…").font(.system(size:14*client.zoom)).foregroundStyle(palette.muted)
-                                .lineLimit(1).padding(.leading,7).allowsHitTesting(false)
+                        if draft.body.isEmpty && !composing {
+                            Text("Напишите сообщение…").font(.takt(size:CGFloat(15*client.zoom),weight:.regular))
+                                .lineLimit(1).padding(.leading,6).allowsHitTesting(false)
                         }
-                        Editor(client:client,height:$height,wrap:wrap,wrapID:wrapID)
+                        Editor(client:client,drafts:drafts,height:$height,editing:$editing,composing:$composing,ink:palette.inkTone,
+                               wrap:wrap,wrapID:wrapID)
                     }.frame(height:height)
                     if words > 10000 {
                         Text("\(12000-words)").font(.caption.monospacedDigit())
@@ -402,26 +494,37 @@ struct Composer:View {
                         ForEach(Self.formats,id:\.token) { entry in
                             Button(entry.name) { wrap = entry.token; wrapID += 1 }
                         }
-                    } label: { Image(systemName:"textformat").frame(width:28,height:32) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Форматирование")
+                    } label: { Image(systemName:"textformat").font(.system(size:14)).frame(width:28,height:32) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width:32,height:32)
+                        .help("Форматирование").accessibilityLabel("Форматирование")
                     Glyph("face.smiling",ui("Эмодзи, GIF и стикеры")) { client.panel = .emoji }
-                    if ready || client.preparingAttachments {
-                        Button { client.sendComposer() } label: {
-                            Image(systemName:"paperplane.fill").frame(width:37,height:33)
-                                .foregroundStyle(palette.accent.ink).background(palette.primary,in:RoundedRectangle(cornerRadius:11))
-                        }.buttonStyle(.plain).disabled(words > 12000 || client.deliveryWriteFailed || client.preparingAttachments)
-                            .help("Отправить").accessibilityLabel("Отправить")
-                    } else { Glyph("mic",ui("Записать голосовое")) { client.recorder.start(client) } }
-                }
+                    actionButton(palette,send:ready || client.preparingAttachments,
+                                 disabled:words > 12000 || client.deliveryWriteFailed || client.preparingAttachments)
+                }.foregroundStyle(paint.label.color)
             }
-        }.padding(9).background(palette.panel,in:RoundedRectangle(cornerRadius:18))
-            .overlay(RoundedRectangle(cornerRadius:18).stroke(hover ? palette.primary : palette.stroke,lineWidth:hover ? 2 : 1))
-            .padding(.horizontal,14).padding(.bottom,13).padding(.top,8)
+        }.padding(.vertical,4).padding(.horizontal,5)
+            .background(paint.fill.color.opacity(paint.opaque || reduceTransparency ? 1 : 0.92),in:shape)
+            .overlay(shape.strokeBorder(hover ? palette.primary : outline,lineWidth:hover ? 2 : 1))
+            .padding(.horizontal,10).padding(.vertical,7)
+            .background(palette.panelTone.color.opacity(reduceTransparency ? 1 : palette.panelOpacity))
+            .overlay(alignment:.top) { palette.stroke.frame(height:1) }
             .dropDestination(for:URL.self) { urls,_ in
                 guard urls.allSatisfy(\.isFileURL) else { return false }
                 client.pick(urls)
                 return true
             } isTargeted: { hover = $0 }
+    }
+    private func actionButton(_ palette:Palette,send:Bool,disabled:Bool) -> some View {
+        let text = send ? ui("Отправить") : ui("Записать голосовое")
+        let fill = send ? palette.accent : palette.panelTone.mixed(palette.accent,0.62)
+        return Button {
+            if send { client.sendComposer() } else { recorder.start(client) }
+        } label: {
+            TaktIcon(symbol:send ? "paperplane" : "mic",size:20)
+                .frame(width:32,height:32).foregroundStyle(fill.ink)
+                .background(fill.color,in:RoundedRectangle(cornerRadius:10))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(send && disabled).help(text).accessibilityLabel(text)
     }
     private struct Format { let token:String; let name:String }
     private static let formats = [
@@ -429,6 +532,13 @@ struct Composer:View {
         Format(token:"~~",name:ui("Зачёркнутый")),Format(token:"||",name:ui("Спойлер")),Format(token:"> ",name:ui("Цитата")),
         Format(token:"\u{60}",name:ui("Код")),Format(token:"\u{60}\u{60}\u{60}",name:ui("Блок кода"))
     ]
+}
+
+private struct RecordingMeter:View {
+    @ObservedObject var meter:MemoMeter
+    var body:some View {
+        ProgressView(value:Double(meter.value),total:1).frame(maxWidth:110).tint(.mint)
+    }
 }
 
 private struct Recording:View {
@@ -440,7 +550,7 @@ private struct Recording:View {
             if controller.recording {
                 Circle().fill(.red).frame(width:9,height:9)
                 Text(controller.began,style:.timer).monospacedDigit().frame(width:65)
-                ProgressView(value:Double(controller.level),total:1).frame(maxWidth:110).tint(.mint)
+                RecordingMeter(meter:controller.meter)
                 Spacer()
                 Button("Завершить",systemImage:"stop.fill") { controller.finish(client) }
             } else {

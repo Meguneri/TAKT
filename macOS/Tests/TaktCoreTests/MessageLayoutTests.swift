@@ -2,6 +2,30 @@ import XCTest
 @testable import TaktCore
 
 final class MessageLayoutTests:XCTestCase {
+    func testRequestWhilePagingTakesPriorityOverRestoringOlderRows() {
+        typealias Landing = MessageViewport.PageLanding
+        XCTAssertEqual(Landing(previousTop:42,visible:[42,43],target:17),.requested)
+        XCTAssertEqual(Landing(previousTop:nil,visible:[42,43],target:17),.requested)
+        XCTAssertEqual(Landing(previousTop:42,visible:[42,43],target:nil),.anchor(42))
+        XCTAssertEqual(Landing(previousTop:42,visible:[43,44],target:nil),.keep)
+        XCTAssertEqual(Landing(previousTop:42,visible:[41,42],target:nil),.keep)
+        XCTAssertEqual(Landing(previousTop:nil,visible:[42,43],target:nil),.keep)
+    }
+
+    func testQueueAcknowledgementsNeverOverrideReadingOrExplicitJumps() {
+        func follow(_ old:[String],_ new:[String],busy:Bool = false,target:Int? = nil,newer:Int? = nil) -> Bool {
+            MessageViewport.followQueue(from:old,to:new,busy:busy,target:target,newer:newer)
+        }
+        XCTAssertFalse(follow(["a","b"],["b"]))
+        XCTAssertFalse(follow(["a"],[]))
+        XCTAssertFalse(follow(["a","b"],["b","a"]))
+        XCTAssertTrue(follow([],["a"]))
+        XCTAssertTrue(follow(["a"],["b"]))
+        XCTAssertFalse(follow([],["a"],busy:true))
+        XCTAssertFalse(follow([],["a"],target:42))
+        XCTAssertFalse(follow([],["a"],newer:90))
+    }
+
     func testVisibilityChangesOnlyAtMessageAndTailBoundaries() {
         func sample(_ id:Int,_ top:CGFloat,_ bottom:CGFloat) -> MessageViewport {
             MessageViewport(id:id,top:top,bottom:bottom,height:600)

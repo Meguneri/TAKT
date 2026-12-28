@@ -48,7 +48,29 @@ private final class SessionSlot: @unchecked Sendable {
     private var entering = false
     private var attempt = 0
     private var pendingNotification: [String:Int]?
+    fileprivate weak var mainWindow:NSWindow?
+    fileprivate var openWindow:OpenWindowAction?
     private(set) var downloadCleanup:Task<Void,Never>?
+
+    fileprivate var foreground:Bool {
+        NotificationPolicy.foreground(active:NSApp.isActive,hidden:NSApp.isHidden,
+            visible:mainWindow?.isVisible == true,minimized:mainWindow?.isMiniaturized == true)
+    }
+    fileprivate func refreshVisibility() {
+        guard let client, client.active != foreground else { return }
+        client.visibility(foreground)
+    }
+    fileprivate func showMainWindow() {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        NSApp.activate()
+        if let window = mainWindow, window.isMiniaturized || window.isVisible {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+        } else {
+            openWindow?(id:"takt-main")
+        }
+        refreshVisibility()
+    }
 
     func drainDownloads(_ client:MacClient) {
         client.cancelDownloads { _ in true }
@@ -69,10 +91,11 @@ private final class SessionSlot: @unchecked Sendable {
         candidate = TaktAPI(credentials:device,persist:{ [slot] session in try slot.receive(session) })
     }
 
-    func start() async {
+    func start() {
         guard !started else { return }
         started = true
-        await launch()
+        // Session startup belongs to the process and must survive closing the first window.
+        Task { await self.launch() }
     }
     func launch() async {
         guard !entering else { return }
@@ -128,7 +151,7 @@ private final class SessionSlot: @unchecked Sendable {
         let token = attempt
         let result = try await candidate.authorize(mode,form:form)
         guard token == attempt else { return }
-        do { try await connect(user:result["user"].id) }
+        do { try await connect(user:result["user"].id,after:result) }
         catch {
             let expired = candidate
             Task { try? await expired.send("auth/logout",.post,[:]); await expired.invalidate() }
@@ -136,11 +159,12 @@ private final class SessionSlot: @unchecked Sendable {
             throw error
         }
     }
-    private func connect(user: Int) async throws {
+    private func connect(user: Int,after signIn:Value? = nil) async throws {
         let token = attempt
         let vault = try Vault(owner:user)
         let next = MacClient(api:candidate,vault:vault,user:user,coordinator:self)
-        try await next.boot()
+        next.setActive(foreground)
+        try await next.boot(after:signIn)
         guard token == attempt else { next.finish(revoked:false); return }
         if next.phase == .ended || next.phase == .login {
             // A rejected switch has never installed its candidate in Keychain.
@@ -190,7 +214,7 @@ private final class SessionSlot: @unchecked Sendable {
     }
     private func resumeClient() {
         guard let client else { return }
-        client.visibility(NSApp.isActive)
+        client.visibility(foreground)
         NSApp.dockTile.badgeLabel = client.unread > 0 ? String(client.unread) : nil
         // State can have changed while we were validating the new account.
         if client.phase == .ready { client.incomingCall(client.state["incoming_call"]) }
@@ -223,28 +247,75 @@ private final class SessionSlot: @unchecked Sendable {
     func openNotification(_ payload: [String:Int]) {
         guard let client else { pendingNotification = payload; return }
         pendingNotification = nil
-        guard acceptsAlert(for:payload["account"] ?? 0), let chat = payload["chat"] else { return }
-        NSApp.activate(ignoringOtherApps:true)
-        NSApp.windows.first(where:{ $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        guard client.currentRecipient, acceptsAlert(for:payload["account"] ?? 0),
+              let chat = payload["chat"], chat > 0 else { return }
         client.enter(chat,message:payload["message"] ?? 0)
+        showMainWindow()
     }
     func route(_ link: URL) {
         guard let client, !signingIn else { deepLink = link; return }
         deepLink = nil
-        if let token = LinkPolicy.invite(link) { client.panel = .sharedLink(token) }
+        if let token = LinkPolicy.invite(link) {
+            client.panel = .sharedLink(token)
+            showMainWindow()
+        }
     }
 }
 
+// Track the chat window itself. A preferences sheet or a media panel may also be key.
+private struct MainWindowAnchor:NSViewRepresentable {
+    let owner:AppState
+    final class Anchor:NSView {
+        weak var owner:AppState?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let owner, let window else { return }
+            owner.mainWindow = window
+            DispatchQueue.main.async { [weak owner] in owner?.refreshVisibility() }
+        }
+    }
+    func makeNSView(context:Context) -> Anchor {
+        let anchor = Anchor(frame:.zero)
+        anchor.owner = owner
+        return anchor
+    }
+    func updateNSView(_ view:Anchor,context:Context) {}
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    weak var state: AppState?
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    private var launchResponse:[String:Int]?
+    weak var state: AppState? {
+        didSet {
+            guard let state, let launchResponse else { return }
+            self.launchResponse = nil
+            state.openNotification(launchResponse)
+        }
+    }
+    func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+                     NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                     NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(self,selector:#selector(windowChanged(_:)),name:name,object:nil)
+        }
     }
+    @objc private func windowChanged(_ notification:Notification) {
+        guard let state, let window = notification.object as? NSWindow, window === state.mainWindow else { return }
+        if notification.name == NSWindow.willCloseNotification {
+            // willClose precedes isVisible changing. SwiftUI can reuse this window on reopen.
+            state.client?.visibility(false)
+            return
+        }
+        state.refreshVisibility()
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
-        if !flag { NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil) }
-        return true
+        guard let state, !flag || state.mainWindow?.isVisible != true || state.mainWindow?.isMiniaturized == true else { return true }
+        state.showMainWindow()
+        return false
     }
-    func applicationDidBecomeActive(_ notification: Notification) { state?.client?.visibility(true) }
+    func applicationDidBecomeActive(_ notification: Notification) { state?.refreshVisibility() }
+    func applicationDidUnhide(_ notification: Notification) { state?.refreshVisibility() }
     func applicationDidResignActive(_ notification: Notification) { state?.client?.visibility(false) }
     func applicationWillHide(_ notification: Notification) { state?.client?.visibility(false) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -279,19 +350,22 @@ private final class SessionSlot: @unchecked Sendable {
         }
         return .terminateLater
     }
-    // Ordinary foreground messages remain badge-only. Only a user-initiated
-    // delivery check for this active account may display a banner.
+    // The process can be active while the chat window is minimized or closed.
+    // In a visible active window only an explicit delivery check may show a banner.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let identifier = notification.request.identifier
+        let recipient = notification.request.content.userInfo["account"] as? Int
+        let chat = notification.request.content.userInfo["chat"] as? Int
+        let requestedSound = notification.request.content.sound != nil
         Task { @MainActor [weak self] in
-            guard let state = self?.state, let client = state.client,
-                  NotificationPolicy.acceptsTest(identifier,account:client.account.id,
-                      signingIn:state.signingIn,enabled:client.settings.notifications) else {
+            guard let state = self?.state, let client = state.client, client.currentRecipient,
+                  NotificationPolicy.shouldPresent(identifier,recipient:recipient,chat:chat,account:client.account.id,
+                      signingIn:state.signingIn,enabled:client.settings.notifications,foreground:state.foreground) else {
                 completionHandler([])
                 return
             }
-            completionHandler(client.settings.sound ? [.banner,.list,.sound] : [.banner,.list])
+            completionHandler(requestedSound && client.settings.sound ? [.banner,.list,.sound] : [.banner,.list])
         }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -300,15 +374,20 @@ private final class SessionSlot: @unchecked Sendable {
         guard values["account"] != nil else { completionHandler(); return }
         let info = ["account":values["account"] as? Int ?? 0, "chat":values["chat"] as? Int ?? 0,
                     "message":values["message"] as? Int ?? 0]
-        Task { @MainActor [weak self] in self?.state?.openNotification(info) }
-        completionHandler()
+        Task { @MainActor [weak self] in
+            defer { completionHandler() }
+            if let state = self?.state { state.openNotification(info) }
+            else { self?.launchResponse = info }
+        }
     }
 }
 
 @main struct TaktApplication: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var app = AppState()
     @AppStorage(InterfaceLanguage.key) private var language = "ru"
+    init() { TaktFonts.register() }
     var body: some Scene {
         Window("Такт",id:"takt-main") {
             Group {
@@ -333,7 +412,12 @@ private final class SessionSlot: @unchecked Sendable {
             }
             .environment(\.locale,Locale(identifier:language))
             .frame(minWidth:860,minHeight:560)
-            .task { delegate.state = app; await app.start() }
+            .background(MainWindowAnchor(owner:app).allowsHitTesting(false))
+            .onAppear {
+                app.openWindow = openWindow
+                delegate.state = app
+                app.start()
+            }
             .onOpenURL { app.route($0) }
         }
         .windowStyle(.hiddenTitleBar)

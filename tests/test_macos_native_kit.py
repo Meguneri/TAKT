@@ -88,6 +88,19 @@ def test_selected_sources_and_tracked_resources():
     assert native.resource('macOS/Resources/ru.lproj/InfoPlist.strings') == 'ru.lproj/InfoPlist.strings'
 
 
+def test_native_desktop_reactions_match_the_client_picker():
+    source = (ROOT/'macOS/Sources/TaktMac/MessageRow.swift').read_text()
+    client = (ROOT/'templates/messenger.html').read_text()
+    menu = (ROOT/'static/js/conversation-menus.js').read_text()
+    ordered = re.findall(r'data-message-reaction="([^"]+)" data-reaction-name=":([a-z0-9_]+):"', client)
+    quick = re.search(r"for \(const emoji of (\[[^]]+\])\)",menu)
+    assert quick and len(ordered) == 15
+    actions = source.partition('private struct BubbleActions:View')[2]
+    picker = actions.partition('static let reactions = [')[2].partition(']')[0]
+    assert re.findall(r'\("([^"]+)","([^"]+)"\)',picker) == ordered
+    assert json.loads(actions.partition("static let quick = ")[2].splitlines()[0]) == json.loads(quick[1].replace("'",'"'))
+
+
 def test_native_theme_assets_are_whitelisted_and_required_in_the_installed_bundle():
     expected = {
         'macOS/Resources/Onest.ttf': 'Onest.ttf',
