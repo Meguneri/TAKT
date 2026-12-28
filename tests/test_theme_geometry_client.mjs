@@ -147,11 +147,24 @@ test('theme changes preserve Aestryon panel, navigation and list geometry', asyn
   }
 });
 
+// Even the software compositor can round a blended channel differently when
+// the layer tree changes. Never average a real shift away across sample sites.
+function shadeDelta(before, after) {
+  assert.equal(after.length, before.length);
+  assert.ok(before.length && before.length % 3 === 0);
+  return Math.max(...before.map((v,i) => Math.abs(v-after[i])));
+}
+
+test('wallpaper comparison tolerates one RGB step but detects a shift at any site', () => {
+  const list = [174,167,150,94,57,142];
+  assert.equal(shadeDelta(list,[174,167,150,94,56,143]),1);
+  assert.equal(shadeDelta(list,[174,167,148,94,57,142]),2);
+  assert.throws(() => shadeDelta(list, list.slice(3)));
+});
+
 // Sample the rendered background, not just declarations. An extra translucent
 // layer, a different crop or a selector on has-no-chat all change these pixels.
 test('wallpaper keeps its shade when entering and leaving a conversation', async t => {
-  // Hardware compositing can dither a gradient differently across layers on macOS.
-  // Use a single software sRGB path for both states and keep exact RGB comparisons.
   const browser = await chromium.launch({
     executablePath:resolveAuditBrowser(),
     args:['--disable-gpu','--disable-gpu-compositing','--force-color-profile=srgb'],
@@ -180,6 +193,7 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
         document.querySelector('.chat-panel').classList.toggle('has-no-chat', !open);
         document.querySelector('.messenger-app').classList.toggle('chat-open', open);
       },open);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       const png = await page.screenshot();
       return page.evaluate(async ({data,mobile}) => {
         const image = new Image();
@@ -191,7 +205,12 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
         const ctx = canvas.getContext('2d');
         ctx.drawImage(image,0,0);
         const points = mobile ? [[156,12],[156,225],[156,530],[156,835]] : [[710,240],[1240,670],[305,635]];
-        return points.flatMap(([x,y]) => Array.from(ctx.getImageData(x,y,1,1).data.slice(0,3)));
+        // A local median ignores an isolated dithered pixel. Each point and
+        // each channel is still checked independently in both directions.
+        return points.flatMap(([x,y]) => {
+          const patch = ctx.getImageData(x-2,y-2,5,5).data;
+          return [0,1,2].map(c => patch.filter((_,i) => i%4 === c).sort()[12]);
+        });
       },{data:png.toString('base64'),mobile});
     };
     const artwork = ['aestryon','aurora','kda-firestar','cosmos'];
@@ -210,11 +229,14 @@ test('wallpaper keeps its shade when entering and leaving a conversation', async
           root.style.setProperty('--sample','linear-gradient(#fff3d0,#6385db)');
         },name);
         const list = await pixels(false);
-        assert.deepEqual(await pixels(true),list,'changed when opening');
-        assert.deepEqual(await pixels(false),list,'changed when closing');
+        for (const open of [true,false]) {
+          const actual = await pixels(open);
+          const delta = shadeDelta(list,actual);
+          assert.ok(delta <= 1, `${platform} ${name} ${open?'opening':'closing'} RGB delta ${delta}: [${list}] -> [${actual}]`);
+        }
         if (name !== 'aurora') {
           await page.evaluate(()=>document.documentElement.style.setProperty('--sample','linear-gradient(black,black)'));
-          assert.notDeepEqual(await pixels(false),list,'wallpaper must still show through');
+          assert.ok(shadeDelta(list,await pixels(false)) > 1,'wallpaper must still show through');
         }
       });
     }
