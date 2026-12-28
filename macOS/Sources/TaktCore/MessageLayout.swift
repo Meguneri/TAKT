@@ -6,18 +6,37 @@ public struct MessageViewport:Equatable,Sendable {
     public private(set) var visible = Set<Int>()
     public private(set) var through = 0
     public private(set) var nearTail = false
+    public private(set) var marker:PageMarker?
+
+    /// ScrollViewProxy aligns the same relative point of a row and the viewport.
+    /// Leave the first row out as it can lose its day header on prepend.
+    public struct PageMarker:Equatable,Sendable {
+        public let row:Int
+        public let y:CGFloat
+
+        init?(id:Int,top:CGFloat,bottom:CGFloat,height:CGFloat) {
+            guard height.isFinite, height > 0, top.isFinite, bottom.isFinite, bottom > top else { return nil }
+            let free = height-(bottom-top)
+            let ratio = free == 0 && top == 0 ? 0.5 : top/free
+            guard ratio.isFinite, (0...1).contains(ratio) else { return nil }
+            row = id
+            y = ratio
+        }
+    }
 
     public init() {}
-    public init(id:Int,top:CGFloat,bottom:CGFloat,height:CGFloat) {
+    public init(id:Int,top:CGFloat,bottom:CGFloat,height:CGFloat,prependingTo first:Int? = nil) {
         if id == -1 { nearTail = top < height+38; return }
         guard id > 0, bottom >= 8, top < height-8 else { return }
         visible.insert(id)
         if bottom <= height+2 { through = id }
+        if let first, id > first { marker = PageMarker(id:id,top:top,bottom:bottom,height:height) }
     }
     public mutating func merge(_ other:Self) {
         visible.formUnion(other.visible)
         through = max(through,other.through)
         nearTail = nearTail || other.nearTail
+        if let next = other.marker, next.row < (marker?.row ?? .max) { marker = next }
     }
 
     /// A quote or time mark tapped during a fetch wins over its scroll anchor.

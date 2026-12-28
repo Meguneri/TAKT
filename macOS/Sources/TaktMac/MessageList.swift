@@ -9,12 +9,21 @@ private struct Positions:PreferenceKey {
 private struct Bounds:View {
     let id:Int
     let height:CGFloat
+    var prependingTo:Int? = nil
     var body:some View {
         GeometryReader { box in
             let rect = box.frame(in:.named("takt-history"))
-            Color.clear.preference(key:Positions.self,value:MessageViewport(id:id,top:rect.minY,bottom:rect.maxY,height:height))
+            Color.clear.preference(key:Positions.self,value:MessageViewport(id:id,top:rect.minY,bottom:rect.maxY,
+                height:height,prependingTo:prependingTo))
         }
     }
+}
+
+// Only sample while fetching an older page. Scrolling in the meantime should
+// update the reference without invalidating the entire list for each pixel.
+private final class PageMemory {
+    var head:Int?
+    var marker:MessageViewport.PageMarker?
 }
 
 struct MessageList:View {
@@ -26,6 +35,7 @@ struct MessageList:View {
     @LocalState private var mounted = false
     @LocalState private var latestVisible = 0
     @LocalState private var fetching = false
+    @LocalState private var pageMemory = PageMemory()
     @LocalState private var showProgress = false
     @LocalState private var delayedRead:Task<Void,Never>?
     @LocalState private var fade:Task<Void,Never>?
@@ -48,9 +58,10 @@ struct MessageList:View {
                             // Lazy rows may render after a refresh or a chat switch.
                             // Indices and neighbours must come from the same snapshot.
                             let timeline = client.chat
+                            let head = fetching && pageMemory.head == timeline.messages.first?.id ? pageMemory.head : nil
                             ForEach(TimelineRows(timeline.messages),id:\.element.id) { index,row in
                                 entry(row,index,in:timeline,width:area.size.width-gutter)
-                                    .background(Bounds(id:row.id,height:area.size.height))
+                                    .background(Bounds(id:row.id,height:area.size.height,prependingTo:head))
                             }
                             if let token = client.chat.newer { more(token,proxy) }
                             if timeline.newer == nil {
@@ -65,6 +76,9 @@ struct MessageList:View {
                             .frame(maxWidth:.infinity,minHeight:area.size.height,alignment:.bottomLeading)
                     }.coordinateSpace(name:"takt-history").defaultScrollAnchor(.bottom)
                         .onPreferenceChange(Positions.self) { viewport in
+                            if fetching, let head = pageMemory.head, head == client.chat.messages.first?.id {
+                                pageMemory.marker = viewport.marker
+                            }
                             let current = viewport.visible
                             if current != visible { visible = current }
                             let newest = viewport.through
@@ -178,6 +192,7 @@ struct MessageList:View {
     }
     private func load(_ position:HistoryPosition,proxy:ScrollViewProxy) {
         guard mounted, !fetching, !client.loading, client.scrollTarget == nil else { return }
+        if case .before = position { pageMemory.head = client.chat.messages.first?.id }
         fetching = true
         let first = visible.min(), room = client.current, session = client.generation
         client.perform {
@@ -187,19 +202,27 @@ struct MessageList:View {
             }
             var anchor:Int?
             defer {
+                let marker = pageMemory.marker
+                pageMemory.head = nil
+                pageMemory.marker = nil
                 fetching = false
                 // A new target can arrive even if the page request failed.
                 if currentPage() {
                     switch MessageViewport.PageLanding(previousTop:anchor,visible:visible,target:client.scrollTarget) {
                     case .requested: settle(proxy)
-                    case .anchor(let id): proxy.scrollTo(id,anchor:.top)
+                    case .anchor:
+                        // If only clipped rows were visible, leave SwiftUI's
+                        // own scroll preservation in place.
+                        if let marker, visible.contains(marker.row) {
+                            proxy.scrollTo(marker.row,anchor:UnitPoint(x:0.5,y:marker.y))
+                        }
                     case .keep: break
                     }
                 }
             }
             guard currentPage(), client.scrollTarget == nil else { return }
             try await client.loadPage(at:position)
-            if case .before = position { anchor = first }
+            if let head = pageMemory.head, head != client.chat.messages.first?.id { anchor = first }
             await Task.yield()
         }
     }

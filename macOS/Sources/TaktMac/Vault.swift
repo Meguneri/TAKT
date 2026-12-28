@@ -67,6 +67,7 @@ actor Vault: LocalStorage {
     let owner: Int
     private let key: SymmetricKey
     private var closed = false
+    private var mediaGeneration = 0
     init(owner: Int) throws {
         guard owner > 0 else { throw ServiceError(ui("Нужно войти в Такт")) }
         self.owner = owner
@@ -91,6 +92,15 @@ actor Vault: LocalStorage {
         return try AES.GCM.open(try AES.GCM.SealedBox(combined:bytes),using:key,authenticating:label(name))
     }
     func write(_ data: Data?, to name: String) async throws {
+        try store(data,to:name)
+    }
+    func writeMedia(_ data:Data,to name:String,generation:Int) throws {
+        // Check on the actor that actually replaces the file. A queued save
+        // cannot cross a purge, including the buffer's inline fallback.
+        guard !closed, generation == mediaGeneration else { throw CancellationError() }
+        try store(data,to:name)
+    }
+    private func store(_ data: Data?, to name: String) throws {
         let path = try url(name)
         guard let data else {
             if FileManager.default.fileExists(atPath:path.path) { try FileManager.default.removeItem(at:path) }
@@ -114,14 +124,16 @@ actor Vault: LocalStorage {
         } catch { return false }
         return removal.clearVault(root,namespace:Keys.namespace)
     }
-    func clearMedia() throws {
-        guard !closed else { return }
+    func clearMedia(to generation:Int) throws {
+        guard !closed, generation > mediaGeneration else { return }
+        mediaGeneration = generation
         for path in try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
         where path.lastPathComponent.hasPrefix("media-") && path.pathExtension == "sealed" {
             try FileManager.default.removeItem(at:path)
         }
     }
     func mediaSize(limit: Int? = nil) throws -> Int {
+        guard !closed else { return 0 }
         let files = try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:[.fileSizeKey,.contentModificationDateKey])
             .filter { $0.lastPathComponent.hasPrefix("media-") && $0.pathExtension == "sealed" }
             .map { ($0,try $0.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])) }

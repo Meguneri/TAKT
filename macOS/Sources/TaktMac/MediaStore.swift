@@ -71,6 +71,8 @@ actor MediaStore {
     let api:TaktAPI
     let vault:Vault
     private let images = NSCache<NSString,NSImage>()
+    private let previews = PreviewWriteBuffer()
+    private enum CacheUse { case file, preview, fullPortrait }
     private var loading:[String:Task<Data,Error>] = [:]
     private var generation = 0
     private var additions = 0
@@ -83,20 +85,25 @@ actor MediaStore {
     }
     func flush() async throws {
         generation += 1
+        let token = generation
+        additions = 0
         images.removeAllObjects()
-        try await vault.clearMedia()
+        await previews.invalidate(to:token)
+        try await vault.clearMedia(to:token)
     }
     func limit(_ bytes:Int) async throws -> Int {
         cap = max(0,bytes)
         return try await vault.mediaSize(limit:cap)
     }
-    private func get(_ key:String,path:String,query:[String:String],playback:(Value,MediaVariant)? = nil) async throws -> Data {
+    private func get(_ key:String,path:String,query:[String:String],playback:(Value,MediaVariant)? = nil,
+                     use:CacheUse = .file) async throws -> Data {
         let cacheKey = "media-" + key
+        let token = generation
         if let task = loading[key] { return try await task.value }
+        if use != .file, let staged = await previews.pending(cacheKey,generation:token) { return staged }
         if let hit = try? await vault.read(cacheKey) { return hit }
         try Task.checkCancellation()
         if let task = loading[key] { return try await task.value }
-        let token = generation
         let task = Task { [api] in
             if let (file,variant) = playback { return try await api.rendition(file,variant:variant) }
             return try await api.bytes(path,query:query)
@@ -104,12 +111,28 @@ actor MediaStore {
         loading[key] = task
         defer { loading[key] = nil }
         let value = try await task.value
-        await save(value,to:cacheKey,token:token)
+        if use == .preview {
+            guard token == generation, cap > 0, value.count <= cap else { return value }
+            let result = await previews.stage(value,key:cacheKey,generation:token) { [weak self] bytes in
+                await self?.savePreview(bytes,to:cacheKey,token:token)
+            }
+            if result == .inline { await savePreview(value,to:cacheKey,token:token) }
+        } else {
+            await save(value,to:cacheKey,token:token)
+        }
         return value
+    }
+    private func savePreview(_ value:Data,to key:String,token:Int) async {
+        // On account switches the API may be invalidated before the last
+        // profile snapshot is saved and its vault is closed.
+        guard await api.mediaSession(owner:vault.owner) != nil else { return }
+        await save(value,to:key,token:token)
     }
     private func save(_ value:Data,to cacheKey:String,token:Int) async {
         if token == generation, cap > 0, value.count <= min(cap,32*1024*1024) {
-            try? await vault.write(value,to:cacheKey)
+            do { try await vault.writeMedia(value,to:cacheKey,generation:token) }
+            catch { return }
+            guard token == generation else { return }
             additions += value.count
             if additions >= min(cap/8,16*1024*1024) {
                 additions = 0
@@ -129,14 +152,14 @@ actor MediaStore {
         guard let request = profile.avatarPath else { return nil }
         if let picture = images.object(forKey:request.key as NSString) { return picture }
         let token = generation
-        guard let data = try? await get(request.key,path:request.path,query:["v":request.version]),
+        guard let data = try? await get(request.key,path:request.path,query:["v":request.version],use:.preview),
               token == generation, !Task.isCancelled else { return nil }
         return decode(data,key:request.key,limit:384)
     }
     func fullPortrait(_ request:AvatarRequest) async throws -> ProfilePicture {
         // The encrypted cache holds the original bytes. The in-memory portrait
         // is a 384-pixel thumbnail, unsuitable for viewing or export.
-        let data = try await get(request.key,path:request.path,query:["v":request.version])
+        let data = try await get(request.key,path:request.path,query:["v":request.version],use:.fullPortrait)
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData,nil),
               let type = CGImageSourceGetType(source) as String?,
@@ -157,7 +180,8 @@ actor MediaStore {
         try Task.checkCancellation()
         if let image = images.object(forKey:key as NSString) { return image }
         let token = generation
-        let data = try await get(key,path:"attachments/\(file.id)",query:preview?.query ?? [:])
+        let data = try await get(key,path:"attachments/\(file.id)",query:preview?.query ?? [:],
+                                 use:preview == nil ? .file : .preview)
         try Task.checkCancellation()
         guard token == generation else { throw CancellationError() }
         guard let picture = decode(data,key:key,limit:preview?.pixelLimit ?? 5000) else { throw ServiceError(ui("Формат изображения не поддерживается")) }

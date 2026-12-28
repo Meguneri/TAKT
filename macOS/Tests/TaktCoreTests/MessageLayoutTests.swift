@@ -2,6 +2,38 @@ import XCTest
 @testable import TaktCore
 
 final class MessageLayoutTests:XCTestCase {
+    func testPrependKeepsPartiallyVisiblePhotoAndAccountsForContinuingScroll() throws {
+        // A separator may disappear from row 42 when older messages arrive.
+        // Use an unchanged row to keep the visible portion of that photo.
+        func frame(_ offset:CGFloat) throws -> MessageViewport.PageMarker {
+            var page = MessageViewport(id:42,top:-180+offset,bottom:200+offset,height:600,prependingTo:42)
+            page.merge(MessageViewport(id:44,top:252+offset,bottom:312+offset,height:600,prependingTo:42))
+            page.merge(MessageViewport(id:43,top:204+offset,bottom:248+offset,height:600,prependingTo:42))
+            return try XCTUnwrap(page.marker)
+        }
+        let first = try frame(0)
+        let moved = try frame(45)
+        XCTAssertEqual(first.row,43)
+        XCTAssertEqual(moved.row,43)
+        XCTAssertEqual(first.y*(600-44),204,accuracy:0.001)
+        XCTAssertEqual(moved.y*(600-44),249,accuracy:0.001)
+        XCTAssertNotEqual(first,moved)
+    }
+
+    func testPageMarkersNeverForceAClippedPhotoToTheTop() throws {
+        func measure(_ id:Int,_ top:CGFloat,_ bottom:CGFloat) -> MessageViewport.PageMarker? {
+            MessageViewport(id:id,top:top,bottom:bottom,height:600,prependingTo:42).marker
+        }
+        XCTAssertNil(measure(42,12,352))
+        XCTAssertNil(measure(43,-180,200))
+        XCTAssertNil(measure(43,204,680))
+        XCTAssertNil(measure(43,20,20))
+        XCTAssertNil(measure(43,0,.infinity))
+        XCTAssertNil(measure(-1,100,101))
+        XCTAssertEqual(try XCTUnwrap(measure(43,-200,800)).y,0.5,accuracy:0.001)
+        XCTAssertNil(MessageViewport(id:43,top:120,bottom:160,height:600).marker)
+    }
+
     func testRequestWhilePagingTakesPriorityOverRestoringOlderRows() {
         typealias Landing = MessageViewport.PageLanding
         XCTAssertEqual(Landing(previousTop:42,visible:[42,43],target:17),.requested)
