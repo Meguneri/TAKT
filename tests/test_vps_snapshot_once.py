@@ -124,3 +124,48 @@ print('OK complete')
     marker.write_text('not invoked')
     program.write_bytes(program.read_bytes().replace(b'PROBE = ',b'XXXXXX= '))
     assert run('apply').returncode and marker.read_text()=='not invoked'
+
+@pytest.mark.skipif(os.name!='posix' or not shutil.which('bash'), reason='macOS Bash launcher')
+def test_mac_terminal_uses_exact_same_plan_and_never_replaces_a_prior_checksum(tmp_path):
+    shell=shutil.which('bash')
+    downloads=tmp_path/'Downloads'
+    downloads.mkdir()
+    program=downloads/'Takt-Backup210 (1).sh'
+    program.write_bytes(once.build_mac(TICKET,HOST))
+    sent=once.host_program(TICKET).rstrip('\n')
+    shim=tmp_path/'ssh'
+    shim.write_text('#!'+str(Path(sys.executable).resolve())+'\n'+r'''
+import hashlib,json,os,sys
+content=sys.stdin.buffer.read().rstrip(b'\n')
+assert hashlib.sha256(content).hexdigest()==os.environ["EXPECTED"]
+assert sys.argv[1:]==['-T','-a','-x','-o','StrictHostKeyChecking=yes','-o','ServerAliveInterval=15',
+                      '-o','ServerAliveCountMax=6','root@192.0.2.5','python3 -IB - '+os.environ['ACTION']]
+if os.environ['ACTION']=='check':
+    print('OK check')
+    raise SystemExit(0)
+mode=os.environ['REPLY']
+if mode=='blocked':
+    print('{"blocked":"plan_changed"}')
+    raise SystemExit(1)
+if mode!='missing':
+    print(json.dumps(dict(schema=47,restored=True,kept=1,removed=6,upload_count=18,sha256='f'*64),separators=(',',':')))
+print('OK apply')
+if mode=='low': raise SystemExit(3)
+print('OK complete')
+''')
+    shim.chmod(0o700)
+    def run(*args,reply='normal'):
+        env=dict(HOME=str(tmp_path),PATH=str(tmp_path)+':/usr/bin:/bin',
+                 ACTION='apply' if args else 'check',REPLY=reply,EXPECTED=hashlib.sha256(sent.encode()).hexdigest())
+        assert shutil.which('ssh',path=env['PATH'])==str(shim)
+        return subprocess.run([shell,str(program),*args],env=env,cwd=tmp_path,timeout=15,text=True,capture_output=True)
+    assert run().returncode==0 and not list(downloads.glob('*.sha256'))
+    assert run('--apply','unexpected').returncode==2
+    for mode in ('blocked','missing'):
+        assert run('--apply',reply=mode).returncode and not list(downloads.glob('*.sha256'))
+    assert run('--apply').returncode==0
+    receipt,=downloads.glob('*.sha256')
+    assert receipt.read_text().strip()=='f'*64 and receipt.stat().st_mode & 0o077==0
+    assert run('--apply',reply='low').returncode==3
+    receipt.write_text('old')
+    assert run('--apply').returncode and receipt.read_text()=='old'

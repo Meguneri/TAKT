@@ -1,0 +1,50 @@
+#!/bin/bash
+# Такт. Один проверенный архив. Без аргументов выполняется только проверка.
+# --apply выполняет согласованный план. Не запускать параллельно с обновлением.
+set -eu
+set -o pipefail
+umask 077
+case "$#:${1:-}" in
+  0:) mode=check ;;
+  1:--apply) mode=apply ;;
+  *) printf '%s\n' 'Допустим только параметр --apply' >&2; exit 2 ;;
+esac
+log=$(mktemp "$HOME/Downloads/Takt-Backup210-log.XXXXXXXX")
+receipt="$HOME/Downloads/Takt-{{ID}}.sha256"
+printf '%s\n' 'Такт. Сверяю сервер и вечерний снимок. Не закрывай Терминал.'
+set +e
+ssh -T -a -x -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 root@{{HOST}} "python3 -IB - $mode" <<'TAKT_PYTHON_ONCE' | tee "$log"
+{{PAYLOAD}}
+TAKT_PYTHON_ONCE
+codes=("${PIPESTATUS[@]}")
+set -e
+if [ "${codes[1]}" != 0 ]; then
+    echo 'Проверь вывод Терминала. Не удалось сохранить результат.' >&2
+    exit 1
+fi
+if [ "$mode" = check ]; then
+    [ "${codes[0]}" = 0 ] && grep -qx 'OK check' "$log" || exit 1
+    echo 'Сверка завершена без замены архивов.'
+    exit 0
+fi
+if ! grep -qx 'OK apply' "$log"; then
+    echo 'Замена не подтверждена. Не удаляй файлы вручную. Сохрани последние строки.' >&2
+    exit 1
+fi
+digest=$(grep -E '^\{.*"kept":1([,}])' "$log" | grep -E '"(restored|already_kept)":true' | grep -E '"schema":47([,}])' | grep -E '"upload_count":{{COUNT}}([,}])' | sed -nE 's/.*"sha256":"([a-f0-9]{64})".*/\1/p') || exit 1
+[ "${#digest}" = 64 ] || exit 1
+printf 'ZIP SHA256 %s\n' "$digest"
+if [ -e "$receipt" ] || [ -L "$receipt" ]; then
+    if [ ! -f "$receipt" ] || [ -L "$receipt" ] || [ "$(cat "$receipt")" != "$digest" ]; then
+        echo 'Сохранённая ранее сумма не совпала или недоступна. Файл сохранён без изменений.' >&2
+        exit 1
+    fi
+else
+    ( set -C; printf '%s\n' "$digest" > "$receipt" )
+fi
+if [ "${codes[0]}" = 3 ]; then
+    echo 'Архив готов. Проверь остаток места и коды из after. Повторная очистка не нужна.' >&2
+    exit 3
+fi
+[ "${codes[0]}" = 0 ] && grep -qx 'OK complete' "$log" || exit 1
+echo 'Копия проверена. В Загрузках сохранены SHA256 и краткий отчёт. Версии приложений не менялись.'

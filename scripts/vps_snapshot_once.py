@@ -1,8 +1,8 @@
-"""Pack one specific, already reviewed prepare result for Windows PowerShell 5.1.
+"""Pack one reviewed prepare result for macOS Terminal or Windows PowerShell 5.1.
 
 Only the local builder needs a checkout. No SSH credentials, downloads or
-dependency installation. Run the resulting script with -Apply to allow the
-original plan or without parameters for a non-destructive rehearsal.
+dependency installation. Use --apply (macOS) or -Apply (Windows) to apply
+the exact original plan. No parameters means a non-destructive check.
 """
 from __future__ import annotations
 
@@ -230,13 +230,28 @@ def build(ticket, host):
         '\n','\r\n').encode('utf-8-sig')
 
 
+def build_mac(ticket, host):
+    ticket = receipt(ticket)
+    payload = host_program(ticket).rstrip('\n')
+    if '\nTAKT_PYTHON_ONCE\n' in payload:
+        raise ValueError('unexpected here-document terminator')
+    template = (SCRIPTS/'vps_snapshot_macos.sh.in').read_text(encoding='utf-8')
+    stamp = datetime.fromisoformat(ticket['created_at'])
+    mapping = dict(HOST=str(IPv4Address(host)), COUNT=str(ticket['upload_count']),
+                   ID=stamp.strftime('%Y%m%dT%H%M%SZ-') + ticket['plan'][:12], PAYLOAD=payload)
+    return re.sub(r'{{([A-Z_]+)}}', lambda m: mapping[m[1]], template).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ticket', type=Path, help='Local JSON from an approved prepare run')
     parser.add_argument('host', help='Exact IPv4 address of the SSH server')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    program = build(json.loads(args.ticket.read_text(encoding='utf-8-sig')), args.host)
+    builder = {'.sh':build_mac,'.ps1':build}.get(args.output.suffix.lower())
+    if builder is None:
+        parser.error('Choose a .sh (macOS) or .ps1 (Windows) output')
+    program = builder(json.loads(args.ticket.read_text(encoding='utf-8-sig')), args.host)
     with args.output.open('xb') as stream:
         stream.write(program)
     print(sha256(program).hexdigest())
