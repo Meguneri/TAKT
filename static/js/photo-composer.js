@@ -631,7 +631,7 @@ window.TaktPhotoComposer = ({
 
   const captureSendMotion = clientId => {
     if (!clientId || !current() || !selected.length || mode === 'folded' || !moving()) return null;
-    const from = (rack.hidden ? stage : rack).getBoundingClientRect(), key = owner;
+    const from = (solo() ? live : rack.hidden ? stage : rack).getBoundingClientRect(), key = owner;
     if (!from.width || !from.height) return null;
     // Animate only the newly painted album in its final clipping container.
     // No screenshot, unmasked clone or timer touches the user's photos.
@@ -642,7 +642,15 @@ window.TaktPhotoComposer = ({
       if (!target) return;
       const to = target.getBoundingClientRect(), view = messageArea.getBoundingClientRect();
       if (!to.width || !to.height || to.bottom < view.top || to.top > view.bottom) return;
-      const scale = Math.max(.3,Math.min(1.2,from.width/to.width));
+      // A narrow portrait or short filmstrip must not pop out larger than
+      // the message. Extra-tall albums enter locally so the visible end of
+      // a long album never flies in from outside the chat.
+      if (to.height > view.height) {
+        target.animate([{transform:'translateY(12px)',opacity:.75},{transform:'none',opacity:1}],
+          {duration:220,easing:'ease-out'});
+        return;
+      }
+      const scale = Math.min(1,from.width/to.width,from.height/to.height);
       const x = from.x + from.width/2 - to.x - to.width/2;
       const y = from.y + from.height/2 - to.y - to.height/2;
       target.animate([{transform:`translate(${x}px,${y}px) scale(${scale})`,opacity:.6},{transform:'none',opacity:1}],

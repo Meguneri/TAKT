@@ -39,7 +39,7 @@ function setup(android) {
   const mediaAlbumLayout = window.TaktMessageMedia({}).mediaAlbumLayout;
   const deps = {
     app, tr:ru => ru, getLocale:() => 'ru', make, iconMarkup:name => '<svg><use href="#icon-' + name + '"/></svg>',
-    messageInput, composerAttachments:$('[data-composer-attachments]'), composerAttachmentCount:$('[data-composer-attachment-count]'),
+    messageInput, messageArea:$('.chat-panel'), composerAttachments:$('[data-composer-attachments]'), composerAttachmentCount:$('[data-composer-attachment-count]'),
     composerAttachmentDrafts:drafts, composerPreparationStates:new Map(), composerImagePreparations:new WeakMap(),
     preparedComposerUploadBlobs:new WeakSet(), localComposerDrafts:new Map(), composerKey:key, getChatId:()=>chat,
     getCompression:()=>'balanced', mobileLayoutPreference:matchMedia('(max-width: 820px)'),
@@ -182,6 +182,35 @@ test('mobile photos use the sent layout, reversible selection, order, per-album 
     assert.equal(await p.locator('[data-composer-attachments]').isVisible(),false);
     await p.close();
   } finally {await browser.close();}
+});
+
+test('send motion starts inside the visible photo or strip without zooming past the final bubble',async t=>{
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const p=await fixture(browser,390,844);
+  for (const single of [true,false]) {
+    await p.evaluate(single=>fixture.add(...(single?[2]:[1,2,3])),single);
+    await settle(p);
+    const result=await p.evaluate(async single=>{
+      const source=document.querySelector(single?'.photo-live':'.photo-rack').getBoundingClientRect();
+      const animate=fixture.a.capturePhotoMotion('capture');
+      fixture.a.clearComposerAttachments();
+      const row=document.createElement('div'), target=document.createElement('div');
+      row.dataset.messageId='pending-capture';
+      target.className=single?'attachment-image':'message-media-album';
+      target.style.cssText='position:fixed;left:20px;top:100px;width:280px;height:248px';
+      row.append(target);fixture.deps.messageArea.append(row);
+      const end=target.getBoundingClientRect();
+      let first;
+      target.animate=frames=>{first=new DOMMatrix(frames[0].transform);};
+      animate();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      row.remove();
+      return {scale:first?.a,fit:Math.min(1,source.width/end.width,source.height/end.height)};
+    },single);
+    assert.ok(Math.abs(result.scale-result.fit)<.001,JSON.stringify(result));
+  }
+  await p.close();
 });
 
 test('a touch drag changes the visible order before release, persists once and rolls back on cancel',async()=>{
