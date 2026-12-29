@@ -81,13 +81,16 @@ try {
     await page.keyboard.press('Escape');
     await cardMenu.waitFor({state:'hidden'});
     await page.locator('.view-card[data-chat-id="2"]').click();
-    const mediaButton = page.locator('.message-row:has(.message-media-open):not(:has(.message-body)) .message-media-open').first();
+    const mediaButton = page.locator('.message-area:not([aria-busy="true"]) .message-row:has(.message-media-open):not(:has(.message-body)) .message-media-open').first();
     await mediaButton.waitFor();
     const swipePreview = async (locator, id) => {
+      // A cached row can already exist while the chat is sliding in and
+      // restoring its viewport. Start the gesture on a stable, visible tile.
+      await locator.scrollIntoViewIfNeeded();
       const point = await locator.evaluate(async (preview) => {
         const area = preview.closest('.message-area');
         area.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
-        preview.scrollIntoView({ block: 'center' });
+        preview.scrollIntoView({ block: 'center', behavior: 'instant' });
         await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         const rect = preview.getBoundingClientRect();
         const x = rect.left + rect.width / 2;
@@ -299,29 +302,45 @@ try {
     assert.equal(await page.locator('.messenger-app.chat-open').count(),1,'A cancelled drag closed the chat');
     await page.waitForTimeout(400);
     assert.ok(Math.abs(await page.locator('.chat-panel').evaluate(node=>new DOMMatrix(getComputedStyle(node).transform).m41))<1,'Cancelled drag did not return to its origin');
-    await touch('touchStart'); await touch('touchMove', 92, 4); await touch('touchEnd');
-    await page.waitForFunction(()=>!document.querySelector('.messenger-app').classList.contains('chat-open'));
+    await touch('touchStart'); await touch('touchMove', 92, 4);
     // Prove that navigation is completed by the distinct tap's pointerup. A
     // deliberately blocked compatibility click must not gate the next chat.
+    // Arm the measurement before release. Driver round trips under CPU
+    // throttling must not consume the one-second window for the separate tap.
     await page.evaluate(() => {
-      document.addEventListener('click',event=>{
-        event.preventDefault(); event.stopImmediatePropagation();
-      },{capture:true,once:true});
+      const app=document.querySelector('.messenger-app');
+      window.auditNextTap=new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if (app.classList.contains('chat-open')) return;
+          observer.disconnect();
+          const start=performance.now();
+          const findTarget=()=>{
+            const card=document.querySelector('.view-card[data-chat-id="2"]');
+            const bounds=card?.getBoundingClientRect();
+            if (bounds && (bounds.top<0 || bounds.bottom>innerHeight)) {
+              card.scrollIntoView({block:'center',behavior:'instant'});
+            }
+            const x=bounds?.left+32, y=bounds?.top+bounds?.height/2;
+            const hit=card && document.elementFromPoint(x,y);
+            if (performance.now()-start>900) return resolve(null);
+            if (!hit || !card.contains(hit) || hit.closest('[data-action],button,a,input,details')) {
+              return requestAnimationFrame(findTarget);
+            }
+            document.addEventListener('click',event=>{
+              event.preventDefault(); event.stopImmediatePropagation();
+            },{capture:true,once:true});
+            resolve({x,y,id:72});
+          };
+          findTarget();
+        });
+        observer.observe(app,{attributes:true,attributeFilter:['class']});
+        setTimeout(()=>{observer.disconnect();resolve(null);},3000);
+      });
     });
-    // A card's bounding box can still be clipped by the closing slide.
-    // Tap the exposed part while the fast path is active, even in landscape.
-    const nextCard = page.locator('.view-card[data-chat-id="2"]');
-    await nextCard.evaluate(card => card.scrollIntoView({block:'center',behavior:'instant'}));
-    const target = await page.waitForFunction(() => {
-      const card=document.querySelector('.view-card[data-chat-id="2"]');
-      if (!card) return false;
-      const bounds=card.getBoundingClientRect();
-      const x=bounds.left+32, y=bounds.top+bounds.height/2;
-      const hit=document.elementFromPoint(x,y);
-      if (!card.contains(hit) || hit.closest('[data-action], button, a, input, details')) return false;
-      return {x,y,id:72};
-    },null,{timeout:900});
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await target.jsonValue()]});
+    await touch('touchEnd');
+    const target = await page.evaluate(()=>window.auditNextTap);
+    assert.ok(target, name + ': no exposed chat card in the fast tap window after swipe close');
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[target]});
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     assert.equal(await page.locator('.messenger-app').evaluate(el=>el.classList.contains('chat-open')),true,'Swipe-close still gates the next chat on compatibility click');
     assert.equal(await page.locator('.view-card.is-active[data-chat-id="2"]').count(),1,'Pointerup opened a different conversation');
