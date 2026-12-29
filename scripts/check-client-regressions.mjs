@@ -34,7 +34,8 @@ if (useVerifiedReleaseReceipt()) {
   if (!tests.length) throw new Error('No client regression tests found.');
   try {
     // Isolate timing checks and the long multi-viewport dispute flow from competing browsers.
-    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_media_crossfade_client.mjs', 'tests/test_media_upgrade_handoff_client.mjs', 'tests/test_dispute_ui_client.mjs']);
+    const timings = new Set(['tests/test_background_restart_client.mjs', 'tests/test_aurora_render_client.mjs',
+      'tests/test_media_crossfade_client.mjs', 'tests/test_media_upgrade_handoff_client.mjs', 'tests/test_dispute_ui_client.mjs']);
     // Cold macOS browsers can take over five minutes across the whole suite.
     const longSuite = process.platform === 'darwin' || process.env.TAKT_SLOW_CI === '1';
     const deadline = Date.now() + (longSuite ? 1800000 : 300000);
