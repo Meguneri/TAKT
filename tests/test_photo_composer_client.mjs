@@ -95,9 +95,9 @@ test('Android previews stay painted while durable copies replace the upload byte
   try {
     const p=await fixture(browser,390,844,{reducedMotion:'reduce'},true);
     await p.evaluate(()=>fixture.add(1,2,3));
-    await p.waitForFunction(()=>[...document.querySelectorAll('.photo-shot img')].every((img,i)=>
+    await p.waitForFunction(()=>[...document.querySelectorAll('.photo-thumb img')].every((img,i)=>
       img.naturalWidth>0 && img.src!==fixture.deps.composerDraftAttachments()[i].previewUrl));
-    const sources=()=>p.locator('.photo-shot img').evaluateAll(images=>images.map(img=>img.src));
+    const sources=()=>p.locator('.photo-thumb img').evaluateAll(images=>images.map(img=>img.src));
     const before=await sources();
     assert.equal(before.length,3);
     await p.evaluate(async()=>{
@@ -140,19 +140,32 @@ test('mobile photos use the sent layout, reversible selection, order, per-album 
     const p = await fixture(browser,390,844,{reducedMotion:'reduce'});
     await p.evaluate(()=>{document.querySelector('[data-message-input]').value='Подпись';fixture.add(1,2,3);});
     assert.equal(await cells(p).count(),3);
+    const summary = p.locator('.photo-count');
+    assert.equal(await p.locator('.photo-stage').isVisible(),false);
+    assert.equal(await p.locator('.photo-shot').count(),0);
+    await summary.tap();
+    assert.equal(await p.locator('.photo-rack').isVisible(),false);
+    assert.equal(await p.locator('.photo-stage').isVisible(),true);
     assert.deepEqual(await p.locator('.photo-shot').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).gridColumnEnd)),['span 2','span 2','span 2']);
+    await summary.tap();
     await number(p,1).tap();
     assert.deepEqual(await p.evaluate(()=>fixture.ids()),['1.png','3.png']);
-    assert.equal(await p.locator('.photo-shot').count(),2);
+    assert.equal(await p.locator('.is-checked').count(),2);
     await action(p,'grid').tap();
     await number(p,1).tap();
     assert.deepEqual(await p.evaluate(()=>fixture.ids()),['1.png','3.png','2.png']);
     await cells(p).nth(0).locator('.photo-thumb').tap();
     await action(p,'later').tap();
     await action(p,'spoiler').tap();
-    assert.equal(await p.locator('.photo-shot.is-concealed img:visible').count(),0);
+    assert.equal(await p.locator('.photo-tile.is-concealed img:visible').count(),0);
     await action(p,'view').tap();
     assert.deepEqual(await p.evaluate(()=>fixture.previews),['1.png']);
+    await summary.tap();
+    assert.equal(await p.locator('.photo-shot.is-concealed').count(),1);
+    assert.equal(await p.locator('.photo-shot.is-concealed img:visible').count(),0);
+    await summary.press('Escape');
+    assert.equal(await action(p,'grid').getAttribute('aria-expanded'),'true');
+    assert.equal(await p.locator('.photo-stage').isVisible(),false);
     await p.locator('.photo-quality select').selectOption('original');
     await action(p,'add').tap();
     assert.equal(await p.evaluate(()=>fixture.picks()),1);
@@ -171,7 +184,7 @@ test('mobile photos use the sent layout, reversible selection, order, per-album 
   } finally {await browser.close();}
 });
 
-test('a touch drag changes the live frame before release, persists once and rolls back on cancel',async()=>{
+test('a touch drag changes the visible order before release, persists once and rolls back on cancel',async()=>{
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   try {
     const p = await fixture(browser,360,740);
@@ -186,12 +199,17 @@ test('a touch drag changes the live frame before release, persists once and roll
     };
     const gesture = async (from,to,cancel = false) => {
       const a = await from.boundingBox(), b = await to.boundingBox();
+      const slots = () => cells(p).evaluateAll(tiles=>tiles.map(el=>[el.offsetLeft,el.offsetTop]));
+      const before = await slots();
       await touch('touchStart',a.x+28,a.y+14);
       await touch('touchMove',a.x+18,a.y+16);
       await touch('touchMove',b.x+20,b.y+20);
+      await settle(p);
+      assert.deepEqual(await slots(),before,'a proposed reorder should only transform cells, not lay out the grid again');
       const proposal = await p.evaluate(()=>({
         ids:fixture.ids(), saves:fixture.saves.length,
-        live:[...document.querySelectorAll('.photo-shot')].map(el=>document.querySelector('.photo-tile[data-photo-id="'+el.dataset.photoId+'"]').querySelector('img').getAttribute('src')),
+        live:[...document.querySelectorAll('.photo-tile')].map(el=>({r:el.getBoundingClientRect(),src:el.querySelector('img').getAttribute('src')}))
+          .sort(({r:a},{r:b})=>Math.abs(a.y-b.y)>a.height/2?a.y-b.y:a.x-b.x).map(entry=>entry.src),
         source:[...document.querySelectorAll('.photo-thumb img')].map(el=>el.getAttribute('src')),
       }));
       assert.deepEqual(proposal.ids,['1.png','2.png','3.png','4.png','5.png','6.png']);
@@ -201,7 +219,7 @@ test('a touch drag changes the live frame before release, persists once and roll
       await settle(p);
     };
     await settle(p);
-    const grip = await action(p,'fold').boundingBox(), x = grip.x+34, y=grip.y+18;
+    const grip = await p.locator('.photo-count').boundingBox(), x = grip.x+34, y=grip.y+18;
     await touch('touchStart',x,y); await touch('touchMove',x,y-70); await touch('touchEnd');
     await settle(p);
     assert.equal(await action(p,'grid').getAttribute('aria-expanded'),'true');
@@ -221,6 +239,79 @@ test('a touch drag changes the live frame before release, persists once and roll
     await p.close();
   } finally {await browser.close();}
 });
+test('a quick swipe scrolls, holding the photo reorders, and edge scrolling stops at the last real slot',async t=>{
+  const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  for (const grid of [false,true]) await t.test(grid ? 'expanded grid' : 'filmstrip',async()=>{
+    const page = await fixture(browser,390,844);
+    const session = await page.context().newCDPSession(page);
+    const touch = (type,x,y) => session.send('Input.dispatchTouchEvent',{
+      type,touchPoints:x == null ? [] : [{x,y,id:1}],
+    });
+    await page.evaluate(()=>fixture.add(...Array.from({length:20},(_,i)=>i+1)));
+    await settle(page);
+    if (grid) { await action(page,'grid').tap(); await settle(page); }
+    const rack = page.locator('.photo-rack');
+    const moving = page.locator('.photo-tile.is-dragging');
+    const at = async index => {
+      const box = await cells(page).nth(index).boundingBox();
+      return [box.x+18,box.y+box.height*.66];
+    };
+    // A finger moving before the hold threshold belongs to native scrolling.
+    const [sx,sy] = await at(grid ? 4 : 2);
+    await touch('touchStart',sx,sy);
+    for(const px of [16,40,70,90]) await touch('touchMove',sx-(grid?0:px),sy-(grid?px:0));
+    await touch('touchEnd');
+    await page.waitForFunction(grid=>{
+      const el=document.querySelector('.photo-rack');
+      return (grid?el.scrollTop:el.scrollLeft)>25;
+    },grid);
+    // A second finger during momentum scrolling first stops that scroll.
+    // Begin the long press only after a genuine stationary frame.
+    await rack.evaluate(el=>new Promise(resolve=>{
+      let previous, still=0;
+      const sample=()=>{
+        const position=el.scrollTop+el.scrollLeft;
+        still=position===previous ? still+1 : 0;
+        previous=position;
+        if(still>=3) resolve(); else requestAnimationFrame(sample);
+      };
+      sample();
+    }));
+    assert.equal(await moving.count(),0);
+    assert.equal(await page.evaluate(()=>fixture.saves.length),1);
+    const limit = await rack.evaluate((el,grid)=>{
+      el.scrollTo({top:0,left:0,behavior:'instant'});
+      return grid ? el.scrollHeight-el.clientHeight : el.scrollWidth-el.clientWidth;
+    },grid);
+    await settle(page);
+    const [x,y] = await at(0), view = await rack.boundingBox();
+    assert.equal(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.className,[x,y]),'photo-thumb');
+    const toX = view.x+view.width-4, toY = grid ? view.y+view.height-4 : y;
+    await touch('touchStart',x,y);
+    await moving.waitFor({state:'visible',timeout:1200});
+    await touch('touchMove',x+14,y);
+    await touch('touchMove',toX,toY);
+    await page.waitForFunction(({grid,limit})=>{
+      const el=document.querySelector('.photo-rack');
+      return (grid?el.scrollTop:el.scrollLeft)>=limit-1;
+    },{grid,limit},{timeout:7000});
+    // The transformed tile itself must not grow the scrollable surface.
+    await page.waitForTimeout(240);
+    const metrics = await rack.evaluate((el,grid)=>grid ?
+      [el.scrollTop,el.scrollHeight-el.clientHeight] : [el.scrollLeft,el.scrollWidth-el.clientWidth],grid);
+    for (const value of metrics) assert.ok(Math.abs(value-limit)<=1,'scroll escaped the album: '+value+' vs '+limit);
+    assert.equal(await page.evaluate(()=>fixture.saves.length),1);
+    await touch('touchEnd');
+    await settle(page);
+    assert.equal(await page.evaluate(()=>fixture.ids().at(-1)),'1.png');
+    assert.equal(await page.evaluate(()=>fixture.saves.length),2);
+    assert.equal(await page.locator('.photo-tools').isVisible(),false);
+    assert.equal(await moving.count(),0);
+    await page.close();
+  });
+});
+
 test('narrow and landscape surfaces keep actions inside, respect reduced motion and use compact keyboard mode',async()=>{
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   try {

@@ -19,9 +19,8 @@ window.TaktPhotoComposer = ({
   root.dataset.photoComposer = '';
   const button = (action, symbol = '') => `<button type="button" data-photo-action="${action}">${symbol ? icon(symbol) : ''}</button>`;
   root.innerHTML = `
-    <div class="photo-stage">
+    <div class="photo-stage" hidden>
       <div class="photo-live"></div>
-      <span class="photo-empty" hidden></span>
     </div>
     <div class="photo-panel">
       <div class="photo-head">
@@ -44,12 +43,14 @@ window.TaktPhotoComposer = ({
   const action = key => find(`[data-photo-action="${key}"]`);
   const head = find('.photo-head'), stage = find('.photo-stage'), live = find('.photo-live');
   const rack = find('.photo-rack'), tools = find('.photo-tools'), add = action('add');
+  const summary = find('.photo-count'), summaryIcon = summary.querySelector('use');
   const quality = find('.photo-quality'), select = quality.querySelector('select');
   const cancel = find('[data-cancel-composer-preparation]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = new Map();
   let owner, locale, selected = [], active = '', mode = 'film', preset, progress, frozen, limitError;
   let drag = null, frame = 0, dirtyFrame = 0, suppressClick = false, closed = false;
+  let reviewReturn = null;
   const solo = () => selected.length === 1 && entries.size === 1;
   const current = () => !closed && owner === currentKey();
   const moving = () => !reduced.matches && !document.hidden && typeof root.animate === 'function';
@@ -60,8 +61,8 @@ window.TaktPhotoComposer = ({
     locale = getLocale();
     label(root,tr('Фотографии перед отправкой','Photos to send'));
     label(live,tr('Так будет выглядеть сообщение','Message preview'));
-    label(rack,tr('Нажмите номер для выбора или перетащите его для смены порядка',
-      'Tap a number to select or drag it to reorder'));
+    label(rack,tr('Удерживайте фото и перетащите. Нажатие на номер меняет выбор.',
+      'Hold a photo to move it. Tap its number to change the selection.'));
     label(add,tr('Добавить фото','Add photos'));
     label(select,tr('Качество только для этой отправки','Quality for this send only'));
     label(action('earlier'),tr('Переместить раньше','Move earlier'));
@@ -72,7 +73,6 @@ window.TaktPhotoComposer = ({
     label(action('protect'),tr('Спойлер','Spoiler'));
     label(action('done'),tr('Закрыть действия','Close actions'));
     setText(action('spoiler'),tr('Спойлер','Spoiler'));
-    setText(find('.photo-empty'),tr('Выберите фото по номерам','Tap the circles to select photos'));
     select.replaceChildren();
     for (const [key,name,desc] of [
       ['original',tr('Оригинал','Original'),tr('без сжатия','uncompressed')],
@@ -170,7 +170,7 @@ window.TaktPhotoComposer = ({
       const old = e.url;
       e.source = source; e.job = job; e.full = full;
       e.url = blob ? URL.createObjectURL(blob) : '';
-      for (const target of [thumb,shot]) target.firstElementChild.src = e.url || item.previewUrl;
+      thumb.firstElementChild.src = e.url || item.previewUrl;
       if (old) URL.revokeObjectURL(old);
     }
     shot.classList.toggle('is-pending',!source && !e.source);
@@ -181,12 +181,28 @@ window.TaktPhotoComposer = ({
   };
 
 
-  const drawAlbum = order => {
-    const cells = order.map(item => entries.get(item.id));
+  // The strip and the expanded grid already show the selected order. Only
+  // mount the second image layer when it is the sole visible way to review.
+  const drawAlbum = () => {
+    const single = solo();
+    rack.hidden = single || mode === 'album';
+    stage.hidden = !rack.hidden || mode === 'folded';
+    if (stage.hidden) {
+      if (live.childElementCount) {
+        for (const shot of live.children) shot.firstElementChild.removeAttribute('src');
+        live.replaceChildren();
+      }
+      return;
+    }
+    if (single && stage.parentNode !== root) root.prepend(stage);
+    if (!single && stage.parentNode === root) rack.before(stage);
+    const cells = selected.map(item => entries.get(item.id));
     const sizes = cells.map(e => e.dimensions || {});
     const slots = cells.length ? layout(sizes) : [];
     let inverse = 0, units = 0;
-    cells.forEach(({shot,item},index) => {
+    cells.forEach(({shot,item,thumb},index) => {
+      const src = thumb.firstElementChild.getAttribute('src');
+      if (src && src !== shot.firstElementChild.getAttribute('src')) shot.firstElementChild.src = src;
       const {width,height} = sizes[index];
       const {span,ratio} = slots[index];
       const aspect = cells.length === 1 ? (width && height ? width / height : 1.2) : ratio;
@@ -199,27 +215,30 @@ window.TaktPhotoComposer = ({
       place(live,shot,index);
     });
     live.style.setProperty('--photo-shape',String(inverse ? 1/inverse : 1));
-    live.hidden = !cells.length;
-    find('.photo-empty').hidden = !!cells.length;
     live.classList.toggle('is-single',cells.length === 1);
   };
   const updateHead = () => {
     const count = selected.length;
     const name = tr(count + ' фото', count + (count === 1 ? ' photo' : ' photos'));
-    const folded = mode === 'folded', grid = mode === 'grid';
+    const folded = mode === 'folded', grid = mode === 'grid', review = mode === 'album';
     const single = solo();
     root.classList.toggle('is-solo',single);
     root.dataset.mode = mode;
     const sending = Boolean(progress?.total);
     const step = Math.min(progress?.total || 0,Math.max(progress?.index || 0,1));
-    setText(find('.photo-count strong'),sending ? tr('Подготовка ','Preparing ') + step + '/' + progress.total : name);
+    setText(find('.photo-count strong'),sending ? tr('Подготовка ','Preparing ') + step + '/' + progress.total
+      : review ? tr('Назад','Back') : name);
     const detail = find('.photo-count small');
     const ready = selected.map(item => getPreparation(item)?.result);
     const info = limitError ? tr('Лимит ','Limit ') + limit : count && ready.every(Boolean)
       ? formatSize(ready.reduce((sum,item)=>sum + (item.fileSize || item.file.size),0)) : '';
     setText(detail,sending || !info ? '' : '· ' + info);
-    label(action('fold'), name + ' · ' + (!count ? tr('Закрыть','Close') : folded ? tr('Развернуть','Expand') : tr('Свернуть','Collapse')));
-    action('fold').setAttribute('aria-expanded',String(!folded));
+    const canReview = !folded && !single && !!count;
+    const glyph = review ? 'chevron-left' : canReview ? 'image' : 'chevron-down';
+    if (summaryIcon.getAttribute('href') !== '#icon-' + glyph) summaryIcon.setAttribute('href','#icon-' + glyph);
+    label(summary, name + ' · ' + (!count ? tr('Закрыть','Close') : folded ? tr('Развернуть','Expand') :
+      review ? tr('Назад к выбору фото','Back to selection') : canReview ? tr('Посмотреть альбом','Review album') : tr('Свернуть','Collapse')));
+    summary.setAttribute('aria-expanded',String(canReview ? review : !folded));
     const gridButton = action('grid');
     label(gridButton,grid ? tr('Показать ленту','Show filmstrip') : tr('Развернуть сетку','Expand grid'));
     gridButton.setAttribute('aria-expanded',String(grid));
@@ -239,7 +258,7 @@ window.TaktPhotoComposer = ({
   };
   const updateTools = () => {
     const index = selectedIndex(active);
-    tools.hidden = index === -1 || frozen || mode === 'folded';
+    tools.hidden = index === -1 || frozen || mode === 'folded' || mode === 'album';
     for (const [id,e] of entries) {
       const focus = !tools.hidden && active === id;
       e.tile.classList.toggle('is-active',focus);
@@ -256,7 +275,7 @@ window.TaktPhotoComposer = ({
     if (owner !== key || !current()) return;
     limitError = atLimit;
     for (const entry of entries.values()) loadImage(entry);
-    if (!drag) drawAlbum(selected);
+    if (!drag?.moving) drawAlbum();
     updateHead();
   };
   const queueRefresh = (key, atLimit) => {
@@ -280,7 +299,7 @@ window.TaktPhotoComposer = ({
     if (dirtyFrame) { cancelAnimationFrame(dirtyFrame); dirtyFrame = 0; }
     stopDrag(false);
     for (const e of entries.values()) dispose(e);
-    selected = []; owner = undefined; preset = undefined; active = ''; mode = 'film';
+    selected = []; owner = undefined; preset = undefined; active = ''; mode = 'film'; reviewReturn = null;
     rack.scrollLeft = rack.scrollTop = 0;
   };
   let dropPositions;
@@ -294,7 +313,10 @@ window.TaktPhotoComposer = ({
     selected = state.items;
     const ids = new Set(selected.map(item=>item.id));
     const added = selected.filter(item=>!entries.has(item.id));
-    if (added.length) mode = mode === 'folded' ? 'film' : mode;
+    if (added.length && (mode === 'folded' || mode === 'album')) {
+      mode = reviewReturn?.mode || 'film';
+      reviewReturn = null;
+    }
     if (!ids.has(active) || frozen) active = '';
     for (const [id,e] of entries) {
       if (!ids.has(id) && e.selected) dispose(e);
@@ -326,7 +348,7 @@ window.TaktPhotoComposer = ({
       label(thumb,(e.selected ? tr('Действия с фото ','Photo actions ') + number : tr('Посмотреть фото ','Preview photo ') + (i+1))
         + (item.spoiler ? tr(', спойлер',', spoiler') : ''));
     });
-    if (solo() && mode === 'grid') mode = 'film';
+    if (solo() && (mode === 'grid' || mode === 'album')) mode = 'film';
     refresh(owner,state.limitError);
     updateTools();
     if (!first && added.length) reveal(added[0].id);
@@ -341,14 +363,20 @@ window.TaktPhotoComposer = ({
   const changeMode = next => {
     if (next === mode) return;
     const positions = bounds(), oldTop = head.getBoundingClientRect().top;
+    const previous = mode === 'album' ? reviewReturn : null;
+    reviewReturn = next === 'album' ? {mode, x:rack.scrollLeft, y:rack.scrollTop} : null;
     mode = next;
-    if (mode === 'folded') active = '';
-    updateHead(); updateTools();
-    rack.scrollTop = rack.scrollLeft = 0;
-    reveal(active || selected[0]?.id);
+    if (mode === 'folded' || mode === 'album') active = '';
+    updateHead(); drawAlbum(); updateTools();
+    if (previous?.mode === mode) {
+      rack.scrollTo({left:previous.x,top:previous.y,behavior:'instant'});
+    } else {
+      rack.scrollTop = rack.scrollLeft = stage.scrollTop = 0;
+      if (!rack.hidden) reveal(active || selected[0]?.id);
+    }
     if (mode === 'folded') animate(head,{transform:`translateY(${Math.max(-55,oldTop-head.getBoundingClientRect().top)}px)`});
     else settle(positions);
-    if (mode !== 'folded') animate(live,{transform:'translateY(8px)',opacity:.7});
+    if (mode === 'album' || previous) animate(rack.hidden ? live : rack,{transform:'translateY(8px)',opacity:.65});
   };
   const toggle = e => {
     if (!canEdit()) return;
@@ -393,7 +421,11 @@ window.TaktPhotoComposer = ({
       if (what === 'fold') return changeMode('film');
     }
     if (what === 'grid') return changeMode(mode === 'grid' ? 'film' : 'grid');
-    if (what === 'fold') return mode === 'folded' ? changeMode('film') : fold();
+    if (what === 'fold') {
+      if (mode === 'folded') return changeMode('film');
+      if (mode === 'album') return changeMode(reviewReturn.mode);
+      return !solo() && selected.length ? changeMode('album') : fold();
+    }
     if (!canEdit()) return;
     if (what === 'add') { onPick(); return; }
     const chosen = solo() ? selected[0].id : active;
@@ -414,6 +446,7 @@ window.TaktPhotoComposer = ({
   });
   const back = () => {
     if (drag) stopDrag(false);
+    else if (mode === 'album') changeMode(reviewReturn.mode);
     else if (active) { active = ''; updateTools(); }
     else if (mode === 'grid') changeMode('film');
     else if (mode !== 'folded') fold();
@@ -424,6 +457,7 @@ window.TaktPhotoComposer = ({
   root.addEventListener('keydown',event=>{
     if (event.target === select) return;
     if (event.key === 'Escape' && back()) { event.preventDefault(); event.stopPropagation(); }
+    if (event.target === summary && event.key === 'ArrowDown') { event.preventDefault(); fold(); }
     const tile = event.target.closest('.photo-tile');
     if (tile && event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key)) {
       event.preventDefault();
@@ -432,9 +466,8 @@ window.TaktPhotoComposer = ({
     }
   });
 
-  // Native scrolling stays enabled everywhere except the numbered grip and
-  // the count/handle. During a drag only the proposed order changes. There
-  // is one immutable draft update on release, none on pointercancel.
+  // The numbered grip moves immediately. The rest of the photo is a native
+  // scroll surface until held still. Only a drop can change the draft.
   const drawDrag = (now = performance.now()) => {
     frame = 0;
     const d = drag;
@@ -453,27 +486,33 @@ window.TaktPhotoComposer = ({
     const speed = Math.min(1, Math.max(0,1-Math.min(start,end)/edge));
     const elapsed = d.lastFrame ? Math.max(0,Math.min(32,now-d.lastFrame)) : 16;
     d.lastFrame = now;
-    if (speed) rack[axis] += (start < end ? -1 : 1) * speed * .6 * elapsed;
+    if (speed) rack[axis] = Math.min(d.range,Math.max(0,before + (start < end ? -1 : 1) * speed * .6 * elapsed));
     if (before !== rack[axis]) frame = requestAnimationFrame(drawDrag);
-    // Stable slots cannot jump back under the finger during a FLIP animation.
-    const x = Math.max(view.left+2,Math.min(view.right-2,d.x)) - view.left + rack.scrollLeft;
-    const y = Math.max(view.top+2,Math.min(view.bottom-2,d.y)) - view.top + rack.scrollTop;
-    const target = d.slots.findIndex(s => x >= s.x && x <= s.right && y >= s.y && y <= s.bottom);
+    // Keep layout fixed until drop. Measure once on pickup and translate
+    // just the cells between the old and proposed indices on each crossing.
+    const left = view.left-rack.scrollLeft, top = view.top-rack.scrollTop;
+    const x = Math.max(view.left+2,Math.min(view.right-2,d.x)) - left;
+    const y = Math.max(view.top+2,Math.min(view.bottom-2,d.y)) - top;
+    let target = d.slots.findIndex(s => x >= s.x && x <= s.right && y >= s.y && y <= s.bottom);
+    const last = d.slots[d.slots.length-1];
+    if (target < 0 && grid && y >= last.y && x > last.right) target = d.slots.length-1;
     const from = d.order.findIndex(item=>item.id===d.id);
     if (target >= 0 && target !== from) {
-      const positions = bounds();
       d.order.splice(target,0,...d.order.splice(from,1));
-      for (let i=0;i<d.order.length;i++) {
-        const e = entries.get(d.order[i].id);
-        e.tile.style.order = d.slots[i].order;
+      for (let i=Math.min(from,target);i<=Math.max(from,target);i++) {
+        const id = d.order[i].id, e = entries.get(id);
+        if (id !== d.id) {
+          const initial = d.origins.get(id), to = d.slots[i];
+          e.tile.style.transform = `translate3d(${to.x-initial.x}px,${to.y-initial.y}px,0)`;
+        }
         setText(e.badge,String(i+1));
       }
-      drawAlbum(d.order);
-      settle(positions);
     }
-    // offsetLeft/Top are independent of this element's current transform.
-    const dx = d.x - d.anchorX - view.left - d.tile.offsetLeft + rack.scrollLeft;
-    const dy = d.y - d.anchorY - view.top - d.tile.offsetTop + rack.scrollTop;
+    // Transforms affect scrollable overflow. Bound the lifted cell to the
+    // original content, otherwise holding at the last row grows it forever.
+    const origin = d.origins.get(d.id);
+    const dx = Math.min(d.maxX, Math.max(0,d.x - d.anchorX - left)) - origin.x;
+    const dy = Math.min(d.maxY, Math.max(0,d.y - d.anchorY - top)) - origin.y;
     d.tile.style.transform = `translate3d(${dx}px,${dy}px,0)`;
   };
   const stopDrag = commit => {
@@ -481,7 +520,8 @@ window.TaktPhotoComposer = ({
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     const d = drag;
-    if (commit && d.moving && d.tile) {
+    clearTimeout(d.timer);
+    if (commit && d.moving && d.tile && d.moved) {
       drawDrag();
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
@@ -501,9 +541,9 @@ window.TaktPhotoComposer = ({
       return;
     }
     const positions = bounds();
+    rack.classList.remove('is-sorting');
     d.tile.classList.remove('is-dragging');
-    d.tile.style.transform = '';
-    for (const e of entries.values()) e.tile.style.order = '';
+    for (const e of entries.values()) e.tile.style.transform = '';
     const changed = selected.some((item,i)=>item !== d.order[i]);
     if (commit && changed && canEdit()) {
       dropPositions = positions;
@@ -511,40 +551,72 @@ window.TaktPhotoComposer = ({
       finally { dropPositions = null; }
     }
     selected.forEach((item,i)=>setText(entries.get(item.id).badge,String(i+1)));
-    drawAlbum(selected);
     settle(positions);
   };
+  const beginDrag = d => {
+    if (drag !== d) return;
+    if (!current() || !root.isConnected || document.hidden || (d.tile && (!canEdit() || !d.tile.offsetWidth))) {
+      stopDrag(false); return;
+    }
+    try { root.setPointerCapture(d.pointer); }
+    catch { stopDrag(false); return; }
+    d.moving = true;
+    if (!d.tile) return;
+    const tiles = [...rack.querySelectorAll('.photo-tile')];
+    let width = rack.clientWidth, height = rack.clientHeight;
+    d.origins = new Map();
+    d.slots = tiles.map(tile => {
+      const x = tile.offsetLeft, y = tile.offsetTop, right = x+tile.offsetWidth, bottom = y+tile.offsetHeight;
+      width = Math.max(width,right); height = Math.max(height,bottom);
+      if (!entries.get(tile.dataset.photoId).selected) return null;
+      const slot = {x,y,right,bottom};
+      d.origins.set(tile.dataset.photoId,slot);
+      return slot;
+    }).filter(Boolean);
+    d.maxX = width-d.tile.offsetWidth;
+    d.maxY = height-d.tile.offsetHeight;
+    d.range = mode === 'grid' ? height-rack.clientHeight : width-rack.clientWidth;
+    for (const tile of tiles) animations.get(tile)?.cancel();
+    rack.classList.add('is-sorting');
+    d.tile.classList.add('is-dragging');
+  };
+  // Touch-action can't be changed retroactively after pointerdown. Claim
+  // only moves for a completed hold, leaving normal swipes to the WebView.
+  rack.addEventListener('touchmove',event=>{
+    if (event.touches.length > 1) { stopDrag(false); return; }
+    if (drag?.held && drag.moving && event.cancelable) event.preventDefault();
+  },{passive:false});
+  rack.addEventListener('contextmenu',event=>{
+    if (drag?.held && drag.moving) event.preventDefault();
+  });
   root.addEventListener('pointerdown',event=>{
+    if (drag && !event.isPrimary) { stopDrag(false); return; }
     suppressClick = false;
     if (drag || !event.isPrimary || event.button !== 0 || !current()) return;
-    const tile = event.target.closest('.photo-mark')?.closest('.photo-tile');
+    const tile = event.target.closest('.photo-tile');
     if (tile && (!canEdit() || selected.length < 2 || selectedIndex(tile.dataset.photoId) < 0)) return;
     if (!tile && !event.target.closest('.photo-count,.photo-grip')) return;
     const rect = tile?.getBoundingClientRect();
     drag = {pointer:event.pointerId, tile, id:tile?.dataset.photoId, order:selected.slice(),
       x0:event.clientX,y0:event.clientY,x:event.clientX,y:event.clientY,
       anchorX:rect && event.clientX-rect.x,anchorY:rect && event.clientY-rect.y};
+    if (tile && !event.target.closest('.photo-mark')) {
+      const press = drag;
+      press.held = true;
+      press.timer = setTimeout(()=>beginDrag(press),320);
+    }
   });
   root.addEventListener('pointermove',event=>{
     const d = drag;
     if (!d || event.pointerId !== d.pointer) return;
     d.x = event.clientX; d.y = event.clientY;
     if (!d.moving) {
-      if (Math.hypot(d.x-d.x0,d.y-d.y0)<7) return;
-      d.moving = true;
-      root.setPointerCapture(event.pointerId);
-      if (d.tile) {
-        const tiles = [...rack.querySelectorAll('.photo-tile')];
-        d.slots = tiles.map((tile,index) => {
-          if (!entries.get(tile.dataset.photoId).selected) return null;
-          const x = tile.offsetLeft, y = tile.offsetTop;
-          return {x,y,right:x+tile.offsetWidth,bottom:y+tile.offsetHeight,order:String(index)};
-        }).filter(Boolean);
-        tiles.forEach((tile,i)=>{tile.style.order=String(i);});
-        animations.get(d.tile)?.cancel();
-        d.tile.classList.add('is-dragging');
-      }
+      if (Math.hypot(d.x-d.x0,d.y-d.y0)<8) return;
+      if (d.held) { stopDrag(false); return; }
+      beginDrag(d);
+      if (!d.moving) return;
     }
+    d.moved = true;
     if (!frame) frame = requestAnimationFrame(drawDrag);
   });
   for (const type of ['pointerup','pointercancel','lostpointercapture','pointerleave']) {
@@ -559,7 +631,7 @@ window.TaktPhotoComposer = ({
 
   const captureSendMotion = clientId => {
     if (!clientId || !current() || !selected.length || mode === 'folded' || !moving()) return null;
-    const from = live.getBoundingClientRect(), key = owner;
+    const from = (rack.hidden ? stage : rack).getBoundingClientRect(), key = owner;
     if (!from.width || !from.height) return null;
     // Animate only the newly painted album in its final clipping container.
     // No screenshot, unmasked clone or timer touches the user's photos.

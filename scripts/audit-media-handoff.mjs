@@ -47,7 +47,7 @@ try{
         }
         const input=document.querySelector('[data-file-input]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
       },{count,stem});
-      await page.locator(width < 821 ? '.photo-shot' : '.composer-attachment').nth(count-1).waitFor();
+      await page.locator(width < 821 ? (count === 1 ? '.photo-shot' : '.photo-tile.is-checked') : '.composer-attachment').nth(count-1).waitFor();
       await page.locator('[data-message-input]').fill(withCaption?caption:'');
       await page.evaluate(caption=>{
         window.__handoffFrames=[];window.__handoffRunning=true;let seen=false;
@@ -143,7 +143,26 @@ try{
       const choose = page.waitForEvent('filechooser');
       await page.locator('[data-photo-action=add]').tap();
       await (await choose).setFiles([photo(3)]);
-      await page.locator('.photo-shot').nth(2).waitFor();
+      const picked = page.locator('.photo-tile.is-checked');
+      await picked.nth(2).waitFor();
+      assert.equal(await page.locator('.photo-stage').isVisible(),false);
+      const ids = cells => cells.evaluateAll(list=>list.map(node=>node.dataset.photoId));
+      const [one,two,three] = await ids(picked);
+      const [from,to] = await Promise.all([picked.first().boundingBox(),picked.last().boundingBox()]);
+      const input = await context.newCDPSession(page);
+      const touch = (type,cell) => input.send('Input.dispatchTouchEvent',{
+        type,touchPoints:cell ? [{x:cell.x+16,y:cell.y+cell.height*.68,id:1}] : [],
+      });
+      await touch('touchStart',from);
+      await page.locator('.photo-tile.is-dragging').waitFor({timeout:1800});
+      await touch('touchMove',to);
+      await touch('touchEnd');
+      await input.detach();
+      assert.deepEqual(await ids(picked),[two,three,one]);
+      await page.locator('.photo-count').tap();
+      assert.equal(await page.locator('.photo-rack').isVisible(),false);
+      assert.deepEqual(await ids(page.locator('.photo-shot')),[two,three,one]);
+      await page.locator('.photo-count').tap();
       await page.locator('[data-message-input]').fill(caption);
       await page.locator('.send-button').tap();
       const failed = page.locator('.message-row.is-failed').filter({hasText:caption});
@@ -161,7 +180,7 @@ try{
       assert.deepEqual(sent.map(item=>item.position),[0,1,1,2]);
       assert.ok(sent[1].id && sent[1].id === sent[2].id);
       assert.ok(sent[0].album && sent.every(item=>item.album===sent[0].album));
-      report.scenarios.push({name,partialUploadRetry:true});
+      report.scenarios.push({name,holdToReorder:true,albumReview:true,partialUploadRetry:true});
     }
     await context.close();console.log('Passed',name);
   }
