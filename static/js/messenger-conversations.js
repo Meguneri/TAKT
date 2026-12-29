@@ -86,7 +86,7 @@ window.TaktMessengerConversations = (runtime) => {
     setAvatar, formatTime, calendarDateKey, extractMessageLinks, firstMessageUrl, replyLinkPresentation,
     appendHotsText, hasHotsEmoji, compactMediaPreview, compactMessagePreviewText, messageAttachmentAlbum,
     messageAttachment, providerMedia, previewableAttachmentKind, isGeneratedAlbumBody, messageLinkPreview,
-    attachmentUploadState, canReachServer, messagesById, messageReactions, animateReactionRemoval,
+    attachmentUploadState, canReachServer, messagesById, conversationWindows, messageReactions, animateReactionRemoval,
   });
 
   const syncMessageMap = window.TaktMessageMap({
@@ -154,7 +154,7 @@ window.TaktMessengerConversations = (runtime) => {
 
   const { focusConversationMessage, jumpToReplySource, navigateToSource, navigateToChat,
     isSearchSource, syncHistoryActions, getSourceResultsContext, setSourceResultsContext, clearSearchFocus } = window.TaktMessageNavigation({
-    app, messageArea, motionPreference, releaseConversationEnd, getActiveChatId,
+    app, messageArea, motionPreference, releaseConversationEnd, getActiveChatId, getSessionGeneration, getNavigationEpoch,
     getRenderedChatId, getCachedFocus: (chatId) => conversationCache.get(chatId)?.focus_message_id,
     isNavigating: () => Boolean(navigation.chatNavigationToken), openChat, showToast, tr,
     isPinterestActive: () => runtime.dialogs.isPinterestActive(), closePinterestSpace: () => runtime.dialogs.closePinterestSpace(),

@@ -36,8 +36,8 @@ try {
   const setup = await browser.newContext();
   const auth = await (await setup.request.post(base + '/api/auth/demo')).json();
   const headers = {'X-CSRF-Token': auth.csrf_token};
-  async function send(body, reply_to_id) {
-    const response = await setup.request.post(base + '/api/chats/1/messages', {headers, data: {body, reply_to_id}});
+  async function send(body, reply_to_id, reply_quote) {
+    const response = await setup.request.post(base + '/api/chats/1/messages', {headers, data: {body, reply_to_id, reply_quote}});
     assert.equal(response.status(), 201, await response.text());
     return (await response.json()).message;
   }
@@ -59,6 +59,8 @@ try {
   assert.equal(photoUpload.status(), 201, await photoUpload.text());
   const photo = (await photoUpload.json()).message;
   const photoReply = await send('Фото тоже сохраняет миниатюру', photo.id);
+  const fragment = 'Последняя строка цитаты';
+  const part = !baseline && await send('Речь о последней строке', full.id, fragment);
   if (!baseline) {
     const shared = await (await setup.request.get(base + '/api/chats/1/shared?kind=links')).json();
     assert.ok(!shared.messages.some(message => message.id === dotted.id), 'Plain dotted text must not enter shared links');
@@ -89,29 +91,33 @@ try {
       for (const button of [simple, photoQuote]) {
         if (width > 820) await button.hover();
         const layout = await button.evaluate(el => {
-          const box = getComputedStyle(el), bar = getComputedStyle(el, '::before');
+          const box = getComputedStyle(el);
+          const author = el.querySelector('.message-quote-author').getBoundingClientRect();
+          const portrait = el.querySelector('.message-quote-avatar').getBoundingClientRect();
           const bounds = el.getBoundingClientRect();
           const text = el.querySelector('.message-quote-text').getBoundingClientRect();
           const preview = el.querySelector('.message-quote-preview')?.getBoundingClientRect();
           return {
             // The mobile entrance animation briefly scales the whole conversation.
-            height: el.offsetHeight, rounded: parseFloat(box.borderTopLeftRadius),
-            stripe: parseFloat(bar.borderInlineStartWidth), inset: parseFloat(bar.top),
+            height: el.offsetHeight, name: author.width, portrait: portrait.width,
+            topGap: text.top - author.bottom, avatarGap: author.left - portrait.right,
             title: el.title, shadow: box.boxShadow, textInset: text.left - bounds.left,
-            preview: preview && {size: preview.width, gap: text.left - preview.right},
+            preview: preview && {size: preview.width, gap: preview.left - text.right, right: bounds.right - preview.right},
             width: el.offsetWidth, bubbleWidth: el.closest('.message-bubble').clientWidth,
           };
         });
         const details = JSON.stringify({name, layout});
         assert.equal(layout.title, '', details);
         assert.equal(layout.shadow, 'none', details);
-        assert.ok(layout.rounded >= 9 && layout.stripe === 3 && layout.inset >= 4, details);
-        assert.ok(layout.textInset >= 12 && layout.height >= (width <= 820 ? 44 : 36), details);
+        assert.ok(layout.name >= 12 && layout.portrait >= 16 && layout.avatarGap >= 3, details);
+        assert.ok(layout.textInset >= 9 && layout.topGap >= 0 && layout.height >= 44, details);
+        assert.ok(Math.abs(layout.bubbleWidth - layout.width) <= 2, details);
         if (button === photoQuote) {
-          assert.ok(layout.preview.size >= 24 && layout.preview.size <= 30, details);
-          assert.ok(layout.preview.gap >= 6 && layout.preview.gap <= 10, details);
-          assert.ok(layout.height <= 44, details);
-          assert.ok(layout.width + 40 < layout.bubbleWidth, details);
+          assert.ok(layout.preview.size >= 45 && layout.preview.size <= 150, details);
+          // Adjacent edges transformed by the entrance animation can differ
+          // by floating-point noise. Even 1/64 CSS px of overlap still fails.
+          assert.ok(layout.preview.gap >= -0.01 && Math.abs(layout.preview.right) <= 2, details);
+          assert.ok(layout.height <= 78, details);
         }
       }
     }
@@ -147,6 +153,12 @@ try {
     });
     assert.ok(visible, 'Quote tap must navigate to the original');
     assert.equal(await row(link.id).locator('.message-body').textContent(), url, 'Original URL must remain untouched');
+    const backToReply = page.locator('[data-history-return-reply]');
+    if (!baseline) {
+      await backToReply.click({timeout: 3000});
+      assert.ok(await row(linkReply.id).evaluate(el => el.classList.contains('is-reply-focus')), 'Return must reach the exact reply');
+      assert.equal(await backToReply.count(), 0);
+    }
     await quote.scrollIntoViewIfNeeded();
     await quote.focus();
     await page.keyboard.press('Enter');
@@ -156,6 +168,19 @@ try {
       return r.bottom > parent.top && r.top < parent.bottom;
     }), 'Keyboard navigation must reach the original');
     if (!baseline) {
+      assert.ok(await backToReply.evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Enter');
+      assert.ok(await quote.evaluate(el => document.activeElement === el));
+      assert.equal(await backToReply.count(), 0);
+      const excerpt = row(part.id).locator('.message-quote.is-fragment');
+      assert.equal(await excerpt.locator('.message-quote-text').textContent(), fragment);
+      assert.equal(await row(part.id).locator('.message-quote-wrap button').count(), 1);
+      await excerpt.click();
+      assert.equal(await page.evaluate(() => CSS.highlights.get('takt-reply')?.values().next().value?.toString()), fragment);
+      assert.equal(await row(full.id).locator('.message-body').textContent(), fullText);
+      await backToReply.click({timeout: 3000});
+      assert.ok(await row(part.id).evaluate(el => el.classList.contains('is-reply-focus')));
+      assert.ok(await page.evaluate(() => !CSS.highlights.has('takt-reply')));
       await page.evaluate(() => {
         const targets = [...document.querySelectorAll('body *')].filter(el =>
           [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));

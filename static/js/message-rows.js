@@ -6,7 +6,7 @@ window.TaktMessageRows = ({
   extractMessageLinks, firstMessageUrl, replyLinkPresentation, appendHotsText, hasHotsEmoji,
   compactMediaPreview, compactMessagePreviewText, messageAttachmentAlbum, messageAttachment, providerMedia,
   previewableAttachmentKind, isGeneratedAlbumBody, messageLinkPreview, attachmentUploadState, canReachServer,
-  messagesById, messageReactions, animateReactionRemoval,
+  messagesById, conversationWindows, messageReactions, animateReactionRemoval,
 }) => {
   const attachmentContentSignature = (attachment) => {
     if (!attachment) return attachment;
@@ -98,6 +98,42 @@ window.TaktMessageRows = ({
     return { article, previewBody: body.slice(0, boundary) };
   };
 
+  // The reply payload has a display name, not an identity. Only a matching
+  // original from this conversation may supply a portrait or a "You" label.
+  const replySource = message => {
+    const id = Number(message.reply?.id), chatId = Number(message.chat_id);
+    if (!chatId || !(id > 0) || id <= Number(getMessageChat(chatId)?.history_after || 0)) return null;
+    let original = messagesById?.get(String(id));
+    if (!original) {
+      // A source may be outside the mounted rows. Search the ordered local
+      // history without indexing a whole conversation or requesting old pages.
+      const items = conversationWindows?.get(chatId)?.messages;
+      let lo = 0, hi = items?.length || 0;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const key = Number(items[mid].id);
+        if (key === id) { original = items[mid]; break; }
+        if (key < id) lo = mid + 1;
+        else hi = mid;
+      }
+    }
+    if (!original || Number(original.chat_id) !== chatId || Number(original.id) !== id ||
+        original.deleted || original.deleted_at || original.failed || original.pending || original.provisional) return null;
+    return original;
+  };
+
+  const replyIdentity = message => {
+    const source = replySource(message);
+    return source && [source.sender_id, source.mine, source.avatar];
+  };
+
+  const authorTone = (name, mine) => {
+    if (mine) return 'mint';
+    let tone = 0;
+    for (const c of name) tone = (tone * 31 + c.codePointAt(0)) >>> 0;
+    return ['peach', 'lilac', 'sky'][tone % 3];
+  };
+
   const messageSignature = (message) => JSON.stringify({
     id: message.id, body: message.body, kind: message.kind, mine: message.mine,
     sender_id: message.sender_id, sender: message.sender, avatar: message.avatar,
@@ -113,6 +149,7 @@ window.TaktMessageRows = ({
     } : null,
     // POST and history serialize the same quote fields in different orders.
     reply: message.reply && Object.keys(message.reply).sort().map(key => [key, message.reply[key]]),
+    replyIdentity: message.reply && replyIdentity(message),
     forward: message.forward, transcript: message.transcript,
   });
 
@@ -354,7 +391,8 @@ window.TaktMessageRows = ({
     row.classList.toggle('is-dialogue', dialogue);
     const bubble = make('div', 'message-bubble');
     if (showIdentity && dialogue) row.setAttribute('aria-label', senderName);
-    if (showIdentity && chatKind !== 'direct') {
+    let answerAuthor;
+    if ((showIdentity || message.reply) && chatKind !== 'direct') {
       const author = make(message.mine ? 'div' : 'button', `message-author${message.mine ? ' is-mine' : ''}`);
       if (!message.mine) {
         author.type = 'button'; author.dataset.action = 'open-peer-profile'; author.dataset.profileMessageId = message.id;
@@ -362,7 +400,10 @@ window.TaktMessageRows = ({
       }
       author.append(make('strong', '', senderName));
       author.title = senderName;
-      content.append(author);
+      if (message.reply) {
+        author.dataset.authorTone = authorTone(senderName, message.mine);
+        answerAuthor = author;
+      } else content.append(author);
     }
     const bubbleStack = make('div', 'message-bubble-stack');
     if (message.forward) {
@@ -386,23 +427,24 @@ window.TaktMessageRows = ({
       const quoteWrap = make('div', 'message-quote-wrap');
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
-      const replySender = message.reply.sender || tr('Сообщение', 'Message');
-      const replyBody = message.reply.body;
+      const source = replySource(message);
+      const replySender = source?.mine ? tr('Вы', 'You') : (message.reply.sender || tr('Сообщение', 'Message'));
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
       const quoteCopy = make('span', 'message-quote-copy');
-      const quoteText = message.reply.quote ? compactMessagePreviewText({body: message.reply.quote}) : compactMessagePreviewText({ ...message.reply, body: replyBody });
+      const quoteText = message.reply.quote ? compactMessagePreviewText({body: message.reply.quote}) : compactMessagePreviewText(message.reply);
       const quoteHeading = make('strong', 'message-quote-heading');
-      const quoteAuthor = make('span', 'message-quote-author', replySender);
-      if (!dialogue) quoteAuthor.title = replySender;
-      if (quotePreview) {
-        quote.append(quotePreview);
-      } else {
+      const portrait = make('span', 'message-quote-avatar');
+      portrait.setAttribute('aria-hidden', 'true');
+      setAvatar(portrait, source?.avatar || '', source?.sender || message.reply.sender || '?', source?.sender_id);
+      quoteHeading.append(portrait, make('span', 'message-quote-author', replySender));
+      quoteWrap.dataset.authorTone = authorTone(replySender, source?.mine);
+      if (message.reply.quote) quote.classList.add('is-fragment');
+      if (quotePreview) quote.append(quotePreview);
+      else if (!message.reply.quote) {
         const quoteIcon = make('span', 'message-quote-icon');
-        quoteIcon.innerHTML = iconMarkup('reply');
         quoteIcon.setAttribute('aria-hidden', 'true');
-        quoteHeading.append(quoteIcon);
+        quote.append(quoteIcon);
       }
-      quoteHeading.append(quoteAuthor);
       const quoteContent = make('span', 'message-quote-text'); appendHotsText(quoteContent, quoteText);
       const quoteLink = message.reply.quote ? null : replyLinkPresentation(message.reply);
       if (quoteLink) {
@@ -417,6 +459,7 @@ window.TaktMessageRows = ({
       quote.append(quoteCopy);
       quoteWrap.append(quote);
       bubble.append(quoteWrap);
+      if (answerAuthor) bubble.append(answerAuthor);
     }
     const attachment = messageAttachmentAlbum(message) || messageAttachment(message);
     if (attachment) {

@@ -120,11 +120,8 @@ html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap 
 html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap .message-quote {
   background:transparent; color:var(--dialogue-ink); box-shadow:none;
 }
-html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap .message-quote::before {
-  border-inline-start-color:var(--reply-accent);
-}
 html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap .message-quote strong {
-  color:var(--reply-accent); font-size:12px;
+  color:var(--author-ink,var(--reply-accent));font-size:13px;
 }
 .message-quote-wrap .message-quote-copy > .message-quote-text, .appearance-example q {
   color:color-mix(in srgb,var(--reply-accent) 38%,var(--dialogue-ink));
@@ -140,21 +137,47 @@ html[data-theme] .message-area .message-row .message-bubble .message-quote-wrap 
   background-color:color-mix(in srgb,var(--reply-accent) 10%,transparent);
 }
 
-/* The photo replaces the reply glyph. Keep the author accessible in direct
-   chats and visible in groups and on link cards. */
-.message-area .message-row.is-dialogue .message-quote:not(.is-link-quote) {
-  min-height:36px; padding-block:4px;
+/* A portrait and a readable name always identify the source. Only the
+   accent follows that person. The quote fill still belongs to the reply. */
+html[data-theme="dark"]:not([data-custom-theme]) [data-author-tone="mint"] {--author-ink:#91f2e2}
+html[data-theme="dark"]:not([data-custom-theme]) [data-author-tone="peach"] {--author-ink:#ffc09e}
+html[data-theme="dark"]:not([data-custom-theme]) [data-author-tone="sky"] {--author-ink:#b9ddff}
+html[data-theme="dark"]:not([data-custom-theme]) [data-author-tone="lilac"] {--author-ink:#e1caff}
+html[data-theme="light"] [data-author-tone="mint"] {--author-ink:#004442}
+html[data-theme="light"] [data-author-tone="peach"] {--author-ink:#6a2407}
+html[data-theme="light"] [data-author-tone="sky"] {--author-ink:#143565}
+html[data-theme="light"] [data-author-tone="lilac"] {--author-ink:#4e2078}
+
+/* The quote is the top of a text bubble. Preserve the existing safe
+   insets on media, sticker, forwarded and edited messages. */
+html .message-area .message-row:not(.has-media,.is-editing,.is-hero-sticker) .message-bubble:has(> .message-quote-wrap:first-child) {
+  --frame-pad:13px; padding-inline:var(--frame-pad);padding-top:0;
 }
-.is-dialogue .message-quote:not(.is-link-quote) .message-quote-copy {
-  grid-template-columns:auto minmax(0,1fr); gap:0; align-items:start;
+.message-bubble > .message-quote-wrap:first-child {
+  margin-inline:calc(-1 * var(--frame-pad,0px));
+  border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;
 }
-.is-dialogue .message-quote:not(.is-link-quote) .message-quote-icon {margin:2px 7px 0 0}
-.is-dialogue .message-quote:not(.is-link-quote) .message-quote-author {
-  position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden;
+.message-bubble > .message-quote-wrap + .message-author {
+  display:block;margin:0 0 3px;padding:0;min-height:0;background:none;
+  color:color-mix(in srgb,var(--author-ink,currentColor) 45%,var(--dialogue-ink));
+  font-size:13px;line-height:1.45;font-weight:650;
 }
-.is-dialogue .message-quote:not(.is-link-quote) .message-quote-text {font-weight:500}
-@media (max-width:820px), (pointer:coarse) {
-  .message-area .message-row.is-dialogue .message-quote:not(.is-link-quote) {min-height:44px}
+.message-bubble > .message-quote-wrap + button.message-author {min-height:24px}
+.message-quote:has(.message-quote-preview) {padding-inline-end:108px}
+.message-quote .message-quote-preview {
+  position:absolute;right:0;top:0;width:min(108px,40%);height:100%;max-height:100px;
+  border-radius:0;pointer-events:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 55%);
+  mask-image:linear-gradient(90deg,transparent,#000 55%);
+}
+.message-quote-preview:is(.is-file,.is-spoiler-preview) {font-size:20px;color:var(--reply-accent);background:none}
+.message-quote-preview .ui-icon {width:24px;height:24px}
+@media (max-width:820px),(pointer:coarse) and (max-height:520px) {
+  html .message-area .message-row:not(.has-media,.is-editing,.is-hero-sticker) .message-bubble:has(> .message-quote-wrap:first-child) {--frame-pad:11px}
+  .message-quote {padding:8px 42px 12px 11px}
+  .message-quote-icon {right:11px;font-size:43px}
+  .message-quote:has(.message-quote-preview) {padding-inline-end:76px}
+  .message-quote .message-quote-preview {width:min(76px,40%)}
 }
 
 /* Metadata stays readable on dark outgoing cards as well as on light tints. */

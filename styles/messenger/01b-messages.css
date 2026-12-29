@@ -2,6 +2,7 @@
 .outgoing .message-bubble { color: #1c3467; border-color: #d7e1fa; background: rgba(233,240,255,.78); }
 .message-bubble p { margin: 0; font-size: 13px; line-height: 1.55; }
 .message-body { min-width: 0; overflow-wrap: anywhere; word-break: normal; white-space: pre-wrap; }
+.message-body::highlight(takt-reply), .message-body *::highlight(takt-reply) { color:#271f14; background-color:#ffe0a2; }
 .message-body::selection, .message-body *::selection, .message-quote-copy::selection, .message-quote-copy *::selection { color: #fff; background: color-mix(in srgb, var(--primary) 78%, #3357bf); }
 .message-link { overflow-wrap: anywhere; word-break: break-word; touch-action: manipulation; }
 .message-link { color: color-mix(in srgb, currentColor 72%, var(--primary)); font-weight: 650; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
@@ -50,24 +51,45 @@
 .message-row.is-editing .message-bubble { min-width: 0; }
 .message-row.is-editing .message-quick-actions, .message-row.is-editing .message-link-preview { display: none; }
 /* Reply context is subordinate to the message: a rail, author and source. */
-.message-quote-wrap { width: fit-content; max-width: 100%; min-width: min(76px, 100%); margin-bottom: 6px; border-radius: 10px; }
+/* Кадр. Let the actual bubble show through the curved edge. This also
+   works with a custom gradient or a translucent bubble over a wallpaper. */
+.message-quote-wrap, .appearance-example q {
+  --frame-cut: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 22'%3E%3Cpath d='M0 22C35 22 66 3 100 3V22Z'/%3E%3C/svg%3E") bottom right / 100px 22px no-repeat;
+  position:relative; border-radius:11px; overflow:hidden;
+  -webkit-mask:linear-gradient(#000 0 0), var(--frame-cut);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) exclude, var(--frame-cut);
+}
+.message-quote-wrap {min-width:min(120px,100%);margin-block-end:7px}
+.message-quote-wrap::after, .appearance-example q::after {
+  content:""; position:absolute; pointer-events:none; right:0; bottom:0; width:100px; height:22px;
+  background:linear-gradient(90deg,transparent,var(--author-ink,var(--reply-accent)) 60%);
+  clip-path:path("M0 21 C35 21 66 0 100 0 V4 C66 4 35 24 0 24Z");
+}
 .message-quote {
-  position: relative; display: flex; align-items: center; gap: 8px;
-  width: 100%; min-width: 0; min-height: 44px; margin: 0;
-  padding: 5px 10px; padding-inline-start: 16px; border: 0; border-radius: inherit;
-  color: inherit; background: transparent; box-shadow: none;
-  text-align: start; font-weight: 400; cursor: pointer; transition: background-color var(--motion-ui) ease;
+  position:relative; display:block; width:100%; min-width:0; min-height:44px; margin:0;
+  padding:8px 51px 12px 13px; border:0; border-radius:inherit;
+  color:inherit; background:transparent; box-shadow:none; text-align:start;
+  font-weight:400; cursor:pointer; transition:background-color var(--motion-ui) ease;
 }
-.message-quote::before, .appearance-example q::before {
-  content: ""; position: absolute; inset-block: 6px; inset-inline-start: 6px;
-  border-radius: 3px; border-inline-start: 3px solid var(--reply-accent); pointer-events: none;
+.message-quote:focus-visible {outline:2px solid var(--reply-accent);outline-offset:-3px}
+.message-quote-icon {
+  position:absolute; right:14px; top:8px; color:var(--author-ink,var(--reply-accent));
+  font:bold 48px/1 Georgia,serif; opacity:.33; pointer-events:none;
 }
-.message-quote:focus-visible { outline: 2px solid var(--reply-accent); outline-offset: 2px; }
-.message-quote-icon { display: inline-grid; place-items: center; flex: 0 0 14px; width: 14px; height: 14px; }
-.message-quote-icon .ui-icon { width: 14px; height: 14px; stroke-width: 2; }
-.message-quote-copy { display: grid; flex: 1; min-width: 0; gap: 1px; }
-.message-quote strong { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--blue-dark); font-size: 11px; font-weight: 650; line-height: 1.35; }
-.message-quote-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-quote-icon::before {content:"”"}
+.message-quote.is-fragment {padding-inline-end:16px;padding-bottom:20px}
+.message-quote.is-fragment .message-quote-text::before {content:"«"}
+.message-quote.is-fragment .message-quote-text::after {content:"»"}
+.message-quote-copy {display:grid;min-width:0;gap:3px}
+.message-quote strong {display:flex;align-items:center;gap:7px;min-width:0;font-weight:650;line-height:1.3}
+.message-quote-avatar {
+  display:grid;place-items:center;flex:none;width:20px;height:20px;overflow:hidden;border-radius:42%;
+  color:inherit;background:color-mix(in srgb,currentColor 13%,transparent);
+  font-size:10px;line-height:1;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent);
+}
+.message-quote-avatar img {display:block;width:100%;height:100%;object-fit:cover}
+.message-quote-author {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .message-quote-copy > span { max-width: min(360px, 60vw); color: color-mix(in srgb, currentColor 88%, transparent); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .message-quote-copy > .message-quote-link { display: grid; gap: 2px; width: 100%; white-space: normal; }
 .message-quote-link-host { font-weight: 650; font-size: .94em; overflow-wrap: anywhere; }
@@ -76,7 +98,6 @@
 .compact-media-preview img, .compact-media-preview video { width: 100%; height: 100%; object-fit: cover; }
 .compact-media-preview .ui-icon { width: 52%; height: 52%; }
 .compact-media-play { position: absolute; inset: 50% auto auto 50%; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 6px solid rgba(255,255,255,.94); filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); transform: translate(-42%, -50%); }
-.message-quote-preview { width: 28px; height: 28px; border-radius: 6px; }
 .message-quote.is-loading { cursor: wait; opacity: .78; }
 .message-meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 5px; color: #95a1b3; font-size: 9px; }
 .message-meta button { border: 0; color: inherit; background: transparent; cursor: pointer; }

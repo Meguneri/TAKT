@@ -55,6 +55,10 @@ test('dialogues keep portraits on the first message of each run, with one access
         {...entries[3],id:6,body:'После паузы',created_at:'2026-12-01T12:07:00Z'}]);
       window.dropFirst=()=>window.refresh(entries.slice(1));
       window.group=()=>renderMessages({chat:{id:7,kind:'group'},messages:entries},false,true);
+      window.fragment=()=>renderMessages({chat:{id:7,kind:'group'},messages:[...entries,
+        {...entries[3],id:5,reply:{id:1,sender:entries[0].sender,quote:'рив',body:'Привет'}},
+        {...entries[3],id:6,reply:{id:100,sender:'Роман Лисов',body:'Встреча'}},
+      ]},false,true);
       window.refresh();
     });
     const ids = selector=>page.locator(selector).evaluateAll(nodes=>nodes.map(n=>n.closest('article').dataset.messageId));
@@ -67,7 +71,14 @@ test('dialogues keep portraits on the first message of each run, with one access
     assert.equal(await page.locator('.message-quote-wrap button').count(),1);
     assert.equal(await page.locator('.message-quote').getAttribute('data-action'),'jump-reply');
     assert.equal(await page.locator('.message-quote').getAttribute('data-reply-id'),'1');
-    assert.equal(await page.locator('.message-quote-author').evaluate(e=>e.offsetWidth),1);
+    assert.ok(await quote.locator('.message-quote-author').evaluate(e=>e.offsetWidth>40 && !e.closest('[hidden]')));
+    assert.equal(await quote.locator('.message-quote-avatar').textContent(),'А');
+    assert.equal(await quote.locator('.message-quote-avatar').getAttribute('data-avatar-expected-user-id'),'2');
+    assert.ok(await quote.evaluate(el=>{
+      const name=el.querySelector('.message-quote-author').getBoundingClientRect();
+      const text=el.querySelector('.message-quote-text').getBoundingClientRect();
+      return text.top>=name.bottom-1 && el.clientWidth>=el.scrollWidth-1;
+    }));
     assert.deepEqual(await page.locator('.is-dialogue.has-identity').evaluateAll(rows=>rows.map(r=>r.getAttribute('aria-label'))),['🌾 Алиса 🌱','Вы']);
     const expectPortraits=async (...messages)=>{
       assert.deepEqual(await ids('.message-author-avatar'),messages);
@@ -128,6 +139,19 @@ test('dialogues keep portraits on the first message of each run, with one access
     assert.deepEqual(await ids('.message-author:visible'),['1','3']);
     assert.deepEqual(await ids('.message-author-avatar:visible'),mobile ? [] : ['1','3']);
     await checkEdges(mobile);
+    const nameInReply=page.locator('[data-message-id="3"] .message-bubble > .message-quote-wrap + .message-author');
+    assert.equal(await nameInReply.textContent(),'Вы');
+    await page.evaluate(()=>window.fragment());
+    const fragment=page.locator('[data-message-id="5"]');
+    assert.equal(await fragment.locator('.message-quote-text').textContent(),'рив');
+    assert.equal(await fragment.locator('.message-quote-wrap button').count(),1);
+    assert.equal(await fragment.locator('.message-quote-wrap [aria-expanded]').count(),0);
+    assert.equal(await fragment.locator('.message-author').textContent(),'Вы');
+    const old=page.locator('[data-message-id="6"] .message-quote-avatar');
+    assert.equal(await old.textContent(),'РЛ');
+    assert.equal(await old.getAttribute('data-avatar-expected-user-id'),null);
+    await checkEdges(mobile);
+    await page.evaluate(()=>window.group());
     if (width===390) {
       await page.setViewportSize({width:915,height:412});
       await checkEdges(true);

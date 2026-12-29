@@ -50,7 +50,7 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
   const page = await browser.newPage({viewport:{width:1280, height:760}, reducedMotion:'reduce'});
   await page.setContent(`<!doctype html><style>${css}
     * {transition:none!important; animation:none!important}
-    #sample {position:fixed;inset:0 auto auto 0;display:grid;grid-template-columns:repeat(7,24px);z-index:99999}
+    #sample {position:fixed;inset:0 auto auto 0;display:grid;grid-template-columns:repeat(11,24px);z-index:99999}
     #sample i {display:block;width:24px;height:1px}
     </style><main class="messenger-app"><section class="message-area">
     <div class="message-row is-dialogue"><div class="message-bubble">
@@ -83,10 +83,16 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
           const bubble=pick('.message-bubble'), quote=pick('.message-quote-wrap');
           const shade=quote.backgroundColor, source=pick('.message-quote-text').color;
           const heading=pick('.message-quote strong').color;
+          const frame=row.querySelector('.message-quote-wrap');
+          const authors=['mint','peach','sky','lilac'].map(tone=>{
+            frame.dataset.authorTone=tone;
+            return pick('.message-quote strong').color;
+          });
+          delete frame.dataset.authorTone;
           const base=pick('html').getPropertyValue(personal[theme]?'--wallpaper-surface':'--surface-solid').trim();
           const parent=document.createElement('div');
           parent.style.cssText='display:contents';
-          for(const [index,paint] of [bubble.background,shade,source,heading,pick('.message-meta time').color,pick('.message-receipt').color,bubble.color].entries()) {
+          for(const [index,paint] of [bubble.background,shade,source,heading,pick('.message-meta time').color,pick('.message-receipt').color,bubble.color,...authors].entries()) {
             const tile=document.createElement('i');
             tile.style.background=paint;
             const layer=document.createElement('div');
@@ -111,14 +117,14 @@ test('quote contrast follows the owner of the reply in every theme and outgoing 
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(image,0,0);
     return Array.from({length:image.height},(_,y) =>
-      [12,36,60,84,108,132,156].map(x=>Array.from(ctx.getImageData(x,y,1,1).data).slice(0,3)));
+      Array.from({length:11},(_,x)=>Array.from(ctx.getImageData(x*24+12,y,1,1).data).slice(0,3)));
   },pixels.toString('base64'));
   assert.equal(rows.length,keys.length);
   const measurements=keys.map(([theme,color,side],index)=>{
-    const [card,shade,source,heading,stamp,status,body]=rows[index];
+    const [card,shade,source,heading,stamp,status,body,...authors]=rows[index];
     return {theme,color,side,card,shade,source,heading,
       body:contrast(body,card),time:contrast(stamp,card),read:side==='outgoing'?contrast(status,card):21,
-      text:Math.min(contrast(source,shade),contrast(heading,shade)),panel:contrast(card,shade)};
+      text:Math.min(contrast(source,shade),contrast(heading,shade),...authors.map(ink=>contrast(ink,shade))),panel:contrast(card,shade)};
   });
   const min = key => measurements.reduce((a,b)=>a[key]<b[key]?a:b);
   t.diagnostic('Min text '+min('text').text.toFixed(2)+' · min panel '+min('panel').panel.toFixed(2)+' · time '+min('time').time.toFixed(2)+' · read '+min('read').read.toFixed(2)+' · '+measurements.length+' cases');
