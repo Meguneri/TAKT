@@ -166,7 +166,12 @@ test('mobile photos use the sent layout, reversible selection, order, per-album 
     await summary.press('Escape');
     assert.equal(await action(p,'grid').getAttribute('aria-expanded'),'true');
     assert.equal(await p.locator('.photo-stage').isVisible(),false);
-    await p.locator('.photo-quality select').selectOption('original');
+    assert.equal(await p.locator('.photo-quality select').count(),0);
+    const hd=p.getByRole('radio',{name:/^HD/}),sd=p.getByRole('radio',{name:/^SD/});
+    assert.equal(await sd.getAttribute('aria-checked'),'true');
+    await hd.tap();
+    assert.equal(await hd.getAttribute('aria-checked'),'true');
+    assert.equal(await p.locator('.photo-quality').evaluate(el=>el.getAnimations({subtree:true}).length),0);
     await action(p,'add').tap();
     assert.equal(await p.evaluate(()=>fixture.picks()),1);
     await p.evaluate(()=>fixture.add(4));
@@ -177,11 +182,46 @@ test('mobile photos use the sent layout, reversible selection, order, per-album 
     assert.deepEqual(snapshot,['album','Подпись',[['3.png',false,false],['1.png',true,false],['2.png',false,false],['4.png',false,false]]]);
     await p.evaluate(()=>fixture.pending(true));
     assert.equal(await number(p,1).isDisabled(),true);
+    assert.ok(await sd.isDisabled());
     await p.evaluate(()=>{fixture.pending(false);fixture.a.clearComposerAttachments();});
     assert.equal(await p.evaluate(()=>fixture.active.size),0);
     assert.equal(await p.locator('[data-composer-attachments]').isVisible(),false);
     await p.close();
   } finally {await browser.close();}
+});
+
+test('mobile SD and HD apply only to this album, animate in place and preserve saved compression settings', async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const p=await fixture(browser,320,568);
+  const sd=p.getByRole('radio',{name:/^SD/}),hd=p.getByRole('radio',{name:/^HD/});
+  await p.evaluate(()=>fixture.add(1));
+  await settle(p);
+  const size=await p.locator('.photo-quality').boundingBox();
+  assert.ok(size.width>=88 && size.height>=44);
+  const transition=await p.locator('.photo-quality').evaluate(el=>{
+    el.querySelector('[data-quality=hd]').click();
+    return el.getAnimations({subtree:true}).some(a=>a.transitionProperty==='transform');
+  });
+  assert.ok(transition,'the indicator should slide between positions');
+  assert.equal(await hd.getAttribute('aria-checked'),'true');
+  await settle(p);
+  assert.deepEqual(await p.locator('.photo-quality').boundingBox(),size);
+  await hd.press('ArrowLeft');
+  assert.equal(await sd.getAttribute('aria-checked'),'true');
+  await p.evaluate(()=>fixture.add(2));
+  const settings=()=>p.evaluate(()=>fixture.deps.composerDraftAttachments().map(a=>a.compression));
+  assert.deepEqual(await settings(),['balanced','balanced']);
+  await sd.press('ArrowRight');
+  assert.deepEqual(await settings(),[false,false]);
+  await p.evaluate(()=>{fixture.other();fixture.add(3);});
+  assert.equal(await sd.getAttribute('aria-checked'),'true');
+  await p.evaluate(()=>fixture.other());
+  assert.equal(await hd.getAttribute('aria-checked'),'true');
+  await p.evaluate(()=>fixture.add(4));
+  assert.deepEqual(await settings(),[false,false,false]);
+  assert.equal(await p.evaluate(()=>fixture.deps.getCompression()),'balanced');
+  await p.close();
 });
 
 test('send motion starts inside the visible photo or strip without zooming past the final bubble',async t=>{

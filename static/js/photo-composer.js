@@ -28,7 +28,10 @@ window.TaktPhotoComposer = ({
         <button type="button" class="photo-count" data-photo-action="fold">
           <strong></strong>${icon('chevron-down')}<small></small>
         </button>
-        <label class="photo-quality"><span></span>${icon('chevron-down')}<select></select></label>
+        <div class="photo-quality" role="radiogroup">
+          <button type="button" role="radio" data-quality="sd">SD</button>
+          <button type="button" role="radio" data-quality="hd">HD</button>
+        </div>
         ${button('protect','shield')}${button('discard','trash')}
         ${button('add','plus')}${button('grid', 'grid')}
         <button type="button" data-cancel-composer-preparation hidden></button>
@@ -44,7 +47,8 @@ window.TaktPhotoComposer = ({
   const head = find('.photo-head'), stage = find('.photo-stage'), live = find('.photo-live');
   const rack = find('.photo-rack'), tools = find('.photo-tools'), add = action('add');
   const summary = find('.photo-count'), summaryIcon = summary.querySelector('use');
-  const quality = find('.photo-quality'), select = quality.querySelector('select');
+  const quality = find('.photo-quality'), levels = quality.querySelectorAll('[data-quality]');
+  const qualityKey = compression => compression === false ? 'hd' : 'sd';
   const cancel = find('[data-cancel-composer-preparation]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = new Map();
@@ -64,7 +68,9 @@ window.TaktPhotoComposer = ({
     label(rack,tr('Удерживайте фото и перетащите. Нажатие на номер меняет выбор.',
       'Hold a photo to move it. Tap its number to change the selection.'));
     label(add,tr('Добавить фото','Add photos'));
-    label(select,tr('Качество только для этой отправки','Quality for this send only'));
+    label(quality,tr('Качество только для этой отправки','Quality for this send only'));
+    label(levels[0],tr('SD · Сжатие по настройкам','SD · Use saved compression'));
+    label(levels[1],tr('HD · Оригиналы без сжатия','HD · Uncompressed originals'));
     label(action('earlier'),tr('Переместить раньше','Move earlier'));
     label(action('later'),tr('Переместить позже','Move later'));
     label(action('view'),tr('Открыть фото','Open photo'));
@@ -73,20 +79,6 @@ window.TaktPhotoComposer = ({
     label(action('protect'),tr('Спойлер','Spoiler'));
     label(action('done'),tr('Закрыть действия','Close actions'));
     setText(action('spoiler'),tr('Спойлер','Spoiler'));
-    select.replaceChildren();
-    for (const [key,name,desc] of [
-      ['original',tr('Оригинал','Original'),tr('без сжатия','uncompressed')],
-      ['detail',tr('Детали','Detail'),'4096 px'],
-      ['balanced',tr('Баланс','Balanced'),'3072 px'],
-      ['compact',tr('Компактно','Compact'),'1920 px'],
-      ['mixed',tr('Разное','Mixed'),''],
-    ]) {
-      const option = new Option(desc ? name + ' · ' + desc : name, key);
-      option.dataset.name = name;
-      option.disabled = key === 'mixed';
-      option.hidden = option.disabled;
-      select.add(option);
-    }
   };
 
   const animations = new WeakMap();
@@ -248,11 +240,17 @@ window.TaktPhotoComposer = ({
     cancel.hidden = !sending;
     cancel.disabled = !!progress?.cancelled;
     if (sending) setText(cancel,cancel.disabled ? tr('Отменяем…','Cancelling…') : tr('Отменить','Cancel'));
-    const choices = new Set(selected.map(item => item.compression ?? getCompression()));
-    const picked = choices.size > 1 ? 'mixed' : choices.size ? [...choices][0] : preset ?? getCompression();
-    select.value = !picked ? 'original' : picked === true ? 'balanced' : picked;
-    setText(quality.querySelector('span'),select.selectedOptions[0]?.dataset.name || '');
-    select.disabled = frozen; quality.hidden = sending;
+    const fallback = getCompression();
+    const picked = qualityKey(count ? selected[0].compression ?? fallback : preset ?? fallback);
+    const mixed = selected.some(item => qualityKey(item.compression ?? fallback) !== picked);
+    quality.dataset.value = mixed ? 'mixed' : picked;
+    quality.hidden = sending;
+    levels.forEach((level,index) => {
+      const checked = level.dataset.quality === quality.dataset.value;
+      level.setAttribute('aria-checked',String(checked));
+      level.tabIndex = checked || (mixed && index === 0) ? 0 : -1;
+      level.disabled = frozen;
+    });
     add.disabled = frozen || count >= limit;
     add.hidden = sending || count >= limit;
   };
@@ -311,6 +309,10 @@ window.TaktPhotoComposer = ({
     const positions = first || state.locked || drag ? null : dropPositions || bounds();
     owner = state.owner; frozen = state.locked; progress = state.preparation;
     selected = state.items;
+    // An explicit choice travels with a restored album, including originals (false).
+    if (first && selected.length && selected.every(item=>item.compression === selected[0].compression)) {
+      preset = selected[0].compression;
+    }
     const ids = new Set(selected.map(item=>item.id));
     const added = selected.filter(item=>!entries.has(item.id));
     if (added.length && (mode === 'folded' || mode === 'album')) {
@@ -395,17 +397,19 @@ window.TaktPhotoComposer = ({
     next.splice(target,0,...next.splice(index,1));
     if (onChange(owner,next)) reveal(id);
   };
-  select.addEventListener('change',()=>{
-    if (!canEdit() || select.value === 'mixed') return;
-    preset = select.value === 'original' ? false : select.value;
-    onChange(owner,selected.map(item=>({...item,compression:preset})));
-  });
-
+  const chooseQuality = value => {
+    if (!canEdit() || value === quality.dataset.value) return;
+    const previous = preset;
+    preset = value === 'hd' ? false : getCompression(true);
+    if (!selected.length) return updateHead();
+    if (!onChange(owner,selected.map(item=>({...item,compression:preset})))) preset = previous;
+  };
 
   root.addEventListener('click',event=>{
     const button = event.target.closest('button');
     if (!button || !current() || button.disabled || button === cancel) return;
     if (suppressClick && event.detail) { event.preventDefault(); return; }
+    if (button.dataset.quality) return chooseQuality(button.dataset.quality);
     const id = button.closest('[data-photo-id]')?.dataset.photoId;
     const e = entries.get(id);
     if (e) {
@@ -455,7 +459,14 @@ window.TaktPhotoComposer = ({
   };
   root.addEventListener('cancel',event=>{ if (back()) event.preventDefault(); });
   root.addEventListener('keydown',event=>{
-    if (event.target === select) return;
+    if (event.target.dataset.quality && ['ArrowLeft','ArrowUp','ArrowRight','ArrowDown','Home','End'].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      const target = event.key === 'Home' ? levels[0] : event.key === 'End' ? levels[1] :
+        event.target === levels[0] ? levels[1] : levels[0];
+      chooseQuality(target.dataset.quality);
+      target.focus({preventScroll:true});
+      return;
+    }
     if (event.key === 'Escape' && back()) { event.preventDefault(); event.stopPropagation(); }
     if (event.target === summary && event.key === 'ArrowDown') { event.preventDefault(); fold(); }
     const tile = event.target.closest('.photo-tile');

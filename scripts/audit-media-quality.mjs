@@ -139,21 +139,35 @@ try {
     '-i','testsrc2=size=4224x1320:rate=1','-vf','noise=alls=28:all_seed=7','-frames:v','1','-threads:v','1','-q:v','1',jpeg]);
   const originalPhoto=readFileSync(jpeg);assert.ok(originalPhoto.length>=1024*1024);
   const photos={originalBytes:originalPhoto.length};
-  for(const [c,preset,width] of [[phone,'compact',1920],[desktop,'balanced',3072],[desktop,'detail',4096],[phone,'off',4224]]) {
+  for(const [c,preset,width] of [
+    [phone,'compact',1920],[desktop,'balanced',3072],[desktop,'detail',4096],
+    [phone,'hd',4224],[phone,'off',4224],[phone,'sd',1920],
+  ]) {
     // Select a new preset after staging, while the previous warm-up may still be running.
     await c.el('[data-file-input]').setInputFiles(jpeg);
     await c.el('[data-composer-attachments]').waitFor();
-    const selector=await menu(c);
-    if (preset==='off') await c.click('.attachment-compression > span');
-    else await selector.selectOption(preset);
-    await c.click('[data-action="attach"]');
+    const quality = mode => c.el('[data-quality="'+mode+'"][aria-checked=true]');
+    if (c===phone) await quality(preset==='sd'?'hd':'sd').waitFor();
+    if (preset==='sd' || preset==='hd') {
+      await c.el('[data-quality="'+preset+'"]').tap();
+      await quality(preset).waitFor();
+      assert.equal(await c.el('[data-compress-uploads]').isChecked(),preset==='hd');
+      assert.equal(await c.el('[data-compression-preset]').inputValue(),'compact');
+    } else {
+      const selector=await menu(c);
+      if (preset==='off') await c.click('.attachment-compression > span');
+      else await selector.selectOption(preset);
+      await c.click('[data-action="attach"]');
+      if (c===phone) await quality(preset==='off'?'hd':'sd').waitFor();
+    }
     const received=c.page.waitForResponse(r=>r.request().method()==='POST' &&
       new URL(r.url()).pathname==='/api/chats/'+chat.id+'/attachments',{timeout:30000});
     await c.click('[data-action="send"]');
     const response=await received;
     assert.equal(response.status(),201,await response.text());
     const sent=(await response.json()).message.attachment;
-    const raw=await request.get(base+sent.url+'?download=1');assert.equal(raw.status(),200);
+    const recipient = c===phone ? desktop : phone;
+    const raw=await recipient.context.request.get(base+sent.url+'?download=1');assert.equal(raw.status(),200);
     const photo=await raw.body();
     const dimensions=await phone.page.evaluate(async path=>{
       const bitmap=await createImageBitmap(await (await fetch(path+'?download=1')).blob());
@@ -161,7 +175,7 @@ try {
     },sent.url);
     photos[preset]={bytes:photo.length,dimensions};
     assert.deepEqual(dimensions,[width,Math.round(width*5/16)],preset+' dimensions');
-    if(preset==='off') assert.ok(photo.equals(originalPhoto));
+    if(preset==='off' || preset==='hd') assert.ok(photo.equals(originalPhoto));
     else {assert.equal(photo.toString('ascii',8,12),'WEBP');assert.ok(photo.length<originalPhoto.length*.92);}
     await c.el('[data-composer-attachments]').waitFor({state:'hidden'});
   }
