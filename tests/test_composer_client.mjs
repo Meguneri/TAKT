@@ -122,7 +122,9 @@ function storage() {
 }
 
 function harness(db = storage(), userId = 1, userAgent = 'Android') {
-  const status = { hidden: true, setAttribute() { this.hidden = true; } };
+  let dismiss;
+  const feedback = {querySelector:()=>({addEventListener:(_,listener)=>{dismiss=listener;}})};
+  const status = { hidden: true, closest:()=>feedback, setAttribute() { this.hidden = true; } };
   const retry = { hidden: true, dataset: {}, setAttribute() { this.hidden = true; } };
   const context = createMediaContext({
     Blob, File, cachedStartupLocalReady: true, navigator: { userAgent }, crypto: { randomUUID }, Date, serverState: { current_user: { id: userId }, chats: [{ id: 7 }], drafts: [] }, activeChatId: 7,
@@ -168,7 +170,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     const send = window.TaktComposerSend({ ...live, ...drafts, listOutboxItems, outboxStoreOperation });
     globalThis.api = { ...storage, ...drafts, ...send, outboxStoreOperation, putOutboxItem, deleteOutboxItem, listOutboxItems };
     Object.assign(globalThis, storage, drafts, send);`, context);
-  return { context, db, status, retry };
+  return { context, db, status, retry, dismiss };
 }
 
 test('leaving a read-only feed stores no draft and preserves an ordinary chat draft', async () => {
@@ -393,6 +395,7 @@ test('switching quality skips stale encodes, reuses unchanged photos and preserv
   const large=new Uint8Array(1024*1024);
   const files=['preset.jpg','original.jpg'].map(name=>new File([large],name,{type:'image/jpeg'}));
   files.push(new File(['small'],'small.jpg',{type:'image/jpeg'}),new File([large],'screen.png',{type:'image/png'}));
+  files.push(new File([large],'restored.jpg',{type:'application/octet-stream'}));
   const attachments=files.map(file=>({id:file.name,file,kind:'image'}));attachments[1].compression=false;
   context.composerAttachmentDrafts.set(7,attachments);
   const encoded=[];
@@ -409,14 +412,15 @@ test('switching quality skips stale encodes, reuses unchanged photos and preserv
     context.compressUploads=preset;context.warmComposerImages(7,attachments);
   }
   await context.composerImagePreparationQueue;
-  assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact'],['screen.png','balanced'],['small.jpg','balanced']]);
+  assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact'],['restored.jpg','compact'],
+    ['screen.png','balanced'],['small.jpg','balanced']]);
   const jobs=files.map(file=>context.composerImagePreparations.get(file));
   await Promise.all(jobs.map(job=>job.promise));
   context.compressUploads=false;
   context.warmComposerImages(7,attachments);
   await context.composerImagePreparationQueue;
-  assert.deepEqual(encoded.slice(4),[['preset.jpg',false]]);
-  for (let i=1;i<jobs.length;i++) {
+  assert.deepEqual(encoded.slice(5),[['preset.jpg',false],['restored.jpg',false]]);
+  for (const i of [1,2,3]) {
     assert.equal(context.composerImagePreparations.get(files[i]),jobs[i]);
     assert.equal(jobs[i].compression,false);
   }
@@ -1215,14 +1219,44 @@ test('photo feedback: removing a failed photo clears the old send action without
   assert.equal(context.messageInput.value, 'keep this');
 });
 
+test('photo feedback: typing after dismissal keeps the same warning closed until the photo changes or saving recovers',async()=>{
+  for (const fault of ['storage','caption']) {
+    const {context,db,status,dismiss}=harness();
+    setPhoto(context);
+    let broken=true;
+    db.invalidBlobPredicate=record=>broken && fault==='storage' && !!record.attachments?.length;
+    context.enqueueOutboxOperation=async()=>{if (broken && fault==='caption') throw new Error('offline');};
+    const type=async text=>{
+      context.messageInput.value=text;
+      const saving=context.api.persistDraft();
+      if (fault==='caption' && broken) await assert.rejects(saving,/offline/);
+      else await saving;
+    };
+    await type('Озеро');
+    assert.equal(status.hidden,false,fault);
+    dismiss();
+    await type('Озеро вечером');
+    assert.equal(status.hidden,true,fault+' reopened on caption edit');
+    context.composerAttachmentDrafts.get(7).push({id:'second',kind:'image',file:new File(['b'],'b.jpg',{type:'image/jpeg'})});
+    await type('Озеро вечером');
+    assert.equal(status.hidden,false,'new photo must report the failure');
+    dismiss();
+    broken=false;
+    await type('У озера');
+    broken=true;
+    await type('У озера снова');
+    assert.equal(status.hidden,false,'a new outage must be visible');
+  }
+});
+
 test('photo feedback: dismissal keeps photos and a fresh failed attempt can be shown again', async () => {
-  const {context,status,retry} = harness();
+  const {context,status,retry,dismiss} = harness();
   setPhoto(context);
   context.prepareAttachmentForUpload = async () => {throw Object.assign(new Error('/local/device.jpg'), {code:'CLIENT_TIMEOUT'})};
   await context.api.sendMessage();
   assert.match(status.textContent,/фото/i);
   assert.doesNotMatch(status.textContent,/черновик|device|local/i);
-  context.api.clearComposerFeedback();
+  dismiss();
   assert.equal(status.hidden,true);assert.equal(retry.hidden,true);
   assert.equal(context.composerAttachmentDrafts.get(7).length,1);
   await context.api.sendMessage();

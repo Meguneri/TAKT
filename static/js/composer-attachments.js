@@ -22,7 +22,7 @@ window.TaktComposerAttachments = ({
       const compression = attachment.compression ?? getCompression();
       const existing = composerImagePreparations.get(attachment.file);
       if (existing && existing.compression === compression && !existing.skipped) continue;
-      if (existing && !existing.skipped && !existing.failed && !canCompressImage(attachment.file)) {
+      if (existing && !existing.skipped && !existing.failed && !canCompressImage(normalizedImageFile(attachment.file))) {
         // Both settings yield the exact same bytes. Reuse in-flight work too.
         existing.compression = compression;
         continue;

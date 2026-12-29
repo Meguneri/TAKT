@@ -105,14 +105,25 @@ window.TaktComposerDrafts = ({
   });
   const selectionKey = attachments => (attachments || []).map(a => a.id + ':' + (a.compression ?? '')).join(',');
   const syncComposerFeedback = (key, attachments) => {
-    if (!notice) return;
-    if (notice.key !== key || notice.selection !== selectionKey(attachments)) clearComposerFeedback();
+    if (!notice && !dismissed) return;
+    const selection = selectionKey(attachments);
+    if (notice && (notice.key !== key || notice.selection !== selection)) clearComposerFeedback();
+    if (dismissed && (dismissed.key !== key || dismissed.selection !== selection)) dismissed = null;
   };
-  const showFeedback = (key, copy, action, revision, attachments) => {
+  const clearSavedFeedback = (key, phase) => {
+    const resolved = item => item?.key === key && item.action !== 'send' && item.phase === phase;
+    if (resolved(notice)) clearComposerFeedback();
+    if (resolved(dismissed)) dismissed = null;
+  };
+  const showFeedback = (key, copy, action, revision, attachments, phase = 'local') => {
     if (key !== composerKey(getChatId())) return;
     if (action !== 'send' && notice?.key === key && notice.action === 'send') return;
-    if (action !== 'send' && revision && dismissed?.revision === revision && dismissed.key === key && dismissed.copy === copy) return;
-    notice = { key, copy, action, revision, selection: selectionKey(attachments) };
+    // Editing the caption creates a new revision, but does not start a new
+    // photo save incident. Always report a fresh explicit send failure.
+    const selection = selectionKey(attachments);
+    if (action !== 'send' && dismissed?.key === key && dismissed.phase === phase && dismissed.copy === copy &&
+        (selection ? selection === dismissed.selection : revision && revision === dismissed.revision)) return;
+    notice = { key, copy, action, revision, selection, phase };
     if (status) { status.textContent = copy; status.hidden = false; }
     if (retry) {
       retry.dataset.retryKey = key;
@@ -329,7 +340,7 @@ window.TaktComposerDrafts = ({
       await writeComposerRecord(snapshot);
       savedLocally = true;
       unsettled.delete(snapshot);
-      if (isCurrent() && notice?.key === snapshot.key && !notice.action) clearComposerFeedback();
+      if (isCurrent()) clearSavedFeedback(snapshot.key,'local');
       if (localOnly || !snapshot.dirty) return;
       // Persist live edits during preparation/transfer locally. They must not
       // replace the already-sending remote draft until transfer completes.
@@ -354,7 +365,7 @@ window.TaktComposerDrafts = ({
       void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
       await sync;
       if (Number(getState()?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(getChatId()) === snapshot.chatId) {
-        if (notice?.key === snapshot.key && notice.action !== 'send') clearComposerFeedback();
+        clearSavedFeedback(snapshot.key,'sync');
       }
     } catch (error) {
       // Only the text and reply are synced. A failure to queue that operation
@@ -364,7 +375,7 @@ window.TaktComposerDrafts = ({
           const copy = snapshot.attachments?.length && snapshot.body.trim()
             ? tr('Не удалось синхронизировать подпись. Она сохранена на этом устройстве.', 'Caption sync failed. It is saved on this device.')
             : tr('Не удалось синхронизировать текст. Он сохранён на этом устройстве.', 'Text sync failed. It is saved on this device.');
-          showFeedback(snapshot.key, copy, 'save', snapshot.revision, snapshot.attachments);
+          showFeedback(snapshot.key, copy, 'save', snapshot.revision, snapshot.attachments, 'sync');
         }
         throw error;
       }
