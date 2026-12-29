@@ -141,7 +141,7 @@ window.TaktMessageDelivery = ({
     syncHotsComposerPreview,
   });
 
-  const { prepareAttachmentForUpload, uploadAttachment } = window.TaktAttachmentUpload({
+  const { canCompressImage, prepareAttachmentForUpload, uploadAttachment } = window.TaktAttachmentUpload({
     normalizedImageFile, enqueueOutboxItem, tr, showToast, formatSize, getCompression: photoCompression,
     getChatId: getActiveChatId, getUserId, getRecordingEpoch,
   });
@@ -152,7 +152,7 @@ window.TaktMessageDelivery = ({
     composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
     tr, getLocale, getChatId: getActiveChatId, getCompression: photoCompression,
     make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft,
-    durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, prepareAttachmentForUpload, androidBlobStorage,
+    durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, canCompressImage, prepareAttachmentForUpload, androidBlobStorage,
     mobileLayoutPreference, dismissMobileKeyboard, focusComposer, mediaAlbumLayout, formatSize, messageArea,
     openStandaloneMedia,
   });

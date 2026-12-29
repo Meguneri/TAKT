@@ -110,6 +110,16 @@ try {
     const box=c.el('[data-attachment-popover]'),preset=c.el('[data-compression-preset]');
     if (!await box.isVisible()) await c.click('[data-action="attach"]');
     await box.waitFor();
+    const defaults=box.locator('.attachment-defaults summary');
+    if (c===phone) {
+      assert.equal(await preset.isVisible(),false,'the system preset list should stay out of the mobile picker');
+      assert.equal(await box.locator('.attachment-compression').isVisible(),false);
+      assert.equal(await defaults.locator('[data-default-quality]').innerText(),
+        await c.el('[data-compress-uploads]').isChecked()?'SD':'HD');
+      assert.ok((await defaults.boundingBox()).height>=44);
+      await defaults.tap();
+      await box.locator('.attachment-compression').waitFor();
+    } else assert.equal(await defaults.isVisible(),false);
     assert.ok(await box.evaluate(el=>{
       const b=el.getBoundingClientRect();
       return b.left>=0 && b.top>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && el.scrollWidth<=el.clientWidth+1;

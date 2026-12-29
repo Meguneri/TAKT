@@ -52,7 +52,7 @@ function setup(android) {
       await copies;
       return {...item,thumbnail:item.thumbnail.slice(0,item.thumbnail.size,item.thumbnail.type)};
     },
-    prepareAttachmentForUpload:async (file,kind,_,quality) => ({
+    canCompressImage:()=>true, prepareAttachmentForUpload:async (file,kind,_,quality) => ({
       file, kind, clientId:crypto.randomUUID(), fileName:file.name, fileSize:file.size, thumbnail:file.slice(0,file.size,file.type), preview:file, quality,
       width:file.name === '1.png' ? 800 : 400, height:500,
     }),
@@ -284,8 +284,17 @@ test('a touch drag changes the visible order before release, persists once and r
       assert.deepEqual(proposal.ids,['1.png','2.png','3.png','4.png','5.png','6.png']);
       assert.equal(proposal.saves,1);
       assert.deepEqual(proposal.live,[proposal.source[1],proposal.source[2],proposal.source[0],...proposal.source.slice(3)]);
+      await p.evaluate(()=>{
+        window.movedTiles=0;
+        const observer=new MutationObserver(changes=>{
+          window.movedTiles+=changes.reduce((n,change)=>n+change.addedNodes.length,0);
+        });
+        observer.observe(document.querySelector('.photo-rack'),{childList:true});
+        window.endMoveCount=()=>{observer.disconnect();return window.movedTiles;};
+      });
       await touch(cancel?'touchCancel':'touchEnd');
       await settle(p);
+      assert.equal(await p.evaluate(()=>endMoveCount()),cancel?0:1,'move only the lifted tile at drop');
     };
     await settle(p);
     const grip = await p.locator('.photo-count').boundingBox(), x = grip.x+34, y=grip.y+18;
@@ -375,6 +384,8 @@ test('a quick swipe scrolls, holding the photo reorders, and edge scrolling stop
     await settle(page);
     assert.equal(await page.evaluate(()=>fixture.ids().at(-1)),'1.png');
     assert.equal(await page.evaluate(()=>fixture.saves.length),2);
+    assert.equal(await rack.evaluate(el=>[...el.querySelectorAll('.photo-number')].every((badge,i)=>
+      badge.textContent===String(i+1) && badge.scrollWidth<=badge.clientWidth && badge.scrollHeight<=badge.clientHeight)),true);
     assert.equal(await page.locator('.photo-tools').isVisible(),false);
     assert.equal(await moving.count(),0);
     await page.close();

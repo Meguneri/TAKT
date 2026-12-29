@@ -4,11 +4,12 @@
 window.TaktAttachmentUpload = ({
   normalizedImageFile, enqueueOutboxItem, tr, showToast, formatSize, getCompression, getChatId, getUserId, getRecordingEpoch,
 }) => {
+  // The composer also uses this rule to keep previews across SD/HD changes.
+  // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
+  const canCompressImage = file => file?.size >= 1024 * 1024 &&
+    ['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(String(file.type || '').toLowerCase());
   const compressImageForUpload = async (file, enabled = getCompression()) => {
-    const type = String(file?.type || '').toLowerCase();
-    // Screenshots and already optimized/animated formats keep their exact bytes.
-    // Drawing WebP/APNG/AVIF onto canvas could silently flatten their animation.
-    if (!enabled || !['image/jpeg', 'image/jpg', 'image/heic', 'image/heif'].includes(type) || file.size < 1024 * 1024) return file;
+    if (!enabled || !canCompressImage(file)) return file;
     const [maxSide, quality] = enabled === 'detail' ? [4096, .95]
       : enabled === 'compact' ? [1920, .82] : [3072, .90];
     let bitmap, canvas;
@@ -193,6 +194,6 @@ window.TaktAttachmentUpload = ({
     return true;
   };
 
-  return { prepareAttachmentForUpload, uploadAttachment, uploadAttachmentAlbum };
+  return { canCompressImage, prepareAttachmentForUpload, uploadAttachment, uploadAttachmentAlbum };
 };
 })();

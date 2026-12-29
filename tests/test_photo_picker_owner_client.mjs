@@ -9,6 +9,50 @@ const html = read('templates/messenger.html');
 const menu = html.match(/<div class="attachment-popover"[\s\S]*?<\/div>(?=\s*<section class="media-picker")/)[0];
 const input = html.match(/<input type="file"[^>]*data-file-input[^>]*>/)[0];
 
+test('photo defaults stay folded in the phone picker and remain directly accessible on desktop', async t=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width:320,height:568},hasTouch:true,isMobile:true});
+  p.setDefaultTimeout(4000);
+  await p.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <main><button data-action="attach">Attach</button>${menu}<textarea></textarea>${input}</main>`);
+  await p.addStyleTag({content:read('static/css/messenger.css')});
+  await p.addScriptTag({content:read('static/js/composer-input.js')});
+  await p.evaluate(()=>{
+    const app=document.querySelector('main'), find=selector=>app.querySelector(selector);
+    const noop=()=>{};
+    let enabled=true;
+    TaktComposerInput({
+      app, tr:ru=>ru, fileInput:find('[data-file-input]'),messageInput:find('textarea'),
+      compressUploadsInput:find('[data-compress-uploads]'),mobileLayoutPreference:matchMedia('(max-width:820px)'),
+      readCompression:()=>enabled,setCompression:value=>{enabled=value;},getChatId:()=>1,composerDraftAttachments:()=>[],
+      warmComposerImages:noop,syncComposerAttachmentCount:noop,
+    }).bindComposerInput();
+    find('[data-action="attach"]').onclick=()=>{const box=find('[data-attachment-popover]');box.hidden=!box.hidden;};
+  });
+  const open=p.locator('[data-action="attach"]'),defaults=p.locator('.attachment-defaults summary');
+  const preset=p.locator('[data-compression-preset]'),toggle=p.locator('.attachment-compression > span');
+  await open.tap();
+  assert.equal(await preset.isVisible(),false);
+  assert.equal(await toggle.isVisible(),false);
+  assert.match(await defaults.innerText(),/SD/);
+  await defaults.tap();
+  await preset.selectOption('detail');
+  await toggle.tap();
+  assert.match(await defaults.innerText(),/HD/);
+  await open.tap();await open.tap();
+  assert.equal(await toggle.isVisible(),false);
+  await p.setViewportSize({width:1280,height:800});
+  await toggle.waitFor();
+  assert.equal(await defaults.isVisible(),false);
+  await toggle.click();
+  assert.equal(await preset.inputValue(),'detail');
+  await p.setViewportSize({width:320,height:568});
+  await defaults.waitFor();
+  assert.equal(await preset.isVisible(),false);
+  assert.match(await defaults.innerText(),/SD/);
+});
+
 test('an OS picker result belongs to its user, conversation and login across backgrounding', {timeout:45000}, async t => {
   const bindings = read('static/js/messenger-bindings.js').match(/window\.TaktComposerInput\(\{[\s\S]*?\}\);/)[0];
   assert.match(bindings,/\bgetSessionGeneration\b/);
@@ -31,6 +75,7 @@ test('an OS picker result belongs to its user, conversation and login across bac
       const deps = {
         app, fileInput, tr: ru => ru, attachmentPopover: app.querySelector('.attachment-popover'),
         messageInput: app.querySelector('textarea'), readCompression: () => false,
+        mobileLayoutPreference:matchMedia('(max-width:820px)'),
         getChatId: () => owner.chat, getUserId: () => owner.user, getSessionGeneration: () => owner.generation,
         handleAction(){}, handleMessageTap(){}, handleComposerAttachmentClick(){}, handleMediaPickerClick(){}, handleMediaPickerKey(){},
         dismissMobileKeyboard(){}, showToast(){},

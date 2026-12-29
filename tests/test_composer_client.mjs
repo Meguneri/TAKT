@@ -10,6 +10,7 @@ import vm from 'node:vm';
 
 const source = messengerAssemblySource;
 const attachmentsSource = readFileSync(new URL('../static/js/composer-attachments.js', import.meta.url), 'utf8');
+const uploadSource = readFileSync(new URL('../static/js/attachment-upload.js', import.meta.url), 'utf8');
 const intakeSource = readFileSync(new URL('../static/js/attachment-intake.js', import.meta.url), 'utf8');
 const attachmentsSection = (a, b) => attachmentsSource.slice(attachmentsSource.indexOf(a), attachmentsSource.indexOf(b, attachmentsSource.indexOf(a)));
 const storageSource = readFileSync(new URL('../static/js/composer-storage.js', import.meta.url), 'utf8');
@@ -387,9 +388,11 @@ test('the composer accepts twenty photos across selections and queues one ordere
     files.slice(0, 20).map(file => file.name));
 });
 
-test('switching quality before an album starts skips stale encodes and preserves explicit original drops',async()=>{
+test('switching quality skips stale encodes, reuses unchanged photos and preserves explicit original drops',async()=>{
   const {context}=harness(storage(),1,'Windows');
-  const files=['preset.jpg','original.jpg'].map(name=>new File(['photo'],name,{type:'image/jpeg'}));
+  const large=new Uint8Array(1024*1024);
+  const files=['preset.jpg','original.jpg'].map(name=>new File([large],name,{type:'image/jpeg'}));
+  files.push(new File(['small'],'small.jpg',{type:'image/jpeg'}),new File([large],'screen.png',{type:'image/png'}));
   const attachments=files.map(file=>({id:file.name,file,kind:'image'}));attachments[1].compression=false;
   context.composerAttachmentDrafts.set(7,attachments);
   const encoded=[];
@@ -399,13 +402,24 @@ test('switching quality before an album starts skips stale encodes and preserves
       encoded.push([file.name,compression]);return {file,fileName:file.name,kind};
     },
   });
+  vm.runInContext(uploadSource + 'globalThis.canCompressImage = window.TaktAttachmentUpload({}).canCompressImage;',context);
   vm.runInContext(attachmentsSection('  const warmComposerImages =','  const syncComposerAttachmentCount =')
     + 'const getChatId = () => activeChatId; const getCompression = () => compressUploads; globalThis.warmComposerImages = warmComposerImages;',context);
   for(const preset of ['balanced','detail','compact']){
     context.compressUploads=preset;context.warmComposerImages(7,attachments);
   }
   await context.composerImagePreparationQueue;
-  assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact']]);
+  assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact'],['screen.png','balanced'],['small.jpg','balanced']]);
+  const jobs=files.map(file=>context.composerImagePreparations.get(file));
+  await Promise.all(jobs.map(job=>job.promise));
+  context.compressUploads=false;
+  context.warmComposerImages(7,attachments);
+  await context.composerImagePreparationQueue;
+  assert.deepEqual(encoded.slice(4),[['preset.jpg',false]]);
+  for (let i=1;i<jobs.length;i++) {
+    assert.equal(context.composerImagePreparations.get(files[i]),jobs[i]);
+    assert.equal(jobs[i].compression,false);
+  }
 });
 
 test('Android can preview later photos while the first durable write waits, without parallel camera decodes or an early upload', async () => {

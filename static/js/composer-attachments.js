@@ -6,7 +6,7 @@ window.TaktComposerAttachments = ({
   composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
   tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile, mediaAlbumLayout, formatSize, messageArea,
   prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
-  prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer, openStandaloneMedia,
+  canCompressImage, prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer, openStandaloneMedia,
 }) => {
   let composerImagePreparationQueue = Promise.resolve();
   let composerAttachmentLimitError = '';
@@ -22,6 +22,11 @@ window.TaktComposerAttachments = ({
       const compression = attachment.compression ?? getCompression();
       const existing = composerImagePreparations.get(attachment.file);
       if (existing && existing.compression === compression && !existing.skipped) continue;
+      if (existing && !existing.skipped && !existing.failed && !canCompressImage(attachment.file)) {
+        // Both settings yield the exact same bytes. Reuse in-flight work too.
+        existing.compression = compression;
+        continue;
+      }
       // Start detaching picker bytes before the draft is saved. Prepare one
       // display image at a time to bound the number of decoded bitmaps.
       const source = durableBlobCopy(attachment.file).catch((error) =>

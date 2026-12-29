@@ -13,6 +13,7 @@ window.TaktLocalization = ({ app, onLocaleChange, showToast }) => {
     ['Баланс · до 3072 px','Balanced · up to 3072 px'],
     ['Меньше размер · до 1920 px','Smaller file · up to 1920 px'],
     ['Сжатие фотографий:', 'Photo compression:'],
+    ['Качество по умолчанию', 'Default quality'],
     ['включено','on'], ['выключено','off'],
     ['Вправо — сжимать JPEG, HEIC и HEIF от 1 МБ. Остальные файлы не изменятся.', 'Right — compress JPEG, HEIC and HEIF from 1 MB. Other files stay unchanged.'],
     ['Влево — сжатие выключено. Фото отправляются без изменений, в исходном качестве.', 'Left — compression is off. Photos are sent unchanged, in their original quality.'],

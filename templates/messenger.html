@@ -291,16 +291,22 @@
             <button type="button" data-attachment="file"><span><svg class="ui-icon"><use href="#icon-file"/></svg></span><div><strong>Файл</strong><small>До 100 МБ</small></div></button>
             <button type="button" data-attachment="voice"><span><svg class="ui-icon"><use href="#icon-mic"/></svg></span><div><strong>Голосовое</strong><small>Запись с микрофона</small></div></button>
             <button type="button" data-action="media-picker"><span class="attachment-gif">GIF</span><div><strong>GIF и стикеры</strong><small>Каталог GIPHY</small></div></button>
-            <label class="attachment-compression">
-              <input type="checkbox" checked data-compress-uploads>
-              <span aria-hidden="true"></span>
+            <details class="attachment-defaults" open>
+              <summary hidden>
+                <span>Качество по умолчанию</span><b data-default-quality>SD</b>
+                <svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+              </summary>
+              <label class="attachment-compression">
+                <input type="checkbox" checked data-compress-uploads>
+                <span aria-hidden="true"></span>
                 <div><strong>Сжатие фотографий: <b data-compression-state>включено</b></strong><small data-compression-description>Тумблер вправо: фото оптимизируются. Влево: исходные файлы без сжатия.</small></div>
-            </label>
-            <select data-compression-preset aria-label="Качество фотографий">
-              <option value="detail">Больше деталей · до 4096 px</option>
-              <option value="balanced" selected>Баланс · до 3072 px</option>
-              <option value="compact">Меньше размер · до 1920 px</option>
-            </select>
+              </label>
+              <select data-compression-preset aria-label="Качество фотографий">
+                <option value="detail">Больше деталей · до 4096 px</option>
+                <option value="balanced" selected>Баланс · до 3072 px</option>
+                <option value="compact">Меньше размер · до 1920 px</option>
+              </select>
+            </details>
           </div>
           <section class="media-picker" hidden data-media-picker aria-label="Эмодзи, GIF и стикеры">
             <header class="media-picker-tabs" role="tablist" aria-label="Тип содержимого">

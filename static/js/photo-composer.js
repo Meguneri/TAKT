@@ -300,13 +300,13 @@ window.TaktPhotoComposer = ({
     selected = []; owner = undefined; preset = undefined; active = ''; mode = 'film'; reviewReturn = null;
     rack.scrollLeft = rack.scrollTop = 0;
   };
-  let dropPositions;
+  let pendingDrop;
   const render = state => {
     if (state.owner !== owner) reset();
     const first = owner === undefined;
     if (locale !== getLocale()) localize();
     if (drag && (state.locked || selected !== state.items)) stopDrag(false);
-    const positions = first || state.locked || drag ? null : dropPositions || bounds();
+    const positions = first || state.locked || drag ? null : pendingDrop?.positions || bounds();
     owner = state.owner; frozen = state.locked; progress = state.preparation;
     selected = state.items;
     // An explicit choice travels with a restored album, including originals (false).
@@ -328,6 +328,12 @@ window.TaktPhotoComposer = ({
       if (!entries.has(item.id)) entries.set(item.id,newEntry(item));
       const e = entries.get(item.id);
       e.item = item; e.selected = true;
+    }
+    // Moving the first photo to the end should move one DOM node, not
+    // detach and reinsert each neighbour. Keep unchecked slots fixed below.
+    if (pendingDrop && entries.size === selected.length) {
+      const index = selectedIndex(pendingDrop.id);
+      if (index >= 0) rack.insertBefore(entries.get(pendingDrop.id).tile,entries.get(selected[index+1]?.id)?.tile || null);
     }
     // Unchecked cells stay under the finger. Reorders permute only selected
     // slots, so unchecking a frame doesn't make the next target jump.
@@ -557,9 +563,9 @@ window.TaktPhotoComposer = ({
     for (const e of entries.values()) e.tile.style.transform = '';
     const changed = selected.some((item,i)=>item !== d.order[i]);
     if (commit && changed && canEdit()) {
-      dropPositions = positions;
+      pendingDrop = {positions,id:d.id};
       try { if (onChange(owner,d.order)) { reveal(d.id); return; } }
-      finally { dropPositions = null; }
+      finally { pendingDrop = null; }
     }
     selected.forEach((item,i)=>setText(entries.get(item.id).badge,String(i+1)));
     settle(positions);

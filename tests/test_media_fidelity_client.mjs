@@ -23,7 +23,7 @@ function compressor(enabled = true, {actualType, size=100, width=4096, height=30
       canvases.push(canvas); return canvas;
     }},
   });
-  vm.runInContext(uploadSection('  const compressImageForUpload =', '  const readUploadMediaDimensions =')
+  vm.runInContext(uploadSection('  const canCompressImage =', '  const readUploadMediaDimensions =')
     + 'const getCompression = () => compressUploads; globalThis.api={compressImageForUpload,encodeUploadPreviews};', context);
   return {api: context.api, encoded, canvases, closed: () => closed, decodes: () => decodes};
 }

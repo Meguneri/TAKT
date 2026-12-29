@@ -70,8 +70,20 @@ window.TaktComposerInput = ({
     fileInput.addEventListener('click', () => { pickerOwner = currentPickerOwner(); }, true);
     fileInput.addEventListener('cancel', () => { pickerOwner = null; fileInput.value = ''; });
     const compressionPreset = app.querySelector('[data-compression-preset]');
+    const defaults = app.querySelector('.attachment-defaults');
+    if (defaults) {
+      const resetDefaultsPanel = () => {
+        const phone = mobileLayoutPreference.matches;
+        defaults.querySelector('summary').hidden = !phone;
+        defaults.open = !phone;
+      };
+      resetDefaultsPanel();
+      mobileLayoutPreference.addEventListener('change',resetDefaultsPanel);
+      app.querySelector('[data-action="attach"]')?.addEventListener('click',resetDefaultsPanel);
+    }
     const syncCompressionUI = () => {
       const state = app.querySelector('[data-compression-state]'), description = app.querySelector('[data-compression-description]');
+      if (defaults) defaults.querySelector('[data-default-quality]').textContent = readCompression() ? 'SD' : 'HD';
       if (state) state.textContent = readCompression() ? tr('включено', 'on') : tr('выключено', 'off');
       if (compressionPreset) compressionPreset.hidden = !readCompression();
       if (description) description.textContent = readCompression()
