@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; media-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0c1326">
+<title>Такт · Альбом</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,@@LOGO@@">
+<style>@@CSS@@</style>
+</head>
+<body>
+@@SPRITE@@
+<img id="sheet" alt="" hidden src="data:image/webp;base64,@@IMAGES@@">
+<div class="studio">
+  <aside class="guide">
+    <div class="identity"><img src="data:image/svg+xml;base64,@@LOGO@@" alt="">Такт<span>Галерея</span></div>
+    <h1>Соберите<br>свой альбом</h1>
+    <p>Добавьте снимки, расставьте их по порядку и подпишите альбом. Всё останется на этом устройстве.</p>
+    <ol>
+      <li><i data-glyph="grid"></i>Потяните панель вверх для сетки</li>
+      <li><i data-glyph="check"></i>Нажмите на номер, чтобы снять отметку</li>
+      <li><i data-glyph="chevron-right"></i>Зажмите снимок и перетащите его</li>
+      <li><i data-glyph="image"></i>Нажмите на количество фото для просмотра</li>
+    </ol>
+    <div class="deskTools"><button id="configure"><i data-glyph="more"></i> Параметры</button><button data-reset><i data-glyph="restore"></i> Сначала</button></div>
+    <p class="fine"><i data-glyph="shield"></i>Локальный пример. Файлы остаются на устройстве. Отправка и сбои имитируются.</p>
+  </aside>
+  <main class="device">
+    <canvas class="sky" width="480" height="930" aria-hidden="true"></canvas>
+    <header>
+      <svg class="avatar" aria-hidden="true"><use href="#iris"></use></svg>
+      <div><strong>Алиса</strong><small>в сети</small></div>
+      <span class="demo">Пример</span>
+      <button id="more" aria-label="Параметры примера"><i data-glyph="more"></i></button>
+    </header>
+    <section class="chat" aria-label="Пример чата">
+      <div id="messages" role="log">
+        <div class="day">Сегодня</div>
+        <div class="bubble">Как добрались? <time>18:32</time></div>
+        <div class="bubble mine">Всё отлично! Успели к закату <time>18:40 <i data-glyph="mail-open"></i></time></div>
+        <div class="bubble">Покажешь, как там у маяка? <time>18:41</time></div>
+      </div>
+    </section>
+    <div id="demo-note" role="status" hidden></div>
+    <div class="composer">
+      <input id="files" multiple type="file" accept="image/*" hidden>
+      <p class="composer-attachment-count" data-composer-attachment-count role="status" hidden></p>
+      <div class="composer-attachments" data-composer-attachments hidden></div>
+      @@FEEDBACK@@
+      <div class="input-row">
+        <button type="button" data-attachment="photo" aria-label="Добавить с устройства"><i data-glyph="paperclip"></i></button>
+        <textarea rows="1" placeholder="Подпись…" aria-label="Подпись">Вот этот вечер 🌊</textarea>
+        <button id="send" type="button" aria-label="Отправить в примере"><i data-glyph="send"></i></button>
+      </div>
+    </div>
+  </main>
+</div>
+<dialog id="options" aria-labelledby="options-heading">
+ <div class="dialog-head"><h2 id="options-heading">Пример отправки</h2><button data-close aria-label="Закрыть"><i data-glyph="close"></i></button></div>
+ <p>Фото остаются в этом окне. Файл можно открыть даже без интернета.</p>
+ <fieldset><legend>Следующая отправка</legend>
+   <label><input type="radio" name="state" value="ok" checked>Обычная отправка</label>
+   <label><input type="radio" name="state" value="read">Не удалось прочитать фото</label>
+   <label><input type="radio" name="state" value="drop">Соединение прервалось</label>
+ </fieldset>
+ <label class="opt"><input type="checkbox" id="light">Светлая тема</label>
+ <details><summary>Как собрать альбом</summary>
+   <p>SD использует обычное сжатие. HD сохраняет оригиналы. Выбор действует на весь альбом и сбрасывается после отправки.</p>
+   <p>Потяните панель вверх для сетки. Удерживайте снимок, затем перетащите. За номер можно тянуть сразу. Касание номера снимает или возвращает отметку. Нажатие на снимок открывает действия. Чтобы увидеть раскладку альбома, коснитесь количества фото.</p>
+ </details>
+ <div class="deskTools"><button data-reset><i data-glyph="restore"></i> Сначала</button><button data-close class="apply">Готово</button></div>
+</dialog>
+<dialog id="viewer" aria-label="Просмотр фото"><button data-close aria-label="Закрыть"><i data-glyph="close"></i></button><img alt="Просмотр фотографии"></dialog>
+<script>@@JS@@</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+<svg class="sprites" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<linearGradient id="blue" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#6250c3"/><stop offset="1" stop-color="#fbb7d3"/></linearGradient>
+<symbol id="iris" viewBox="0 0 48 48"><path fill="url(#blue)" d="M0 0H48V48H0Z"/><path fill="#fff6df" d="M25 7A16 16 0 1 0 40 26C23 35 14 20 25 7Z"/><path d="M35 5L37 12L44 14L37 16L35 23L33 16L26 14L33 12Z" fill="#fff"/><path d="M-2 37Q9 26 23 37Q39 24 52 30V48H-2Z" fill="#463064"/></symbol>
+</defs></svg>
