@@ -117,7 +117,7 @@ test('network failure remains retryable and does not resend optional previews on
   assert.equal(forms.length,1);
   assert.equal(activeUploadRequests.size,0);
   const en=transport([{event:'error'}],'en');
-  await assert.rejects(en.send(single()),/did not confirm delivery.*connection lost/i);
+  await assert.rejects(en.send(single()),/delivery was not confirmed.*connection lost/i);
 });
 
 test('only a file-specific error names a photo, and recovery resumes the same group',async()=>{
@@ -131,7 +131,7 @@ test('only a file-specific error names a photo, and recovery resumes the same gr
       (ru ? /^Фото №2\. Лимит.*100 МБ.*выберите/ : /^Photo #2\. The limit.*100 MB.*select/).test(e.message));
     await assert.rejects(send(item),e=>!e.status&&e.message===(ru
       ? 'Сервер не подтвердил отправку. Прервалась связь.'
-      : 'The server did not confirm delivery. Connection lost.'));
+      : 'Delivery was not confirmed. Connection lost.'));
     assert.equal((await send(item)).message.id,44);
     assert.deepEqual(forms.map(f=>f.get('client_id')),['a','b','b','b','c','d','d']);
     assert.ok(forms.every(f=>f.get('message_client_id')==='group' && f.get('total')==='4'));

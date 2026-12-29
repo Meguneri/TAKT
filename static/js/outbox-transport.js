@@ -155,7 +155,7 @@ window.TaktOutboxTransport = ({
     // Earlier files are staged, never sent as individual messages. Only
     // point to a particular photo when fixing that file could help.
     const last = position === total - 1;
-    const unconfirmed = tr('Сервер не подтвердил отправку.', 'The server did not confirm delivery.');
+    const unconfirmed = tr('Сервер не подтвердил отправку.', 'Delivery was not confirmed.');
     if (!error) return new TypeError(last ? unconfirmed
       : tr('Сервер не подтвердил загрузку фото.', 'The server did not confirm the upload.'));
     const status = error.status;
@@ -251,8 +251,7 @@ window.TaktOutboxTransport = ({
             candidate.uploadState = 'queued';
             candidate.uploadProgress = 0;
           }
-          if (attachment.kind === 'image') throw photoUploadError(null, position, total);
-          throw new TypeError(tr('Сервер не подтвердил отправку.', 'The server did not confirm delivery.'));
+          throw photoUploadError(null, position, total);
         }
         attachment.uploadState = 'sent'; attachment.uploadProgress = 100;
         item.progress = albumUploadProgress(item.attachments); renderOutboxItem(item);
