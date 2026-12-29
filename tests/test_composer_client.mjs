@@ -158,6 +158,7 @@ function harness(db = storage(), userId = 1, userAgent = 'Android') {
     const live = { ...globalThis, ...storage, getState: () => serverState, getChatId: () => activeChatId,
       startupCache: {save: async state => {globalThis.savedDrafts = JSON.stringify(state.drafts);}}, getReplyTarget: () => replyTarget, isLocalReady: () => cachedStartupLocalReady,
       getCommittedCursor: () => globalThis.stateCommittedEventCursor,
+      enqueueOutboxOperation: (...args) => enqueueOutboxOperation(...args),
       indexedRequest: (...args) => indexedRequest(...args), prepareAttachmentForUpload: (...args) => prepareAttachmentForUpload(...args),
       getCompressUploads: () => compressUploads, renderOutboxItem: (...args) => renderOutboxItem(...args),
       finishComposerTransfer: (record) => send.finishComposerTransfer(record),
@@ -1161,6 +1162,49 @@ test('photo feedback: an auxiliary text journal quota does not prevent the full 
   await context.api.persistDraft(7,{localOnly:true});
   assert.equal(status.hidden,true);
   assert.equal(db.drafts.get('1:7').attachments.length,1);
+});
+
+test('photo feedback: failure to queue remote text sync cannot invalidate an already saved photo', async () => {
+  for (const caption of ['', 'Набережная']) {
+    const {context, db, status, retry} = harness();
+    setPhoto(context);
+    context.messageInput.value = caption;
+    const enqueue = context.enqueueOutboxOperation;
+    context.enqueueOutboxOperation = async () => { throw Object.assign(new Error('quota'), {name:'QuotaExceededError'}); };
+    await assert.rejects(context.api.persistDraft(), /quota/);
+    const record = db.drafts.get('1:7');
+    assert.equal(record.attachments.length, 1);
+    assert.equal(record.body, caption);
+    assert.equal(record.dirty, true);
+    assert.equal(context.localComposerDrafts.get('1:7').volatileAttachments, undefined);
+    assert.equal(status.hidden, !caption);
+    if (caption) {
+      assert.match(status.textContent, /синхронизировать подпись/);
+      assert.equal(retry.dataset.retrySend, 'false');
+    }
+    context.enqueueOutboxOperation = enqueue;
+    await context.api.persistDraft();
+    assert.equal(status.hidden, true);
+    assert.equal(context.lastDraftOperation.draftRevision, record.revision);
+  }
+});
+
+test('rapid photo edits share one queued database write without crossing the pending transfer boundary', async () => {
+  const {context,db} = harness();
+  setPhoto(context);
+  const edits = ['balanced','detail',false].map(compression => {
+    context.composerAttachmentDrafts.get(7)[0].compression = compression;
+    return context.api.persistDraft();
+  });
+  const saved = context.api.captureLocalComposer();
+  const intent = {...saved, pendingItems:[{clientId:'intent'}], updatedAt:saved.updatedAt + 1};
+  const next = {...saved, updatedAt:intent.updatedAt + 1, body:'Следующая'};
+  await Promise.all([...edits,context.api.writeComposerRecord(intent),context.api.writeComposerRecord(next)]);
+  const committed = db.commits.filter(c=>c.name === 'drafts').map(c=>c.writes[0][1]);
+  assert.equal(committed.length,3);
+  assert.equal(committed[0].attachments[0].compression,false);
+  assert.equal(committed[1].pendingItems[0].clientId,'intent');
+  assert.equal(committed[2].body,'Следующая');
 });
 
 test('a picker result, remove or reorder cannot change the batch while preparing or waiting to retry the same transfer', () => {

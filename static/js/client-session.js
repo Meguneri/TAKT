@@ -201,10 +201,13 @@ window.TaktClientSession = ({
     // A failed history read must not restart an in-flight outbox recovery.
     const localRead = read => {
       let task;
-      return () => task ??= waitForClientOperation(read()).catch(error => {
-        task = null;
-        throw error;
-      });
+      return () => {
+        if (!task) task = waitForClientOperation(read()).catch(error => {
+          task = null;
+          throw error;
+        });
+        return task;
+      };
     };
     const readOutbox = localRead(restoreOutbox), readDrafts = localRead(restoreComposerDrafts);
     let historyReady = false;

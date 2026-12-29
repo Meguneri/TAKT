@@ -321,8 +321,10 @@ window.TaktComposerDrafts = ({
     const restoreToken = composerRestoreToken;
     const isCurrent = () => restoreToken === composerRestoreToken && snapshot.key === composerKey(getChatId())
       && localComposerDrafts.get(snapshot.key) === snapshot;
+    let savedLocally = false;
     try {
       await writeComposerRecord(snapshot);
+      savedLocally = true;
       unsettled.delete(snapshot);
       if (isCurrent() && notice?.key === snapshot.key && !notice.action) clearComposerFeedback();
       if (localOnly || !snapshot.dirty) return;
@@ -352,6 +354,17 @@ window.TaktComposerDrafts = ({
         if (notice?.key === snapshot.key && notice.action !== 'send') clearComposerFeedback();
       }
     } catch (error) {
+      // Only the text and reply are synced. A failure to queue that operation
+      // cannot undo a committed album or make its files volatile.
+      if (savedLocally) {
+        if (isCurrent() && (snapshot.body.trim() || snapshot.reply?.id)) {
+          const copy = snapshot.attachments?.length && snapshot.body.trim()
+            ? tr('Не удалось синхронизировать подпись. Она сохранена на этом устройстве.', 'Caption sync failed. It is saved on this device.')
+            : tr('Не удалось синхронизировать текст. Он сохранён на этом устройстве.', 'Text sync failed. It is saved on this device.');
+          showFeedback(snapshot.key, copy, 'save', snapshot.revision, snapshot.attachments);
+        }
+        throw error;
+      }
       if (snapshot.attachments?.length && attachmentStorageUnavailable(error)) {
         if (isCurrent()) {
           localComposerDrafts.set(snapshot.key, { ...snapshot, volatileAttachments: true });

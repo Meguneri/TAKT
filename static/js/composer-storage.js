@@ -5,6 +5,7 @@ window.TaktComposerStorage = ({
   tr, openClientDatabase, waitForClientOperation,
 }) => {
   const composerWriteChains = new Map();
+  const queuedPhotoEdits = new WeakMap();
 
   const invalidBlobStorageError = (error) => /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
   const quotaStorageError = (error) => error?.name === 'QuotaExceededError'
@@ -196,7 +197,21 @@ window.TaktComposerStorage = ({
   const openComposerDatabase = drafts.open;
   const writeComposerRecord = (snapshot) => {
     const previous = composerWriteChains.get(snapshot.key) || Promise.resolve();
+    // Keep only the newest selection behind a slow write. Every caller waits
+    // for the same commit. A send intent, cleanup or admission change is a barrier.
+    const photoEdit = snapshot.dirty && !snapshot.pendingItems && !snapshot.retired
+      && snapshot.attachments?.length && snapshot.attachments.every(item => item.kind === 'image');
+    const queued = photoEdit && queuedPhotoEdits.get(previous);
+    if (queued && queued.updatedAt <= snapshot.updatedAt
+        && Number(queued.eventsAfter || 0) === Number(snapshot.eventsAfter || 0)) {
+      queuedPhotoEdits.set(previous, snapshot);
+      return previous;
+    }
     const pending = previous.catch(() => {}).then(async () => {
+      if (photoEdit) {
+        snapshot = queuedPhotoEdits.get(pending);
+        queuedPhotoEdits.delete(pending);
+      }
       const write = record => drafts.run('readwrite', transaction => {
         const complete = new Promise((resolve, reject) => {
           transaction.addEventListener('complete', resolve, { once: true });
@@ -222,6 +237,7 @@ window.TaktComposerStorage = ({
         await write(await durableComposerSnapshot(snapshot));
       }
     });
+    if (photoEdit) queuedPhotoEdits.set(pending, snapshot);
     composerWriteChains.set(snapshot.key, pending);
     void pending.finally(() => { if (composerWriteChains.get(snapshot.key) === pending) composerWriteChains.delete(snapshot.key); }).catch(() => {});
     return pending;
