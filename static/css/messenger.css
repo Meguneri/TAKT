@@ -711,9 +711,7 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 .message-upload-progress > span { height: 3px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
 .message-upload-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), #54c4bd); transition: width 180ms ease; }
 .message-upload-progress small { min-width: 36px; color: var(--muted); font-size: 9px; text-align: right; }
-.message-upload-progress.has-retry-info { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.message-upload-progress.has-retry-info small, .message-send-error { display: block; max-width: 100%; overflow-wrap: anywhere; color: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; text-align: start; }
-.message-send-error { margin: 7px 6px 1px; }
+.message-send-error { display: block; margin: 7px 6px 1px; max-width: 100%; overflow-wrap: anywhere; color: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; text-align: start; }
 @media (max-width: 820px), (pointer: coarse) {
   .message-row.has-media.is-failed .message-meta { flex-wrap: wrap; gap: 5px; }
   .message-row.has-media.is-failed .message-meta :is(.message-retry,.message-discard) {
@@ -4246,21 +4244,10 @@ body.youtube-app-fullscreen-open { overflow: hidden; overscroll-behavior: none; 
 .composer-attachment-preview img { display:block; width:100%; height:100%; object-fit:cover; }
 .composer-attachment-preview:focus-visible { outline:2px solid var(--primary); outline-offset:-3px; }
 .composer-spoiler-toggle[aria-pressed="true"] { background:#655092; }
-.message-media.is-spoiler .message-media-open { filter:blur(32px); transform:scale(1.16); pointer-events:none; user-select:none; }
-.message-media.is-spoiler > .media-load-retry { display:none; }
-.media-spoiler-cover { position:absolute; inset:0; z-index:4; display:grid; place-items:center; width:100%; height:100%; border:0; border-radius:inherit; background:linear-gradient(180deg,#09061108,#09061120); color:#fff; cursor:pointer; }
-.media-spoiler-label { display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border:1px solid #ffffff2e; border-radius:999px; background:#110d1c78; box-shadow:0 2px 12px #08050e24; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); font-size:11px; font-weight:650; line-height:1; letter-spacing:.045em; text-shadow:0 1px 3px #0009; opacity:.8; transition:opacity .16s ease,transform .16s ease,background-color .16s ease; }
-.media-spoiler-label .ui-icon { width:13px; height:13px; stroke-width:1.7; opacity:.82; }
-.media-spoiler-cover:is(:hover,:focus-visible) .media-spoiler-label { opacity:1; transform:translateY(-1px); background:#110d1ca8; }
-.media-spoiler-cover:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
 .is-spoiler-preview { display:grid; place-items:center; color:var(--muted); background:var(--soft); }
-.is-spoiler-revealing .message-media-open, .is-spoiler-revealing .shared-preview { animation:spoiler-reveal .24s ease-out; }
-@keyframes spoiler-reveal { from { filter:blur(32px); transform:scale(1.16); } to { filter:blur(0); transform:scale(1); } }
-@media (prefers-reduced-motion:reduce) { .is-spoiler-revealing .message-media-open,.is-spoiler-revealing .shared-preview { animation:none; } .media-spoiler-label { transition:none; } }
 
 .shared-spoiler-frame { position:relative; overflow:hidden; border-radius:12px; min-width:0; }
 .shared-spoiler-frame .shared-preview { width:100%; height:100%; }
-.shared-spoiler-frame.is-spoiler .shared-preview { filter:blur(24px); transform:scale(1.16); pointer-events:none; user-select:none; }
 html .message-row.is-single-emoji:not(.is-editing):not(.is-failed) .message-bubble { background:transparent; border-color:transparent; box-shadow:none; padding:2px 4px; }
 html .message-row.is-single-emoji:not(.is-editing) .message-body { font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif; font-size:56px; line-height:1.1; text-align:center; padding:0 0 2px; }
 /* A bare emoji is round and has no bubble surface. Anchor the reaction
@@ -6958,19 +6945,13 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
   position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; object-fit: cover;
   -webkit-user-drag: none; pointer-events: none;
 }
-.photo-live.is-single { width: clamp(44px, calc(var(--photo-height) * var(--photo-shape, 1)), min(100%,368px)); }
-.photo-live.is-single .photo-shot { min-height: 44px; max-height: var(--photo-height); }
+.photo-live.is-single {
+  width: clamp(44px, calc(var(--photo-height) * var(--photo-shape, 1)), min(100%,368px));
+  container-type: inline-size; overflow: visible;
+}
+.photo-live.is-single .photo-shot { min-height: 44px; max-height: var(--photo-height); border-radius: inherit; }
 .photo-live.is-single .photo-image { object-fit: contain; }
-.photo-composer :is(.photo-shot,.photo-tile).is-active::after {
-  content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--photo-mark);
-  border-radius: inherit; pointer-events: none;
-}
 .photo-composer .is-concealed .photo-image, .photo-composer .is-unavailable .photo-image { visibility: hidden; }
-.photo-composer .is-concealed.photo-shot, .photo-composer .is-concealed .photo-thumb {
-  background: radial-gradient(#fff5 .92px, transparent 1.3px) 0 0 / 7px 7px,
-    radial-gradient(#fff3 .95px, transparent 1.4px) 2px 3px / 9px 9px,
-    linear-gradient(125deg, #34405c 5%, #575383, #304966);
-}
 .photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(135deg, var(--soft), transparent 60%, var(--soft));
@@ -6996,9 +6977,9 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
   content: ""; position: absolute; left: 15px; top: 13px; width: 34px; height: 4px;
   border-radius: 10px; background: var(--muted); opacity: .38;
 }
-.photo-head, .photo-tools { display: flex; align-items: center; gap: 3px; }
+.photo-head { display: flex; align-items: center; gap: 3px; }
 .photo-head { padding: 6px 0 2px; min-height: 52px; }
-.photo-head > button, .photo-tools > button {
+.photo-head > button {
   min-width: 44px; min-height: 44px; padding: 0 5px; border-radius: 14px;
   font-size: 13px; font-weight: 620; color: var(--muted); flex: none;
 }
@@ -7037,7 +7018,6 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
 .photo-composer.is-solo .photo-rack, .photo-composer.is-solo .photo-count small { display: none; }
 .photo-composer.is-solo .photo-panel { padding-inline: 5px; padding-bottom: 0; }
 .photo-composer.is-solo .photo-count strong { font-size: 14px; }
-.photo-head [data-photo-action="protect"][aria-pressed=true] { color: var(--photo-accent); background: var(--soft); }
 .photo-head [data-photo-action="grid"][aria-expanded=true] { color: var(--photo-accent); background: var(--soft); }
 .photo-head [data-cancel-composer-preparation] { color: var(--photo-ink); }
 .photo-rack {
@@ -7052,39 +7032,48 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
 .photo-tile { display: block; cursor: pointer; }
 .photo-composer .photo-thumb { display: block; height: 100%; border-radius: inherit; }
 .photo-composer .photo-tile:not(.is-checked) .photo-image { opacity: .67; }
+.photo-composer:not([data-mode=grid]) .photo-tile:not(.is-checked) { display: none; }
 .photo-composer .photo-mark {
   position: absolute; z-index: 2; right: 0; top: 0; width: 44px; height: 44px; padding: 6px;
-  align-items: flex-start; justify-content: flex-end; touch-action: none; border-radius: 13px;
-  clip-path: circle(22px at 60% 40%);
+  align-items: flex-start; justify-content: flex-end; border-radius: 13px;
+  clip-path: circle(22px at calc(100% - 17px) 17px);
 }
-.photo-number {
-  display: grid; place-items: center; contain: strict; width: max(23px, calc(2ch + 8px)); height: 23px;
-  font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 770; border-radius: 20px;
-  border: 1.5px solid #fff; color: transparent; background: #06132055;
-  box-shadow: 0 1px 5px #080d223d; pointer-events: none;
+.photo-composer .photo-mark .ui-icon {
+  box-sizing: border-box; display: block; width: 22px; height: 22px; padding: 2px;
+  stroke-width: 2.4; color: white; border-radius: 50%; background: #0c1529a3;
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 1px 5px #080d222b;
 }
-.photo-tile.is-checked .photo-number { color: #0a2037; background: var(--photo-mark); border-color: var(--photo-mark); }
+.photo-composer :is(.is-checked,.photo-live) > .photo-mark .ui-icon { transform: rotate(45deg); }
+.photo-composer .photo-tile:not(.is-checked) .photo-mark .ui-icon {
+  color: #0c2532; background: var(--photo-mark);
+}
+.photo-composer .photo-mark:focus-visible .ui-icon { outline: 2px solid white; }
+/* A slender portrait in landscape can be only 44px wide. Never put
+   the removal target over the centre that opens the photograph. */
+@container (max-width: 92px) {
+  .photo-composer .photo-live.is-single .photo-mark { right: -40px; }
+}
+@supports not (container-type: inline-size) {
+  .photo-live.is-single { min-width: 94px; }
+}
+.photo-composer .photo-tile.is-busy .photo-mark { visibility: hidden; }
+.photo-composer .photo-tile.is-dragging .photo-mark { opacity: 0; }
 .photo-head [data-photo-action="add"] { color: var(--photo-accent); }
 /* Limit compositor hints to an active drag. A long album otherwise keeps
    extra thumbnail layers alive while the user types a caption. */
 .photo-rack.is-sorting .photo-tile { will-change: transform; }
 .photo-composer .photo-tile.is-dragging { z-index: 5; opacity: .96; box-shadow: 0 6px 20px #0006; cursor: grabbing; }
-.photo-composer .photo-tile.is-dragging::after {
+.photo-composer .photo-tile.is-dragging::after, .photo-composer :is(.photo-thumb,.photo-shot)[aria-expanded=true]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--photo-mark);
 }
 .photo-tile.is-dragging, .photo-tile.is-dragging * { pointer-events: none; }
-.photo-composer .photo-tile.is-busy .photo-number { box-shadow: 0 0 0 3px #fff; }
-.photo-tools { padding-top: 6px; margin-bottom: -5px; gap: 0; justify-content: space-between; }
-.photo-tools [data-photo-action="spoiler"] { font-size: 13px; padding: 0 8px; color: var(--photo-ink); }
-.photo-tools [data-photo-action="spoiler"][aria-pressed=true] { background: var(--soft); box-shadow: inset 0 0 0 1px var(--photo-accent); }
-.photo-tools [data-photo-action="remove"] { color: var(--danger, #d04663); }
 .photo-composer[data-mode=grid] .photo-rack {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px;
   max-height: min(33vh, 350px); overflow: hidden auto; align-content: start;
 }
 .photo-composer[data-mode=grid] .photo-rack > * { width: 100%; }
 .photo-composer[data-mode=grid] { --photo-height: clamp(90px,18vh,160px); }
-.photo-composer[data-mode=folded] :is(.photo-rack,.photo-stage,.photo-tools,.photo-grip) { display: none; }
+.photo-composer[data-mode=folded] :is(.photo-rack,.photo-stage,.photo-grip) { display: none; }
 .photo-composer[data-mode=folded] .photo-head { min-height: 44px; padding: 0; }
 .photo-composer[data-mode=folded] .photo-panel { padding-bottom: 0; }
 .photo-composer[data-mode=folded] .photo-count .ui-icon { transform: rotate(180deg); }
@@ -7094,9 +7083,8 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
 @media (max-width: 359px) {
   .photo-count small { display: none; }
   .photo-composer.is-solo .photo-count .ui-icon { display: none; }
-  .photo-head > button, .photo-tools > button { padding-inline: 2px; }
+  .photo-head > button { padding-inline: 2px; }
   .photo-panel { padding-inline: 5px; }
-  .photo-tools [data-photo-action=spoiler] { padding-inline: 3px; font-size: 12px; }
 }
 @media (max-height: 650px) {
   .photo-composer, .photo-composer[data-mode=grid] { --photo-height: 17vh; --photo-side: 72px; }
@@ -7106,7 +7094,7 @@ html[data-theme] .message-area .message-row.is-dialogue.outgoing:not(.is-failed,
   .photo-composer.is-solo .photo-stage { margin-block: 2px; }
   .photo-composer[data-mode=grid] .photo-rack { max-height: 29vh; grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
-html[data-composer-keyboard] .photo-composer :is(.photo-stage,.photo-tools,.photo-rack) { display: none; }
+html[data-composer-keyboard] .photo-composer :is(.photo-stage,.photo-rack) { display: none; }
 html[data-composer-keyboard] .photo-composer .photo-panel { padding-bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .photo-quality::after { transition: transform 195ms cubic-bezier(.2,.74,.24,1); }
@@ -7115,10 +7103,142 @@ html[data-composer-keyboard] .photo-composer .photo-panel { padding-bottom: 0; }
   .photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
     animation: photo-wait 900ms ease-in-out 2 alternate;
   }
-  .photo-number { transition: transform 180ms ease-out; }
-  .photo-composer .photo-mark:active .photo-number { transform: scale(.85); }
-  .photo-composer .is-dragging .photo-number { transform: scale(1.14); }
+  .photo-mark .ui-icon { transition: transform 170ms ease-out, background-color 140ms ease; }
+  .photo-composer .photo-mark:active .ui-icon { scale: .88; }
   .photo-thumb .photo-image { transition: opacity 160ms ease; }
   .photo-composer button:not(.photo-count,.photo-mark,.photo-thumb,.photo-shot):active:not(:disabled) { transform: scale(.94); }
 }
 @keyframes photo-wait { from { opacity: .36; } to { opacity: 1; } }
+/* Conceal the actual pixels independently of the ornamental layer. */
+.message-media.is-spoiler .message-media-open,
+.shared-spoiler-frame.is-spoiler .shared-preview {
+  visibility: hidden; pointer-events: none; user-select: none;
+}
+.message-media.is-spoiler > .media-load-retry { display: none; }
+.media-spoiler-cover {
+  position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; min-width: 0;
+  padding: 0; border: 0; border-radius: inherit; background: #273557; cursor: pointer;
+}
+.media-spoiler-cover:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.photo-veil {
+  position: absolute; display: grid; place-items: center; inset: 0; overflow: hidden;
+  pointer-events: none; contain: strict; border-radius: inherit; isolation: isolate;
+  --mist-a: #7455bc; --mist-b: #319caa;
+  background:
+    radial-gradient(ellipse 75% 100% at 104% 0%, var(--mist-b), transparent 98%),
+    radial-gradient(ellipse 85% 85% at 1% 99%, var(--mist-a), transparent 100%),
+    radial-gradient(ellipse 67% 78% at 35% 22%, #6f7dd3ad, transparent 100%), #223454;
+}
+:is(.message-media,.photo-tile,.photo-shot):nth-child(3n+2) .photo-veil {
+  --mist-a: #4a58c3; --mist-b: #9c5d9b;
+}
+:is(.message-media,.photo-tile,.photo-shot):nth-child(3n) .photo-veil {
+  --mist-a: #327992; --mist-b: #695bb3;
+}
+.photo-veil::before, .photo-veil::after {
+  content: ""; position: absolute; inset: -15px; background-size: 192px 192px;
+}
+.photo-veil::before { background-image: var(--veil-fine); opacity: .8; }
+.photo-veil::after { background-image: var(--veil-bright); opacity: .92; }
+.photo-veil-mark {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+  position: relative; z-index: 1; background: #10193368; box-shadow: inset 0 0 0 1px #ffffff38;
+}
+.photo-veil-mark::before, .photo-popup .photo-conceal::before {
+  content: ""; width: 19px; height: 19px;
+  background: currentColor;
+  --takt-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.85'%3E%3Cpath d='M3 3l18 18M6.6 6.7A17.2 17.2 0 0 0 1.8 12s4 7 10.2 7c1.9 0 3.6-.6 5-1.6M10 5.2c.66-.13 1.33-.2 2-.2 6.2 0 10.2 7 10.2 7a17 17 0 0 1-2.9 3.7M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4'/%3E%3C/svg%3E");
+  -webkit-mask: var(--takt-eye) center/contain no-repeat;
+  mask: var(--takt-eye) center/contain no-repeat;
+}
+.photo-veil-mark { color: white; }
+.photo-thumb .photo-veil-mark, .photo-live:not(.is-single) .photo-veil-mark {
+  width: 26px; height: 26px;
+}
+.photo-thumb .photo-veil-mark::before, .photo-live:not(.is-single) .photo-veil-mark::before {
+  width: 15px; height: 15px;
+}
+.photo-veil.is-opening {
+  z-index: 4;
+  mask-image: linear-gradient(black,black), radial-gradient(closest-side, black 80%, transparent 100%);
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
+}
+.message-media-album .attachment-video > .photo-veil.is-opening {
+  height: calc(100% - var(--video-album-details-height));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .photo-veil::before { animation: veil-fine 4.2s ease-in-out infinite alternate; }
+  .photo-veil::after { animation: veil-bright 3.2s ease-in-out infinite alternate; }
+  .photo-rack.is-sorting .photo-veil::before, .photo-rack.is-sorting .photo-veil::after { animation-play-state: paused; }
+  .photo-veil.is-opening .photo-veil-mark { animation: veil-dissolve 150ms ease-out forwards; }
+  .photo-composer .photo-veil:not(.is-opening) .photo-veil-mark { animation: veil-in 230ms ease-out; }
+  @keyframes veil-fine {
+    from { transform: translate(-6px,5px); opacity: .52; }
+    to { transform: translate(6px,-7px); opacity: .9; }
+  }
+  @keyframes veil-bright {
+    from { transform: translate(8px,7px); opacity: .98; }
+    to { transform: translate(-10px,-8px); opacity: .6; }
+  }
+  @keyframes veil-dissolve { to { transform: scale(.72); opacity: 0; } }
+  @keyframes veil-in { from { transform: scale(.72); opacity: 0; } }
+}
+
+/* One small status opens the optional explanation and the two actions. */
+.message-row.has-photo-failure [data-attachment-upload-state] { display: none; }
+.message-row.has-photo-failure .message-meta, .album .status.is-failed {
+  display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap;
+  position: relative; min-width: 0; white-space: normal;
+}
+.message-row.has-photo-failure .message-meta button.photo-unsent, .status button.photo-unsent {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  font: inherit; font-size: 12px; line-height: 18px; font-weight: 580; letter-spacing: 0;
+  padding: 0; gap: 5px; background: none; border: 0; color: #b0203c; cursor: pointer;
+  min-height: 22px; white-space: nowrap; touch-action: manipulation;
+}
+html[data-theme=dark] .message-row.has-photo-failure .message-meta button.photo-unsent,
+html[data-theme=dark] .status button.photo-unsent { color: #ffb6c1; }
+.photo-unsent::before { content: ""; position: absolute; inset: -11px -4px; }
+button.photo-unsent > span {
+  flex: none; box-sizing: border-box; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  background: #d92b46; color: white; font: 760 12px/1 system-ui,sans-serif; padding-bottom: 1px;
+}
+.photo-composer .photo-popup, .message-meta .photo-popup, .status .photo-popup {
+  position: absolute; inset: auto 0 calc(100% + 6px) auto; z-index: 10;
+  box-sizing: border-box; margin: 0; padding: 3px; max-width: calc(100vw - 16px);
+  border-radius: 17px; color: var(--text); background: var(--surface-solid);
+  border: 1px solid var(--line); box-shadow: 0 10px 24px #040b202b, 0 2px 6px #060e2314;
+  font-size: 13px; line-height: 1.3; text-align: center; white-space: normal; overflow-wrap: anywhere;
+}
+.photo-popup[hidden] { display: none !important; }
+.photo-composer .photo-popup[popover], .message-meta .photo-popup[popover], .status .photo-popup[popover] {
+  position: fixed; inset: auto;
+}
+.photo-popup.photo-failure-actions:not([hidden]) {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: 224px;
+}
+.photo-popup .message-send-error {
+  grid-column: 1 / -1; margin: 0; padding: 9px 10px 10px; font-size: 12px;
+  line-height: 1.38; color: var(--text); font-weight: 500; text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.photo-composer .photo-popup button, .message-row.has-media.is-failed .message-meta .photo-popup button, .status .photo-popup button {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  background: transparent; padding: 0 11px; border-radius: 13px; border: 0; height: 44px;
+  font-size: 13px; line-height: 1.25; font-weight: 580; color: var(--primary); cursor: pointer;
+  touch-action: manipulation; text-align: center; gap: 8px; white-space: nowrap;
+}
+.photo-composer .photo-popup .photo-conceal { color: var(--text); }
+.photo-popup .photo-conceal[aria-pressed=true]::before {
+  --takt-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.85'%3E%3Cpath d='M1.8 12S5.8 5 12 5s10.2 7 10.2 7-4 7-10.2 7S1.8 12 1.8 12Z'/%3E%3Ccircle cx='12' cy='12' r='3.1'/%3E%3C/svg%3E");
+}
+.message-row.has-media.is-failed .message-meta .photo-popup button.message-discard,
+.status .photo-popup button.message-discard { color: var(--text); }
+.message-row.has-media.is-failed .message-meta .photo-popup button:is(:hover,:active,:focus-visible),
+.status .photo-popup button:is(:hover,:active,:focus-visible),
+.photo-composer .photo-popup button:is(:hover,:active,:focus-visible) { background: var(--soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .photo-popup:not([hidden]) { animation: photo-popup-enter .16s ease-out; transform-origin: 50% 100%; }
+  @keyframes photo-popup-enter { from { opacity: 0; transform: translateY(3px) scale(.96); } }
+}

@@ -50,19 +50,13 @@
   position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; object-fit: cover;
   -webkit-user-drag: none; pointer-events: none;
 }
-.photo-live.is-single { width: clamp(44px, calc(var(--photo-height) * var(--photo-shape, 1)), min(100%,368px)); }
-.photo-live.is-single .photo-shot { min-height: 44px; max-height: var(--photo-height); }
+.photo-live.is-single {
+  width: clamp(44px, calc(var(--photo-height) * var(--photo-shape, 1)), min(100%,368px));
+  container-type: inline-size; overflow: visible;
+}
+.photo-live.is-single .photo-shot { min-height: 44px; max-height: var(--photo-height); border-radius: inherit; }
 .photo-live.is-single .photo-image { object-fit: contain; }
-.photo-composer :is(.photo-shot,.photo-tile).is-active::after {
-  content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--photo-mark);
-  border-radius: inherit; pointer-events: none;
-}
 .photo-composer .is-concealed .photo-image, .photo-composer .is-unavailable .photo-image { visibility: hidden; }
-.photo-composer .is-concealed.photo-shot, .photo-composer .is-concealed .photo-thumb {
-  background: radial-gradient(#fff5 .92px, transparent 1.3px) 0 0 / 7px 7px,
-    radial-gradient(#fff3 .95px, transparent 1.4px) 2px 3px / 9px 9px,
-    linear-gradient(125deg, #34405c 5%, #575383, #304966);
-}
 .photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(135deg, var(--soft), transparent 60%, var(--soft));
@@ -88,9 +82,9 @@
   content: ""; position: absolute; left: 15px; top: 13px; width: 34px; height: 4px;
   border-radius: 10px; background: var(--muted); opacity: .38;
 }
-.photo-head, .photo-tools { display: flex; align-items: center; gap: 3px; }
+.photo-head { display: flex; align-items: center; gap: 3px; }
 .photo-head { padding: 6px 0 2px; min-height: 52px; }
-.photo-head > button, .photo-tools > button {
+.photo-head > button {
   min-width: 44px; min-height: 44px; padding: 0 5px; border-radius: 14px;
   font-size: 13px; font-weight: 620; color: var(--muted); flex: none;
 }
@@ -129,7 +123,6 @@
 .photo-composer.is-solo .photo-rack, .photo-composer.is-solo .photo-count small { display: none; }
 .photo-composer.is-solo .photo-panel { padding-inline: 5px; padding-bottom: 0; }
 .photo-composer.is-solo .photo-count strong { font-size: 14px; }
-.photo-head [data-photo-action="protect"][aria-pressed=true] { color: var(--photo-accent); background: var(--soft); }
 .photo-head [data-photo-action="grid"][aria-expanded=true] { color: var(--photo-accent); background: var(--soft); }
 .photo-head [data-cancel-composer-preparation] { color: var(--photo-ink); }
 .photo-rack {
@@ -144,39 +137,48 @@
 .photo-tile { display: block; cursor: pointer; }
 .photo-composer .photo-thumb { display: block; height: 100%; border-radius: inherit; }
 .photo-composer .photo-tile:not(.is-checked) .photo-image { opacity: .67; }
+.photo-composer:not([data-mode=grid]) .photo-tile:not(.is-checked) { display: none; }
 .photo-composer .photo-mark {
   position: absolute; z-index: 2; right: 0; top: 0; width: 44px; height: 44px; padding: 6px;
-  align-items: flex-start; justify-content: flex-end; touch-action: none; border-radius: 13px;
-  clip-path: circle(22px at 60% 40%);
+  align-items: flex-start; justify-content: flex-end; border-radius: 13px;
+  clip-path: circle(22px at calc(100% - 17px) 17px);
 }
-.photo-number {
-  display: grid; place-items: center; contain: strict; width: max(23px, calc(2ch + 8px)); height: 23px;
-  font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 770; border-radius: 20px;
-  border: 1.5px solid #fff; color: transparent; background: #06132055;
-  box-shadow: 0 1px 5px #080d223d; pointer-events: none;
+.photo-composer .photo-mark .ui-icon {
+  box-sizing: border-box; display: block; width: 22px; height: 22px; padding: 2px;
+  stroke-width: 2.4; color: white; border-radius: 50%; background: #0c1529a3;
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 1px 5px #080d222b;
 }
-.photo-tile.is-checked .photo-number { color: #0a2037; background: var(--photo-mark); border-color: var(--photo-mark); }
+.photo-composer :is(.is-checked,.photo-live) > .photo-mark .ui-icon { transform: rotate(45deg); }
+.photo-composer .photo-tile:not(.is-checked) .photo-mark .ui-icon {
+  color: #0c2532; background: var(--photo-mark);
+}
+.photo-composer .photo-mark:focus-visible .ui-icon { outline: 2px solid white; }
+/* A slender portrait in landscape can be only 44px wide. Never put
+   the removal target over the centre that opens the photograph. */
+@container (max-width: 92px) {
+  .photo-composer .photo-live.is-single .photo-mark { right: -40px; }
+}
+@supports not (container-type: inline-size) {
+  .photo-live.is-single { min-width: 94px; }
+}
+.photo-composer .photo-tile.is-busy .photo-mark { visibility: hidden; }
+.photo-composer .photo-tile.is-dragging .photo-mark { opacity: 0; }
 .photo-head [data-photo-action="add"] { color: var(--photo-accent); }
 /* Limit compositor hints to an active drag. A long album otherwise keeps
    extra thumbnail layers alive while the user types a caption. */
 .photo-rack.is-sorting .photo-tile { will-change: transform; }
 .photo-composer .photo-tile.is-dragging { z-index: 5; opacity: .96; box-shadow: 0 6px 20px #0006; cursor: grabbing; }
-.photo-composer .photo-tile.is-dragging::after {
+.photo-composer .photo-tile.is-dragging::after, .photo-composer :is(.photo-thumb,.photo-shot)[aria-expanded=true]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--photo-mark);
 }
 .photo-tile.is-dragging, .photo-tile.is-dragging * { pointer-events: none; }
-.photo-composer .photo-tile.is-busy .photo-number { box-shadow: 0 0 0 3px #fff; }
-.photo-tools { padding-top: 6px; margin-bottom: -5px; gap: 0; justify-content: space-between; }
-.photo-tools [data-photo-action="spoiler"] { font-size: 13px; padding: 0 8px; color: var(--photo-ink); }
-.photo-tools [data-photo-action="spoiler"][aria-pressed=true] { background: var(--soft); box-shadow: inset 0 0 0 1px var(--photo-accent); }
-.photo-tools [data-photo-action="remove"] { color: var(--danger, #d04663); }
 .photo-composer[data-mode=grid] .photo-rack {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px;
   max-height: min(33vh, 350px); overflow: hidden auto; align-content: start;
 }
 .photo-composer[data-mode=grid] .photo-rack > * { width: 100%; }
 .photo-composer[data-mode=grid] { --photo-height: clamp(90px,18vh,160px); }
-.photo-composer[data-mode=folded] :is(.photo-rack,.photo-stage,.photo-tools,.photo-grip) { display: none; }
+.photo-composer[data-mode=folded] :is(.photo-rack,.photo-stage,.photo-grip) { display: none; }
 .photo-composer[data-mode=folded] .photo-head { min-height: 44px; padding: 0; }
 .photo-composer[data-mode=folded] .photo-panel { padding-bottom: 0; }
 .photo-composer[data-mode=folded] .photo-count .ui-icon { transform: rotate(180deg); }
@@ -186,9 +188,8 @@
 @media (max-width: 359px) {
   .photo-count small { display: none; }
   .photo-composer.is-solo .photo-count .ui-icon { display: none; }
-  .photo-head > button, .photo-tools > button { padding-inline: 2px; }
+  .photo-head > button { padding-inline: 2px; }
   .photo-panel { padding-inline: 5px; }
-  .photo-tools [data-photo-action=spoiler] { padding-inline: 3px; font-size: 12px; }
 }
 @media (max-height: 650px) {
   .photo-composer, .photo-composer[data-mode=grid] { --photo-height: 17vh; --photo-side: 72px; }
@@ -198,7 +199,7 @@
   .photo-composer.is-solo .photo-stage { margin-block: 2px; }
   .photo-composer[data-mode=grid] .photo-rack { max-height: 29vh; grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
-html[data-composer-keyboard] .photo-composer :is(.photo-stage,.photo-tools,.photo-rack) { display: none; }
+html[data-composer-keyboard] .photo-composer :is(.photo-stage,.photo-rack) { display: none; }
 html[data-composer-keyboard] .photo-composer .photo-panel { padding-bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .photo-quality::after { transition: transform 195ms cubic-bezier(.2,.74,.24,1); }
@@ -207,9 +208,8 @@ html[data-composer-keyboard] .photo-composer .photo-panel { padding-bottom: 0; }
   .photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
     animation: photo-wait 900ms ease-in-out 2 alternate;
   }
-  .photo-number { transition: transform 180ms ease-out; }
-  .photo-composer .photo-mark:active .photo-number { transform: scale(.85); }
-  .photo-composer .is-dragging .photo-number { transform: scale(1.14); }
+  .photo-mark .ui-icon { transition: transform 170ms ease-out, background-color 140ms ease; }
+  .photo-composer .photo-mark:active .ui-icon { scale: .88; }
   .photo-thumb .photo-image { transition: opacity 160ms ease; }
   .photo-composer button:not(.photo-count,.photo-mark,.photo-thumb,.photo-shot):active:not(:disabled) { transform: scale(.94); }
 }

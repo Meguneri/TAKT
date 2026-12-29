@@ -157,8 +157,14 @@ try{
       await page.locator('.photo-tile.is-dragging').waitFor({timeout:1800});
       await touch('touchMove',to);
       await touch('touchEnd');
-      await input.detach();
       assert.deepEqual(await ids(picked),[two,three,one]);
+      assert.equal(await page.locator('.photo-context').isVisible(),false);
+      await touch('touchStart',from);
+      await page.locator('[data-photo-action=spoiler]').waitFor({timeout:1800});
+      await touch('touchEnd');
+      await input.detach();
+      await page.locator('[data-photo-action=spoiler]').tap();
+      assert.equal(await picked.first().locator('.photo-veil').isVisible(),true);
       await page.locator('.photo-count').tap();
       assert.equal(await page.locator('.photo-rack').isVisible(),false);
       assert.deepEqual(await ids(page.locator('.photo-shot')),[two,three,one]);
@@ -166,8 +172,15 @@ try{
       await page.locator('[data-message-input]').fill(caption);
       await page.locator('.send-button').tap();
       const failed = page.locator('.message-row.is-failed').filter({hasText:caption});
-      assert.match(await failed.locator('.message-send-error').innerText(),/Не удалось загрузить фото 2 из 3/);
+      const status = failed.locator('.photo-unsent');
+      await status.waitFor({timeout:6000});
+      assert.equal(await status.getAttribute('aria-expanded'),'false');
+      assert.match(await status.innerText(),/^Не отправлено\s*!$/);
+      assert.equal(await failed.locator('.message-send-error:visible,.message-retry:visible,.message-discard:visible,[data-attachment-upload-state]:visible').count(),0);
       assert.equal(await page.locator('[data-composer-feedback]').isVisible(),false);
+      await page.screenshot({path:resolve(output,'mobile-photo-failure.png')});
+      await status.tap();
+      assert.match(await failed.locator('.message-send-error').innerText(),/Фото №2.*100 МБ/);
       for (const action of ['.message-retry','.message-discard']) {
         const rect = await failed.locator(action).boundingBox();
         assert.ok(rect && rect.x >= 0 && rect.x+rect.width <= width && rect.height >= 44,action);
@@ -180,7 +193,40 @@ try{
       assert.deepEqual(sent.map(item=>item.position),[0,1,1,2]);
       assert.ok(sent[1].id && sent[1].id === sent[2].id);
       assert.ok(sent[0].album && sent.every(item=>item.album===sent[0].album));
-      report.scenarios.push({name,holdToReorder:true,albumReview:true,partialUploadRetry:true});
+      const published=page.locator('.message-row').filter({hasText:caption});
+      const cover=published.locator('.media-spoiler-cover');
+      await cover.waitFor();
+      assert.equal(await cover.count(),1);
+      const first=published.locator('.message-media-open').first();
+      assert.ok(await first.isDisabled());
+      await cover.tap();
+      assert.ok(await first.isEnabled());
+      assert.equal(await published.locator('.photo-veil').count(),0);
+      report.scenarios.push({name,holdToReorder:true,albumReview:true,partialUploadRetry:true,spoilerPreserved:true});
+
+      // The uncropped, captionless single-photo layout has a separate
+      // footer. Its status must work without opening the image viewer.
+      const refuse = route => route.fulfill({status:415,json:{error:'Формат не поддерживается'}});
+      await page.route(url,refuse);
+      await page.locator('[data-file-input]').setInputFiles(photo(4));
+      await page.locator('.photo-live.is-single').waitFor();
+      await page.locator('.send-button').tap();
+      const single = page.locator('.message-row.has-photo-failure');
+      const singleStatus = single.getByRole('button',{name:'Не отправлено',exact:true});
+      await singleStatus.waitFor({timeout:6000});
+      assert.equal(await single.locator('.message-media-album,.message-send-error:visible,.message-receipt,.message-discard:visible').count(),0);
+      await page.screenshot({path:resolve(output,'mobile-single-failure.png')});
+      await singleStatus.press('Enter');
+      assert.match(await single.locator('.message-send-error').innerText(),/Формат не поддерживается/);
+      await page.keyboard.press('Escape');
+      assert.equal(await singleStatus.getAttribute('aria-expanded'),'false');
+      assert.ok(await singleStatus.evaluate(button => button === document.activeElement));
+      await singleStatus.tap();
+      await single.getByRole('button',{name:'Убрать',exact:true}).tap();
+      await single.waitFor({state:'detached',timeout:5000});
+      await page.unroute(url,refuse);
+      assert.equal(await published.count(),1);
+      report.scenarios.push({name,singlePhotoFailure:true,keyboardDismiss:true,manualDiscard:true});
     }
     await context.close();console.log('Passed',name);
   }

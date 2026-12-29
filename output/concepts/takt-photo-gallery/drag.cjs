@@ -46,7 +46,7 @@ async function measure(page,session,rate) {
       observer.disconnect();moves.disconnect();cancelAnimationFrame(request);
       const ordered=ids();
       const matches=ordered.join()===order.slice(1).concat(order[0]).join() &&
-        [...rack.querySelectorAll('.photo-number')].every((node,i)=>Number(node.textContent)===i+1);
+        [...rack.querySelectorAll('.photo-mark')].every((node,i)=>!node.textContent && node.getAttribute('aria-label')==='Убрать фото '+(i+1));
       const sorted=intervals.sort((a,b)=>a-b);
       const percentile=p=>Number(sorted[Math.floor(sorted.length*p)].toFixed(1));
       return {matches,insertions,frames:sorted.length,medianMs:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(.999),longTasks:long};

@@ -152,16 +152,21 @@ window.TaktOutboxTransport = ({
     return total ? Math.min(99, Math.round(uploaded / total)) : 0;
   };
   const photoUploadError = (error, position, total) => {
-    const subject = total > 1
-      ? tr(`Не удалось загрузить фото ${position + 1} из ${total}.`, `Could not upload photo ${position + 1} of ${total}.`)
-      : tr('Не удалось загрузить фото.', 'Could not upload photo.');
-    if (!error) return new TypeError(subject + ' ' + tr('Сервер не подтвердил отправку. Такт повторит попытку.', 'The upload is not confirmed. Takt will retry.'));
+    // Earlier files are staged, never sent as individual messages. Only
+    // point to a particular photo when fixing that file could help.
+    const last = position === total - 1;
+    const unconfirmed = tr('Сервер не подтвердил отправку.', 'The server did not confirm delivery.');
+    if (!error) return new TypeError(last ? unconfirmed
+      : tr('Сервер не подтвердил загрузку фото.', 'The server did not confirm the upload.'));
     const status = error.status;
     // Prefer a short API explanation, excluding raw gateway pages, common
     // credential/path markers and unrelated draft errors.
     const reason = error.serverReason?.trim() || '';
     const safe = reason.length <= 180 && !/[<>\r\n\\]|:\/\/|(?:^|\s)\/\S|token|password|cookie|authorization|bearer|черновик|\bdraft\b/i.test(reason)
       ? reason.replace(/[.!]+$/, '') : '';
+    const fileProblem = status === 413 || status === 415 || status === 422 || error.code === 'LOCAL_FILE_UNREADABLE';
+    let subject = total === 1 ? tr('Не удалось загрузить фото. ', 'Could not upload photo. ')
+      : fileProblem ? tr(`Фото №${position + 1}. `, `Photo #${position + 1}. `) : '';
     let detail;
     if (error.code === 'LOCAL_FILE_UNREADABLE' && !safe) {
       detail = tr('Устройство не смогло прочитать файл. Выберите фото заново.', 'The file could not be read. Select the photo again.');
@@ -169,15 +174,17 @@ window.TaktOutboxTransport = ({
       detail = (safe || tr('Лимит на файл — 100 МБ', 'The limit is 100 MB per file'))
         + tr('. Уменьшите размер или выберите другое фото.', '. Reduce the size or select another photo.');
     } else if (!status || status === 408 || status === 425 || status === 429 || status >= 500) {
-      const fallback = !status ? tr('Сбой сети', 'Network error')
+      // The final upload might have committed before the response was lost.
+      subject = last && (!status || status === 408 || status >= 500) ? unconfirmed + ' ' : '';
+      const fallback = !status ? tr('Прервалась связь', 'Connection lost')
         : status === 408 ? tr('Сервер не ответил вовремя', 'The server did not respond in time')
         : status === 429 ? tr('Слишком много запросов', 'Too many requests')
         : tr('Сервер временно недоступен', 'The server is temporarily unavailable');
-      detail = (safe || fallback) + tr('. Такт повторит попытку.', '. Takt will retry.');
+      detail = (safe || fallback) + '.';
     } else {
       detail = safe ? safe + '.' : tr('Сервер отклонил файл. Проверьте доступ к чату и формат фото.', 'The server rejected the file. Check your chat access and photo format.');
     }
-    return Object.assign(new Error(subject + ' ' + detail), { status, code: error.code, retryAfter: error.retryAfter });
+    return Object.assign(new Error(subject + detail), { status, code: error.code, retryAfter: error.retryAfter });
   };
   const confirmsUpload = response => Number.isSafeInteger(response?.message?.id) && response.message.id > 0;
   const sendOutboxItem = async (item, ownsItem = () => true) => {
@@ -245,7 +252,7 @@ window.TaktOutboxTransport = ({
             candidate.uploadProgress = 0;
           }
           if (attachment.kind === 'image') throw photoUploadError(null, position, total);
-          throw new TypeError(tr('Альбом ещё не подтверждён. Повторяем отправку.', 'The album is not confirmed yet. Retrying.'));
+          throw new TypeError(tr('Сервер не подтвердил отправку.', 'The server did not confirm delivery.'));
         }
         attachment.uploadState = 'sent'; attachment.uploadProgress = 100;
         item.progress = albumUploadProgress(item.attachments); renderOutboxItem(item);

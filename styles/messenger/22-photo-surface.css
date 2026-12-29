@@ -1,0 +1,133 @@
+/* Conceal the actual pixels independently of the ornamental layer. */
+.message-media.is-spoiler .message-media-open,
+.shared-spoiler-frame.is-spoiler .shared-preview {
+  visibility: hidden; pointer-events: none; user-select: none;
+}
+.message-media.is-spoiler > .media-load-retry { display: none; }
+.media-spoiler-cover {
+  position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; min-width: 0;
+  padding: 0; border: 0; border-radius: inherit; background: #273557; cursor: pointer;
+}
+.media-spoiler-cover:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.photo-veil {
+  position: absolute; display: grid; place-items: center; inset: 0; overflow: hidden;
+  pointer-events: none; contain: strict; border-radius: inherit; isolation: isolate;
+  --mist-a: #7455bc; --mist-b: #319caa;
+  background:
+    radial-gradient(ellipse 75% 100% at 104% 0%, var(--mist-b), transparent 98%),
+    radial-gradient(ellipse 85% 85% at 1% 99%, var(--mist-a), transparent 100%),
+    radial-gradient(ellipse 67% 78% at 35% 22%, #6f7dd3ad, transparent 100%), #223454;
+}
+:is(.message-media,.photo-tile,.photo-shot):nth-child(3n+2) .photo-veil {
+  --mist-a: #4a58c3; --mist-b: #9c5d9b;
+}
+:is(.message-media,.photo-tile,.photo-shot):nth-child(3n) .photo-veil {
+  --mist-a: #327992; --mist-b: #695bb3;
+}
+.photo-veil::before, .photo-veil::after {
+  content: ""; position: absolute; inset: -15px; background-size: 192px 192px;
+}
+.photo-veil::before { background-image: var(--veil-fine); opacity: .8; }
+.photo-veil::after { background-image: var(--veil-bright); opacity: .92; }
+.photo-veil-mark {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+  position: relative; z-index: 1; background: #10193368; box-shadow: inset 0 0 0 1px #ffffff38;
+}
+.photo-veil-mark::before, .photo-popup .photo-conceal::before {
+  content: ""; width: 19px; height: 19px;
+  background: currentColor;
+  --takt-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.85'%3E%3Cpath d='M3 3l18 18M6.6 6.7A17.2 17.2 0 0 0 1.8 12s4 7 10.2 7c1.9 0 3.6-.6 5-1.6M10 5.2c.66-.13 1.33-.2 2-.2 6.2 0 10.2 7 10.2 7a17 17 0 0 1-2.9 3.7M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4'/%3E%3C/svg%3E");
+  -webkit-mask: var(--takt-eye) center/contain no-repeat;
+  mask: var(--takt-eye) center/contain no-repeat;
+}
+.photo-veil-mark { color: white; }
+.photo-thumb .photo-veil-mark, .photo-live:not(.is-single) .photo-veil-mark {
+  width: 26px; height: 26px;
+}
+.photo-thumb .photo-veil-mark::before, .photo-live:not(.is-single) .photo-veil-mark::before {
+  width: 15px; height: 15px;
+}
+.photo-veil.is-opening {
+  z-index: 4;
+  mask-image: linear-gradient(black,black), radial-gradient(closest-side, black 80%, transparent 100%);
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
+}
+.message-media-album .attachment-video > .photo-veil.is-opening {
+  height: calc(100% - var(--video-album-details-height));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .photo-veil::before { animation: veil-fine 4.2s ease-in-out infinite alternate; }
+  .photo-veil::after { animation: veil-bright 3.2s ease-in-out infinite alternate; }
+  .photo-rack.is-sorting .photo-veil::before, .photo-rack.is-sorting .photo-veil::after { animation-play-state: paused; }
+  .photo-veil.is-opening .photo-veil-mark { animation: veil-dissolve 150ms ease-out forwards; }
+  .photo-composer .photo-veil:not(.is-opening) .photo-veil-mark { animation: veil-in 230ms ease-out; }
+  @keyframes veil-fine {
+    from { transform: translate(-6px,5px); opacity: .52; }
+    to { transform: translate(6px,-7px); opacity: .9; }
+  }
+  @keyframes veil-bright {
+    from { transform: translate(8px,7px); opacity: .98; }
+    to { transform: translate(-10px,-8px); opacity: .6; }
+  }
+  @keyframes veil-dissolve { to { transform: scale(.72); opacity: 0; } }
+  @keyframes veil-in { from { transform: scale(.72); opacity: 0; } }
+}
+
+/* One small status opens the optional explanation and the two actions. */
+.message-row.has-photo-failure [data-attachment-upload-state] { display: none; }
+.message-row.has-photo-failure .message-meta, .album .status.is-failed {
+  display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap;
+  position: relative; min-width: 0; white-space: normal;
+}
+.message-row.has-photo-failure .message-meta button.photo-unsent, .status button.photo-unsent {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  font: inherit; font-size: 12px; line-height: 18px; font-weight: 580; letter-spacing: 0;
+  padding: 0; gap: 5px; background: none; border: 0; color: #b0203c; cursor: pointer;
+  min-height: 22px; white-space: nowrap; touch-action: manipulation;
+}
+html[data-theme=dark] .message-row.has-photo-failure .message-meta button.photo-unsent,
+html[data-theme=dark] .status button.photo-unsent { color: #ffb6c1; }
+.photo-unsent::before { content: ""; position: absolute; inset: -11px -4px; }
+button.photo-unsent > span {
+  flex: none; box-sizing: border-box; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  background: #d92b46; color: white; font: 760 12px/1 system-ui,sans-serif; padding-bottom: 1px;
+}
+.photo-composer .photo-popup, .message-meta .photo-popup, .status .photo-popup {
+  position: absolute; inset: auto 0 calc(100% + 6px) auto; z-index: 10;
+  box-sizing: border-box; margin: 0; padding: 3px; max-width: calc(100vw - 16px);
+  border-radius: 17px; color: var(--text); background: var(--surface-solid);
+  border: 1px solid var(--line); box-shadow: 0 10px 24px #040b202b, 0 2px 6px #060e2314;
+  font-size: 13px; line-height: 1.3; text-align: center; white-space: normal; overflow-wrap: anywhere;
+}
+.photo-popup[hidden] { display: none !important; }
+.photo-composer .photo-popup[popover], .message-meta .photo-popup[popover], .status .photo-popup[popover] {
+  position: fixed; inset: auto;
+}
+.photo-popup.photo-failure-actions:not([hidden]) {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: 224px;
+}
+.photo-popup .message-send-error {
+  grid-column: 1 / -1; margin: 0; padding: 9px 10px 10px; font-size: 12px;
+  line-height: 1.38; color: var(--text); font-weight: 500; text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.photo-composer .photo-popup button, .message-row.has-media.is-failed .message-meta .photo-popup button, .status .photo-popup button {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  background: transparent; padding: 0 11px; border-radius: 13px; border: 0; height: 44px;
+  font-size: 13px; line-height: 1.25; font-weight: 580; color: var(--primary); cursor: pointer;
+  touch-action: manipulation; text-align: center; gap: 8px; white-space: nowrap;
+}
+.photo-composer .photo-popup .photo-conceal { color: var(--text); }
+.photo-popup .photo-conceal[aria-pressed=true]::before {
+  --takt-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.85'%3E%3Cpath d='M1.8 12S5.8 5 12 5s10.2 7 10.2 7-4 7-10.2 7S1.8 12 1.8 12Z'/%3E%3Ccircle cx='12' cy='12' r='3.1'/%3E%3C/svg%3E");
+}
+.message-row.has-media.is-failed .message-meta .photo-popup button.message-discard,
+.status .photo-popup button.message-discard { color: var(--text); }
+.message-row.has-media.is-failed .message-meta .photo-popup button:is(:hover,:active,:focus-visible),
+.status .photo-popup button:is(:hover,:active,:focus-visible),
+.photo-composer .photo-popup button:is(:hover,:active,:focus-visible) { background: var(--soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .photo-popup:not([hidden]) { animation: photo-popup-enter .16s ease-out; transform-origin: 50% 100%; }
+  @keyframes photo-popup-enter { from { opacity: 0; transform: translateY(3px) scale(.96); } }
+}

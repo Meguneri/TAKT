@@ -80,9 +80,12 @@ try {
     await page.locator('[data-message-input]').fill('Черновик под уведомлением');
     await page.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));
     const thumbnail = page.locator(mobile ? '.photo-shot' : '[data-preview-composer-attachment]');
-    const spoiler = page.locator(mobile ? '[data-photo-action="protect"]' : '[data-toggle-spoiler]');
+    if (mobile) await thumbnail.press('Shift+F10');
+    const spoiler = page.locator(mobile ? '[data-photo-action="spoiler"]' : '[data-toggle-spoiler]');
+    const hiddenPhoto = async () => mobile ? thumbnail.locator('.photo-veil').isVisible()
+      : await spoiler.getAttribute('aria-pressed') === 'true';
     await spoiler.click();
-    assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
+    assert.ok(await hiddenPhoto());
     assert.equal(await page.locator('[data-media-viewer]').evaluate(el => el.open), false);
     await thumbnail.focus();
     await thumbnail.press('Enter');
@@ -95,7 +98,7 @@ try {
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
     assert.equal(await page.locator('[data-message-input]').evaluate(node=>node.value), 'Черновик под уведомлением');
-    assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
+    assert.ok(await hiddenPhoto());
     await thumbnail.click();
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);

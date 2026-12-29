@@ -5,7 +5,6 @@ const app = $('.device'), input = $('.input-row textarea'), send = $('#send'), m
 const picker = $('#files'), options = $('#options'), viewer = $('#viewer');
 const tr = ru => ru, key = () => '1:7', drafts = new Map(), states = new Map();
 const compression = () => 'balanced';
-const media = window.TaktMessageMedia({});
 let serial=0;
 if (!crypto.randomUUID) crypto.randomUUID = ()=>'demo-'+(++serial);
 const make = (tag, cls, text) => {
@@ -14,6 +13,7 @@ const make = (tag, cls, text) => {
   if(text) node.textContent = text;
   return node;
 };
+const media = window.TaktMessageMedia({make,tr,revealedSpoilers:new Set()});
 const formatSize = n => n>1048576 ? (n/1048576).toFixed(1).replace('.',',')+' МБ' : Math.ceil(n/1024)+' КБ';
 const time = () => make('time','',new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}));
 const icon = name => '<svg class="ui-icon" aria-hidden="true"><use href="#icon-'+name+'"/></svg>';
@@ -81,14 +81,14 @@ const releaseRow = row => {
   for(const url of ownUrls.get(row)||[]) URL.revokeObjectURL(url);
   ownUrls.delete(row);row.remove();
 };
-const makeButton = (text,action) => {
-  const b=make('button','',text); b.type='button'; b.onclick=action;return b;
-};
 function simulate(row,count,fail){
   const state=make('div','status'), bar=make('progress'), text=make('span');
+  const caption=row.querySelector('.caption'), stamp=caption.querySelector('time');
   let confirmed=0;
   row.append(state);
   const tick=()=>{
+    if(stamp.parentNode!==caption)caption.append(stamp);
+    state.classList.remove('is-failed');
     state.replaceChildren(text,bar);
     bar.max=100; bar.value=confirmed*100/count;
     text.textContent='Загрузка '+(confirmed+1)+' из '+count;
@@ -102,11 +102,14 @@ function simulate(row,count,fail){
       text.textContent='Загрузка '+Math.min(count,Math.floor(fraction*count)+1)+' из '+count;
       if(fail && fraction>(which-.65)/count) {
         clearInterval(timer);fail=false;confirmed=which-1;
-        text.textContent='Не удалось загрузить фото'+(count>1?' '+which+' из '+count:'')+'. Соединение прервалось.';
-        state.replaceChildren(text,makeButton('Повторить',tick),makeButton('Убрать',()=>releaseRow(row)));
+        state.replaceChildren(stamp);
+        state.classList.add('is-failed');
+        const {retry,discard}=window.TaktPhotoSurface.appendFailure(state,'Прервалась связь.',tr);
+        retry.onclick=tick;
+        discard.onclick=()=>releaseRow(row);
       } else if(fraction>=1) {
         clearInterval(timer); state.remove();
-        const stamp=row.querySelector('time');if(stamp)stamp.insertAdjacentHTML('beforeend',icon('mail-open'));
+        stamp.insertAdjacentHTML('beforeend',icon('mail-open'));
       }
       bottom();
     },60);
@@ -121,19 +124,16 @@ function addMessage(batch,caption,fault){
   if(parts.length){
     const slots=media.mediaAlbumLayout(parts), gallery=make('div',parts.length===1?'attachment-image':'message-media-album');
     parts.forEach((photo,i)=>{
-      const b=make('button','cell'), img=make('img');
+      const cell=make('div','cell message-media'), b=make('button','message-media-open'), img=make('img');
       b.setAttribute('aria-label','Фото '+(i+1));
-      b.style.gridColumnEnd='span '+slots[i].span;
-      b.style.aspectRatio=parts.length===1?String(photo.width/photo.height || 1.15):String(slots[i].ratio);
-      if(parts.length===1)b.style.maxHeight='330px';
+      cell.style.gridColumnEnd='span '+slots[i].span;
+      cell.style.aspectRatio=parts.length===1?String(photo.width/photo.height || 1.15):String(slots[i].ratio);
+      if(parts.length===1)cell.style.maxHeight='330px';
       const url=URL.createObjectURL(photo.file);
       ownUrls.get(row).push(url); img.src=url; img.alt='';img.decoding='async';
-      if(photo.spoiler){b.classList.add('secret');b.textContent='Спойлер';}
-      b.append(img); b.onclick=()=>{
-        if(b.classList.contains('secret')){ b.classList.remove('secret');b.replaceChildren(img);return; }
-        open({url});
-      };
-      gallery.append(b);
+      b.append(img); b.onclick=()=>open({url});
+      cell.append(b);
+      gallery.append(media.applyMediaSpoiler(cell,{url,spoiler:photo.spoiler}));
     });
     row.append(gallery);
   }

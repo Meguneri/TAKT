@@ -4146,11 +4146,10 @@ test('native updates preserve the bottom button without automatically opening a 
   context.webUpdateAvailable=true;context.refresh();assert.equal(banner.hidden,false);assert.equal(button.dataset.action,'reload-app');
 });
 
-test('photo spoilers use a strong image blur without animated decorative backgrounds', () => {
-  assert.match(css, /\.message-media\.is-spoiler \.message-media-open\s*\{[^}]*filter:\s*blur\(32px\)/);
-  assert.match(section('  const applyMediaSpoiler =', '  const appendMediaRetry =', messageMedia), /make\('span', 'media-spoiler-label'\)/);
-  assert.match(css, /\.media-spoiler-label \{[^}]*background:#110d1c78;[^}]*opacity:\.8;/);
-  assert.doesNotMatch(css, /@keyframes spoiler-(?:drift|sheen)/);
+test('spoilers cover the photo independently from the particle animation', () => {
+  assert.match(css, /\.message-media\.is-spoiler \.message-media-open,[^{]*\{[^}]*visibility:\s*hidden/);
+  assert.match(css, /\.photo-veil \{[^}]*pointer-events:\s*none;[^}]*background:/);
+  assert.match(css, /\.photo-veil\.is-opening \{[^}]*mask-composite:\s*exclude/);
   const spoiler = section('  const applyMediaSpoiler =', '  const appendMediaRetry =', messageMedia);
   assert.match(spoiler, /open\.disabled = true/);
   assert.match(spoiler, /open\.disabled = false/);

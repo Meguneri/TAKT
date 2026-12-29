@@ -78,7 +78,7 @@ test('unreadable original names the exact album position, keeps the first confir
   const item=album();
   item.attachments[1].file=broken();
   await assert.rejects(send(item),e=>e.status===422 && e.code==='LOCAL_FILE_UNREADABLE'
-    && /^Не удалось загрузить фото 2 из 2/.test(e.message) && /выберите/i.test(e.message) && !/черновик|private/i.test(e.message));
+    && /^Фото №2\..*прочитать.*выберите/i.test(e.message) && !/черновик|из 2|альбом|private/i.test(e.message));
   assert.equal(forms.length,1);
   assert.equal(item.attachments[0].uploadState,'sent');
   item.attachments[1]=photo('b');
@@ -98,43 +98,86 @@ test('missing and empty photos are local failures and cannot leave an active upl
 test('photo failures preserve HTTP status, server code, Retry-After and actionable safe explanations',async()=>{
   for(const [status,reason,code,pattern] of [
     [413,'Файл больше 100 МБ','TOO_LARGE',/100 МБ.*(уменьш|выберите)/i],
-    [429,'Слишком много запросов','LIMIT',/Слишком много запросов.*повторит/i],
+    [429,'Слишком много запросов','LIMIT',/^Слишком много запросов\.$/],
     [409,'Параметры медиагруппы изменились','MEDIA_GROUP_CONFLICT',/Параметры медиагруппы изменились/],
-    [408,'','TIMEOUT',/не ответил.*повторит/i],
+    [408,'','TIMEOUT',/не подтвердил.*не ответил/i],
     [403,'Доступ к чату изменился','CHAT_MEMBERSHIP_CHANGED',/Доступ к чату изменился/],
-    [503,'<html>token=private<\/html>','UNAVAILABLE',/повторит/i],
+    [503,'<html>token=private<\/html>','UNAVAILABLE',/не подтвердил.*временно недоступен/i],
   ]){
     const {send}=transport([{status,response:{error:reason,code,retry_after:33}}]);
     await assert.rejects(send(single()),e=>e.status===status&&e.code===code&&e.retryAfter===33
-      && /^Не удалось загрузить фото/.test(e.message)&&pattern.test(e.message)&&!/черновик|private|html/i.test(e.message));
+      && pattern.test(e.message)&&!/черновик|private|html|повторит|№|альбом/i.test(e.message));
   }
 });
 
 test('network failure remains retryable and does not resend optional previews on its own',async()=>{
   const {send,forms,activeUploadRequests}=transport([{event:'error'}]);
   await assert.rejects(send({...single(),preview:new Blob(['display'])}),e=>!e.status&&!e.cancelled
-    && /^Не удалось загрузить фото.*сет.*повторит/i.test(e.message));
+    && /^Сервер не подтвердил отправку\. Прервалась связь\.$/.test(e.message));
   assert.equal(forms.length,1);
   assert.equal(activeUploadRequests.size,0);
   const en=transport([{event:'error'}],'en');
-  await assert.rejects(en.send(single()),/photo.*network.*retry/i);
+  await assert.rejects(en.send(single()),/did not confirm delivery.*connection lost/i);
+});
+
+test('only a file-specific error names a photo, and recovery resumes the same group',async()=>{
+  for (const locale of ['ru','en']) {
+    const ru=locale==='ru';
+    const {send,forms}=transport([staged,{event:'error'},{status:413,response:{}},staged,staged,{event:'error'},accepted],locale);
+    const item=album();
+    item.attachments.push(photo('c'),photo('d'));
+    await assert.rejects(send(item),e=>!e.status&&e.message===(ru?'Прервалась связь.':'Connection lost.'));
+    await assert.rejects(send(item),e=>e.status===413&&
+      (ru ? /^Фото №2\. Лимит.*100 МБ.*выберите/ : /^Photo #2\. The limit.*100 MB.*select/).test(e.message));
+    await assert.rejects(send(item),e=>!e.status&&e.message===(ru
+      ? 'Сервер не подтвердил отправку. Прервалась связь.'
+      : 'The server did not confirm delivery. Connection lost.'));
+    assert.equal((await send(item)).message.id,44);
+    assert.deepEqual(forms.map(f=>f.get('client_id')),['a','b','b','b','c','d','d']);
+    assert.ok(forms.every(f=>f.get('message_client_id')==='group' && f.get('total')==='4'));
+  }
+});
+
+test('the queued photo retry notice never becomes part of the stored reason or the failure menu',()=>{
+  const window={};
+  vm.runInNewContext(readFileSync(new URL('../static/js/outbox-messages.js', import.meta.url),'utf8'),{window});
+  for (const ru of [true,false]) {
+    const optimisticMessagesByChat=new Map(), failedSendsByChat=new Map();
+    const {renderOutboxItem}=window.TaktOutboxMessages({
+      getChatId:()=>-1,getState:()=>null,tr:(r,e)=>ru?r:e,outboxPreviewUrl:()=>'blob:demo',
+      optimisticMessagesByChat,failedSendsByChat,conversationDirty:new Set(),
+    });
+    const reason=ru?'Прервалась связь.':'Connection lost.';
+    const queued=reason+(ru?' Такт повторит попытку.':' Takt will retry.');
+    const restored=(ru?'Не удалось загрузить фото 2 из 4. ':'Could not upload photo 2 of 4. ')+queued;
+    const item={...album(),uploadIndex:2,error:reason,status:'queued',autoRetry:true};
+    renderOutboxItem(item);
+    assert.equal(optimisticMessagesByChat.get(7).get('pending-group').send_error,reason);
+    assert.equal(item.error,reason);
+    renderOutboxItem({...item,autoRetry:false});
+    assert.equal(optimisticMessagesByChat.get(7).get('pending-group').send_error,reason);
+    for (const error of [reason,queued,restored]) {
+      renderOutboxItem({...item,status:'failed',error});
+      assert.equal(failedSendsByChat.get(7)[0].send_error,reason);
+    }
+  }
 });
 
 test('2xx without publication never confirms a single photo or a final album position',async()=>{
   const {send}=transport([{status:200,response:{}},staged,staged]);
-  await assert.rejects(send(single()),e=>!e.status&&/Не удалось загрузить фото.*подтверд/i.test(e.message));
+  await assert.rejects(send(single()),e=>!e.status&&e.message==='Сервер не подтвердил отправку.');
   const item=album();
-  await assert.rejects(send(item),e=>!e.status&&/Не удалось загрузить фото 2 из 2.*подтверд/i.test(e.message));
+  await assert.rejects(send(item),e=>!e.status&&e.message==='Сервер не подтвердил отправку.');
   assert.deepEqual(item.attachments.map(a=>a.uploadState),['queued','queued']);
   const empty=transport([{status:201,response:{message:{id:-1}}}]);
-  await assert.rejects(empty.send(single()),e=>!e.status&&/Не удалось загрузить фото/.test(e.message));
+  await assert.rejects(empty.send(single()),e=>!e.status&&e.message==='Сервер не подтвердил отправку.');
 });
 
 test('an invalid intermediate response cannot advance the album or discard confirmed positions', async()=>{
   const {send,forms}=transport([staged,{status:200,response:{}},staged,accepted]);
   const item=album();
   item.attachments.push(photo('c'));
-  await assert.rejects(send(item),e=>!e.status&&/Не удалось загрузить фото 2 из 3/.test(e.message));
+  await assert.rejects(send(item),e=>!e.status&&e.message==='Сервер не подтвердил загрузку фото.');
   assert.equal(item.attachments[0].uploadState,'sent');
   assert.equal((await send(item)).message.id,44);
   assert.deepEqual(forms.map(f=>f.get('client_id')),['a','b','b','c']);

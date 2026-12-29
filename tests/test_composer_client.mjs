@@ -595,8 +595,8 @@ test('Android read failure keeps the exact index through storage and preparation
     await assert.rejects(context.api.persistDraft(),e=>e.code==='INVALID_LOCAL_FILE');
     const before = status.textContent;
     await context.api.sendMessage();
-    assert.match(status.textContent,/прочитать фото 2 из 3/i);
-    assert.match(before,/прочитать фото 2 из 3/i);
+    assert.match(status.textContent,/прочитать фото №2\. Выберите его заново/i);
+    assert.match(before,/прочитать фото №2\. Выберите его заново/i);
     assert.equal(context.messageInput.value,'Оставить подпись');
     assert.equal(db.items.size,0);
   }
@@ -1270,8 +1270,8 @@ test('photo feedback: the failed frame is identified, no partial album and no ex
   context.composerAttachmentDrafts.get(7).push({id:'b',kind:'image',file:new File(['x'],'b.jpg',{type:'image/jpeg'})});
   context.prepareAttachmentForUpload = async (file,kind) => file.name === 'b.jpg' ? null : {file,kind};
   await context.api.sendMessage();
-  assert.match(status.textContent,/фото 2 из 2/i);
-  assert.doesNotMatch(status.textContent,/черновик/i);
+  assert.match(status.textContent,/подготовить фото №2\./i);
+  assert.doesNotMatch(status.textContent,/черновик|альбом|из 2/i);
   assert.equal(db.items.size,0);
   assert.equal(context.composerAttachmentDrafts.get(7).length,2);
 });

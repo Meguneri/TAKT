@@ -291,7 +291,10 @@ test('upload status distinguishes queue, offline wait and album progress',()=>{
  context.provenConnection=true;assert.equal(context.label({queued:true}),'В очереди');
  assert.equal(context.label({upload_progress:42,upload_index:2,upload_total:3}),'Файл 2/3 · 42%');
  const photo={queued:true,upload_index:2,attachments:[{kind:'video'},{kind:'image'}],send_error:'Не удалось загрузить фото 2 из 2. Сбой сети.'};
- assert.equal(context.label(photo),photo.send_error);
+ assert.equal(context.label(photo),'Повторим отправку');
+ context.provenConnection=false;
+ assert.equal(context.label(photo),'Ждёт сети');
+ context.provenConnection=true;
  assert.equal(context.label({...photo,queued:false,upload_progress:17}),'17%');
  assert.equal(context.label({...photo,upload_index:1}),'В очереди');
 });

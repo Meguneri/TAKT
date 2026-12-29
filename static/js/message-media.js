@@ -98,11 +98,9 @@ window.TaktMessageMedia = ({
     if (open) open.disabled = true;
     const cover = make('button', 'media-spoiler-cover');
     cover.type = 'button';
-    cover.setAttribute('aria-label', tr('Спойлер. Показать фото', 'Spoiler. Reveal photo'));
-    const label = make('span', 'media-spoiler-label');
-    label.innerHTML = iconMarkup('shield');
-    label.append(make('span', '', tr('Спойлер', 'Spoiler')));
-    cover.append(label);
+    cover.setAttribute('aria-label', tr('Спойлер. Показать', 'Spoiler. Reveal'));
+    const veil = window.TaktPhotoSurface.createVeil();
+    cover.append(veil);
     cover.addEventListener('click', (event) => {
       event.stopPropagation();
       revealedSpoilers.add(spoilerKey(attachment));
@@ -110,6 +108,7 @@ window.TaktMessageMedia = ({
       figure.classList.remove('is-spoiler');
       if (open) open.disabled = false;
       figure.classList.add('is-spoiler-revealing');
+      window.TaktPhotoSurface.reveal(veil,figure,event);
       cover.remove();
       figure.querySelector('.message-media-open, .shared-preview')?.focus({ preventScroll: true });
     });

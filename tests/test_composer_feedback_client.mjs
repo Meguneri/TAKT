@@ -117,8 +117,8 @@ test('photo feedback can be dismissed and retried without losing the selection o
     const kept = count => [count,'Вечер у моря',['a.jpg','b.jpg'],0];
     await press(send);
     const firstError = await status.innerText();
-    assert.match(firstError, /фото 2 из 2/i);
-    assert.doesNotMatch(firstError, /черновик|private-path/i);
+    assert.match(firstError, /прочитать фото №2\. Выберите его заново/i);
+    assert.doesNotMatch(firstError, /черновик|альбом|из 2|private-path/i);
     assert.equal(await status.getAttribute('aria-atomic'),'true');
     const [text, repeat, x, input] = await Promise.all([status,retry,close,page.locator('.composer-row')].map(el => el.boundingBox()));
     assert.ok(x.width >= 44 && x.height >= 44 && repeat.height >= 44 && repeat.width >= 44);

@@ -147,18 +147,18 @@ window.TaktComposerDrafts = ({
     showToast(tr('Отправляем файл напрямую. Не закрывайте Такт до завершения.', 'Sending the file directly. Keep Takt open until it finishes.'));
   };
   const photoFailure = (error, sending, index, total) => {
-    const name = index && total > 1 ? tr(`фото ${index} из ${total}`, `photo ${index} of ${total}`) : tr('фото', 'photo');
+    const name = index && total > 1 ? tr(`фото №${index}`, `photo #${index}`) : tr('фото', 'the photo');
     if (error?.code === 'INVALID_LOCAL_FILE' || error?.name === 'NotReadableError' || error?.name === 'NotFoundError') {
-      return tr(`Не удалось прочитать ${name}. Выберите его заново.`, `Couldn’t read the ${name}. Select it again.`);
+      return tr(`Не удалось прочитать ${name}. Выберите его заново.`, `Couldn’t read ${name}. Select it again.`);
     }
     if (!sending) return tr('Не удалось сохранить фото на устройстве. Не закрывайте Такт до отправки.',
       'The photo couldn’t be saved on this device. Keep Takt open until you send it.');
     if (error?.code === 'ATTACHMENT_TOO_LARGE') return tr(`Не удалось отправить ${name}. Максимум 100 МБ на файл.`,
-      `Couldn’t send the ${name}. The limit is 100 MB per file.`);
+      `Couldn’t send ${name}. The limit is 100 MB per file.`);
     if (error?.code === 'CLIENT_TIMEOUT') return tr(`Не удалось подготовить ${name} вовремя. Попробуйте ещё раз.`,
-      `The ${name} took too long to prepare. Try again.`);
+      `Couldn’t prepare ${name} in time. Try again.`);
     if (index) return tr(`Не удалось подготовить ${name}. Проверьте снимок или выберите его заново.`,
-      `Couldn’t prepare the ${name}. Check it or select it again.`);
+      `Couldn’t prepare ${name}. Check it or select it again.`);
     return tr('Не удалось отправить фото. Попробуйте ещё раз.', 'Couldn’t send the photo. Try again.');
   };
   const showComposerSaveError = (error = null, retrySend = false, key = composerKey(getChatId()), index = 0) => {

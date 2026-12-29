@@ -41,7 +41,7 @@ test('photos fade into a stable tile without a moving loading stripe', async () 
       assert.equal(await page.locator('img').evaluate(el => getComputedStyle(el).backfaceVisibility), 'hidden', 'Preview retains a stable compositing surface.');
       assert.notEqual(await page.locator('img').evaluate(el => getComputedStyle(el).transform), 'none');
       await page.locator('figure').evaluate(el => el.classList.add('is-spoiler'));
-      assert.equal(await page.locator('.message-media-open').evaluate(el => getComputedStyle(el).filter), 'blur(32px)', 'Loading must not reveal spoiler photos.');
+      assert.equal(await page.locator('.message-media-open').evaluate(el => getComputedStyle(el).visibility), 'hidden', 'Loading must not reveal spoiler photos.');
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const durations = await page.locator('img').evaluate(el => getComputedStyle(el).transitionDuration);
       assert.ok(durations.split(',').every(value => parseFloat(value) < .001), 'Reduced motion disables the visible fade.');

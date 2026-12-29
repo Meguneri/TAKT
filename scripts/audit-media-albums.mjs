@@ -124,12 +124,13 @@ try {
     const afterSave = await page.locator('[data-composer-attachments]').boundingBox();
     assert.ok(Math.abs(beforeSave.y - afterSave.y) < 1 && Math.abs(beforeSave.height - afterSave.height) < 1, 'Saving attachments must not move preview');
     await page.locator(mobile ? '.photo-thumb img' : '.composer-attachment img').last().evaluate(image => { window.auditRemainingDraftImage = image; });
-    if (mobile) await page.locator('.photo-thumb').first().tap({position:{x:12,y:18}});
-    await page.locator(mobile ? '[data-photo-action="remove"]' : '[data-remove-composer-attachment]').first().click();
+    await page.locator(mobile ? '.photo-mark' : '[data-remove-composer-attachment]').first().click();
     assert.equal(await attachmentCount.textContent(), 'Фото: 1 / 20');
-    const spoiler = page.locator(mobile ? '[data-photo-action="protect"]' : '[data-toggle-spoiler]').first();
+    if (mobile) await page.locator('.photo-thumb:visible').first().press('Shift+F10');
+    const spoiler = page.locator(mobile ? '[data-photo-action="spoiler"]' : '[data-toggle-spoiler]').first();
     await spoiler.click();
-    assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
+    if (mobile) assert.equal(await page.locator('.photo-thumb .photo-veil:visible').count(),1);
+    else assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
     await page.locator('[data-file-input]').setInputFiles({
       name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes'),
     });

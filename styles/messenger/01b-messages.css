@@ -193,9 +193,7 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 .message-upload-progress > span { height: 3px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
 .message-upload-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), #54c4bd); transition: width 180ms ease; }
 .message-upload-progress small { min-width: 36px; color: var(--muted); font-size: 9px; text-align: right; }
-.message-upload-progress.has-retry-info { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.message-upload-progress.has-retry-info small, .message-send-error { display: block; max-width: 100%; overflow-wrap: anywhere; color: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; text-align: start; }
-.message-send-error { margin: 7px 6px 1px; }
+.message-send-error { display: block; margin: 7px 6px 1px; max-width: 100%; overflow-wrap: anywhere; color: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; text-align: start; }
 @media (max-width: 820px), (pointer: coarse) {
   .message-row.has-media.is-failed .message-meta { flex-wrap: wrap; gap: 5px; }
   .message-row.has-media.is-failed .message-meta :is(.message-retry,.message-discard) {

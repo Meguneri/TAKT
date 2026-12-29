@@ -109,6 +109,13 @@ window.TaktOutboxMessages = ({
       }));
       message.attachment = message.attachments[0] || null;
     }
+    // Older outbox rows stored the progress counter and retry promise in
+    // the error itself. Neither describes a restored failed message.
+    if (message.send_error && message.attachments[message.upload_index - 1]?.kind === 'image') {
+      message.send_error = String(message.send_error)
+        .replace(/^(?:Не удалось загрузить фото \d+ из \d+|Could not upload photo \d+ of \d+)\. /, '')
+        .replace(/ (?:Такт повторит попытку|Takt will retry)\.$/, '');
+    }
     return message;
   };
 

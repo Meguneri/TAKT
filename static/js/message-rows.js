@@ -251,10 +251,12 @@ window.TaktMessageRows = ({
   };
 
   const messageUploadStatusLabel = (message) => {
-    // A photo may wait for several backoff intervals before the manual
-    // retry button appears. Explain the first failure on the photo itself.
-    if (message.queued && message.send_error && (message.attachments?.[(message.upload_index || 1) - 1] || message.attachment)?.kind === 'image') return message.send_error;
-    if (message.queued) return typeof navigator === 'undefined' || canReachServer() ? tr('В очереди', 'Queued') : tr('Ждёт сети', 'Waiting for network');
+    if (message.queued) {
+      if (typeof navigator !== 'undefined' && !canReachServer()) return tr('Ждёт сети', 'Waiting for network');
+      const current = message.attachments?.[(message.upload_index || 1) - 1] || message.attachment;
+      if (message.send_error && current?.kind === 'image') return tr('Повторим отправку', 'Will retry');
+      return tr('В очереди', 'Queued');
+    }
     const value = Math.max(0, Math.min(99, Number(message.upload_progress || 0)));
     return (message.upload_total > 1 ? `${tr('Файл', 'File')} ${message.upload_index}/${message.upload_total} · ` : '') + `${value}%`;
   };
@@ -321,10 +323,7 @@ window.TaktMessageRows = ({
       const fill = progress.querySelector('i');
       const label = progress.querySelector('small');
       if (fill) fill.style.width = `${Math.max(3, value)}%`;
-      if (label) {
-        label.textContent = messageUploadStatusLabel(message);
-        progress.classList.toggle('has-retry-info', Boolean(message.send_error && label.textContent === message.send_error));
-      }
+      if (label) label.textContent = messageUploadStatusLabel(message);
     }
     const receipt = row.querySelector('.message-receipt');
     if (receipt && message.mine) syncReceipt(receipt, message);
@@ -499,11 +498,12 @@ window.TaktMessageRows = ({
       const progress = make('div', 'message-upload-progress');
       const track = make('span'); const fill = make('i'); fill.style.width = `${Math.max(3, Number(message.upload_progress || 0))}%`; track.append(fill);
       const label = messageUploadStatusLabel(message);
-      if (message.send_error && label === message.send_error) progress.classList.add('has-retry-info');
       progress.append(track, make('small', '', label));
       bubble.append(progress);
     }
-    if (message.failed && message.send_error) {
+    const photoFailure = message.mine && message.failed && (message.attachments?.length ? message.attachments : [message.attachment])
+      .some(part => part?.kind === 'image' || part?.content_type?.startsWith('image/'));
+    if (message.failed && message.send_error && !photoFailure) {
       const error = make('small', 'message-send-error', message.send_error);
       error.setAttribute('role', 'status');
       bubble.append(error);
@@ -526,7 +526,10 @@ window.TaktMessageRows = ({
       meta.append(edited);
     }
     if (message.mine) {
-      if (message.failed) {
+      if (photoFailure) {
+        row.classList.add('has-photo-failure');
+        window.TaktPhotoSurface.appendFailure(meta,message.send_error,tr);
+      } else if (message.failed) {
         const retry = make('button', 'message-retry', tr('Повторить', 'Retry'));
         retry.type = 'button';
         retry.dataset.action = 'retry-message';
@@ -538,9 +541,11 @@ window.TaktMessageRows = ({
         const cancel = make('button', 'message-cancel-upload', tr('Отменить', 'Cancel'));
         cancel.type = 'button'; cancel.dataset.action = 'cancel-outbox'; meta.append(cancel);
       }
-      const receipt = make('span', 'message-receipt');
-      syncReceipt(receipt, message);
-      meta.append(receipt);
+      if (!photoFailure) {
+        const receipt = make('span', 'message-receipt');
+        syncReceipt(receipt, message);
+        meta.append(receipt);
+      }
     }
     bubble.append(meta);
     const bubbleLine = make('div', 'message-bubble-line');
