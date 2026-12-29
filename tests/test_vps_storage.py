@@ -102,6 +102,20 @@ def test_forward_and_reservations_protect_files_and_redact_output(tmp_path):
     assert before == {str(p): p.read_bytes() for p in data.rglob("*") if p.is_file()}
 
 
+def audit_args(data):
+    # macOS links /tmp to /private/tmp. The VPS probe intentionally rejects
+    # symlinked directories, so keep both paths inside the real test directory.
+    return ["--data", str(data), "--staging", str(data)]
+
+
+def test_probe_rejects_symlinked_staging(tmp_path, capsys):
+    data = build(tmp_path)
+    alias = tmp_path / "incoming"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    assert storage.main(["--data", str(data), "--staging", str(alias)]) == 1
+    assert json.loads(capsys.readouterr().out)["alerts"] == ["invalid_directory"]
+
+
 def test_broken_references_retained_deleted_data_and_unsafe_key_block_preflight(tmp_path, capsys):
     data = build(tmp_path)
     with sqlite3.connect(data / "takt.sqlite3") as db:
@@ -114,7 +128,7 @@ def test_broken_references_retained_deleted_data_and_unsafe_key_block_preflight(
         """)
     (data / "uploads/symlink").symlink_to(tmp_path)
     (data / "takt.breach-key").write_bytes(b"unsafe")
-    assert storage.main(["--data", str(data), "--expected-schema", "48", "--target-schema", "45"]) == 1
+    assert storage.main([*audit_args(data), "--expected-schema", "48", "--target-schema", "45"]) == 1
     output = capsys.readouterr().out
     expected = set(storage.RISK) | {"unexpected_schema", "schema_downgrade", "monitor_key"}
     result = json.loads(output)
@@ -129,7 +143,7 @@ def test_probe_via_stdin_works_on_live_schema_and_retains_ascii_transport(tmp_pa
     key.write_bytes(b"z" * 32)
     key.chmod(0o600)
     source = (ROOT / "scripts/vps_storage.py").read_text(encoding="ascii")
-    result = subprocess.run([sys.executable, "-I", "-", "--data", str(data), "--expected-schema", "47",
+    result = subprocess.run([sys.executable, "-I", "-", *audit_args(data), "--expected-schema", "47",
                              "--require-monitor-key"], text=True, input=source.replace("\n", "\r\n"),
                             capture_output=True, cwd=data, check=False, timeout=10)
     report = json.loads(result.stdout)
@@ -193,7 +207,7 @@ def test_alerts_never_send_by_default_and_never_include_credentials_or_paths(tmp
     calls = []
     monkeypatch.setenv("TAKT_ALERT_WEBHOOK_URL", "https://example.invalid/PRIVATE_URL")
     monkeypatch.setenv("TAKT_ALERT_WEBHOOK_TOKEN", "PRIVATE_TOKEN")
-    args = ["--data", str(data), "--failure", "restore_failed", "--reserve-bytes", str(1 << 60)]
+    args = [*audit_args(data), "--failure", "restore_failed", "--reserve-bytes", str(1 << 60)]
 
     class MockHTTPS:
         status = 200
@@ -283,7 +297,7 @@ def test_alert_connection_failures_and_close_errors_cannot_leak_secret_text(tmp_
             raise OSError('private-url-marker close failure')
 
     monkeypatch.setattr(storage.http.client, 'HTTPSConnection', Unavailable)
-    assert storage.main(['--data', str(data), '--reserve-bytes', str(1 << 60), '--notify']) == 1
+    assert storage.main([*audit_args(data), '--reserve-bytes', str(1 << 60), '--notify']) == 1
     captured = capsys.readouterr()
     report = json.loads(captured.out)
     assert report['alerts'] == ['low_space'] and not report['notified']

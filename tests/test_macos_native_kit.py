@@ -181,6 +181,9 @@ def test_manifest_tampering_and_extra_entries_stop_before_extraction():
 
 @pytest.mark.parametrize("fail", [True,False])
 def test_swap_preserves_previous_version_even_if_verification_fails(tmp_path,monkeypatch,fail,capsys):
+    # Exercise absolute launch hints even if pytest runs under ~/Library/Caches.
+    # The separate launch test checks shell expansion of paths inside HOME.
+    monkeypatch.setenv("HOME",str(tmp_path / "home"))
     current = tmp_path / "App.app"
     build = tmp_path / "new"
     build.mkdir()
@@ -618,15 +621,17 @@ def test_reuse_built_defaults_to_fresh_build_on_uncertainty(checked_mac,monkeypa
         monkeypatch.setattr(native,"output",lambda *cmd,**kw:
                             "x86_64" if cmd[:2] == ("xcrun","lipo") else original(*cmd,**kw))
     elif problem == "other-owner":
-        stat = Path.stat
+        # Patch the operation used by the ownership check. Path.lstat need
+        # not delegate to Path.stat on newer Python versions.
+        lstat = Path.lstat
         def changed_owner(path,*a,**kw):
-            result = stat(path,*a,**kw)
+            result = lstat(path,*a,**kw)
             if path != receipt:
                 return result
             fields = list(result)
             fields[4] += 1
             return os.stat_result(fields)
-        monkeypatch.setattr(Path,"stat",changed_owner)
+        monkeypatch.setattr(Path,"lstat",changed_owner)
     elif problem == "writable":
         bundle.parent.chmod(0o777)
     elif problem in ("receipt-link","linked-code"):
