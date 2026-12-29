@@ -32,7 +32,8 @@ window.TaktComposerControls = ({
   };
 
   const syncComposerState = () => {
-    const hasContent = Boolean(messageInput.value.trim() || getReply()?.id) || composerDraftAttachments().length > 0;
+    const files = composerDraftAttachments();
+    const hasContent = Boolean(messageInput.value.trim() || getReply()?.id) || files.length > 0;
     const textTooLong = syncComposerCharacterCount() > messageTextLimit;
     const chatId = getChatId();
     const state = getState();
@@ -62,9 +63,14 @@ window.TaktComposerControls = ({
       messageInput.disabled = disabled;
     }
     composerSpelling?.sync();
-    const placeholder = contactBlocked
-      ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
-      : tr('Напишите сообщение...', 'Write a message...');
+    let placeholder = tr('Напишите сообщение...', 'Write a message...');
+    if (contactBlocked) {
+      placeholder = tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block');
+    } else if (mobileLayoutPreference?.matches && files.length && files.every(file => file.kind === 'image')) {
+      placeholder = files.length > 1
+        ? tr('Подпись к альбому…', 'Album caption…')
+        : tr('Подпись к фото…', 'Photo caption…');
+    }
     if (messageInput.placeholder !== placeholder) messageInput.placeholder = placeholder;
     const sendDisabled = (!resume && (!hasContent || textTooLong)) || messageInput.disabled || preparing || Boolean(pending);
     // The close button dismisses the explanation, never the only way to

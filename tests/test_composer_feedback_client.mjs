@@ -53,6 +53,17 @@ function wireComposer() {
   });
   messageInput.value = 'Вечер у моря';
   controls.syncComposerState();
+  window.captionHints = () => {
+    const hints = [messageInput.placeholder], second = photos.pop();
+    controls.syncComposerState();
+    hints.push(messageInput.placeholder);
+    photos.push({kind:'file'});
+    controls.syncComposerState();
+    hints.push(messageInput.placeholder);
+    photos[1] = second;
+    controls.syncComposerState();
+    return hints;
+  };
   window.snapshot = () => [sends, messageInput.value, photos.map(p => p.file.name), queue.size];
   window.result = () => [attempts, [...queue.values()].filter(i => i.type === 'album').map(a => [a.body, a.attachments.map(p => p.file.name)])];
   window.lateSave = async switchChat => {
@@ -94,6 +105,9 @@ test('photo feedback can be dismissed and retried without losing the selection o
       await page.addScriptTag({content:read('static/js/' + name + '.js')});
     }
     await page.evaluate(wireComposer);
+    const standard = 'Напишите сообщение...';
+    assert.deepEqual(await page.evaluate(() => captionHints()),
+      phone ? ['Подпись к альбому…','Подпись к фото…',standard] : [standard,standard,standard]);
     const press = button => phone ? button.tap() : button.click();
     const send = page.getByRole('button',{name:'Отправить',exact:true});
     const status = page.getByRole('status').filter({hasText:/фото/i});
@@ -127,6 +141,7 @@ test('photo feedback can be dismissed and retried without losing the selection o
     } else await retry.click();
     await panel.waitFor({state:'hidden'});
     assert.deepEqual(await page.evaluate(() => snapshot()),[3,'',[],2]);
+    assert.equal(await page.locator('[data-message-input]').evaluate(field => field.placeholder), standard);
     assert.ok(await send.isDisabled());
     assert.equal(await send.locator('svg use').getAttribute('href'),'#icon-send');
     const [attempts,albums] = await page.evaluate(() => result());
