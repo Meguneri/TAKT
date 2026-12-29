@@ -132,7 +132,7 @@ test('photo feedback can be dismissed and retried without losing the selection o
     assert.doesNotMatch(await status.innerText(), /черновик|private-path/i);
     const resume = page.getByRole('button',{name:'Повторить отправку'});
     assert.equal(await resume.getAttribute('aria-disabled'),'false');
-    assert.equal(await resume.locator('svg use').getAttribute('href'),'#icon-resume-send');
+    assert.equal(await resume.locator('svg use').getAttribute('href'),'#icon-restore');
     assert.ok(await resume.locator('svg').evaluate(svg => svg.getBBox().width > 0));
     if (phone) {
       await close.tap();

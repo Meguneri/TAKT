@@ -77,7 +77,7 @@ window.TaktComposerControls = ({
     // resume an already prepared batch with the same idempotency keys.
     if (sendButton.toggleAttribute && sendButton.hasAttribute?.('data-resume-transfer') !== resume) {
       sendButton.toggleAttribute('data-resume-transfer', resume);
-      sendButton.querySelector?.('use')?.setAttribute('href', resume ? '#icon-resume-send' : '#icon-send');
+      sendButton.querySelector?.('use')?.setAttribute('href', resume ? '#icon-restore' : '#icon-send');
       sendButton.setAttribute('aria-label', resume ? tr('Повторить отправку', 'Retry sending') : tr('Отправить', 'Send'));
     }
     if (sendButton.disabled !== sendDisabled) sendButton.disabled = sendDisabled;
