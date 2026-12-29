@@ -103,15 +103,16 @@ window.TaktComposerDrafts = ({
     dismissed = notice;
     clearComposerFeedback();
   });
+  const selectionKey = attachments => (attachments || []).map(a => a.id + ':' + (a.compression ?? '')).join(',');
   const syncComposerFeedback = (key, attachments) => {
     if (!notice) return;
-    if (notice.key !== key || notice.ids !== attachments.map(a => a.id).join(',')) clearComposerFeedback();
+    if (notice.key !== key || notice.selection !== selectionKey(attachments)) clearComposerFeedback();
   };
   const showFeedback = (key, copy, action, revision, attachments) => {
     if (key !== composerKey(getChatId())) return;
     if (action !== 'send' && notice?.key === key && notice.action === 'send') return;
     if (action !== 'send' && revision && dismissed?.revision === revision && dismissed.key === key && dismissed.copy === copy) return;
-    notice = { key, copy, action, revision, ids: attachments?.length ? attachments.map(a => a.id).join(',') : '' };
+    notice = { key, copy, action, revision, selection: selectionKey(attachments) };
     if (status) { status.textContent = copy; status.hidden = false; }
     if (retry) {
       retry.dataset.retryKey = key;
@@ -124,8 +125,10 @@ window.TaktComposerDrafts = ({
   const showVolatileAttachmentWarning = (sending = true, snapshot) => {
     if (snapshot && snapshot.key !== composerKey(getChatId())) return;
     if (!sending) {
-      showFeedback(snapshot.key, tr('Файл готов к отправке. Его копия не сохранится после закрытия Такта.',
-        'The file is ready to send. It will only be available until Takt closes.'), '', snapshot.revision, snapshot.attachments);
+      const copy = snapshot.attachments.every(a => a.kind === 'image')
+        ? tr('Не удалось сохранить копию фото. Не закрывайте Такт до отправки.', 'Couldn’t save a local copy of the photos. Keep Takt open until they are sent.')
+        : tr('Не удалось сохранить копию файла. Не закрывайте Такт до отправки.', 'Couldn’t save a local copy of the file. Keep Takt open until it is sent.');
+      showFeedback(snapshot.key, copy, '', snapshot.revision, snapshot.attachments);
       return;
     }
     if (volatileAttachmentWarningShown) return;
@@ -372,7 +375,7 @@ window.TaktComposerDrafts = ({
         }
         return;
       }
-      if (isCurrent()) showComposerSaveError(error, false, snapshot.key);
+      if (isCurrent()) showComposerSaveError(error, false, snapshot.key, error?.attachmentIndex || 0);
       throw error;
     }
   };

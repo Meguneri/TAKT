@@ -159,17 +159,23 @@ window.TaktPhotoComposer = ({
     const data = job?.result;
     // The upload pipeline already decodes one file at a time. During a large
     // selection never start a second parallel decode of 20 camera originals.
-    const blob = (selected.length === 1 && e.selected && data?.preview) || data?.thumbnail;
+    const full = Boolean(selected.length === 1 && e.selected && data?.preview);
+    const blob = full ? data.preview : data?.thumbnail;
     const wait = job?.pending && (item.file.size > 1024*1024 || (entries.size > 4 && item.file.size > 96*1024));
     const source = blob || (wait ? null : item.file);
-    if (e.source !== source && source) {
+    // Copying bytes for Android storage changes Blob identity, not pixels.
+    // Keep the painted URL unless quality or the display size changes.
+    const retained = blob && e.job === job && e.full === full && e.url && !shot.classList.contains('is-unavailable');
+    if (e.source !== source && source && !retained) {
       const old = e.url;
-      e.source = source;
+      e.source = source; e.job = job; e.full = full;
       e.url = blob ? URL.createObjectURL(blob) : '';
       for (const target of [thumb,shot]) target.firstElementChild.src = e.url || item.previewUrl;
       if (old) URL.revokeObjectURL(old);
     }
+    shot.classList.toggle('is-pending',!source && !e.source);
     e.tile.classList.toggle('is-pending',!source && !e.source);
+    shot.dataset.unavailable = tr('Нет превью','No preview');
     e.tile.classList.toggle('has-error',e.selected && Boolean(job?.failed));
     e.dimensions = data?.width && data?.height ? {width:data.width,height:data.height} : {};
   };

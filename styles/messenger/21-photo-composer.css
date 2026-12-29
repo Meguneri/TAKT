@@ -63,7 +63,15 @@
     radial-gradient(#fff3 .95px, transparent 1.4px) 2px 3px / 9px 9px,
     linear-gradient(125deg, #34405c 5%, #575383, #304966);
 }
-.photo-composer .is-unavailable::before, .photo-tile.has-error::before {
+.photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(135deg, var(--soft), transparent 60%, var(--soft));
+}
+.photo-composer .photo-shot.is-unavailable:not(.is-concealed)::before {
+  content: attr(data-unavailable); display: block; font-size: 11px; font-weight: 560;
+  color: var(--muted); white-space: normal; overflow-wrap: anywhere;
+}
+.photo-tile.has-error::before {
   content: "!"; display: grid; place-items: center; position:absolute; inset: auto auto 6px 6px;
   z-index: 1; width: 23px; height: 23px; border-radius: 50%; font-size: 13px;
   color: white; font-weight: 750; background: #a82b44; pointer-events: none;
@@ -173,8 +181,12 @@
 html[data-composer-keyboard] .photo-composer :is(.photo-stage,.photo-tools,.photo-rack) { display: none; }
 html[data-composer-keyboard] .photo-composer .photo-panel { padding-bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
+  .photo-composer :is(.photo-shot,.photo-tile).is-pending:not(.is-concealed)::after {
+    animation: photo-wait 900ms ease-in-out 2 alternate;
+  }
   .photo-number { transition: transform 180ms ease-out; }
   .photo-composer .photo-mark:active .photo-number { transform: scale(.85); }
   .photo-thumb .photo-image { transition: opacity 160ms ease; }
   .photo-composer button:not(.photo-count,.photo-mark,.photo-thumb,.photo-shot):active:not(:disabled) { transform: scale(.94); }
 }
+@keyframes photo-wait { from { opacity: .36; } to { opacity: 1; } }

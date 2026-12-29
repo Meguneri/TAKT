@@ -137,6 +137,46 @@ test('outbox uses bounded prepared images while keeping originals, animated GIFs
   assert.equal(released.length,urls.size,'No prepared or original object URLs survive settlement');
 });
 
+test('large photo albums bound parallel first-frame decodes and use the thumbnail when the display budget is exceeded', async () => {
+  const sources=new Map(), decoded=[];
+  let active=0, peak=0;
+  class Image {
+    async decode() {
+      decoded.push(sources.get(this.src));
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setImmediate(resolve));
+      --active;
+    }
+  }
+  const context=vm.createContext({Blob,Image,window:{},document:{},URL:{
+    createObjectURL(blob) { const url='blob:batch-'+sources.size; sources.set(url,blob); return url; },
+    revokeObjectURL(url) {sources.delete(url);},
+  }});
+  vm.runInContext(mediaPreviews,context);
+  const api=context.window.TaktMediaPreviews({
+    previewableAttachmentKind:()=> 'image',isCurrentOutboxItem:()=>true,waitForClientOperation:promise=>promise,
+  });
+  const attachments=Array.from({length:20},(_,i)=>({fileType:'image/jpeg',kind:'image',clientId:'frame'+i,
+    file:new Blob(['original']),preview:i%2 ? new Blob(['display']) : null,thumbnail:new Blob(['thumb'])}));
+  const item={type:'album',clientId:'many',attachments};
+  await api.prepareOutboxPreviewFrames(item);
+  assert.equal(decoded.length,20);
+  assert.ok(peak<=2,'concurrent decodes: '+peak);
+  for(const [index,part] of attachments.entries()) {
+    assert.equal(decoded[index],part.preview||part.thumbnail);
+    assert.equal(sources.get(api.outboxPreviewUrl(item,part,true)),decoded[index]);
+    assert.equal(sources.get(api.outboxPreviewUrl(item,part)),part.file);
+  }
+  api.releaseOutboxPreview(item.clientId);
+  assert.equal(sources.size,0);
+  decoded.length=0;
+  const aborted=api.prepareOutboxPreviewFrames(item);
+  api.releaseOutboxPreview(item.clientId);
+  await aborted;
+  assert.ok(decoded.length<=2);
+  assert.equal(sources.size,0,'a late decode must never recreate discarded preview URLs');
+});
+
 test('first-frame preparation waits for decode and discards stale, revoked or failed frames', async () => {
   for (const outcome of ['ready','account','chat','epoch','revoked','decode-error']) {
     const decodes = [];

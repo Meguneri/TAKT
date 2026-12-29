@@ -28,7 +28,12 @@ window.TaktComposerAttachments = ({
         attachmentStorageUnavailable(error) ? attachment.file : null);
       const preparation = { compression, pending: true, failed: false };
       composerImagePreparations.set(attachment.file, preparation);
-      preparation.promise = composerImagePreparationQueue.then(async () => {
+      const notify = () => {
+        if (composerImagePreparations.get(attachment.file) !== preparation || owner !== composerKey(getChatId())) return;
+        if (preparation.skipped) composerImagePreparations.delete(attachment.file);
+        syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
+      };
+      composerImagePreparationQueue = composerImagePreparationQueue.then(async () => {
         const file = await source;
         // Do not spend memory decoding an album at a preset the user has replaced.
         if (!file) return null;
@@ -38,9 +43,15 @@ window.TaktComposerAttachments = ({
           preparation.skipped = true;
           return null;
         }
-        let prepared = await prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
+        return prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
+      }).catch(() => null);
+      // Android's byte-copy queue may still be reading the rest of the album.
+      // Let the next decode start, but keep send waiting for its durable files.
+      preparation.promise = composerImagePreparationQueue.then(async prepared => {
         if (!prepared) return null;
         if (androidBlobStorage) {
+          preparation.result = prepared;
+          notify();
           try { prepared = await durableAttachmentCopy(prepared); }
           catch (error) { if (!attachmentStorageUnavailable(error)) throw error; }
         }
@@ -52,13 +63,9 @@ window.TaktComposerAttachments = ({
         preparation.pending = false;
         preparation.failed = !prepared && !preparation.skipped;
         preparation.result = prepared;
-        if (composerImagePreparations.get(attachment.file) === preparation && owner === composerKey(getChatId())) {
-          if (preparation.skipped) composerImagePreparations.delete(attachment.file);
-          syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
-        }
+        notify();
         return prepared;
       });
-      composerImagePreparationQueue = preparation.promise.catch(() => null);
     }
   };
 

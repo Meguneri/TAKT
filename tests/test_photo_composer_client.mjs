@@ -12,7 +12,7 @@ const composer = template.match(/<p class="composer-attachment-count"[\s\S]*?<di
 
 // Exercise the actual intake, album layout, draft changes and send snapshot.
 // All photos, channels and the database are in-memory fixtures.
-function setup() {
+function setup(android) {
   let serial = 0;
   crypto.randomUUID ??= () => 'fixture-' + (++serial);
   const $ = s => document.querySelector(s), noop = () => {};
@@ -32,6 +32,8 @@ function setup() {
   URL.revokeObjectURL = value => { active.delete(value); revoke(value); };
   const key = id => '1:' + id;
   const drafts = new Map();
+  let finishCopy;
+  const copies = new Promise(resolve=>{finishCopy=resolve;});
   const composerDraftAttachments = (id = chat) => drafts.get(id) || [];
   const ids = () => composerDraftAttachments().map(a => a.file.name);
   const mediaAlbumLayout = window.TaktMessageMedia({}).mediaAlbumLayout;
@@ -45,9 +47,13 @@ function setup() {
     syncComposerState:noop, showToast:text=>notes.push(text), formatSize:n=>String(n)+' Б', mediaAlbumLayout,
     openStandaloneMedia:({url,title})=>{previews.push(title); URL.revokeObjectURL(url);},
     composerDraftAttachments, persistDraft: async () => {saves.push(ids());},
-    durableBlobCopy:async file=>file,
+    androidBlobStorage:android, durableBlobCopy:async file=>file,
+    durableAttachmentCopy:async item=>{
+      await copies;
+      return {...item,thumbnail:item.thumbnail.slice(0,item.thumbnail.size,item.thumbnail.type)};
+    },
     prepareAttachmentForUpload:async (file,kind,_,quality) => ({
-      file, kind, clientId:crypto.randomUUID(), fileName:file.name, fileSize:file.size, thumbnail:file, preview:file, quality,
+      file, kind, clientId:crypto.randomUUID(), fileName:file.name, fileSize:file.size, thumbnail:file.slice(0,file.size,file.type), preview:file, quality,
       width:file.name === '1.png' ? 800 : 400, height:500,
     }),
   };
@@ -57,13 +63,13 @@ function setup() {
   const canvas = make('canvas'); canvas.width=8;canvas.height=10;
   const bytes = atob(canvas.toDataURL().split(',')[1]);
   const photo = name => new File([Uint8Array.from(bytes,c => c.charCodeAt(0))],name+'.png',{type:'image/png'});
-  window.fixture = { a, deps, saves, previews, notes, ids, active, picks:()=>picks,
+  window.fixture = { a, deps, saves, previews, notes, ids, active, finishCopy, picks:()=>picks,
     add:(...names)=>a.stageComposerFiles(names.map(photo)), other:()=>{ chat=chat===7?8:7; a.renderComposerAttachments(); },
     snapshot: async ()=> (await send.prepareComposerItems({body:messageInput.value,attachments:composerDraftAttachments(),chatId:chat,userId:1}))[0],
     pending:value=>{deps.localComposerDrafts.set(key(chat),{pendingItems:value?[{}]:null});a.renderComposerAttachments();},
   };
 }
-const fixture = async (browser,width,height,options={}) => {
+const fixture = async (browser,width,height,options={},android=false) => {
   const page = await browser.newPage({viewport:{width,height},hasTouch:true,...options});
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
@@ -76,7 +82,7 @@ const fixture = async (browser,width,height,options={}) => {
   for(const script of ['message-media','composer-send','photo-composer','composer-attachments']) {
     await page.addScriptTag({content:read('static/js/'+script+'.js')});
   }
-  await page.evaluate(setup);
+  await page.evaluate(setup,android);
   return page;
 };
 const action = (p,name) => p.locator('[data-photo-action="'+name+'"]');
@@ -84,6 +90,27 @@ const cells = p => p.locator('.photo-tile');
 const number = (p,index) => cells(p).nth(index).locator('.photo-mark');
 const settle = p => p.evaluate(() => Promise.all([...document.querySelectorAll('[data-photo-composer], [data-photo-composer] *')]
   .flatMap(el => el.getAnimations().map(a => a.finished.catch(()=>{})))));
+test('Android previews stay painted while durable copies replace the upload bytes',async()=>{
+  const browser=await chromium.launch({executablePath:resolveAuditBrowser()});
+  try {
+    const p=await fixture(browser,390,844,{reducedMotion:'reduce'},true);
+    await p.evaluate(()=>fixture.add(1,2,3));
+    await p.waitForFunction(()=>[...document.querySelectorAll('.photo-shot img')].every((img,i)=>
+      img.naturalWidth>0 && img.src!==fixture.deps.composerDraftAttachments()[i].previewUrl));
+    const sources=()=>p.locator('.photo-shot img').evaluateAll(images=>images.map(img=>img.src));
+    const before=await sources();
+    assert.equal(before.length,3);
+    await p.evaluate(async()=>{
+      fixture.finishCopy();
+      await Promise.all(fixture.deps.composerDraftAttachments().map(a=>fixture.deps.composerImagePreparations.get(a.file).promise));
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    });
+    assert.deepEqual(await sources(),before);
+    await p.evaluate(()=>fixture.a.clearComposerAttachments());
+    assert.equal(await p.evaluate(()=>fixture.active.size),0);
+    await p.close();
+  } finally {await browser.close();}
+});
 test('an empty camera result is explained without replacing another selection, and a single portrait fits in landscape', async () => {
   const browser = await chromium.launch({executablePath:resolveAuditBrowser()});
   try {

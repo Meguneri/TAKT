@@ -186,7 +186,15 @@ window.TaktComposerStorage = ({
     : durableAttachmentCopy(item, copyBlob);
   const durableComposerSnapshot = async (snapshot) => ({
     ...snapshot,
-    attachments: await Promise.all((snapshot.attachments || []).map((attachment) => durableAttachmentCopy(attachment))),
+    attachments: await Promise.all((snapshot.attachments || []).map(async (attachment, index) => {
+      try { return await durableAttachmentCopy(attachment); }
+      catch (cause) {
+        if (cause?.code !== 'INVALID_LOCAL_FILE') throw cause;
+        // The same read can belong to two different album orders. Keep the
+        // position on this snapshot's error, never on the shared read.
+        throw Object.assign(new Error('Unreadable attachment', {cause}), {code:cause.code, attachmentIndex:index + 1});
+      }
+    })),
     pendingItems: snapshot.pendingItems
       ? await Promise.all(snapshot.pendingItems.map((item) => durableOutboxCopy(item)))
       : snapshot.pendingItems,

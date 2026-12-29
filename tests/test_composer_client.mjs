@@ -408,6 +408,38 @@ test('switching quality before an album starts skips stale encodes and preserves
   assert.deepEqual(encoded.sort(),[['original.jpg',false],['preset.jpg','compact']]);
 });
 
+test('Android can preview later photos while the first durable write waits, without parallel camera decodes or an early upload', async () => {
+  const {context,db} = harness();
+  const files = [1,2,3].map(n=>new File(['camera'],'capture-'+n+'.jpg',{type:'image/jpeg'}));
+  const attachments = files.map(file=>({id:file.name,file,kind:'image'}));
+  context.composerAttachmentDrafts.set(7, attachments);
+  let finish, active = 0, peak = 0;
+  const held = new Promise(resolve=>{finish=resolve;});
+  Object.assign(context,{
+    composerImagePreparationQueue:Promise.resolve(), preparedComposerUploadBlobs:new WeakSet(),
+    durableAttachmentCopy:async item=>{await held;return item;},
+    prepareAttachmentForUpload:async(file,kind)=>{
+      active++; peak=Math.max(peak,active);
+      await Promise.resolve();
+      active--;
+      return {file,fileName:file.name,kind,width:4032,height:3024,thumbnail:new Blob([file.name])};
+    },
+  });
+  vm.runInContext(attachmentsSection('  const warmComposerImages =','  const syncComposerAttachmentCount =')
+    + 'const getChatId = () => activeChatId; const getCompression = () => compressUploads; globalThis.warmComposerImages = warmComposerImages;',context);
+  context.warmComposerImages(7,attachments);
+  await tick();
+  const jobs = files.map(file=>context.composerImagePreparations.get(file));
+  assert.ok(jobs.every(job=>job.pending && job.result?.thumbnail));
+  assert.equal(peak,1);
+  const sending = context.api.sendMessage();
+  await tick();
+  assert.equal(db.items.size,0);
+  finish();
+  await sending;
+  assert.equal([...db.items.values()].find(item=>item.type==='album').attachments.length,3);
+});
+
 test('sending two photos reuses both finished and ongoing attachment preparation', async () => {
   const { context, db } = harness(storage(), 1, 'Windows');
   const files = ['ready.jpg', 'pending.jpg'].map(name => new File(['photo'], name, { type: 'image/jpeg' }));
@@ -500,7 +532,8 @@ test('Android sends a readable large photo when temporary storage rejects its ch
   context.composerAttachmentDrafts.set(7, [{ id: 'large-photo', file, kind: 'image', spoiler: true }]);
   context.messageInput.value = 'caption';
   await context.api.persistDraft();
-  assert.match(status.textContent, /Файл готов к отправке/);
+  assert.match(status.textContent, /копию фото.*не закрывайте Такт/i);
+  assert.doesNotMatch(status.textContent, /черновик/i);
   await context.api.sendMessage();
   const queued = [...context.outboxMemory.values()].find((item) => item.type === 'attachment');
   assert.equal(queued?.volatile, true);
@@ -529,6 +562,28 @@ test('an unreadable Android photo keeps the draft editable so a replacement can 
   assert.equal(await queued.file.text(), 'local copy');
 });
 
+test('Android read failure keeps the exact index through storage and preparation even when another file follows',async()=>{
+  for(const kind of ['image','file']) {
+    const {context,db,status}=harness();
+    const bad = new File(['lost'],'b.jpg',{type:'image/jpeg'});
+    bad.arrayBuffer=async()=>{throw new Error('expired access');};
+    const files = [
+      {id:'a',kind:'image',file:new File(['one'],'a.jpg',{type:'image/jpeg'})},
+      {id:'b',kind:'image',file:bad},
+      {id:'c',kind,file:new File(['three'],'c.jpg',{type:'image/jpeg'})},
+    ];
+    context.composerAttachmentDrafts.set(7,files);
+    context.messageInput.value='Оставить подпись';
+    await assert.rejects(context.api.persistDraft(),e=>e.code==='INVALID_LOCAL_FILE');
+    const before = status.textContent;
+    await context.api.sendMessage();
+    assert.match(status.textContent,/прочитать фото 2 из 3/i);
+    assert.match(before,/прочитать фото 2 из 3/i);
+    assert.equal(context.messageInput.value,'Оставить подпись');
+    assert.equal(db.items.size,0);
+  }
+});
+
 test('InvalidBlob on another WebView is retried once with a detached file', async () => {
   const db = storage();
   const original = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
@@ -550,7 +605,7 @@ test('a WebView that cannot persist any photo keeps send enabled and queues a di
   const { context, status } = harness(db, 1, 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36');
   context.composerAttachmentDrafts.set(7, [{ id: 'legacy-photo', file: new File(['photo'], 'legacy.jpg', { type: 'image/jpeg' }), kind: 'image' }]);
   await context.api.persistDraft();
-  assert.match(status.textContent, /Файл готов к отправке/);
+  assert.match(status.textContent, /копию фото.*не закрывайте Такт/i);
   assert.equal(context.localComposerDrafts.get('1:7').volatileAttachments, true);
   await context.api.sendMessage();
   const queued = [...context.outboxMemory.values()];
@@ -1107,6 +1162,24 @@ test('photo feedback: a late local failure respects the active chat and the late
     assert.equal(status.hidden, true, mode);
     assert.equal(retry.hidden, true, mode);
   }
+});
+
+test('photo feedback: changing the album quality clears the previous size error without discarding the photo or sending again', async () => {
+  const {context,db,status,retry} = harness();
+  const photo = setPhoto(context);
+  const item = context.composerAttachmentDrafts.get(7)[0];
+  item.compression = false;
+  context.messageInput.value = 'Подпись';
+  context.api.captureLocalComposer();
+  context.api.showComposerSaveError({code:'ATTACHMENT_TOO_LARGE'},true,'1:7',1);
+  assert.match(status.textContent,/100 МБ/);
+  context.composerAttachmentDrafts.set(7,[{...item,compression:'compact'}]);
+  await context.api.persistDraft();
+  assert.equal(status.hidden,true);
+  assert.equal(retry.hidden,true);
+  assert.equal(context.messageInput.value,'Подпись');
+  assert.equal(context.composerAttachmentDrafts.get(7)[0].file,photo);
+  assert.equal(db.items.size,0);
 });
 
 test('photo feedback: removing a failed photo clears the old send action without sending the caption', async () => {

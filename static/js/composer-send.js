@@ -38,9 +38,16 @@ window.TaktComposerSend = ({
           const preparedImage = await warmed.promise;
           if (preparedImage) return { ...preparedImage, clientId: attachment.id };
         }
-        const detached = androidBlobStorage ? getDetachedBlobCopy(attachment.file) : null;
-        const file = detached ? await detached.catch(() => attachment.file) : attachment.file;
-        return prepareAttachmentForUpload(file, attachment.kind, '', compression);
+        // Resolve a failed picker read while the current frame is known.
+        // Otherwise a later bulk copy attributes it to the last attachment.
+        let file = attachment.file;
+        if (androidBlobStorage) {
+          try { file = await (getDetachedBlobCopy(file) || durableBlobCopy(file)); }
+          catch (error) { if (!attachmentStorageUnavailable(error)) throw error; }
+        }
+        // The composer identifies a failed frame in place. Do not stack the
+        // generic size toast over its retry and close actions.
+        return prepareAttachmentForUpload(file, attachment.kind, '', compression, { quiet: attachment.kind === 'image' });
       })(), 30000);
       if (!item) {
         const error = new Error(tr('Не удалось подготовить вложение.', 'Could not prepare the attachment.'));
@@ -206,8 +213,9 @@ window.TaktComposerSend = ({
     } catch (error) {
       const current = localComposerDrafts.get(snapshot.key);
       if (!transferred && current?.pendingItems && current.clearRevision === snapshot.clearRevision) current.retryTransfer = true;
-      if (error?.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else if (!transferred && snapshot.key === composerKey(getChatId()) && composerPreparationStates.get(snapshot.key) === preparation) {
+      if (error?.cancelled) {
+        if (snapshot.key === composerKey(getChatId())) showToast(tr('Отправка отменена.', 'Sending cancelled.'));
+      } else if (!transferred && snapshot.key === composerKey(getChatId()) && composerPreparationStates.get(snapshot.key) === preparation) {
         showComposerSaveError(error, true, snapshot.key, preparation.phase === 'preparing' ? preparation.index : 0);
       }
     }

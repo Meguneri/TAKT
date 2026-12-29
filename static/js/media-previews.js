@@ -400,11 +400,19 @@ window.TaktMediaPreviews = ({
   };
   const outboxPreviewKey = (item, attachment, prepared) => `${item.clientId}:${attachment.clientId || ''}${prepared ? ':display' : ''}`;
 
+  const preparedOutboxFrame = (item, attachment) => {
+    if (attachment.fileType === 'image/gif') return null;
+    if (attachment.preview instanceof Blob) return attachment.preview;
+    // A detailed image can exceed the display encoder's size limit. A
+    // small pending tile does not need another decode of the camera original.
+    return item.type === 'album' && attachment.kind === 'image' && attachment.thumbnail instanceof Blob
+      ? attachment.thumbnail : null;
+  };
   const outboxPreviewUrl = (item, attachment = item, prepared = false) => {
-    const usePrepared = prepared && attachment.preview instanceof Blob && attachment.fileType !== 'image/gif';
-    const file = usePrepared ? attachment.preview : attachment.file;
+    const frame = prepared && preparedOutboxFrame(item, attachment);
+    const file = frame || attachment.file;
     if (!file) return '';
-    const key = outboxPreviewKey(item, attachment, usePrepared);
+    const key = outboxPreviewKey(item, attachment, Boolean(frame));
     if (!outboxObjectUrls.has(key)) outboxObjectUrls.set(key, URL.createObjectURL(file));
     return outboxObjectUrls.get(key);
   };
@@ -423,23 +431,35 @@ window.TaktMediaPreviews = ({
     if (globalThis.document?.hidden || !isCurrentOutboxItem(item)) return;
     const epoch = getMediaPreviewEpoch();
     const attachments = item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : [];
-    // Decode the source the bubble will actually use. Detailed photos can
-    // exceed the prepared-preview size cap; those still use their original.
-    // GIF playback and videos without a poster keep their existing path.
-    await Promise.all(attachments.filter(attachment => attachment.fileType !== 'image/gif'
-      && (attachment.preview instanceof Blob || previewableAttachmentKind(attachment.fileType) === 'image')).map(async attachment => {
-      const usePrepared = attachment.preview instanceof Blob;
-      const key = outboxPreviewKey(item, attachment, usePrepared);
-      const url = outboxPreviewUrl(item, attachment, usePrepared);
-      if (!url || outboxPreparedFrames.has(url)) return;
-      const image = new Image(); image.decoding = 'async'; image.src = url;
-      try { await waitForClientOperation(image.decode(), 2500); }
-      catch { image.removeAttribute('src'); return; }
-      if (epoch !== getMediaPreviewEpoch() || !isCurrentOutboxItem(item)
-        || outboxObjectUrls.get(key) !== url) return;
-      outboxPreparedFrames.set(url, image);
-      while (outboxPreparedFrames.size > 16) outboxPreparedFrames.delete(outboxPreparedFrames.keys().next().value);
-    }));
+    // Reserve URLs before awaiting anything. A cancellation can revoke the
+    // whole batch without a late decoder recreating a URL for the next chat.
+    const frames = [];
+    for (const attachment of attachments) {
+      const prepared = Boolean(preparedOutboxFrame(item, attachment));
+      if (attachment.fileType === 'image/gif' || (!prepared && previewableAttachmentKind(attachment.fileType) !== 'image')) continue;
+      const key = outboxPreviewKey(item, attachment, prepared);
+      const url = outboxPreviewUrl(item, attachment, prepared);
+      if (url && !outboxPreparedFrames.has(url)) frames.push({key,url});
+    }
+    // Two decodes at a time, with one time budget for the entire handoff.
+    const deadline = Date.now() + 2500;
+    let next = 0;
+    const decode = async () => {
+      while (next < frames.length) {
+        const {key,url} = frames[next++];
+        const current = () => epoch === getMediaPreviewEpoch() && isCurrentOutboxItem(item)
+          && outboxObjectUrls.get(key) === url;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || !current() || globalThis.document?.hidden) return;
+        const image = new Image(); image.decoding = 'async'; image.src = url;
+        try { await waitForClientOperation(image.decode(), remaining); }
+        catch { image.removeAttribute('src'); continue; }
+        if (!current()) return;
+        outboxPreparedFrames.set(url, image);
+        while (outboxPreparedFrames.size > 20) outboxPreparedFrames.delete(outboxPreparedFrames.keys().next().value);
+      }
+    };
+    await Promise.all([decode(),decode()]);
   };
 
   return {
