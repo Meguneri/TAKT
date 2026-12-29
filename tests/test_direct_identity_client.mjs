@@ -60,7 +60,10 @@ test('dialogues keep portraits on the first message of each run, with one access
     const ids = selector=>page.locator(selector).evaluateAll(nodes=>nodes.map(n=>n.closest('article').dataset.messageId));
     assert.equal(await page.locator('.is-dialogue .message-author').count(),0);
     assert.equal(await page.locator('.message-quote-author').innerText(),'🌾 Алиса 🌱');
-    assert.equal(await page.locator('.message-quote').getAttribute('title'),'🌾 Алиса 🌱');
+    const quote = page.locator('.message-quote');
+    assert.equal(await quote.getAttribute('title'),null);
+    assert.equal(await quote.locator('[title]').count(),0);
+    assert.match(await quote.getAttribute('aria-label'),/Перейти к исходному сообщению.*🌾 Алиса 🌱: Привет/);
     assert.equal(await page.locator('.message-quote-wrap button').count(),1);
     assert.equal(await page.locator('.message-quote').getAttribute('data-action'),'jump-reply');
     assert.equal(await page.locator('.message-quote').getAttribute('data-reply-id'),'1');

@@ -368,9 +368,9 @@ html[data-theme][data-personal-wallpaper] .settings-shell .appearance-example {
 }
 html[data-custom-theme][data-message-color] .appearance-example .appearance-sample.outgoing {background-color:#171b25}
 .appearance-example q {
-  display:block;quotes:none;font-size:.81rem;line-height:1.35;font-weight:560;
-  color:var(--reply-accent);background:var(--reply-fill);border-left:2px solid var(--reply-accent);
-  padding:5px 9px;border-radius:4px 9px 9px 4px;margin:0 0 4px
+  position:relative;display:block;quotes:none;line-height:1.45;font-weight:500;
+  background:var(--reply-fill);padding:8px 10px;padding-inline-start:16px;
+  border-radius:10px;margin:0 0 6px
 }
 @media(max-width:820px){
   .appearance-example .appearance-sample.outgoing {justify-self:end;border-radius:15px 5px 15px 15px}

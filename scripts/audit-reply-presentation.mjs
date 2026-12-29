@@ -84,20 +84,36 @@ try {
     await page.waitForFunction(theme => document.documentElement.dataset.theme === (theme === 'light' ? 'light' : 'dark')
       && (theme === 'light' || document.documentElement.dataset.themeVariant === theme), theme);
     const simple = row(dottedReply.id).locator('.message-quote');
-    const layout = await simple.evaluate(el => {
-      const bar = getComputedStyle(el, '::before');
-      const author = el.querySelector('.message-quote-author').getBoundingClientRect();
-      const text = el.querySelector('.message-quote-text').getBoundingClientRect();
-      const box = getComputedStyle(el);
-      return {gap: text.left - el.getBoundingClientRect().left - parseFloat(bar.borderLeftWidth),
-        rounded: [box, bar].every(style => parseFloat(style.borderTopLeftRadius) >= 9 && parseFloat(style.borderBottomLeftRadius) >= 9),
-        accent: parseFloat(bar.borderLeftWidth),
-        aligned: Math.abs(author.left - text.left), height: el.getBoundingClientRect().height};
-    });
     if (!baseline) {
-      assert.ok(layout.rounded && layout.accent === 3, JSON.stringify(layout));
-      assert.ok(layout.gap >= 8 && layout.aligned < 1, JSON.stringify(layout));
-      assert.ok(layout.height >= 44, JSON.stringify(layout));
+      const photoQuote = row(photoReply.id).locator('.message-quote');
+      for (const button of [simple, photoQuote]) {
+        if (width > 820) await button.hover();
+        const layout = await button.evaluate(el => {
+          const box = getComputedStyle(el), bar = getComputedStyle(el, '::before');
+          const bounds = el.getBoundingClientRect();
+          const text = el.querySelector('.message-quote-text').getBoundingClientRect();
+          const preview = el.querySelector('.message-quote-preview')?.getBoundingClientRect();
+          return {
+            // The mobile entrance animation briefly scales the whole conversation.
+            height: el.offsetHeight, rounded: parseFloat(box.borderTopLeftRadius),
+            stripe: parseFloat(bar.borderInlineStartWidth), inset: parseFloat(bar.top),
+            title: el.title, shadow: box.boxShadow, textInset: text.left - bounds.left,
+            preview: preview && {size: preview.width, gap: text.left - preview.right},
+            width: el.offsetWidth, bubbleWidth: el.closest('.message-bubble').clientWidth,
+          };
+        });
+        const details = JSON.stringify({name, layout});
+        assert.equal(layout.title, '', details);
+        assert.equal(layout.shadow, 'none', details);
+        assert.ok(layout.rounded >= 9 && layout.stripe === 3 && layout.inset >= 4, details);
+        assert.ok(layout.textInset >= 12 && layout.height >= (width <= 820 ? 44 : 36), details);
+        if (button === photoQuote) {
+          assert.ok(layout.preview.size >= 24 && layout.preview.size <= 30, details);
+          assert.ok(layout.preview.gap >= 6 && layout.preview.gap <= 10, details);
+          assert.ok(layout.height <= 44, details);
+          assert.ok(layout.width + 40 < layout.bubbleWidth, details);
+        }
+      }
     }
     const fullQuote = row(fullReply.id).locator('.message-quote-copy > span');
     assert.equal(await fullQuote.textContent(), fullText);

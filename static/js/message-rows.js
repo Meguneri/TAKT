@@ -387,17 +387,22 @@ window.TaktMessageRows = ({
       const quote = make('button', 'message-quote');
       quote.type = 'button'; quote.dataset.action = 'jump-reply'; quote.dataset.replyId = message.reply.id;
       const replySender = message.reply.sender || tr('Сообщение', 'Message');
-      if (dialogue) quote.title = replySender;
       const replyBody = message.reply.body;
       const quotePreview = compactMediaPreview(message.reply, 'message-quote-preview');
-      const quoteIcon = make('span', 'message-quote-icon'); quoteIcon.innerHTML = iconMarkup('reply');
-      quoteIcon.setAttribute('aria-hidden', 'true');
       const quoteCopy = make('span', 'message-quote-copy');
       const quoteText = message.reply.quote ? compactMessagePreviewText({body: message.reply.quote}) : compactMessagePreviewText({ ...message.reply, body: replyBody });
       const quoteHeading = make('strong', 'message-quote-heading');
       const quoteAuthor = make('span', 'message-quote-author', replySender);
-      quoteAuthor.title = replySender;
-      quoteHeading.append(quoteIcon, quoteAuthor);
+      if (!dialogue) quoteAuthor.title = replySender;
+      if (quotePreview) {
+        quote.append(quotePreview);
+      } else {
+        const quoteIcon = make('span', 'message-quote-icon');
+        quoteIcon.innerHTML = iconMarkup('reply');
+        quoteIcon.setAttribute('aria-hidden', 'true');
+        quoteHeading.append(quoteIcon);
+      }
+      quoteHeading.append(quoteAuthor);
       const quoteContent = make('span', 'message-quote-text'); appendHotsText(quoteContent, quoteText);
       const quoteLink = message.reply.quote ? null : replyLinkPresentation(message.reply);
       if (quoteLink) {
@@ -410,7 +415,6 @@ window.TaktMessageRows = ({
       quote.setAttribute('aria-label', `${tr('Перейти к исходному сообщению', 'Go to original message')}. ${replySender}: ${quoteLink?.original || quoteText}`);
       quoteCopy.append(quoteHeading, quoteContent);
       quote.append(quoteCopy);
-      if (quotePreview) quote.append(quotePreview);
       quoteWrap.append(quote);
       bubble.append(quoteWrap);
     }
