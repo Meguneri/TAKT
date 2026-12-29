@@ -5,7 +5,8 @@ window.TaktComposerSend = ({
   app, tr, showToast, messageInput, conversationCache, composerSendLocks, composerPreparationStates, composerImagePreparations,
   localComposerDrafts, draftSyncChains, outboxMemory, outboxChannel, outboxTabId, composerKey, captureLocalComposer,
   androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
-  writeComposerRecord, writeComposerJournal, listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
+  writeComposerRecord, writeSettledComposerRecord = writeComposerRecord, writeComposerJournal, clearComposerFeedback,
+  listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
   renderOutboxItem, captureSendMotion, localTiming, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
   clearReply, closeFloatingMenus, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
   messageTextLength, messageTextLimit, waitForClientOperation, openChat, getState, getChatId, getCompressUploads,
@@ -41,7 +42,11 @@ window.TaktComposerSend = ({
         const file = detached ? await detached.catch(() => attachment.file) : attachment.file;
         return prepareAttachmentForUpload(file, attachment.kind, '', compression);
       })(), 30000);
-      if (!item) throw new Error(tr('Вложение не подготовлено. Черновик сохранён.', 'Attachment could not be prepared. The draft is retained.'));
+      if (!item) {
+        const error = new Error(tr('Не удалось подготовить вложение.', 'Could not prepare the attachment.'));
+        if (attachment.file?.size > 100 * 1024 * 1024) error.code = 'ATTACHMENT_TOO_LARGE';
+        throw error;
+      }
       prepared.push({ ...item, spoiler: Boolean(attachment.spoiler) });
       if (preparation) preparation.completed = index + 1;
     }
@@ -103,7 +108,7 @@ window.TaktComposerSend = ({
     }
     if (snapshot.volatileTransfer) {
       queuedAdditions = additions.map((item) => ({ ...item, volatile: true }));
-      showVolatileAttachmentWarning();
+      showVolatileAttachmentWarning(true, snapshot);
     }
     if (lostPostingAccess(snapshot)) return;
     queuedAdditions.forEach((item) => outboxMemory.set(item.clientId, item));
@@ -134,7 +139,7 @@ window.TaktComposerSend = ({
     }
     // The outbox and transfer journal already protect this send. Cleanup may
     // finish later; recovery reuses every client_id instead of sending twice.
-    await writeComposerRecord(cleared).catch(showComposerSaveError);
+    await writeSettledComposerRecord(cleared);
   };
   const sendMessage = async () => {
     const chatId = Number(getChatId()), userId = Number(getState()?.current_user?.id);
@@ -142,10 +147,11 @@ window.TaktComposerSend = ({
     const chat = getState()?.chats?.find((item) => Number(item.id) === chatId);
     if (!chat || chat.read_only || chat.feed_key) return;
     let snapshot = localComposerDrafts.get(composerKey(chatId));
+    const retryingTransfer = Boolean(snapshot?.pendingItems);
     if (!snapshot?.pendingItems) snapshot = captureLocalComposer(chatId);
-    if (!snapshot || (!snapshot.body.trim() && !snapshot.reply?.id && !snapshot.attachments.length)) return;
+    if (!snapshot || (!retryingTransfer && !snapshot.body.trim() && !snapshot.reply?.id && !snapshot.attachments.length)) return;
     const sendingBody = messageInput.value;
-    if (messageTextLength(snapshot.body) > messageTextLimit) {
+    if (!retryingTransfer && messageTextLength(snapshot.body) > messageTextLimit) {
       syncComposerCharacterCount();
       showToast(tr('Сообщение длиннее 12000 символов', 'The message is longer than 12000 characters'));
       messageInput.focus({ preventScroll: true });
@@ -161,6 +167,7 @@ window.TaktComposerSend = ({
       if (!snapshot.pendingItems) {
         if (Number(getChatId()) === chatId) renderComposerAttachments(chatId);
         const items = await prepareAndroidOutboxFiles(await prepareComposerItems(snapshot, preparation), preparation);
+        preparation.phase = 'queuing';
         if (lostPostingAccess(snapshot)) return;
         if (preparation.cancelled) { const error = new Error(tr('Подготовка отменена', 'Preparation cancelled')); error.cancelled = true; throw error; }
         const clearRevision = crypto.randomUUID();
@@ -182,7 +189,6 @@ window.TaktComposerSend = ({
         catch (error) {
           if (!volatileAttachmentTransfer(snapshot, error)) throw error;
           snapshot = { ...snapshot, volatileTransfer: true };
-          showVolatileAttachmentWarning();
         }
       }
       await finishComposerTransfer(snapshot, () => {
@@ -190,18 +196,19 @@ window.TaktComposerSend = ({
         if (Number(getState()?.current_user?.id) === userId) clearComposerAttachments(chatId);
         if (Number(getChatId()) === chatId && Number(getState()?.current_user?.id) === userId) {
           const remaining = composerTextAfterSend(messageInput.value, sendingBody);
-          messageInput.value = remaining;
-          if (!remaining) { messageInput.style.height = 'auto'; clearReply(); }
+          messageInput.value = retryingTransfer ? composerTextAfterSend(messageInput.value, snapshot.body) : remaining;
+          if (!messageInput.value) { messageInput.style.height = 'auto'; clearReply(); }
           syncHotsComposerPreview();
-          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
+          clearComposerFeedback();
           if (conversationCache.get(chatId)?.focus_message_id) void openChat(chatId, false, true, true, 0);
         }
       }, onVisible);
     } catch (error) {
-      if (error.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
-      else if (snapshot.key === composerKey(getChatId())) {
-        showComposerSaveError(error, true, snapshot.key);
-        showToast(attachmentStorageUnavailable(error) ? composerStorageErrorCopy(error) : error.message);
+      const current = localComposerDrafts.get(snapshot.key);
+      if (!transferred && current?.pendingItems && current.clearRevision === snapshot.clearRevision) current.retryTransfer = true;
+      if (error?.cancelled) showToast(tr('Отправка отменена. Черновик сохранён.', 'Sending cancelled. The draft is retained.'));
+      else if (!transferred && snapshot.key === composerKey(getChatId()) && composerPreparationStates.get(snapshot.key) === preparation) {
+        showComposerSaveError(error, true, snapshot.key, preparation.phase === 'preparing' ? preparation.index : 0);
       }
     }
     finally {

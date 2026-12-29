@@ -34,13 +34,26 @@ window.TaktOutboxTransport = ({
   const uploadOutboxAttachment = async (item, onProgress, attachment = item, position = 0, total = 1, requireOwner) => {
     if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
     const uploadFile = await materializeUploadBlob(attachment.file, attachment.fileName);
-    const uploadPreview = await materializeUploadBlob(attachment.preview);
-    const uploadThumbnail = await materializeUploadBlob(attachment.thumbnail);
+    if (attachment.kind === 'image' && (!(uploadFile instanceof Blob) || !uploadFile.size)) {
+      throw Object.assign(new Error('Missing photo'), { status: 422, code: 'LOCAL_FILE_UNREADABLE' });
+    }
+    // Only the original is required. A restored WebView can lose one of the
+    // generated previews independently of the selected file.
+    const optional = async value => {
+      if (!value) return null;
+      try { return await materializeUploadBlob(value); }
+      catch (error) {
+        if (error.code === 'LOCAL_FILE_UNREADABLE') return null;
+        throw error;
+      }
+    };
+    const uploadPreview = await optional(attachment.preview);
+    const uploadThumbnail = await optional(attachment.thumbnail);
     // File reads can outlive a logout. Never borrow the next session's
     // credentials for a file that started preparing in an earlier one.
     requireOwner?.();
     if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; throw error; }
-    return new Promise((resolve, reject) => {
+    const post = (preview, thumbnail) => new Promise((resolve, reject) => {
       if (cancelledUploadIds.has(item.clientId)) { const error = new Error('Upload cancelled'); error.cancelled = true; reject(error); return; }
       const request = new XMLHttpRequest();
       let stalled = false;
@@ -74,6 +87,7 @@ window.TaktOutboxTransport = ({
         if (request.status >= 200 && request.status < 300) resolve(data);
         else {
           const error = new Error(data.error || tr('Не удалось загрузить файл', 'The file could not be uploaded'));
+          if (typeof data.error === 'string') error.serverReason = data.error;
           error.status = request.status;
           error.code = data.code || '';
           error.retryAfter = retryAfterSeconds(data.retry_after ?? request.getResponseHeader('Retry-After'));
@@ -86,7 +100,7 @@ window.TaktOutboxTransport = ({
         const error = new TypeError(unreadable
           ? tr('Устройство не смогло прочитать файл. Удалите неотправленное вложение и выберите его заново.', 'The device could not read the file. Remove the unsent attachment and select it again.')
           : tr('Сбой сети при отправке файла. Такт повторит попытку.', 'Network error while sending the file. Takt will retry.'));
-        if (unreadable) { error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; }
+        if (unreadable) { error.status = 422; error.code = 'LOCAL_FILE_UNREADABLE'; error.uploadBodyRead = true; }
         reject(error);
       });
       request.addEventListener('abort', () => {
@@ -97,8 +111,8 @@ window.TaktOutboxTransport = ({
       });
       const form = new FormData();
       form.append('file', uploadFile, attachment.fileName);
-      if (uploadPreview) form.append('preview', uploadPreview, 'preview.webp');
-      if (uploadThumbnail) form.append('thumbnail', uploadThumbnail, 'thumbnail.webp');
+      if (preview) form.append('preview', preview, 'preview.webp');
+      if (thumbnail) form.append('thumbnail', thumbnail, 'thumbnail.webp');
       form.append('kind', attachment.kind);
       if (attachment.spoiler) form.append('spoiler', '1');
       form.append('client_id', attachment.clientId || item.clientId);
@@ -113,6 +127,14 @@ window.TaktOutboxTransport = ({
       if (attachment.transcript) form.append('transcript', attachment.transcript);
       resetIdleTimer();
       try { request.send(form); } catch (error) { window.clearTimeout(idleTimer); activeUploadRequests.delete(item.clientId); reject(error); }
+    });
+    return post(uploadPreview, uploadThumbnail).catch(error => {
+      // Android's UPLOAD_BODY_READ happens before the bridge starts a request.
+      // Isolate a broken derivative just once. Ordinary network errors, owner
+      // changes and user cancellations must go back to the queue unchanged.
+      if (!error.uploadBodyRead || !(uploadPreview || uploadThumbnail)) throw error;
+      requireOwner?.();
+      return post(null, null);
     });
   };
 
@@ -129,6 +151,35 @@ window.TaktOutboxTransport = ({
     }
     return total ? Math.min(99, Math.round(uploaded / total)) : 0;
   };
+  const photoUploadError = (error, position, total) => {
+    const subject = total > 1
+      ? tr(`Не удалось загрузить фото ${position + 1} из ${total}.`, `Could not upload photo ${position + 1} of ${total}.`)
+      : tr('Не удалось загрузить фото.', 'Could not upload photo.');
+    if (!error) return new TypeError(subject + ' ' + tr('Сервер не подтвердил отправку. Такт повторит попытку.', 'The upload is not confirmed. Takt will retry.'));
+    const status = error.status;
+    // Prefer a short API explanation, excluding raw gateway pages, common
+    // credential/path markers and unrelated draft errors.
+    const reason = error.serverReason?.trim() || '';
+    const safe = reason.length <= 180 && !/[<>\r\n\\]|:\/\/|(?:^|\s)\/\S|token|password|cookie|authorization|bearer|черновик|\bdraft\b/i.test(reason)
+      ? reason.replace(/[.!]+$/, '') : '';
+    let detail;
+    if (error.code === 'LOCAL_FILE_UNREADABLE' && !safe) {
+      detail = tr('Устройство не смогло прочитать файл. Выберите фото заново.', 'The file could not be read. Select the photo again.');
+    } else if (status === 413) {
+      detail = (safe || tr('Лимит на файл — 100 МБ', 'The limit is 100 MB per file'))
+        + tr('. Уменьшите размер или выберите другое фото.', '. Reduce the size or select another photo.');
+    } else if (!status || status === 408 || status === 425 || status === 429 || status >= 500) {
+      const fallback = !status ? tr('Сбой сети', 'Network error')
+        : status === 408 ? tr('Сервер не ответил вовремя', 'The server did not respond in time')
+        : status === 429 ? tr('Слишком много запросов', 'Too many requests')
+        : tr('Сервер временно недоступен', 'The server is temporarily unavailable');
+      detail = (safe || fallback) + tr('. Такт повторит попытку.', '. Takt will retry.');
+    } else {
+      detail = safe ? safe + '.' : tr('Сервер отклонил файл. Проверьте доступ к чату и формат фото.', 'The server rejected the file. Check your chat access and photo format.');
+    }
+    return Object.assign(new Error(subject + ' ' + detail), { status, code: error.code, retryAfter: error.retryAfter });
+  };
+  const confirmsUpload = response => Number.isSafeInteger(response?.message?.id) && response.message.id > 0;
   const sendOutboxItem = async (item, ownsItem = () => true) => {
     const ownsSession = () => ownsItem() && !isSessionPaused() && Number(item.userId) === Number(getUserId());
     const target = url => item.eventsAfter == null ? url
@@ -143,13 +194,24 @@ window.TaktOutboxTransport = ({
         body: item.payload === undefined ? undefined : JSON.stringify(item.payload),
       });
     }
+    const sendPart = async (attachment, position, total, onProgress) => {
+      try {
+        return await uploadOutboxAttachment(item, onProgress, attachment, position, total, requireOwner);
+      } catch (error) {
+        if (error?.cancelled || attachment.kind !== 'image') throw error;
+        throw photoUploadError(error, position, total);
+      }
+    };
     if (item.type === 'attachment') {
       item.uploadState = 'uploading';
       renderOutboxItem(item);
-      return uploadOutboxAttachment(item, (progress) => {
+      const response = await sendPart(item, 0, 1, (progress) => {
         if (!ownsSession()) return;
         item.progress = progress; item.uploadProgress = progress; renderOutboxItem(item);
-      }, item, 0, 1, requireOwner);
+      });
+      requireOwner();
+      if (item.kind === 'image' && !confirmsUpload(response)) throw photoUploadError(null, 0, 1);
+      return response;
     }
     if (item.type === 'album') {
       let response = null;
@@ -165,20 +227,24 @@ window.TaktOutboxTransport = ({
           candidate.uploadState = index === position ? 'uploading' : 'queued';
         });
         renderOutboxItem(item);
-        response = await uploadOutboxAttachment(item, (progress) => {
+        response = await sendPart(attachment, position, total, (progress) => {
           if (!ownsSession()) return;
           attachment.uploadProgress = progress;
           item.progress = albumUploadProgress(item.attachments);
           renderOutboxItem(item);
-        }, attachment, position, total, requireOwner);
+        });
         requireOwner();
-        if (position === total - 1 && !response?.message) {
+        if (attachment.kind === 'image' && position < total - 1 && response?.staged !== true && !confirmsUpload(response)) {
+          throw photoUploadError(null, position, total);
+        }
+        if (position === total - 1 && !confirmsUpload(response)) {
           // A restored server may have lost staged positions that were saved
           // by this device. Replay the same IDs to deduplicate surviving parts.
           for (const candidate of item.attachments) {
             candidate.uploadState = 'queued';
             candidate.uploadProgress = 0;
           }
+          if (attachment.kind === 'image') throw photoUploadError(null, position, total);
           throw new TypeError(tr('Альбом ещё не подтверждён. Повторяем отправку.', 'The album is not confirmed yet. Retrying.'));
         }
         attachment.uploadState = 'sent'; attachment.uploadProgress = 100;

@@ -3,13 +3,18 @@
 
 window.TaktComposerInput = ({
   app, tr, messageInput, fileInput, compressUploadsInput, composerSizing, mobileLayoutPreference,
-  getChatId, getUserId, getReplyTarget, readCompression, setCompression, syncHotsComposerPreview, syncComposerState,
+  getChatId, getUserId, getSessionGeneration, getReplyTarget, readCompression, setCompression, syncHotsComposerPreview, syncComposerState,
   isApplyingComposerDraft, scheduleDraftSave, scheduleTyping, stopTyping, pasteClipboardFiles,
   handleNativeBack, composerDraftAttachments, latestEditableOwnMessage, startInlineMessageEdit, sendMessage,
   stageComposerFiles, showToast, warmComposerImages, syncComposerAttachmentCount, topAppDialog,
 }) => {
   let composerIsComposing = false;
   let composerCompositionEndedAt = 0;
+  let pickerOwner = null;
+  const currentPickerOwner = () => ({
+    userId: Number(getUserId()), chatId: Number(getChatId()), generation: getSessionGeneration(),
+    asFile: fileInput.dataset.asFile === 'true',
+  });
 
   const bindComposerInput = () => {
     messageInput.addEventListener('input', () => {
@@ -45,10 +50,25 @@ window.TaktComposerInput = ({
         && !mobileLayoutPreference.matches) { event.preventDefault(); event.stopImmediatePropagation(); void sendMessage(); }
     }, true);
     fileInput.addEventListener('change', () => {
-      const files = [...(fileInput.files || [])];
-      if (files.length) stageComposerFiles(files, { asFile: fileInput.dataset.asFile === 'true' });
-      fileInput.value = '';
+      const owner = pickerOwner;
+      pickerOwner = null;
+      try {
+        if (!fileInput.files?.length || messageInput.disabled) return;
+        const current = currentPickerOwner();
+        if (!current.userId || !current.chatId) return;
+        if (owner && (owner.userId !== current.userId || owner.generation !== current.generation)) return;
+        if (owner && owner.chatId !== current.chatId) {
+          showToast(tr('Чат изменился. Выберите файлы ещё раз.', 'Chat changed. Select the files again.'));
+          return;
+        }
+        // Some clients deliver change directly, without dispatching click.
+        stageComposerFiles([...fileInput.files], { asFile: (owner || current).asFile });
+      } finally { fileInput.value = ''; }
     });
+    // Going to the system gallery can blur or hide the WebView. Its owner
+    // must outlive that transition and the short Android opening indicator.
+    fileInput.addEventListener('click', () => { pickerOwner = currentPickerOwner(); }, true);
+    fileInput.addEventListener('cancel', () => { pickerOwner = null; fileInput.value = ''; });
     const compressionPreset = app.querySelector('[data-compression-preset]');
     const syncCompressionUI = () => {
       const state = app.querySelector('[data-compression-state]'), description = app.querySelector('[data-compression-description]');

@@ -51,7 +51,9 @@ window.TaktComposerControls = ({
     composerRow.classList.toggle('has-content', hasContent);
     composerRow.classList.toggle('is-blocked', contactBlocked);
     const preparing = composerSendLocks.has(composerKey(chatId));
-    const pending = localComposerDrafts.get(`${state?.current_user?.id}:${Number(chatId)}`)?.pendingItems;
+    const transfer = localComposerDrafts.get(composerKey(chatId));
+    const resume = Boolean(transfer?.pendingItems && transfer.retryTransfer);
+    const pending = !resume && transfer?.pendingItems;
     // Keep the focused Android composer mounted during an in-flight send.
     // Disabling a textarea dismisses the keyboard and makes the mobile chat
     // briefly appear to close while the visual viewport is being resized.
@@ -64,11 +66,18 @@ window.TaktComposerControls = ({
       ? tr('Переписка недоступна из-за блокировки', 'Messaging is unavailable because of a block')
       : tr('Напишите сообщение...', 'Write a message...');
     if (messageInput.placeholder !== placeholder) messageInput.placeholder = placeholder;
-    const sendDisabled = !hasContent || textTooLong || messageInput.disabled || preparing || Boolean(pending);
+    const sendDisabled = (!resume && (!hasContent || textTooLong)) || messageInput.disabled || preparing || Boolean(pending);
+    // The close button dismisses the explanation, never the only way to
+    // resume an already prepared batch with the same idempotency keys.
+    if (sendButton.toggleAttribute && sendButton.hasAttribute?.('data-resume-transfer') !== resume) {
+      sendButton.toggleAttribute('data-resume-transfer', resume);
+      sendButton.querySelector?.('use')?.setAttribute('href', resume ? '#icon-resume-send' : '#icon-send');
+      sendButton.setAttribute('aria-label', resume ? tr('Повторить отправку', 'Retry sending') : tr('Отправить', 'Send'));
+    }
     if (sendButton.disabled !== sendDisabled) sendButton.disabled = sendDisabled;
     if (sendButton.getAttribute?.('aria-disabled') !== String(sendDisabled)) sendButton.setAttribute('aria-disabled', String(sendDisabled));
     if (sendButton.getAttribute?.('aria-busy') !== String(preparing)) sendButton.setAttribute('aria-busy', String(preparing));
-    attachButton?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(pending));
+    attachButton?.toggleAttribute('disabled', messageInput.disabled || preparing || Boolean(transfer?.pendingItems));
     emojiButton?.toggleAttribute('disabled', messageInput.disabled);
   };
 

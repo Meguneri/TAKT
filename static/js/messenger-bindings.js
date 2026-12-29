@@ -177,7 +177,7 @@ window.TaktMessengerBindings = (runtime) => {
 
   const { bindComposerInput, bindDocumentPaste } = window.TaktComposerInput({
     app, tr, messageInput, fileInput, compressUploadsInput, composerSizing, mobileLayoutPreference,
-    getChatId: getActiveChatId, getUserId, getReplyTarget: () => ui.replyTarget,
+    getChatId: getActiveChatId, getUserId, getSessionGeneration, getReplyTarget: () => ui.replyTarget,
     readCompression, setCompression,
     syncHotsComposerPreview, syncComposerState, isApplyingComposerDraft, scheduleDraftSave, scheduleTyping, stopTyping,
     pasteClipboardFiles, handleNativeBack: () => handleNativeBack(), composerDraftAttachments, latestEditableOwnMessage,

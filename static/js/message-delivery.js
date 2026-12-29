@@ -109,6 +109,7 @@ window.TaktMessageDelivery = ({
     composerKey, composerDraftEventIsCurrent, preserveAcknowledgedDrafts, writeComposerJournal, captureLocalComposer,
     restoreComposerDrafts, invalidateComposerRestore, markComposerDraftSynced, persistDraft, scheduleDraftSave,
     applyDraft, isApplyingComposerDraft, showComposerSaveError, showVolatileAttachmentWarning,
+    writeSettledComposerRecord, clearComposerFeedback, syncComposerFeedback,
     composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
   } = window.TaktComposerDrafts({
     app, tr, showToast, messageInput, messageTextLength, messageTextLimit, conversationCache, composerSendLocks,
@@ -126,7 +127,8 @@ window.TaktMessageDelivery = ({
     app, tr, showToast, messageInput, conversationCache, composerSendLocks, composerPreparationStates, composerImagePreparations,
     localComposerDrafts, draftSyncChains, outboxMemory, outboxChannel, outboxTabId, composerKey, captureLocalComposer,
     androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
-    writeComposerRecord, writeComposerJournal, listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
+    writeComposerRecord, writeSettledComposerRecord, writeComposerJournal, clearComposerFeedback,
+    listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
     renderOutboxItem, captureSendMotion, localTiming, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
     clearReply, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
     messageTextLength, messageTextLimit, waitForClientOperation, openChat,
@@ -145,10 +147,10 @@ window.TaktMessageDelivery = ({
 
   const { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
     warmComposerImages, syncComposerAttachmentCount, handleComposerAttachmentClick } = window.TaktComposerAttachments({
-    app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates,
+    app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates, localComposerDrafts,
     composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
     tr, getLocale, getChatId: getActiveChatId, getCompression: photoCompression,
-    make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, persistDraft,
+    make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft,
     durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, prepareAttachmentForUpload, androidBlobStorage,
     mobileLayoutPreference, dismissMobileKeyboard, focusComposer,
     openStandaloneMedia,

@@ -300,8 +300,12 @@ body.media-viewer-open { overscroll-behavior: none; }
 }
 .date-scroll-indicator:not([hidden]) { opacity: 1; transform: translate(-50%, 0); }
 .chat-panel.has-no-chat .history-actions { display: none; }
-.composer-save-status { margin: 4px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.composer-save-retry { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); color: var(--text); }
+.composer-feedback:not([hidden]) { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; padding-inline-start: 6px; }
+.composer-save-status { flex: 1 1 auto; min-width: 0; margin: 3px 0; color: var(--text); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.composer-feedback button { flex: none; min-height: 44px; padding: 0 8px; border: none; border-radius: 12px; background: transparent; cursor: pointer; color: var(--primary); font: inherit; font-size: 13px; font-weight: 650; }
+.composer-feedback .composer-dismiss { width: 44px; display: grid; place-items: center; color: var(--muted); }
+.composer-dismiss .ui-icon { width: 18px; height: 18px; }
+.composer-feedback button:is(:hover, :focus-visible) { background: var(--soft); color: var(--text); }
 .send-button[aria-busy="true"] { opacity: .55; }
 .dialog-privacy { margin: 14px 0 0; display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--faint); text-align: center; font-size: 9px; }
 .dialog-privacy .ui-icon { width: 14px; height: 14px; }

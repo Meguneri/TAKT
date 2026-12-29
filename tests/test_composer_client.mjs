@@ -1053,3 +1053,161 @@ test('acknowledged edits and clears update the cold-start draft snapshot', async
     assert.deepEqual(saved.filter(d => d.chat_id === 7).map(d => d.body), body ? [body] : []);
   }
 });
+
+function setPhoto(context, id = 'a') {
+  const file = new File(['photo'], id + '.jpg', {type:'image/jpeg'});
+  context.composerAttachmentDrafts.set(7, [{id, file, kind:'image'}]);
+  return file;
+}
+
+test('photo feedback: an acknowledged draft write is retried locally without a stuck draft warning or another send', async () => {
+  const {context, db, status, retry} = harness();
+  setPhoto(context);
+  await context.api.persistDraft();
+  const operation = {...context.lastDraftOperation, userId:1};
+  context.lastDraftOperation = null;
+  db.failures.drafts = 1;
+  context.api.markComposerDraftSynced(operation);
+  await context.api.waitForComposerWrites();
+  assert.equal(status.hidden, true);
+  assert.equal(retry.hidden, true);
+  await context.api.persistDraft();
+  assert.equal(db.drafts.get('1:7').dirty, false);
+  assert.equal(context.lastDraftOperation, null);
+  assert.equal(context.outboxMemory.size, 0);
+});
+
+test('photo feedback: cleanup after the outbox commit cannot claim that sending failed', async () => {
+  const {context, db, status, retry} = harness();
+  setPhoto(context);
+  db.onCommit = name => { if (name === 'items') db.failures.drafts = 1; };
+  await context.api.sendMessage();
+  assert.equal(db.items.size, 2);
+  assert.equal(status.hidden, true);
+  assert.equal(retry.hidden, true);
+  assert.equal(context.composerAttachmentDrafts.has(7), false);
+  const op = [...db.items.values()].find(item => item.operation === 'draft');
+  context.api.markComposerDraftSynced(op);
+  await context.api.waitForComposerWrites();
+  assert.equal(db.drafts.get('1:7').pendingItems, null);
+  assert.equal(db.items.size, 2);
+});
+
+test('photo feedback: a late local failure respects the active chat and the latest selection', async () => {
+  for (const mode of ['chat','remove','session']) {
+    const {context,db,status,retry} = harness();
+    setPhoto(context);
+    db.invalidBlobPredicate = record => Boolean(record.attachments?.length);
+    const saving = context.api.persistDraft();
+    if (mode === 'chat') context.activeChatId = 8;
+    if (mode === 'remove') { context.composerAttachmentDrafts.delete(7); context.api.captureLocalComposer(); }
+    if (mode === 'session') context.api.invalidateComposerRestore(true);
+    await saving;
+    assert.equal(status.hidden, true, mode);
+    assert.equal(retry.hidden, true, mode);
+  }
+});
+
+test('photo feedback: removing a failed photo clears the old send action without sending the caption', async () => {
+  const {context,db,status,retry} = harness();
+  setPhoto(context);
+  context.messageInput.value = 'keep this';
+  context.prepareAttachmentForUpload = async () => null;
+  await context.api.sendMessage();
+  assert.match(status.textContent, /фото/i);
+  assert.doesNotMatch(status.textContent, /черновик/i);
+  assert.equal(retry.dataset.retrySend, 'true');
+  await context.api.persistDraft();
+  assert.equal(retry.hidden, false, 'background save must not dismiss a live send error');
+  context.composerAttachmentDrafts.delete(7);
+  await context.api.persistDraft();
+  assert.equal(status.hidden, true);
+  assert.equal(retry.hidden, true);
+  assert.equal(db.items.size, 0);
+  assert.equal(context.messageInput.value, 'keep this');
+});
+
+test('photo feedback: dismissal keeps photos and a fresh failed attempt can be shown again', async () => {
+  const {context,status,retry} = harness();
+  setPhoto(context);
+  context.prepareAttachmentForUpload = async () => {throw Object.assign(new Error('/local/device.jpg'), {code:'CLIENT_TIMEOUT'})};
+  await context.api.sendMessage();
+  assert.match(status.textContent,/фото/i);
+  assert.doesNotMatch(status.textContent,/черновик|device|local/i);
+  context.api.clearComposerFeedback();
+  assert.equal(status.hidden,true);assert.equal(retry.hidden,true);
+  assert.equal(context.composerAttachmentDrafts.get(7).length,1);
+  await context.api.sendMessage();
+  assert.equal(status.hidden,false);
+  assert.equal(retry.hidden,false);
+});
+
+test('photo feedback: the failed frame is identified, no partial album and no extra failure toast', async () => {
+  const {context,status,db} = harness();
+  setPhoto(context);
+  context.composerAttachmentDrafts.get(7).push({id:'b',kind:'image',file:new File(['x'],'b.jpg',{type:'image/jpeg'})});
+  context.prepareAttachmentForUpload = async (file,kind) => file.name === 'b.jpg' ? null : {file,kind};
+  await context.api.sendMessage();
+  assert.match(status.textContent,/фото 2 из 2/i);
+  assert.doesNotMatch(status.textContent,/черновик/i);
+  assert.equal(db.items.size,0);
+  assert.equal(context.composerAttachmentDrafts.get(7).length,2);
+});
+
+test('photo feedback: an auxiliary text journal quota does not prevent the full IndexedDB save', async () => {
+  const {context,db,status} = harness();
+  setPhoto(context);
+  context.localStorage.setItem = () => {throw Object.assign(new Error('quota'),{name:'QuotaExceededError'})};
+  await context.api.persistDraft(7,{localOnly:true});
+  assert.equal(status.hidden,true);
+  assert.equal(db.drafts.get('1:7').attachments.length,1);
+});
+
+test('a picker result, remove or reorder cannot change the batch while preparing or waiting to retry the same transfer', () => {
+  for (const phase of ['preparing', 'retry']) {
+    const {context} = harness();
+    const photo = new File(['a'], 'a.jpg', {type: 'image/jpeg'});
+    const original = [{id: 'a', file: photo, kind: 'image'}, {id: 'b', file: photo, kind: 'image'}];
+    context.composerAttachmentDrafts.set(7, original);
+    const key = '1:7';
+    if (phase === 'preparing') context.composerPreparationStates.set(key, {index: 1});
+    else context.localComposerDrafts.set(key, {pendingItems: [{type: 'album'}], retryTransfer: true});
+    Object.assign(context, {
+      getChatId: () => 7, composerKey: () => key, mobileLayoutPreference: {matches: true},
+      normalizedImageFile: file => file, dismissMobileKeyboard() {},
+      persistDraft: async () => {}, getCompression: () => false,
+    });
+    vm.runInContext(attachmentsSource + 'globalThis.files = window.TaktComposerAttachments(globalThis);', context);
+    assert.equal(context.files.stageComposerFiles([photo]), false, phase);
+    for (const dataset of [{removeComposerAttachment:'a'}, {moveComposerAttachment:'a',direction:1}, {toggleSpoiler:'a'}]) {
+      assert.equal(context.files.handleComposerAttachmentClick({target:{closest:()=>({dataset})}}), true);
+      assert.equal(context.composerDraftAttachments(7), original);
+      assert.equal(original[0].spoiler, undefined);
+    }
+  }
+});
+
+test('an interrupted album restored offline can be retried without blocking later chats, losing order or duplicating IDs', async () => {
+  const {context, db} = harness();
+  context.messageInput.value = 'album';
+  context.composerAttachmentDrafts.set(7, ['a','b'].map(id => ({id, file:new File([id], id + '.jpg', {type:'image/jpeg'}),kind:'image'})));
+  db.failures.items = 2;
+  await context.api.sendMessage();
+  const original = db.drafts.get('1:7');
+  const ids = Array.from(original.pendingItems, item => item.clientId);
+  db.drafts.set('1:8',{key:'1:8', userId:1, chatId:8, dirty:true, body:'later', attachments:[], updatedAt:12});
+  const next = harness(db);
+  next.context.serverState.chats.push({id:8});
+  await next.context.api.restoreComposerDrafts();
+  assert.equal(next.context.localComposerDrafts.get('1:8').body,'later');
+  next.context.api.applyDraft(7);
+  assert.equal(next.context.messageInput.value,'album');
+  assert.equal(next.context.localComposerDrafts.get('1:7').retryTransfer,true);
+  assert.deepEqual(Array.from(next.context.composerDraftAttachments(7), file => file.file.name), ['a.jpg','b.jpg']);
+  assert.match(next.status.textContent,/фото/i);
+  assert.equal(next.retry.dataset.retrySend, 'true');
+  await next.context.api.sendMessage();
+  assert.deepEqual([...db.items.keys()],ids);
+  assert.equal(db.drafts.get('1:7').pendingItems,null);
+  assert.equal(next.context.composerDraftAttachments(7).length,0);
+});

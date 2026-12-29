@@ -193,7 +193,9 @@ html[data-theme-variant="graphite"] .voice-recording { background: #202329; bord
 .message-upload-progress > span { height: 3px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
 .message-upload-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), #54c4bd); transition: width 180ms ease; }
 .message-upload-progress small { min-width: 36px; color: var(--muted); font-size: 9px; text-align: right; }
-.message-send-error { display: block; max-width: 100%; margin: 7px 6px 1px; overflow-wrap: anywhere; color: #c53a50; font-size: 10px; font-weight: 700; line-height: 1.35; }
+.message-upload-progress.has-retry-info { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.message-upload-progress.has-retry-info small, .message-send-error { display: block; max-width: 100%; overflow-wrap: anywhere; color: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; text-align: start; }
+.message-send-error { margin: 7px 6px 1px; }
 @keyframes receipt-spin { to { transform: rotate(360deg); } }
 .transcript-toggle { margin: 8px 0 0 43px; padding: 0; border: 0; color: var(--blue-dark); background: transparent; cursor: pointer; font-size: 10px; font-weight: 700; }
 .transcript { margin: 10px 0 2px 43px; padding-top: 9px; border-top: 1px solid var(--line); }

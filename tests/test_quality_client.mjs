@@ -269,6 +269,7 @@ test('oversized original is rejected without discarding other draft files',()=>{
  class File{constructor(name,size,type){Object.assign(this,{name,size,type});}}
  const previous={id:'existing'};let result;const errors=[];
  const context=createMediaContext({File,androidBlobStorage:false,activeChatId:1,messageInput:{disabled:false},composerDraftAttachments:()=>[previous],crypto:{randomUUID:()=> 'new'},composerAttachmentDrafts:{set:(_id,value)=>result=value},renderComposerAttachments(){},app:{querySelector:()=>null},persistDraft:async()=>{},mobileLayoutPreference:{matches:false},focusComposer(){},showToast:msg=>errors.push(msg),tr:ru=>ru});
+ Object.assign(context,{composerKey: id=>String(id), composerPreparationStates:new Map(), localComposerDrafts:new Map()});
  vm.runInContext(attachmentsSection('  const composerAttachmentLimit =','  const attachmentControlSelector =')+'const getChatId = () => activeChatId; globalThis.stage=stageComposerFiles;',context);
  context.stage([new File('too-large.png',101*1024*1024,'image/png'),new File('keep.txt',10,'text/plain')],{asFile:true});
  assert.equal(result.length,2);assert.equal(result[0],previous);assert.equal(result[1].file.name,'keep.txt');assert.match(errors[0],/too-large.png/);
@@ -289,4 +290,8 @@ test('upload status distinguishes queue, offline wait and album progress',()=>{
  context.navigator.onLine=false;assert.equal(context.label({queued:true}),'Ждёт сети');
  context.provenConnection=true;assert.equal(context.label({queued:true}),'В очереди');
  assert.equal(context.label({upload_progress:42,upload_index:2,upload_total:3}),'Файл 2/3 · 42%');
+ const photo={queued:true,upload_index:2,attachments:[{kind:'video'},{kind:'image'}],send_error:'Не удалось загрузить фото 2 из 2. Сбой сети.'};
+ assert.equal(context.label(photo),photo.send_error);
+ assert.equal(context.label({...photo,queued:false,upload_progress:17}),'17%');
+ assert.equal(context.label({...photo,upload_index:1}),'В очереди');
 });

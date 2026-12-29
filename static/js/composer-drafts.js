@@ -16,6 +16,9 @@ window.TaktComposerDrafts = ({
     if (resetHydration) {
       composerHydratedUserId = null;
       window.clearTimeout(draftTimer);
+      clearComposerFeedback();
+      dismissed = null;
+      volatileAttachmentWarningShown = false;
     }
     ++composerRestoreToken;
   };
@@ -35,7 +38,7 @@ window.TaktComposerDrafts = ({
     const empty = { key, userId, chatId, eventsAfter: record.eventsAfter, retired: true, body: '', reply: null,
       attachments: [], dirty: false, updatedAt: Math.max(Date.now(), Number(record.updatedAt || 0) + 1) };
     writeComposerJournal(empty);
-    void writeComposerRecord(empty).catch(showComposerSaveError);
+    void writeSettledComposerRecord(empty);
   };
   // A mutation acknowledgement can overtake both the event stream and a state
   // request. Fence only draft updates; unrelated realtime events must still run.
@@ -80,38 +83,108 @@ window.TaktComposerDrafts = ({
   };
 
   const composerJournalKey = (key) => `takt.composer.text.${key}`;
-  let volatileAttachmentWarningShown = false;
-  const showVolatileAttachmentWarning = (sending = true) => {
-    const copy = sending
-      ? tr('Отправляем файл напрямую. Не закрывайте Такт до завершения.', 'Sending the file directly. Keep Takt open until it finishes.')
-      : tr('Файл готов к отправке. Его копия не сохранится после закрытия Такта.', 'The file is ready to send. Its copy will not survive closing Takt.');
-    const status = app.querySelector('[data-composer-save-status]');
-    if (status) { status.hidden = false; status.textContent = copy; }
-    app.querySelector('[data-composer-retry]')?.setAttribute('hidden', '');
-    if (!sending || volatileAttachmentWarningShown) return;
-    volatileAttachmentWarningShown = true;
-    showToast(copy);
+  // The composer element is shared between chats. A late storage callback
+  // must never add a retry button for another selection or another account.
+  const status = app?.querySelector?.('[data-composer-save-status]');
+  const retry = app?.querySelector?.('[data-composer-retry]');
+  const feedback = status?.closest?.('[data-composer-feedback]');
+  let notice = null, dismissed = null;
+  const clearComposerFeedback = () => {
+    notice = null;
+    if (feedback) feedback.hidden = true;
+    if (status) { status.hidden = true; status.textContent = ''; }
+    if (retry) {
+      retry.hidden = true;
+      delete retry.dataset.retryKey;
+      delete retry.dataset.retrySend;
+    }
   };
-  const showComposerSaveError = (error = null, retrySend = false, key = composerKey(getChatId())) => {
+  feedback?.querySelector('[data-dismiss-composer]')?.addEventListener('click', () => {
+    dismissed = notice;
+    clearComposerFeedback();
+  });
+  const syncComposerFeedback = (key, attachments) => {
+    if (!notice) return;
+    if (notice.key !== key || notice.ids !== attachments.map(a => a.id).join(',')) clearComposerFeedback();
+  };
+  const showFeedback = (key, copy, action, revision, attachments) => {
     if (key !== composerKey(getChatId())) return;
-    const status = app.querySelector('[data-composer-save-status]');
-    const retry = app.querySelector('[data-composer-retry]');
-    if (retrySend !== true && retry && !retry.hidden && retry.dataset.retryKey === key && retry.dataset.retrySend === 'true') return;
-    const copy = retrySend === true && error?.code !== 'INVALID_LOCAL_FILE' && !attachmentStorageUnavailable(error)
-      ? error?.message || tr('Не удалось подготовить сообщение к отправке.', 'The message could not be prepared for sending.')
-      : composerStorageErrorCopy(error);
-    if (status) { status.hidden = false; status.textContent = copy; }
+    if (action !== 'send' && notice?.key === key && notice.action === 'send') return;
+    if (action !== 'send' && revision && dismissed?.revision === revision && dismissed.key === key && dismissed.copy === copy) return;
+    notice = { key, copy, action, revision, ids: attachments?.length ? attachments.map(a => a.id).join(',') : '' };
+    if (status) { status.textContent = copy; status.hidden = false; }
     if (retry) {
       retry.dataset.retryKey = key;
-      retry.dataset.retrySend = String(retrySend === true);
-      retry.hidden = false;
+      retry.dataset.retrySend = String(action === 'send');
+      retry.hidden = !action;
+    }
+    if (feedback) feedback.hidden = false;
+  };
+  let volatileAttachmentWarningShown = false;
+  const showVolatileAttachmentWarning = (sending = true, snapshot) => {
+    if (snapshot && snapshot.key !== composerKey(getChatId())) return;
+    if (!sending) {
+      showFeedback(snapshot.key, tr('Файл готов к отправке. Его копия не сохранится после закрытия Такта.',
+        'The file is ready to send. It will only be available until Takt closes.'), '', snapshot.revision, snapshot.attachments);
+      return;
+    }
+    if (volatileAttachmentWarningShown) return;
+    volatileAttachmentWarningShown = true;
+    showToast(tr('Отправляем файл напрямую. Не закрывайте Такт до завершения.', 'Sending the file directly. Keep Takt open until it finishes.'));
+  };
+  const photoFailure = (error, sending, index, total) => {
+    const name = index && total > 1 ? tr(`фото ${index} из ${total}`, `photo ${index} of ${total}`) : tr('фото', 'photo');
+    if (error?.code === 'INVALID_LOCAL_FILE' || error?.name === 'NotReadableError' || error?.name === 'NotFoundError') {
+      return tr(`Не удалось прочитать ${name}. Выберите его заново.`, `Couldn’t read the ${name}. Select it again.`);
+    }
+    if (!sending) return tr('Не удалось сохранить фото на устройстве. Не закрывайте Такт до отправки.',
+      'The photo couldn’t be saved on this device. Keep Takt open until you send it.');
+    if (error?.code === 'ATTACHMENT_TOO_LARGE') return tr(`Не удалось отправить ${name}. Максимум 100 МБ на файл.`,
+      `Couldn’t send the ${name}. The limit is 100 MB per file.`);
+    if (error?.code === 'CLIENT_TIMEOUT') return tr(`Не удалось подготовить ${name} вовремя. Попробуйте ещё раз.`,
+      `The ${name} took too long to prepare. Try again.`);
+    if (index) return tr(`Не удалось подготовить ${name}. Проверьте снимок или выберите его заново.`,
+      `Couldn’t prepare the ${name}. Check it or select it again.`);
+    return tr('Не удалось отправить фото. Попробуйте ещё раз.', 'Couldn’t send the photo. Try again.');
+  };
+  const showComposerSaveError = (error = null, retrySend = false, key = composerKey(getChatId()), index = 0) => {
+    if (key !== composerKey(getChatId())) return;
+    const record = localComposerDrafts.get(key), files = composerDraftAttachments(getChatId());
+    const photo = index ? files[index - 1]?.kind === 'image' : files.length && files.every(file => file.kind === 'image');
+    const copy = photo ? photoFailure(error, retrySend === true, index, files.length)
+      : retrySend === true && error?.code !== 'INVALID_LOCAL_FILE' && !attachmentStorageUnavailable(error)
+        ? tr('Не удалось подготовить сообщение к отправке.', 'The message could not be prepared for sending.')
+        : composerStorageErrorCopy(error);
+    showFeedback(key, copy, retrySend === true ? 'send' : 'save', record?.revision, files);
+  };
+  // Acknowledgement and transfer cleanup are bookkeeping. Retrying the
+  // *message* at this point would send a second copy. Retry only this write.
+  const unsettled = new WeakSet();
+  const writeSettledComposerRecord = async (snapshot) => {
+    const token = composerRestoreToken;
+    const current = () => token === composerRestoreToken && Number(getState()?.current_user?.id) === snapshot.userId
+      && (snapshot.retired ? !localComposerDrafts.has(snapshot.key) : localComposerDrafts.get(snapshot.key) === snapshot);
+    try { await writeComposerRecord(snapshot); }
+    catch {
+      if (!current()) return;
+      unsettled.add(snapshot);
+      window.setTimeout(() => {
+        if (!current() || !unsettled.has(snapshot)) return;
+        void writeComposerRecord(snapshot).then(() => unsettled.delete(snapshot), error => {
+          if (current() && snapshot.dirty && (snapshot.body || snapshot.reply || snapshot.attachments.length)) {
+            showComposerSaveError(error, false, snapshot.key);
+          }
+        });
+      }, 800);
     }
   };
   const writeComposerJournal = (snapshot) => {
     try {
       const key = composerJournalKey(snapshot.key), raw = localStorage.getItem(key);
       const cached = writeComposerJournal.last;
-      const previous = cached?.key === key && cached.raw === raw ? cached.value : JSON.parse(raw || 'null');
+      let previous;
+      try { previous = cached?.key === key && cached.raw === raw ? cached.value : JSON.parse(raw || 'null'); }
+      catch { /* Repair a broken text journal with this full snapshot. */ }
       if (previous?.updatedAt > snapshot.updatedAt || (snapshot.retired && previous
           && Number(previous.eventsAfter || 0) !== Number(snapshot.eventsAfter || 0))) return;
       const { attachments, pendingItems, ...text } = snapshot;
@@ -119,7 +192,7 @@ window.TaktComposerDrafts = ({
       const serialized = JSON.stringify(value);
       if (serialized !== raw) localStorage.setItem(key, serialized);
       writeComposerJournal.last = { key, raw: serialized, value };
-    } catch (error) { showComposerSaveError(error); }
+    } catch { /* This optional text-only shortcut says nothing about the IndexedDB write or the upload. */ }
   };
   const captureLocalComposer = (chatId = getChatId(), { rendered = false } = {}) => {
     if (!isLocalReady()) return null;
@@ -131,6 +204,7 @@ window.TaktComposerDrafts = ({
     const key = composerKey(chatId, userId), previous = localComposerDrafts.get(key);
     if (chatId !== Number(getChatId())) return previous || null;
     const attachments = composerDraftAttachments(chatId);
+    syncComposerFeedback(key, attachments);
     const reply = getReplyTarget();
     // pagehide and native backgrounding also capture untouched composers.
     // Only a previously populated draft can be deliberately cleared.
@@ -152,6 +226,18 @@ window.TaktComposerDrafts = ({
     localComposerDrafts.set(key, snapshot);
     if (!rendered) writeComposerJournal(snapshot);
     return snapshot;
+  };
+  const interruptedTransfers = new WeakSet();
+  const transferPreviews = record => {
+    // The intent stores the files only once, inside pendingItems. Rebuild
+    // read-only previews without writing a second album to IndexedDB.
+    const files = record.pendingItems.flatMap(item => item.type === 'album' ? item.attachments : item.type === 'attachment' ? [item] : []);
+    const edits = record.editingDraft?.attachments || [];
+    const ids = record.sentAttachmentIds || [];
+    return files.filter(item => item?.file instanceof Blob).map((item, index) => {
+      const id = ids.includes(item.clientId) ? item.clientId : ids[index] || item.clientId;
+      return { ...edits.find(edit => edit.id === id), id, kind: item.kind, file: item.file, spoiler: item.spoiler };
+    });
   };
   const restoreComposerDrafts = async () => {
     const userId = Number(getState()?.current_user?.id);
@@ -192,9 +278,21 @@ window.TaktComposerDrafts = ({
       if (record.reply?.id <= chat.history_after) record.reply = null;
       if (record.editingDraft?.reply?.id <= chat.history_after) record.editingDraft.reply = null;
       localComposerDrafts.set(record.key, record);
-      if (record.pendingItems) await finishComposerTransfer(record);
+      if (record.pendingItems) {
+        try { await finishComposerTransfer(record); }
+        catch {
+          // One interrupted transfer must not prevent unrelated drafts and
+          // incoming messages from appearing. Keep its original retry IDs.
+          if (Number(getState()?.current_user?.id) !== userId || token !== composerRestoreToken) return;
+          if (localComposerDrafts.get(record.key) !== record) continue;
+          record.retryTransfer = true;
+          interruptedTransfers.add(record);
+        }
+        if (Number(getState()?.current_user?.id) !== userId || token !== composerRestoreToken) return;
+      }
       const restored = localComposerDrafts.get(record.key);
-      if (restored?.attachments?.length) composerAttachmentDrafts.set(record.chatId, restored.attachments.map((attachment) => ({
+      const files = restored?.retryTransfer && restored.pendingItems ? transferPreviews(restored) : restored?.attachments;
+      if (files?.length) composerAttachmentDrafts.set(record.chatId, files.map((attachment) => ({
         ...attachment, previewUrl: ['image', 'video'].includes(attachment.kind) ? URL.createObjectURL(attachment.file) : '',
       })));
     }
@@ -215,15 +313,19 @@ window.TaktComposerDrafts = ({
       void startupCache?.save(getState()).catch(() => {});
     }
     localComposerDrafts.set(key, synced); writeComposerJournal(synced);
-    void writeComposerRecord(synced).catch(showComposerSaveError);
+    void writeSettledComposerRecord(synced);
   };
   const persistDraft = async (chatId = getChatId(), {localOnly = false} = {}) => {
     const snapshot = captureLocalComposer(chatId);
-    if (!snapshot || (!snapshot.dirty && !snapshot.pendingItems)) return;
+    if (!snapshot || (!snapshot.dirty && !snapshot.pendingItems && !unsettled.has(snapshot))) return;
     const restoreToken = composerRestoreToken;
+    const isCurrent = () => restoreToken === composerRestoreToken && snapshot.key === composerKey(getChatId())
+      && localComposerDrafts.get(snapshot.key) === snapshot;
     try {
       await writeComposerRecord(snapshot);
-      if (localOnly) return;
+      unsettled.delete(snapshot);
+      if (isCurrent() && notice?.key === snapshot.key && !notice.action) clearComposerFeedback();
+      if (localOnly || !snapshot.dirty) return;
       // Persist live edits during preparation/transfer locally. They must not
       // replace the already-sending remote draft until transfer completes.
       if (snapshot.pendingItems || composerSendLocks.has(snapshot.key)) return;
@@ -247,19 +349,17 @@ window.TaktComposerDrafts = ({
       void sync.finally(() => { if (draftSyncChains.get(snapshot.key) === sync) draftSyncChains.delete(snapshot.key); }).catch(() => {});
       await sync;
       if (Number(getState()?.current_user?.id) === snapshot.userId && localComposerDrafts.get(snapshot.key)?.revision === snapshot.revision && Number(getChatId()) === snapshot.chatId) {
-        const retry = app.querySelector('[data-composer-retry]');
-        if (retry?.dataset.retrySend !== 'true' || retry.dataset.retryKey !== snapshot.key) {
-          app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', ''); retry?.setAttribute('hidden', '');
-        }
+        if (notice?.key === snapshot.key && notice.action !== 'send') clearComposerFeedback();
       }
     } catch (error) {
       if (snapshot.attachments?.length && attachmentStorageUnavailable(error)) {
-        const current = localComposerDrafts.get(snapshot.key);
-        if (current?.revision === snapshot.revision) localComposerDrafts.set(snapshot.key, { ...current, volatileAttachments: true });
-        showVolatileAttachmentWarning(false);
+        if (isCurrent()) {
+          localComposerDrafts.set(snapshot.key, { ...snapshot, volatileAttachments: true });
+          showVolatileAttachmentWarning(false, snapshot);
+        }
         return;
       }
-      showComposerSaveError(error, false, snapshot.key);
+      if (isCurrent()) showComposerSaveError(error, false, snapshot.key);
       throw error;
     }
   };
@@ -277,6 +377,7 @@ window.TaktComposerDrafts = ({
   };
 
   const applyDraft = (chatId) => {
+    syncComposerFeedback(composerKey(chatId), composerDraftAttachments(chatId));
     const remote = (getState()?.drafts || []).find((item) => item.chat_id === chatId);
     const chat = getState()?.chats?.find(item => Number(item.id) === Number(chatId));
     const stored = localComposerDrafts.get(composerKey(chatId));
@@ -293,6 +394,7 @@ window.TaktComposerDrafts = ({
       } else clearReply();
       messageInput.dispatchEvent(new Event('input'));
       renderComposerAttachments(chatId);
+      if (draft && interruptedTransfers.delete(local)) showComposerSaveError(null, true, local.key);
       // Compare future edits to the actual rendered text and reply. Keep this
       // clean baseline in memory so an explicit deletion still reaches the server.
       if (!local?.dirty && !local?.pendingItems && chat?.current_role !== 'restricted') {
@@ -321,6 +423,7 @@ window.TaktComposerDrafts = ({
   return { composerKey, composerDraftEventIsCurrent, preserveAcknowledgedDrafts, writeComposerJournal, captureLocalComposer,
     restoreComposerDrafts, invalidateComposerRestore, markComposerDraftSynced, persistDraft, scheduleDraftSave, applyDraft,
     isApplyingComposerDraft: () => applyingComposerDraft, showComposerSaveError, showVolatileAttachmentWarning,
+    writeSettledComposerRecord, clearComposerFeedback, syncComposerFeedback,
     composerTextAfterSend, composerEditingDraft, composerFollowingDraft };
 };
 })();

@@ -2,10 +2,10 @@
 'use strict';
 
 window.TaktComposerAttachments = ({
-  app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates,
+  app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates, localComposerDrafts,
   composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
   tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile,
-  prepareVideoThumbnail, syncComposerState, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
+  prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
   prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer, openStandaloneMedia,
 }) => {
   let composerImagePreparationQueue = Promise.resolve();
@@ -118,16 +118,13 @@ window.TaktComposerAttachments = ({
   };
 
   const renderComposerAttachments = (chatId = getChatId()) => {
-    const retry = app.querySelector('[data-composer-retry]');
-    if (retry?.dataset.retryKey && retry.dataset.retryKey !== composerKey(chatId)) {
-      app.querySelector('[data-composer-save-status]')?.setAttribute('hidden', '');
-      retry.hidden = true;
-    }
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
+    syncComposerFeedback?.(composerKey(chatId), attachments);
     composerAttachments.hidden = !attachments.length;
     warmComposerImages(chatId, attachments);
     syncComposerAttachmentCount(chatId, attachments);
     const preparation = composerPreparationStates.get(composerKey(chatId));
+    const frozen = attachmentsFrozen(chatId);
     const locale = getLocale();
     if (mountedPreviewLocale !== locale) mountedPreviews.clear();
     mountedPreviewLocale = locale;
@@ -153,13 +150,14 @@ window.TaktComposerAttachments = ({
       }
       nextPreviews.set(attachment, entry);
       const { preview, spoiler } = entry;
+      preview.querySelector('[data-remove-composer-attachment]').disabled = frozen;
       preview.classList.toggle('is-preparing', Boolean(preparation && preparation.index === index + 1));
       preview.classList.toggle('is-prepared', Boolean(preparation && preparation.completed > index));
       if (spoiler) {
         const concealed = Boolean(attachment.spoiler);
         const pressed = String(concealed);
         if (spoiler.getAttribute('aria-pressed') !== pressed) spoiler.setAttribute('aria-pressed', pressed);
-        spoiler.disabled = Boolean(preparation);
+        spoiler.disabled = frozen;
         preview.classList.toggle('has-spoiler', concealed);
       }
       children.push(preview);
@@ -182,11 +180,21 @@ window.TaktComposerAttachments = ({
   };
 
   const composerAttachmentLimit = 20;
+  // Once the transfer intent exists, retry will reuse its exact bytes and IDs.
+  // An edit at that point could silently send a photo the user just removed.
+  const attachmentsFrozen = chatId => {
+    const key = composerKey(chatId);
+    return composerPreparationStates.has(key) || Boolean(localComposerDrafts?.get(key)?.pendingItems);
+  };
   const stageComposerFiles = (files, { asFile = false, compression } = {}) => {
     // A drop on the explicit compression target remembers the chosen preset.
     if (compression === true) compression = getCompression(true);
     const chatId = Number(getChatId());
     if (!chatId || messageInput.disabled) return false;
+    if (attachmentsFrozen(chatId)) {
+      showToast(tr('Сначала завершите предыдущую отправку.', 'Finish the previous send first.'));
+      return false;
+    }
     const current = composerDraftAttachments(chatId);
     const available = Math.max(0, composerAttachmentLimit - current.length);
     const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
@@ -255,7 +263,7 @@ window.TaktComposerAttachments = ({
       }
       return true;
     }
-    if (messageInput.disabled) return true;
+    if (messageInput.disabled || attachmentsFrozen(chatId)) return true;
     if ('moveComposerAttachment' in control) {
       const from = attachments.findIndex(item => item.id === control.moveComposerAttachment);
       const to = from + Number(control.direction);
@@ -272,7 +280,6 @@ window.TaktComposerAttachments = ({
       return true;
     }
     if ('toggleSpoiler' in control) {
-      if (composerPreparationStates.has(composerKey(chatId))) return true;
       const attachment = attachments.find(item => item.id === control.toggleSpoiler);
       if (attachment) {
         attachment.spoiler = !attachment.spoiler;

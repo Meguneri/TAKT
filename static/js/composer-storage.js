@@ -4,7 +4,6 @@
 window.TaktComposerStorage = ({
   tr, openClientDatabase, waitForClientOperation,
 }) => {
-  let composerDatabasePromise = null;
   const composerWriteChains = new Map();
 
   const invalidBlobStorageError = (error) => /(?:InvalidBlob|write blobs)/i.test(`${error?.name || ''} ${error?.message || ''}`);
@@ -21,9 +20,42 @@ window.TaktComposerStorage = ({
   const durableBlobCopies = new WeakMap();
   const durableBlobChunkSize = 1024 * 1024;
   let durableBlobCopyChain = Promise.resolve();
-  let durableBlobDatabasePromise = null;
-  const durableBlobChunk = async (bytes) => {
-    if (!durableBlobDatabasePromise) durableBlobDatabasePromise = openClientDatabase('takt-blob-staging', (database) => {
+  // WebViews may drop a connection while suspended. A normal close() does
+  // not dispatch "close", so also handle rejection at transaction creation.
+  const fileStore = (name, connect, unavailable) => {
+    let pending;
+    const open = () => {
+      if (pending) return pending;
+      const forget = () => { if (pending === opening) pending = null; };
+      const opening = connect().then(database => {
+        database?.addEventListener?.('close', forget, { once: true });
+        database?.addEventListener?.('versionchange', forget, { once: true });
+        return database;
+      }, error => { forget(); throw error; });
+      pending = opening;
+      return opening;
+    };
+    const run = async (mode, operation) => {
+      for (let attempt = 0; ; attempt++) {
+        const opening = open();
+        const database = await opening;
+        if (!database) throw new Error(unavailable);
+        let transaction;
+        try { transaction = database.transaction(name, mode); }
+        catch (error) {
+          if (error?.name !== 'InvalidStateError') throw error;
+          if (pending === opening) pending = null;
+          if (attempt) throw error;
+          continue;
+        }
+        return operation(transaction);
+      }
+    };
+    return { open, run, reset: () => { pending = null; } };
+  };
+  // On a bubbling request error, transaction.error may still be null.
+  const requestError = event => event?.target?.error || event?.currentTarget?.error || new Error('File storage request failed');
+  const staging = fileStore('chunks', () => openClientDatabase('takt-blob-staging', (database) => {
       database.createObjectStore('chunks', { keyPath: 'key' });
     }).then(async (database) => {
       if (!database) return database;
@@ -40,26 +72,24 @@ window.TaktComposerStorage = ({
         });
         tx.addEventListener('complete', resolve);
         tx.addEventListener('abort', () => reject(tx.error || new Error('File scratch cleanup aborted')));
-        tx.addEventListener('error', () => reject(tx.error));
+        tx.addEventListener('error', event => reject(requestError(event)));
       });
       await waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
       return database;
-    }).catch((error) => { durableBlobDatabasePromise = null; throw error; });
-    const database = await durableBlobDatabasePromise;
-    if (!database) throw new Error('Local file storage unavailable');
+    }), 'Local file storage unavailable');
+  const durableBlobChunk = async (bytes) => {
     const key = crypto.randomUUID();
-    const transaction = (mode, operation) => {
-      const tx = database.transaction('chunks', mode);
+    const transaction = (mode, operation) => staging.run(mode, tx => {
       const complete = new Promise((resolve, reject) => {
         let request;
         try { request = operation(tx.objectStore('chunks')); }
         catch (error) { tx.abort(); reject(error); return; }
         tx.addEventListener('complete', () => resolve(request?.result));
         tx.addEventListener('abort', () => reject(tx.error || new Error('File copy aborted')));
-        tx.addEventListener('error', () => reject(tx.error));
+        tx.addEventListener('error', event => reject(requestError(event)));
       });
       return waitForClientOperation(complete, 12000, () => { try { tx.abort(); } catch {} });
-    };
+    });
     try {
       // Commit first, then obtain an immutable storage-backed Blob. The final
       // File joins these Blob handles, never a whole album of ArrayBuffers.
@@ -160,23 +190,18 @@ window.TaktComposerStorage = ({
       ? await Promise.all(snapshot.pendingItems.map((item) => durableOutboxCopy(item)))
       : snapshot.pendingItems,
   });
-  const openComposerDatabase = () => {
-    if (!composerDatabasePromise) composerDatabasePromise = openClientDatabase('takt-composer', (database) => {
-      database.createObjectStore('drafts', { keyPath: 'key' }).createIndex('userId', 'userId');
-    }).catch((error) => { composerDatabasePromise = null; throw error; });
-    return composerDatabasePromise;
-  };
+  const drafts = fileStore('drafts', () => openClientDatabase('takt-composer', (database) => {
+    database.createObjectStore('drafts', { keyPath: 'key' }).createIndex('userId', 'userId');
+  }), 'Local draft storage unavailable');
+  const openComposerDatabase = drafts.open;
   const writeComposerRecord = (snapshot) => {
     const previous = composerWriteChains.get(snapshot.key) || Promise.resolve();
     const pending = previous.catch(() => {}).then(async () => {
-      const database = await openComposerDatabase();
-      if (!database) throw new Error('Local draft storage unavailable');
-      const write = async (record) => {
-        const transaction = database.transaction('drafts', 'readwrite');
+      const write = record => drafts.run('readwrite', transaction => {
         const complete = new Promise((resolve, reject) => {
           transaction.addEventListener('complete', resolve, { once: true });
           transaction.addEventListener('abort', () => reject(transaction.error || new Error('Draft write aborted')), { once: true });
-          transaction.addEventListener('error', () => reject(transaction.error), { once: true });
+          transaction.addEventListener('error', event => reject(requestError(event)), { once: true });
           const store = transaction.objectStore('drafts');
           const read = store.get(record.key);
           read.addEventListener('success', () => {
@@ -188,8 +213,8 @@ window.TaktComposerStorage = ({
             catch (error) { transaction.abort(); reject(error); }
           });
         });
-        await waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
-      };
+        return waitForClientOperation(complete, 12000, () => { try { transaction.abort(); } catch {} });
+      });
       const record = androidBlobStorage ? await durableComposerSnapshot(snapshot) : snapshot;
       try { await write(record); }
       catch (error) {
@@ -202,8 +227,8 @@ window.TaktComposerStorage = ({
     return pending;
   };
   const resetComposerStorage = () => {
-    composerDatabasePromise = null;
-    durableBlobDatabasePromise = null;
+    drafts.reset();
+    staging.reset();
   };
 
   return { androidBlobStorage, durableBlobCopy, durableAttachmentCopy, durableOutboxCopy,
