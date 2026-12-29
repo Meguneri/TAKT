@@ -4,7 +4,7 @@
 window.TaktComposerAttachments = ({
   app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates, localComposerDrafts,
   composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
-  tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile,
+  tr, getLocale, getChatId, getCompression, make, iconMarkup, showToast, normalizedImageFile, mediaAlbumLayout, formatSize, messageArea,
   prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft, durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable,
   prepareAttachmentForUpload, androidBlobStorage, mobileLayoutPreference, dismissMobileKeyboard, focusComposer, openStandaloneMedia,
 }) => {
@@ -20,7 +20,8 @@ window.TaktComposerAttachments = ({
     for (const attachment of attachments) {
       if (attachment.kind !== 'image') continue;
       const compression = attachment.compression ?? getCompression();
-      if (composerImagePreparations.get(attachment.file)?.compression === compression) continue;
+      const existing = composerImagePreparations.get(attachment.file);
+      if (existing && existing.compression === compression && !existing.skipped) continue;
       // Start detaching picker bytes before the draft is saved. Prepare one
       // display image at a time to bound the number of decoded bitmaps.
       const source = durableBlobCopy(attachment.file).catch((error) =>
@@ -30,9 +31,13 @@ window.TaktComposerAttachments = ({
       preparation.promise = composerImagePreparationQueue.then(async () => {
         const file = await source;
         // Do not spend memory decoding an album at a preset the user has replaced.
-        if (!file || composerImagePreparations.get(attachment.file) !== preparation
+        if (!file) return null;
+        if (composerImagePreparations.get(attachment.file) !== preparation
           || owner !== composerKey(chatId)
-          || !composerDraftAttachments(chatId).some(item => item.file === attachment.file)) return null;
+          || !composerDraftAttachments(chatId).some(item => item.file === attachment.file)) {
+          preparation.skipped = true;
+          return null;
+        }
         let prepared = await prepareAttachmentForUpload(file, 'image', '', compression, { quiet: true });
         if (!prepared) return null;
         if (androidBlobStorage) {
@@ -45,8 +50,10 @@ window.TaktComposerAttachments = ({
         return prepared;
       }).catch(() => null).then((prepared) => {
         preparation.pending = false;
-        preparation.failed = !prepared;
+        preparation.failed = !prepared && !preparation.skipped;
+        preparation.result = prepared;
         if (composerImagePreparations.get(attachment.file) === preparation && owner === composerKey(getChatId())) {
+          if (preparation.skipped) composerImagePreparations.delete(attachment.file);
           syncComposerAttachmentCount(chatId, composerDraftAttachments(chatId));
         }
         return prepared;
@@ -79,16 +86,17 @@ window.TaktComposerAttachments = ({
     composerAttachmentCount.hidden = !attachments.length;
     composerAttachmentCount.classList.toggle('is-error', limitError || Boolean(failed && !pending));
     if (composerAttachmentCount.textContent !== text) composerAttachmentCount.textContent = text;
+    photoComposer?.queueRefresh(key, limitError);
   };
 
   let mountedPreviews = new Map();
   let mountedPreviewLocale;
 
-  const createAttachmentPreview = (attachment) => {
+  const createAttachmentPreview = (attachment, retainedImage) => {
     const preview = make('figure', `composer-attachment${attachment.previewUrl ? '' : ' composer-attachment-file'}`);
     if (attachment.previewUrl) {
-      const visual = document.createElement(attachment.kind === 'video' ? 'video' : 'img');
-      visual.src = attachment.previewUrl;
+      const visual = retainedImage || document.createElement(attachment.kind === 'video' ? 'video' : 'img');
+      if (visual.src !== attachment.previewUrl) visual.src = attachment.previewUrl;
       if (visual instanceof HTMLVideoElement) { visual.muted = true; visual.playsInline = true; visual.preload = 'metadata'; }
       else visual.alt = attachment.file.name || tr('Вставленное изображение', 'Pasted image');
       if (attachment.kind === 'image') {
@@ -114,18 +122,60 @@ window.TaktComposerAttachments = ({
       preview.append(spoiler);
     }
     preview.append(remove);
-    return { preview, spoiler, file: attachment.file, url: attachment.previewUrl, kind: attachment.kind, id: attachment.id };
+    return { preview, remove, spoiler, file: attachment.file, url: attachment.previewUrl, kind: attachment.kind, id: attachment.id };
   };
+
+  const openPhoto = (attachment, trigger) => {
+    const url = URL.createObjectURL(attachment.file);
+    openStandaloneMedia({ trigger, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name, ownsUrl: true });
+  };
+  const mountPhotoComposer = () => window.TaktPhotoComposer({
+    host: composerAttachments, messageArea, layout: mediaAlbumLayout, release: releaseComposerAttachment,
+    tr, getLocale, getCompression, formatSize, limit: composerAttachmentLimit,
+    getPreparation: item => composerImagePreparations.get(item.file),
+    currentKey: () => composerKey(getChatId()), openPhoto, dismissMobileKeyboard,
+    onPick: () => app.querySelector('[data-attachment="photo"]')?.click(),
+    onChange: (owner, items) => {
+      const chatId = Number(getChatId());
+      if (owner !== composerKey(chatId) || !chatId || messageInput.disabled || attachmentsFrozen(chatId)) return false;
+      if (items.length) composerAttachmentDrafts.set(chatId, items);
+      else composerAttachmentDrafts.delete(chatId);
+      renderComposerAttachments(chatId);
+      void persistDraft(chatId).catch(() => {});
+      return true;
+    },
+    onClose: () => renderComposerAttachments(),
+  });
 
   const renderComposerAttachments = (chatId = getChatId()) => {
     const attachments = chatId ? composerDraftAttachments(chatId) : [];
     syncComposerFeedback?.(composerKey(chatId), attachments);
-    composerAttachments.hidden = !attachments.length;
+    const owner = composerKey(chatId);
+    const album = mobileLayoutPreference.matches && mediaAlbumLayout && window.TaktPhotoComposer
+      && (attachments.length || photoComposer?.hasSelection(owner))
+      && attachments.every(item => item.kind === 'image');
+    let retainedImages;
+    if (!album && photoComposer) {
+      retainedImages = new Map(attachments.filter(item=>item.kind==='image').map(item=>[item,photoComposer.takePreview(item)]));
+      photoComposer.destroy();
+      photoComposer = null;
+    }
+    composerAttachments.hidden = !attachments.length && !album;
     warmComposerImages(chatId, attachments);
     syncComposerAttachmentCount(chatId, attachments);
     const preparation = composerPreparationStates.get(composerKey(chatId));
     const frozen = attachmentsFrozen(chatId);
     const locale = getLocale();
+    if (album) {
+      if (!photoComposer) {
+        mountedPreviews.clear();
+        composerAttachments.replaceChildren();
+        photoComposer = mountPhotoComposer();
+      }
+      photoComposer.render({owner, items:attachments, locked:frozen, preparation, limitError:composerAttachmentLimitError === owner});
+      syncComposerState();
+      return;
+    }
     if (mountedPreviewLocale !== locale) mountedPreviews.clear();
     mountedPreviewLocale = locale;
     const children = [];
@@ -146,11 +196,11 @@ window.TaktComposerAttachments = ({
     attachments.forEach((attachment, index) => {
       let entry = mountedPreviews.get(attachment);
       if (!entry || entry.file !== attachment.file || entry.url !== attachment.previewUrl || entry.kind !== attachment.kind || entry.id !== attachment.id) {
-        entry = createAttachmentPreview(attachment);
+        entry = createAttachmentPreview(attachment,retainedImages?.get(attachment));
       }
       nextPreviews.set(attachment, entry);
       const { preview, spoiler } = entry;
-      preview.querySelector('[data-remove-composer-attachment]').disabled = frozen;
+      entry.remove.disabled = frozen;
       preview.classList.toggle('is-preparing', Boolean(preparation && preparation.index === index + 1));
       preview.classList.toggle('is-prepared', Boolean(preparation && preparation.completed > index));
       if (spoiler) {
@@ -173,6 +223,7 @@ window.TaktComposerAttachments = ({
 
   const clearComposerAttachments = (chatId = getChatId()) => {
     const key = Number(chatId);
+    if (key === Number(getChatId())) photoComposer?.reset();
     const attachments = composerAttachmentDrafts.get(key) || [];
     attachments.forEach(releaseComposerAttachment);
     composerAttachmentDrafts.delete(key);
@@ -180,6 +231,7 @@ window.TaktComposerAttachments = ({
   };
 
   const composerAttachmentLimit = 20;
+  let photoComposer = null;
   // Once the transfer intent exists, retry will reuse its exact bytes and IDs.
   // An edit at that point could silently send a photo the user just removed.
   const attachmentsFrozen = chatId => {
@@ -197,7 +249,11 @@ window.TaktComposerAttachments = ({
     }
     const current = composerDraftAttachments(chatId);
     const available = Math.max(0, composerAttachmentLimit - current.length);
-    const candidates = [...files].filter((file) => file instanceof File && file.size > 0).map(normalizedImageFile);
+    const picked = [...files].filter(file => file instanceof File);
+    if (!asFile && picked.some(file => !file.size && (/^image\//i.test(file.type) || /\.(?:jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name)))) {
+      showToast(tr('Не удалось прочитать фото. Выберите его заново.', 'Couldn’t read the photo. Select it again.'), {tone:'error'});
+    }
+    const candidates = picked.filter(file => file.size > 0).map(normalizedImageFile);
     const oversized = candidates.filter((file) => {
       const type = String(file.type || '').toLowerCase();
       if (!asFile && type.startsWith('image/')) return false; // Images can fit after compression.
@@ -222,7 +278,8 @@ window.TaktComposerAttachments = ({
       // Start copying picker-backed bytes before draft database I/O or preview decoding.
       if (androidBlobStorage) void durableBlobCopy(file).catch(() => {});
       return {
-        id: crypto.randomUUID(), file, kind, compression,
+        id: crypto.randomUUID(), file, kind,
+        compression: kind === 'image' ? compression ?? photoComposer?.quality(composerKey(chatId)) : compression,
         previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : '',
       };
     });
@@ -257,10 +314,7 @@ window.TaktComposerAttachments = ({
     const attachments = composerDraftAttachments(chatId);
     if ('previewComposerAttachment' in control) {
       const attachment = attachments.find(item => item.id === control.previewComposerAttachment);
-      if (attachment?.kind === 'image') {
-        const url = URL.createObjectURL(attachment.file);
-        openStandaloneMedia({ trigger: button, url, title: attachment.file.name || tr('Изображение', 'Image'), download: attachment.file.name, ownsUrl: true });
-      }
+      if (attachment?.kind === 'image') openPhoto(attachment, button);
       return true;
     }
     if (messageInput.disabled || attachmentsFrozen(chatId)) return true;
@@ -299,7 +353,8 @@ window.TaktComposerAttachments = ({
     return true;
   };
 
+  mobileLayoutPreference.addEventListener?.('change', () => renderComposerAttachments());
   return { handleComposerAttachmentClick, releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
-    warmComposerImages, syncComposerAttachmentCount };
+    warmComposerImages, syncComposerAttachmentCount, capturePhotoMotion: clientId => photoComposer?.captureSendMotion(clientId) };
 };
 })();

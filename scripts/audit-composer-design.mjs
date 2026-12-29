@@ -126,7 +126,7 @@ try{
       await page.screenshot({path:resolve(output,`${name}-drop-zones.png`)});
       const choice=zone.locator(`[data-drop-compress="${compressed}"]`),bounds=await choice.boundingBox();
       await page.evaluate(({x,y})=>{const transfer=new DataTransfer();transfer.items.add(window.__dropAuditFile);for(const type of ['dragover','drop'])document.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:x,clientY:y}));},{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2});
-      await page.locator('.composer-attachment').first().waitFor();
+      await page.locator('.photo-shot, .composer-attachment').first().waitFor();
       // Sample painted frames across optimistic row replacement and the server
       // acknowledgement, rather than merely inspecting transition declarations.
       await page.evaluate(filename=>{const stem=filename.replace(/\.[^.]+$/,'');window.__mediaFrames=[];window.__sampleMedia=true;let seen=false;const sample=()=>{const button=[...document.querySelectorAll('.message-area .message-media-open')].find(node=>node.dataset.mediaTitle?.startsWith(stem));if(button){const visible=[...button.querySelectorAll('img')].some(image=>image.complete&&image.naturalWidth&&parseFloat(getComputedStyle(image).opacity)>.01);if(visible)seen=true;if(seen)window.__mediaFrames.push(visible);}else if(seen)window.__mediaFrames.push(false);if(window.__sampleMedia)requestAnimationFrame(sample);};requestAnimationFrame(sample);},filename);

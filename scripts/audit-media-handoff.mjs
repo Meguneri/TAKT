@@ -7,7 +7,7 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {resolveAuditPython,resolveAuditBrowser} from './audit-python.mjs';
-import {assertVisiblePhoto} from './audit-photo-fixture.mjs';
+import {assertVisiblePhoto, generateAuditPhoto} from './audit-photo-fixture.mjs';
 const root=process.cwd(),output=resolve(root,'output/ui-audit',`media-handoff-${Date.now()}`);mkdirSync(output,{recursive:true});
 const port=await new Promise(done=>{const socket=createServer();socket.listen(0,'127.0.0.1',()=>{const port=socket.address().port;socket.close(()=>done(port));});});
 const base=`http://127.0.0.1:${port}`;
@@ -47,7 +47,7 @@ try{
         }
         const input=document.querySelector('[data-file-input]');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
       },{count,stem});
-      await page.locator('.composer-attachment').nth(count-1).waitFor();
+      await page.locator(width < 821 ? '.photo-shot' : '.composer-attachment').nth(count-1).waitFor();
       await page.locator('[data-message-input]').fill(withCaption?caption:'');
       await page.evaluate(caption=>{
         window.__handoffFrames=[];window.__handoffRunning=true;let seen=false;
@@ -122,6 +122,46 @@ try{
           `${name}, ${count} photos, caption=${withCaption}: pending preview widths ${JSON.stringify(frame.widths)} must be 1..1280px`);
       }
       assert.equal(await page.locator(`.message-row[data-message-id="${message.id}"] img.attachment-preview-retained`).count(),0);
+    }
+    if (width === 320) {
+      // Go through the actual gallery, queue and upload route. Refuse the
+      // second part exactly once, after a real acknowledgement of the first.
+      const buffer = generateAuditPhoto(root,resolve(output,'retry.png'),260,320);
+      const photo = n => ({name:'retry-'+n+'.png',mimeType:'image/png',buffer});
+      const caption = 'Порядок и повторная отправка';
+      const url = base + '/api/chats/1/attachments', sent = [];
+      const rejectSecond = route => {
+        const body = route.request().postDataBuffer().toString('latin1');
+        const field = name => body.split(`name="${name}"\r\n\r\n`)[1]?.split('\r\n')[0];
+        const position = Number(field('position'));
+        sent.push({position, id:field('client_id'), album:field('message_client_id')});
+        if (position === 1 && sent.length === 2) return route.fulfill({status:413,json:{error:'Лимит 100 МБ'}});
+        return route.continue();
+      };
+      await page.route(url,rejectSecond);
+      await page.locator('[data-file-input]').setInputFiles([photo(1),photo(2)]);
+      const choose = page.waitForEvent('filechooser');
+      await page.locator('[data-photo-action=add]').tap();
+      await (await choose).setFiles([photo(3)]);
+      await page.locator('.photo-shot').nth(2).waitFor();
+      await page.locator('[data-message-input]').fill(caption);
+      await page.locator('.send-button').tap();
+      const failed = page.locator('.message-row.is-failed').filter({hasText:caption});
+      assert.match(await failed.locator('.message-send-error').innerText(),/Не удалось загрузить фото 2 из 3/);
+      assert.equal(await page.locator('[data-composer-feedback]').isVisible(),false);
+      for (const action of ['.message-retry','.message-discard']) {
+        const rect = await failed.locator(action).boundingBox();
+        assert.ok(rect && rect.x >= 0 && rect.x+rect.width <= width && rect.height >= 44,action);
+      }
+      await failed.locator('.message-retry').tap();
+      await page.waitForFunction(c => [...document.querySelectorAll('.message-row')].some(row =>
+        Number(row.dataset.messageId)>0 && row.textContent.includes(c) && row.querySelector('.message-media-album')),caption);
+      await page.unroute(url,rejectSecond);
+      assert.equal(await page.locator('.message-row').filter({hasText:caption}).count(),1);
+      assert.deepEqual(sent.map(item=>item.position),[0,1,1,2]);
+      assert.ok(sent[1].id && sent[1].id === sent[2].id);
+      assert.ok(sent[0].album && sent.every(item=>item.album===sent[0].album));
+      report.scenarios.push({name,partialUploadRetry:true});
     }
     await context.close();console.log('Passed',name);
   }

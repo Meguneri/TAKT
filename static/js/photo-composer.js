@@ -1,0 +1,598 @@
+(() => {
+'use strict';
+
+// Mobile-only view of the existing draft. No library enumeration or upload.
+// Only the selected array goes back to storage. Unchecked photos live until
+// the picker is collapsed, sent or detached from this chat.
+window.TaktPhotoComposer = ({
+  host, messageArea, layout, tr, getLocale, getCompression, formatSize, limit,
+  currentKey, onPick, openPhoto, onChange, onClose, release, getPreparation, dismissMobileKeyboard,
+}) => {
+  const create = (tag, cls) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    return el;
+  };
+  const label = (el, value) => el.setAttribute('aria-label', value);
+  const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#icon-${name}"/></svg>`;
+  const root = create('section', 'photo-composer');
+  root.dataset.photoComposer = '';
+  const button = (action, symbol = '') => `<button type="button" data-photo-action="${action}">${symbol ? icon(symbol) : ''}</button>`;
+  root.innerHTML = `
+    <div class="photo-stage">
+      <div class="photo-live"></div>
+      <span class="photo-empty" hidden></span>
+    </div>
+    <div class="photo-panel">
+      <div class="photo-head">
+        <span class="photo-grip" aria-hidden="true"></span>
+        <button type="button" class="photo-count" data-photo-action="fold">
+          <strong></strong>${icon('chevron-down')}<small></small>
+        </button>
+        <label class="photo-quality"><span></span>${icon('chevron-down')}<select></select></label>
+        ${button('protect','shield')}${button('discard','trash')}
+        ${button('add','plus')}${button('grid', 'grid')}
+        <button type="button" data-cancel-composer-preparation hidden></button>
+      </div>
+      <div class="photo-rack"></div>
+      <div class="photo-tools" hidden>
+        ${button('earlier','chevron-left')}${button('later','chevron-right')}
+        ${button('view','expand')}${button('spoiler')}${button('remove','trash')}${button('done','close')}
+      </div>
+    </div>`;
+  const find = selector => root.querySelector(selector);
+  const action = key => find(`[data-photo-action="${key}"]`);
+  const head = find('.photo-head'), stage = find('.photo-stage'), live = find('.photo-live');
+  const rack = find('.photo-rack'), tools = find('.photo-tools'), add = action('add');
+  const quality = find('.photo-quality'), select = quality.querySelector('select');
+  const cancel = find('[data-cancel-composer-preparation]');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const entries = new Map();
+  let owner, locale, selected = [], active = '', mode = 'film', preset, progress, frozen, limitError;
+  let drag = null, frame = 0, dirtyFrame = 0, suppressClick = false, closed = false;
+  const solo = () => selected.length === 1 && entries.size === 1;
+  const current = () => !closed && owner === currentKey();
+  const moving = () => !reduced.matches && !document.hidden && typeof root.animate === 'function';
+  const canEdit = () => current() && !frozen;
+  const setText = (el, value) => { if (el.textContent !== value) el.textContent = value; };
+  const selectedIndex = id => selected.findIndex(item => item.id === id);
+  const localize = () => {
+    locale = getLocale();
+    label(root,tr('Фотографии перед отправкой','Photos to send'));
+    label(live,tr('Так будет выглядеть сообщение','Message preview'));
+    label(rack,tr('Нажмите номер для выбора или перетащите его для смены порядка',
+      'Tap a number to select or drag it to reorder'));
+    label(add,tr('Добавить фото','Add photos'));
+    label(select,tr('Качество только для этой отправки','Quality for this send only'));
+    label(action('earlier'),tr('Переместить раньше','Move earlier'));
+    label(action('later'),tr('Переместить позже','Move later'));
+    label(action('view'),tr('Открыть фото','Open photo'));
+    label(action('remove'),tr('Убрать фото','Remove photo'));
+    label(action('discard'),tr('Убрать фото','Remove photo'));
+    label(action('protect'),tr('Спойлер','Spoiler'));
+    label(action('done'),tr('Закрыть действия','Close actions'));
+    setText(action('spoiler'),tr('Спойлер','Spoiler'));
+    setText(find('.photo-empty'),tr('Выберите фото по номерам','Tap the circles to select photos'));
+    select.replaceChildren();
+    for (const [key,name,desc] of [
+      ['original',tr('Оригинал','Original'),tr('без сжатия','uncompressed')],
+      ['detail',tr('Детали','Detail'),'4096 px'],
+      ['balanced',tr('Баланс','Balanced'),'3072 px'],
+      ['compact',tr('Компактно','Compact'),'1920 px'],
+      ['mixed',tr('Разное','Mixed'),''],
+    ]) {
+      const option = new Option(desc ? name + ' · ' + desc : name, key);
+      option.dataset.name = name;
+      option.disabled = key === 'mixed';
+      option.hidden = option.disabled;
+      select.add(option);
+    }
+  };
+
+  const animations = new WeakMap();
+  const animate = (el, from, to = {transform:'none',opacity:1}, duration = 245) => {
+    if (!moving()) return;
+    animations.get(el)?.cancel();
+    animations.set(el,el.animate([from,to],{duration,easing:'cubic-bezier(.2,.78,.22,1)'}));
+  };
+  const bounds = () => {
+    const positions = new Map();
+    if (moving()) for (const {tile,shot} of entries.values()) {
+      for (const node of [tile,shot]) if (node.isConnected) positions.set(node,node.getBoundingClientRect());
+    }
+    return positions;
+  };
+  const settle = positions => {
+    if (!moving()) return;
+    // Clear our old transforms together. Alternating animation cancellation
+    // and measurement caused a style flush per cell on a fast drag.
+    const changes = [], visible = [];
+    for (const {tile,shot} of entries.values()) for (const node of [tile,shot]) {
+      if (!node.isConnected || node === drag?.tile) continue;
+      animations.get(node)?.cancel();
+      animations.delete(node);
+      visible.push(node);
+    }
+    for (const node of visible) {
+      const prior = positions.get(node);
+      const after = node.getBoundingClientRect();
+      if (!after.width || !after.height || after.bottom <= 0 || after.top > innerHeight || after.right <= 0 || after.left > innerWidth) continue;
+      if (!prior?.width) changes.push([node,{transform:'translateY(8px) scale(.92)',opacity:0}]);
+      else {
+        const dx = prior.x - after.x, dy = prior.y - after.y;
+        if (Math.abs(dx)+Math.abs(dy)+Math.abs(prior.width-after.width)+Math.abs(prior.height-after.height) < 1) continue;
+        changes.push([node,{transform:`translate(${dx}px,${dy}px) scale(${prior.width/after.width},${prior.height/after.height})`}]);
+      }
+    }
+    for (const [node,from] of changes) animate(node,from,undefined,drag ? 145 : 255);
+  };
+  const place = (parent, node, index) => {
+    if (parent.children[index] !== node) parent.insertBefore(node,parent.children[index] || null);
+  };
+
+  const newEntry = item => {
+    const tile = create('div','photo-tile'), thumb = create('button','photo-thumb');
+    const mark = create('button','photo-mark'), badge = create('span','photo-number');
+    const shot = create('button','photo-shot');
+    tile.dataset.photoId = shot.dataset.photoId = item.id;
+    thumb.type = mark.type = shot.type = 'button';
+    mark.append(badge);
+    tile.append(thumb,mark);
+    for (const target of [shot,thumb]) {
+      const img = create('img','photo-image');
+      img.alt = ''; img.decoding = 'async'; img.draggable = false;
+      img.onerror = () => target.classList.add('is-unavailable');
+      img.onload = () => target.classList.remove('is-unavailable');
+      target.append(img);
+    }
+    return {tile,shot,mark,thumb,badge,item,selected:true};
+  };
+  const dispose = e => {
+    e.tile.remove(); e.shot.remove();
+    if (e.url) URL.revokeObjectURL(e.url);
+    if (!e.selected) release(e.item);
+    entries.delete(e.item.id);
+  };
+  const loadImage = e => {
+    const {item,thumb,shot} = e;
+    const job = getPreparation(item);
+    const data = job?.result;
+    // The upload pipeline already decodes one file at a time. During a large
+    // selection never start a second parallel decode of 20 camera originals.
+    const blob = (selected.length === 1 && e.selected && data?.preview) || data?.thumbnail;
+    const wait = job?.pending && (item.file.size > 1024*1024 || (entries.size > 4 && item.file.size > 96*1024));
+    const source = blob || (wait ? null : item.file);
+    if (e.source !== source && source) {
+      const old = e.url;
+      e.source = source;
+      e.url = blob ? URL.createObjectURL(blob) : '';
+      for (const target of [thumb,shot]) target.firstElementChild.src = e.url || item.previewUrl;
+      if (old) URL.revokeObjectURL(old);
+    }
+    e.tile.classList.toggle('is-pending',!source && !e.source);
+    e.tile.classList.toggle('has-error',e.selected && Boolean(job?.failed));
+    e.dimensions = data?.width && data?.height ? {width:data.width,height:data.height} : {};
+  };
+
+
+  const drawAlbum = order => {
+    const cells = order.map(item => entries.get(item.id));
+    const sizes = cells.map(e => e.dimensions || {});
+    const slots = cells.length ? layout(sizes) : [];
+    let inverse = 0, units = 0;
+    cells.forEach(({shot,item},index) => {
+      const {width,height} = sizes[index];
+      const {span,ratio} = slots[index];
+      const aspect = cells.length === 1 ? (width && height ? width / height : 1.2) : ratio;
+      if (!units) inverse += span / (6*aspect);
+      units = (units+span)%6;
+      shot.style.gridColumnEnd = 'span ' + span;
+      shot.style.aspectRatio = String(aspect);
+      shot.classList.toggle('is-concealed',!!item.spoiler);
+      label(shot,tr('Открыть фото ','Open photo ') + (index + 1) + (item.spoiler ? tr(', спойлер',', spoiler') : ''));
+      place(live,shot,index);
+    });
+    live.style.setProperty('--photo-shape',String(inverse ? 1/inverse : 1));
+    live.hidden = !cells.length;
+    find('.photo-empty').hidden = !!cells.length;
+    live.classList.toggle('is-single',cells.length === 1);
+  };
+  const updateHead = () => {
+    const count = selected.length;
+    const name = tr(count + ' фото', count + (count === 1 ? ' photo' : ' photos'));
+    const folded = mode === 'folded', grid = mode === 'grid';
+    const single = solo();
+    root.classList.toggle('is-solo',single);
+    root.dataset.mode = mode;
+    const sending = Boolean(progress?.total);
+    const step = Math.min(progress?.total || 0,Math.max(progress?.index || 0,1));
+    setText(find('.photo-count strong'),sending ? tr('Подготовка ','Preparing ') + step + '/' + progress.total : name);
+    const detail = find('.photo-count small');
+    const ready = selected.map(item => getPreparation(item)?.result);
+    const info = limitError ? tr('Лимит ','Limit ') + limit : count && ready.every(Boolean)
+      ? formatSize(ready.reduce((sum,item)=>sum + (item.fileSize || item.file.size),0)) : '';
+    setText(detail,sending || !info ? '' : '· ' + info);
+    label(action('fold'), name + ' · ' + (!count ? tr('Закрыть','Close') : folded ? tr('Развернуть','Expand') : tr('Свернуть','Collapse')));
+    action('fold').setAttribute('aria-expanded',String(!folded));
+    const gridButton = action('grid');
+    label(gridButton,grid ? tr('Показать ленту','Show filmstrip') : tr('Развернуть сетку','Expand grid'));
+    gridButton.setAttribute('aria-expanded',String(grid));
+    action('protect').hidden = action('discard').hidden = !single || frozen;
+    action('protect').setAttribute('aria-pressed',String(!!selected[0]?.spoiler));
+    gridButton.hidden = sending || single;
+    cancel.hidden = !sending;
+    cancel.disabled = !!progress?.cancelled;
+    if (sending) setText(cancel,cancel.disabled ? tr('Отменяем…','Cancelling…') : tr('Отменить','Cancel'));
+    const choices = new Set(selected.map(item => item.compression ?? getCompression()));
+    const picked = choices.size > 1 ? 'mixed' : choices.size ? [...choices][0] : preset ?? getCompression();
+    select.value = !picked ? 'original' : picked === true ? 'balanced' : picked;
+    setText(quality.querySelector('span'),select.selectedOptions[0]?.dataset.name || '');
+    select.disabled = frozen; quality.hidden = sending;
+    add.disabled = frozen || count >= limit;
+    add.hidden = sending || count >= limit;
+  };
+  const updateTools = () => {
+    const index = selectedIndex(active);
+    tools.hidden = index === -1 || frozen || mode === 'folded';
+    for (const [id,e] of entries) {
+      const focus = !tools.hidden && active === id;
+      e.tile.classList.toggle('is-active',focus);
+      e.shot.classList.toggle('is-active',focus);
+      e.thumb.setAttribute('aria-pressed',String(focus));
+    }
+    if (tools.hidden) return;
+    action('earlier').disabled = index === 0;
+    action('later').disabled = index === selected.length-1;
+    action('spoiler').setAttribute('aria-pressed',String(!!selected[index].spoiler));
+  };
+  const refresh = (key, atLimit) => {
+    if (dirtyFrame) { cancelAnimationFrame(dirtyFrame); dirtyFrame = 0; }
+    if (owner !== key || !current()) return;
+    limitError = atLimit;
+    for (const entry of entries.values()) loadImage(entry);
+    if (!drag) drawAlbum(selected);
+    updateHead();
+  };
+  const queueRefresh = (key, atLimit) => {
+    if (owner !== key || dirtyFrame) return;
+    dirtyFrame = requestAnimationFrame(()=>refresh(key,atLimit));
+  };
+  const reveal = id => {
+    const tile = entries.get(id)?.tile;
+    if (!tile || mode === 'folded') return;
+    const view = rack.getBoundingClientRect(), cell = tile.getBoundingClientRect();
+    if (mode === 'grid') {
+      if (cell.bottom > view.bottom) rack.scrollTop += cell.bottom-view.bottom;
+      else if (cell.top < view.top) rack.scrollTop += cell.top-view.top;
+    } else {
+      if (cell.right > view.right) rack.scrollLeft += cell.right-view.right;
+      else if (cell.left < view.left) rack.scrollLeft += cell.left-view.left;
+    }
+  };
+
+  const reset = () => {
+    if (dirtyFrame) { cancelAnimationFrame(dirtyFrame); dirtyFrame = 0; }
+    stopDrag(false);
+    for (const e of entries.values()) dispose(e);
+    selected = []; owner = undefined; preset = undefined; active = ''; mode = 'film';
+    rack.scrollLeft = rack.scrollTop = 0;
+  };
+  let dropPositions;
+  const render = state => {
+    if (state.owner !== owner) reset();
+    const first = owner === undefined;
+    if (locale !== getLocale()) localize();
+    if (drag && (state.locked || selected !== state.items)) stopDrag(false);
+    const positions = first || state.locked || drag ? null : dropPositions || bounds();
+    owner = state.owner; frozen = state.locked; progress = state.preparation;
+    selected = state.items;
+    const ids = new Set(selected.map(item=>item.id));
+    const added = selected.filter(item=>!entries.has(item.id));
+    if (added.length) mode = mode === 'folded' ? 'film' : mode;
+    if (!ids.has(active) || frozen) active = '';
+    for (const [id,e] of entries) {
+      if (!ids.has(id) && e.selected) dispose(e);
+      else if (!ids.has(id) && (frozen || entries.size + added.length > limit)) dispose(e);
+    }
+    for (const item of selected) {
+      if (!entries.has(item.id)) entries.set(item.id,newEntry(item));
+      const e = entries.get(item.id);
+      e.item = item; e.selected = true;
+    }
+    // Unchecked cells stay under the finger. Reorders permute only selected
+    // slots, so unchecking a frame doesn't make the next target jump.
+    const sequence = [...rack.querySelectorAll('.photo-tile')].map(el=>entries.get(el.dataset.photoId)).filter(Boolean);
+    for (const item of added) sequence.push(entries.get(item.id));
+    let index = 0;
+    sequence.forEach((entry,i)=>{
+      const e = entry.selected ? entries.get(selected[index++].id) : entry;
+      const {tile,thumb,mark,badge,item,shot} = e;
+      place(rack,tile,i);
+      const number = e.selected ? String(index) : '';
+      if (!e.selected) shot.remove();
+      setText(badge,number);
+      mark.disabled = frozen;
+      mark.setAttribute('aria-pressed',String(e.selected));
+      tile.classList.toggle('is-checked',e.selected);
+      tile.classList.toggle('is-concealed',!!item.spoiler);
+      tile.classList.toggle('is-busy',!!progress && e.selected && progress.index === index);
+      label(mark,e.selected ? tr('Снять отметку с фото ','Deselect photo ') + number : tr('Выбрать фото ','Select photo ') + (i+1));
+      label(thumb,(e.selected ? tr('Действия с фото ','Photo actions ') + number : tr('Посмотреть фото ','Preview photo ') + (i+1))
+        + (item.spoiler ? tr(', спойлер',', spoiler') : ''));
+    });
+    if (solo() && mode === 'grid') mode = 'film';
+    refresh(owner,state.limitError);
+    updateTools();
+    if (!first && added.length) reveal(added[0].id);
+    if (first) animate(root,{transform:'translateY(18px)',opacity:0});
+    else if (positions) settle(positions);
+  };
+  const fold = () => {
+    for (const e of entries.values()) if (!e.selected) dispose(e);
+    if (!selected.length) { reset(); onClose(); return; }
+    changeMode('folded');
+  };
+  const changeMode = next => {
+    if (next === mode) return;
+    const positions = bounds(), oldTop = head.getBoundingClientRect().top;
+    mode = next;
+    if (mode === 'folded') active = '';
+    updateHead(); updateTools();
+    rack.scrollTop = rack.scrollLeft = 0;
+    reveal(active || selected[0]?.id);
+    if (mode === 'folded') animate(head,{transform:`translateY(${Math.max(-55,oldTop-head.getBoundingClientRect().top)}px)`});
+    else settle(positions);
+    if (mode !== 'folded') animate(live,{transform:'translateY(8px)',opacity:.7});
+  };
+  const toggle = e => {
+    if (!canEdit()) return;
+    if (e.selected) {
+      e.selected = false;
+      if (!onChange(owner,selected.filter(item=>item.id!==e.item.id))) e.selected = true;
+    } else if (selected.length < limit) {
+      const item = preset === undefined ? e.item : {...e.item,compression:preset};
+      onChange(owner,[...selected,item]);
+    }
+  };
+  const move = (id, direction) => {
+    const index = selectedIndex(id), target = index + direction;
+    if (!canEdit() || index < 0 || target < 0 || target >= selected.length) return;
+    const next = selected.slice();
+    next.splice(target,0,...next.splice(index,1));
+    if (onChange(owner,next)) reveal(id);
+  };
+  select.addEventListener('change',()=>{
+    if (!canEdit() || select.value === 'mixed') return;
+    preset = select.value === 'original' ? false : select.value;
+    onChange(owner,selected.map(item=>({...item,compression:preset})));
+  });
+
+
+  root.addEventListener('click',event=>{
+    const button = event.target.closest('button');
+    if (!button || !current() || button.disabled || button === cancel) return;
+    if (suppressClick && event.detail) { event.preventDefault(); return; }
+    const id = button.closest('[data-photo-id]')?.dataset.photoId;
+    const e = entries.get(id);
+    if (e) {
+      if (button === e.mark) return toggle(e);
+      if (button === e.shot || !e.selected || frozen) return openPhoto(e.item,button);
+      active = active === id ? '' : id;
+      updateTools(); reveal(id);
+      return;
+    }
+    const what = button.dataset.photoAction;
+    if ((what === 'grid' || what === 'fold') && document.documentElement.hasAttribute('data-composer-keyboard')) {
+      dismissMobileKeyboard?.();
+      if (what === 'fold') return changeMode('film');
+    }
+    if (what === 'grid') return changeMode(mode === 'grid' ? 'film' : 'grid');
+    if (what === 'fold') return mode === 'folded' ? changeMode('film') : fold();
+    if (!canEdit()) return;
+    if (what === 'add') { onPick(); return; }
+    const chosen = solo() ? selected[0].id : active;
+    const entry = entries.get(chosen);
+    if (!entry?.selected) return;
+    if (what === 'earlier' || what === 'later') move(active, what === 'earlier' ? -1 : 1);
+    if (what === 'view') openPhoto(entry.item,button);
+    if (what === 'spoiler' || what === 'protect') onChange(owner,selected.map(item=>item.id === chosen ? {...item,spoiler:!item.spoiler} : item));
+    if (what === 'remove' || what === 'discard') {
+      const next = selected.filter(item=>item.id !== chosen);
+      const removed = entry.item;
+      if (onChange(owner,next)) {
+        release(removed);
+        if (!entries.size) fold();
+      }
+    }
+    if (what === 'done') { active = ''; updateTools(); entry.thumb.focus({preventScroll:true}); }
+  });
+  const back = () => {
+    if (drag) stopDrag(false);
+    else if (active) { active = ''; updateTools(); }
+    else if (mode === 'grid') changeMode('film');
+    else if (mode !== 'folded') fold();
+    else return false;
+    return true;
+  };
+  root.addEventListener('cancel',event=>{ if (back()) event.preventDefault(); });
+  root.addEventListener('keydown',event=>{
+    if (event.target === select) return;
+    if (event.key === 'Escape' && back()) { event.preventDefault(); event.stopPropagation(); }
+    const tile = event.target.closest('.photo-tile');
+    if (tile && event.altKey && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      move(tile.dataset.photoId,event.key === 'ArrowLeft' ? -1 : 1);
+      event.target.focus({preventScroll:true});
+    }
+  });
+
+  // Native scrolling stays enabled everywhere except the numbered grip and
+  // the count/handle. During a drag only the proposed order changes. There
+  // is one immutable draft update on release, none on pointercancel.
+  const drawDrag = (now = performance.now()) => {
+    frame = 0;
+    const d = drag;
+    if (!d?.moving) return;
+    if (!d.tile) {
+      const delta = Math.max(-62, Math.min(62,(d.y-d.y0)*.55));
+      if (moving()) root.style.transform = `translateY(${delta}px)`;
+      return;
+    }
+    const grid = mode === 'grid', view = rack.getBoundingClientRect();
+    const axis = grid ? 'scrollTop' : 'scrollLeft';
+    const before = rack[axis];
+    const edge = (grid ? Math.min(view.height/4,36) : 32);
+    const start = grid ? d.y - view.top : d.x - view.left;
+    const end = grid ? view.bottom - d.y : view.right - d.x;
+    const speed = Math.min(1, Math.max(0,1-Math.min(start,end)/edge));
+    const elapsed = d.lastFrame ? Math.max(0,Math.min(32,now-d.lastFrame)) : 16;
+    d.lastFrame = now;
+    if (speed) rack[axis] += (start < end ? -1 : 1) * speed * .6 * elapsed;
+    if (before !== rack[axis]) frame = requestAnimationFrame(drawDrag);
+    // Stable slots cannot jump back under the finger during a FLIP animation.
+    const x = Math.max(view.left+2,Math.min(view.right-2,d.x)) - view.left + rack.scrollLeft;
+    const y = Math.max(view.top+2,Math.min(view.bottom-2,d.y)) - view.top + rack.scrollTop;
+    const target = d.slots.findIndex(s => x >= s.x && x <= s.right && y >= s.y && y <= s.bottom);
+    const from = d.order.findIndex(item=>item.id===d.id);
+    if (target >= 0 && target !== from) {
+      const positions = bounds();
+      d.order.splice(target,0,...d.order.splice(from,1));
+      for (let i=0;i<d.order.length;i++) {
+        const e = entries.get(d.order[i].id);
+        e.tile.style.order = d.slots[i].order;
+        setText(e.badge,String(i+1));
+      }
+      drawAlbum(d.order);
+      settle(positions);
+    }
+    // offsetLeft/Top are independent of this element's current transform.
+    const dx = d.x - d.anchorX - view.left - d.tile.offsetLeft + rack.scrollLeft;
+    const dy = d.y - d.anchorY - view.top - d.tile.offsetTop + rack.scrollTop;
+    d.tile.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+  };
+  const stopDrag = commit => {
+    if (!drag) return;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    const d = drag;
+    if (commit && d.moving && d.tile) {
+      drawDrag();
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    drag = null;
+    if (root.hasPointerCapture(d.pointer)) root.releasePointerCapture(d.pointer);
+    if (!d.moving) return;
+    suppressClick = true;
+    if (!d.tile) {
+      const dy = d.y - d.y0;
+      root.style.transform = '';
+      if (commit && Math.abs(dy) > 30) {
+        if (dy < 0) changeMode(mode === 'folded' || solo() ? 'film' : 'grid');
+        else if (mode === 'grid') changeMode('film');
+        else fold();
+      }
+      return;
+    }
+    const positions = bounds();
+    d.tile.classList.remove('is-dragging');
+    d.tile.style.transform = '';
+    for (const e of entries.values()) e.tile.style.order = '';
+    const changed = selected.some((item,i)=>item !== d.order[i]);
+    if (commit && changed && canEdit()) {
+      dropPositions = positions;
+      try { if (onChange(owner,d.order)) { reveal(d.id); return; } }
+      finally { dropPositions = null; }
+    }
+    selected.forEach((item,i)=>setText(entries.get(item.id).badge,String(i+1)));
+    drawAlbum(selected);
+    settle(positions);
+  };
+  root.addEventListener('pointerdown',event=>{
+    suppressClick = false;
+    if (drag || !event.isPrimary || event.button !== 0 || !current()) return;
+    const tile = event.target.closest('.photo-mark')?.closest('.photo-tile');
+    if (tile && (!canEdit() || selected.length < 2 || selectedIndex(tile.dataset.photoId) < 0)) return;
+    if (!tile && !event.target.closest('.photo-count,.photo-grip')) return;
+    const rect = tile?.getBoundingClientRect();
+    drag = {pointer:event.pointerId, tile, id:tile?.dataset.photoId, order:selected.slice(),
+      x0:event.clientX,y0:event.clientY,x:event.clientX,y:event.clientY,
+      anchorX:rect && event.clientX-rect.x,anchorY:rect && event.clientY-rect.y};
+  });
+  root.addEventListener('pointermove',event=>{
+    const d = drag;
+    if (!d || event.pointerId !== d.pointer) return;
+    d.x = event.clientX; d.y = event.clientY;
+    if (!d.moving) {
+      if (Math.hypot(d.x-d.x0,d.y-d.y0)<7) return;
+      d.moving = true;
+      root.setPointerCapture(event.pointerId);
+      if (d.tile) {
+        const tiles = [...rack.querySelectorAll('.photo-tile')];
+        d.slots = tiles.map((tile,index) => {
+          if (!entries.get(tile.dataset.photoId).selected) return null;
+          const x = tile.offsetLeft, y = tile.offsetTop;
+          return {x,y,right:x+tile.offsetWidth,bottom:y+tile.offsetHeight,order:String(index)};
+        }).filter(Boolean);
+        tiles.forEach((tile,i)=>{tile.style.order=String(i);});
+        animations.get(d.tile)?.cancel();
+        d.tile.classList.add('is-dragging');
+      }
+    }
+    if (!frame) frame = requestAnimationFrame(drawDrag);
+  });
+  for (const type of ['pointerup','pointercancel','lostpointercapture','pointerleave']) {
+    root.addEventListener(type,event=>{
+      if (drag?.pointer !== event.pointerId) return;
+      if (type === 'pointerleave' && drag.moving) return;
+      if (type === 'lostpointercapture' && event.target !== root) return;
+      if (type === 'pointerup') { drag.x = event.clientX; drag.y = event.clientY; }
+      stopDrag(type === 'pointerup');
+    });
+  }
+
+  const captureSendMotion = clientId => {
+    if (!clientId || !current() || !selected.length || mode === 'folded' || !moving()) return null;
+    const from = live.getBoundingClientRect(), key = owner;
+    if (!from.width || !from.height) return null;
+    // Animate only the newly painted album in its final clipping container.
+    // No screenshot, unmasked clone or timer touches the user's photos.
+    return () => requestAnimationFrame(() => {
+      if (key !== currentKey() || !moving()) return;
+      const row = messageArea?.querySelector(`[data-message-id="pending-${CSS.escape(clientId)}"]`);
+      const target = row?.querySelector('.message-media-album, .attachment-image');
+      if (!target) return;
+      const to = target.getBoundingClientRect(), view = messageArea.getBoundingClientRect();
+      if (!to.width || !to.height || to.bottom < view.top || to.top > view.bottom) return;
+      const scale = Math.max(.3,Math.min(1.2,from.width/to.width));
+      const x = from.x + from.width/2 - to.x - to.width/2;
+      const y = from.y + from.height/2 - to.y - to.height/2;
+      target.animate([{transform:`translate(${x}px,${y}px) scale(${scale})`,opacity:.6},{transform:'none',opacity:1}],
+        {duration:320,easing:'cubic-bezier(.2,.76,.2,1)'});
+    });
+  };
+
+  host.classList.add('has-photo-composer');
+  host.append(root);
+  return {render,queueRefresh,reset,captureSendMotion,
+    takePreview: item => {
+      const e = entries.get(item.id);
+      if (!current() || !e?.selected || e.item.file !== item.file) return null;
+      const image = e.thumb.firstElementChild;
+      image.onload = image.onerror = null;
+      image.className = '';
+      if (e.url) {
+        // A mixed draft reuses the decoded thumbnail. Move ownership of
+        // that URL to the regular attachment instead of revoking it here.
+        release(item);
+        item.previewUrl = e.url;
+        e.url = '';
+      }
+      return image;
+    },
+    hasSelection:key=>key === owner && entries.size > 0,
+    quality:key=>key === owner ? preset : undefined,
+    destroy:()=>{ closed=true; reset(); root.remove(); host.classList.remove('has-photo-composer'); },
+  };
+};
+})();

@@ -79,8 +79,8 @@ try {
     await page.waitForTimeout(450);
     await page.locator('[data-message-input]').fill('Черновик под уведомлением');
     await page.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));
-    const thumbnail = page.locator('[data-preview-composer-attachment]');
-    const spoiler = page.locator('[data-toggle-spoiler]');
+    const thumbnail = page.locator(mobile ? '.photo-shot' : '[data-preview-composer-attachment]');
+    const spoiler = page.locator(mobile ? '[data-photo-action="protect"]' : '[data-toggle-spoiler]');
     await spoiler.click();
     assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('[data-media-viewer]').evaluate(el => el.open), false);
@@ -99,7 +99,7 @@ try {
     await thumbnail.click();
     await page.locator('[data-action="close-media-viewer"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-media-viewer]').open);
-    await page.locator('[data-remove-composer-attachment]').click();
+    await page.locator(mobile ? '[data-photo-action="discard"]' : '[data-remove-composer-attachment]').click();
     assert.equal(await thumbnail.count(), 0);
     assert.equal(await page.locator('[data-media-viewer]').evaluate(el => el.open), false);
     await page.locator('[data-file-input]').setInputFiles(compressionFixture);

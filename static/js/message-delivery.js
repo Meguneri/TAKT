@@ -8,7 +8,7 @@ window.TaktMessageDelivery = ({
   startupCache, isPaused, isLocalReady, getReplyTarget, getRecordingEpoch, conversationCache, conversationDirty,
   openClientDatabase, waitForClientOperation, indexedRequest, requestJson, retryAfterSeconds, canReachServer,
   getUploadCredentials, recordOperationalMetric, uploadErrorDimension, outboxPreviewUrl, releaseOutboxPreview, prepareOutboxPreviewFrames,
-  releaseObservedMedia, captureSendMotion, localTiming, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
+  releaseObservedMedia, mediaAlbumLayout, captureSendMotion, localTiming, animateMessage, scrollConversationToEnd, normalizedImageFile, prepareVideoThumbnail,
   messageSignature, isMessageGroupStartAfterRow, syncMessageRowState, messageRow, appendConversationDateDivider, retainMessageMedia, compareMessagesChronologically,
   rememberConversation, renderMessages, removeConversationMessage, discardConversationView,
   loadState, openChat, getCommittedCursor, hasHotsEmoji, messageBodyElement,
@@ -129,7 +129,8 @@ window.TaktMessageDelivery = ({
     androidBlobStorage, durableBlobCopy, durableOutboxCopy, getDetachedBlobCopy, attachmentStorageUnavailable, composerStorageErrorCopy,
     writeComposerRecord, writeSettledComposerRecord, writeComposerJournal, clearComposerFeedback,
     listOutboxItems, outboxStoreOperation, prepareOutboxPreviewFrames, scheduleOutboxFlush,
-    renderOutboxItem, captureSendMotion, localTiming, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
+    renderOutboxItem, captureSendMotion: clientId => capturePhotoMotion(clientId) || captureSendMotion?.(),
+    localTiming, showVolatileAttachmentWarning, showComposerSaveError, composerTextAfterSend, composerEditingDraft, composerFollowingDraft,
     clearReply, stopTyping, persistDraft, scheduleDraftSave, focusComposer, syncComposerState, syncComposerCharacterCount,
     messageTextLength, messageTextLimit, waitForClientOperation, openChat,
     getState, getChatId: getActiveChatId, getCompressUploads: photoCompression,
@@ -145,14 +146,14 @@ window.TaktMessageDelivery = ({
     getChatId: getActiveChatId, getUserId, getRecordingEpoch,
   });
 
-  const { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles,
+  const { releaseComposerAttachment, renderComposerAttachments, clearComposerAttachments, stageComposerFiles, capturePhotoMotion,
     warmComposerImages, syncComposerAttachmentCount, handleComposerAttachmentClick } = window.TaktComposerAttachments({
     app, composerAttachments, composerAttachmentCount, composerAttachmentDrafts, composerPreparationStates, localComposerDrafts,
     composerImagePreparations, preparedComposerUploadBlobs, composerDraftAttachments, composerKey, messageInput,
     tr, getLocale, getChatId: getActiveChatId, getCompression: photoCompression,
     make, iconMarkup, showToast, normalizedImageFile, prepareVideoThumbnail, syncComposerState, syncComposerFeedback, persistDraft,
     durableBlobCopy, durableAttachmentCopy, attachmentStorageUnavailable, prepareAttachmentForUpload, androidBlobStorage,
-    mobileLayoutPreference, dismissMobileKeyboard, focusComposer,
+    mobileLayoutPreference, dismissMobileKeyboard, focusComposer, mediaAlbumLayout, formatSize, messageArea,
     openStandaloneMedia,
   });
 

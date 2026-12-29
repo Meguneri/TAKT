@@ -127,7 +127,7 @@ window.TaktComposerSend = ({
     // otherwise cleanup can replay a stale queued row over an active upload.
     if (Number(getState()?.current_user?.id) === snapshot.userId) scheduleOutboxFlush();
     const settleSend = beforeRender && Number(getChatId()) === snapshot.chatId
-      && queuedAdditions.length && captureSendMotion?.();
+      && queuedAdditions.length && captureSendMotion?.(queuedAdditions.find(item => item.type !== 'operation')?.clientId);
     beforeRender?.();
     if (Number(getState()?.current_user?.id) === snapshot.userId) {
       for (const item of queuedAdditions) {

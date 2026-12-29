@@ -31,6 +31,8 @@ window.TaktMessengerKeyboard = ({
       if (themeOpen) setThemePickerOpen(false, { restoreFocus: restoreTheme });
       return true;
     }
+    const album = globalThis.document?.querySelector('[data-photo-composer]');
+    if (album && !album.dispatchEvent(new Event('cancel', {cancelable:true}))) return true;
     if (getChatId()) {
       closeActiveConversation();
       return true;

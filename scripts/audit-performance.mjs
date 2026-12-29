@@ -960,8 +960,9 @@ try {
     if(name==='mobile')await recoveryPage.locator('[data-action="mobile-back"]').click();
     await recoveryPage.locator(`.view-card[data-chat-id="${name==='mobile'?4:3}"]`).click();
     await recoveryPage.locator('[data-file-input]').setInputFiles(resolve(output,'uploads/audit-image-0.png'));
-    await recoveryPage.locator('[data-toggle-spoiler]').click();
-    assert.equal(await recoveryPage.locator('[data-toggle-spoiler]').getAttribute('aria-pressed'),'true');
+    const spoilerToggle = recoveryPage.locator(name === 'mobile' ? '[data-photo-action="protect"]' : '[data-toggle-spoiler]');
+    await spoilerToggle.click();
+    assert.equal(await spoilerToggle.getAttribute('aria-pressed'),'true');
     await recoveryPage.screenshot({path:resolve(output,`${name}-spoiler-composer.png`)});
     await recoveryPage.locator('[data-action="send"]').click();
     const cover=recoveryPage.locator('.message-row:not([data-message-id^="pending"]) .media-spoiler-cover').last();

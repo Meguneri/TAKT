@@ -401,7 +401,7 @@ try {
     assert.equal(await page.locator('.message-row').filter({hasText:textBody}).count()>0,true,'Text tap did not queue a message');
     await page.evaluate(() => { window.__sendPanelTransitions=[]; });
     await page.locator('[data-file-input]').setInputFiles(resolve(root,'static/icons/app-icon-192.png'));
-    await page.locator('.composer-attachment').first().waitFor();
+    await page.locator('.photo-shot, .composer-attachment').first().waitFor();
     const photoCaption=`Фото с подписью ${name}`;
     await page.locator('[data-message-input]').fill(photoCaption);
     await page.locator('[data-message-input]').focus();

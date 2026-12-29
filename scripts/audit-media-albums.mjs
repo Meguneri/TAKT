@@ -108,7 +108,7 @@ try {
       { name: 'draft-one.png', mimeType: 'image/png', buffer: photo },
       { name: 'draft-two.png', mimeType: 'image/png', buffer: photo },
     ]);
-    await page.waitForFunction(() => document.querySelectorAll('.composer-attachment').length === 2);
+    await page.waitForFunction(mobile => document.querySelectorAll(mobile ? '.photo-tile' : '.composer-attachment').length === 2, mobile);
     const attachmentCount = page.locator('[data-composer-attachment-count]');
     await page.waitForFunction(() => document.querySelector('[data-composer-attachment-count]')?.textContent === 'Фото: 2 / 20');
     assert.equal(await attachmentCount.isVisible(), true);
@@ -123,11 +123,13 @@ try {
     await page.waitForTimeout(700);
     const afterSave = await page.locator('[data-composer-attachments]').boundingBox();
     assert.ok(Math.abs(beforeSave.y - afterSave.y) < 1 && Math.abs(beforeSave.height - afterSave.height) < 1, 'Saving attachments must not move preview');
-    await page.locator('.composer-attachment img').last().evaluate(image => { window.auditRemainingDraftImage = image; });
-    await page.locator('[data-remove-composer-attachment]').first().click();
+    await page.locator(mobile ? '.photo-thumb img' : '.composer-attachment img').last().evaluate(image => { window.auditRemainingDraftImage = image; });
+    if (mobile) await page.locator('.photo-thumb').first().tap({position:{x:12,y:18}});
+    await page.locator(mobile ? '[data-photo-action="remove"]' : '[data-remove-composer-attachment]').first().click();
     assert.equal(await attachmentCount.textContent(), 'Фото: 1 / 20');
-    await page.locator('[data-toggle-spoiler]').first().click();
-    assert.equal(await page.locator('[data-toggle-spoiler]').first().getAttribute('aria-pressed'), 'true');
+    const spoiler = page.locator(mobile ? '[data-photo-action="protect"]' : '[data-toggle-spoiler]').first();
+    await spoiler.click();
+    assert.equal(await spoiler.getAttribute('aria-pressed'), 'true');
     await page.locator('[data-file-input]').setInputFiles({
       name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes'),
     });

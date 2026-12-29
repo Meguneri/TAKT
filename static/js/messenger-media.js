@@ -81,7 +81,7 @@ window.TaktMessengerMedia = ({
   });
 
   const { attachmentUploadState, concealedSpoiler, applyMediaSpoiler, messageAttachment,
-    messageAttachmentAlbum, providerMedia, retainMessageMedia } = window.TaktMessageMedia({
+    mediaAlbumLayout, messageAttachmentAlbum, providerMedia, retainMessageMedia } = window.TaktMessageMedia({
     make, tr, iconMarkup, getLocale, formatSize, mediaPreviewLayoutCache, revealedSpoilers,
     mediaDimensionKey, knownMediaDimensions, learnMediaDimensions, previewableAttachmentKind,
     attachmentViewUrl, attachmentPreviewUrl, attachmentPlaybackUrl, imageAttachmentType, attachmentPreviewImage,
@@ -138,7 +138,7 @@ window.TaktMessengerMedia = ({
     appendHotsText, hasHotsEmoji, mediaFavoriteKey, favoriteItem, favoriteItemFromControl, getFavoriteMedia, viewerFavoriteItem,
     syncFavoriteMessageMenu, loadFavoriteMedia, toggleMediaFavorite, setMediaFavoritesAccount, renderMediaPicker, openMediaPicker, handleMediaPickerClick,
     handleMediaPickerKey, bindMediaPicker,
-    attachmentUploadState, applyMediaSpoiler, messageAttachment, messageAttachmentAlbum, providerMedia, retainMessageMedia,
+    attachmentUploadState, applyMediaSpoiler, messageAttachment, mediaAlbumLayout, messageAttachmentAlbum, providerMedia, retainMessageMedia,
     openMediaViewer, openStandaloneMedia, navigateMediaViewer, closeMediaViewer, getViewerSource,
     toggleViewerVideoPlayback, toggleViewerMute, retryViewerVideo, openViewerVideoFullscreen, downloadViewerMedia,
     extractMessageLinks, firstMessageUrl, replyLinkPresentation, safeInlineVideoUrl, messageLinkPreview,

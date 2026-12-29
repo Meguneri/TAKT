@@ -380,6 +380,6 @@ window.TaktMessageMedia = ({
   };
 
   return { attachmentUploadState, concealedSpoiler, applyMediaSpoiler, messageAttachment,
-    messageAttachmentAlbum, providerMedia, retainMessageMedia };
+    mediaAlbumLayout, messageAttachmentAlbum, providerMedia, retainMessageMedia };
 };
 })();
