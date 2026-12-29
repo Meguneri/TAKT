@@ -832,6 +832,7 @@ try {
   const page=await context.newPage(),cdp=await context.newCDPSession(page);
   await page.addInitScript(installPreviewDiagnostics);
   const stopPreviewTransfers=watchPreviewTransfers(cdp);
+  const validatePreviews=capturePreviewValidation(cdp,base);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:100000});
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
@@ -865,7 +866,7 @@ try {
   await page.screenshot({path:resolve(output,`${name}-media.png`)});
   // A new document has no decoded-image map: prove the authenticated browser
   // cache supplies already-seen previews without downloading the bytes again.
-  const validatePreviews=capturePreviewValidation(cdp);
+  validatePreviews.startWarm();
   await page.reload({waitUntil:'load'});
   // Measure the warm chat open, as on the cold-open probe above. A document
   // load event can precede async session/state boot; waiting for its card
