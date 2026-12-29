@@ -11,11 +11,13 @@ window.TaktClientSession = ({
   loadState, setMediaFavoritesAccount, startRealtime, loadFavoriteMedia, scheduleConversationWarm, heartbeatPresence,
   nativeNotificationsSupported, nativeFcmSupported, nativeNotificationPromptNeeded, syncPushSubscription, runNotificationOperation,
   showToast, focusComposer, scheduleOutboxFlush, requestJson, resetStateSynchronization, prepareDeviceKey,
-  showComposerSaveError, navigateToChat, navigateToNotification, nativeFcmBridge,
+  navigateToChat, navigateToNotification, nativeFcmBridge,
 }) => {
   const showAuth = () => {
     if (!session.accountSwitchPending) window.TaktPushRegistration?.setAccount?.(0, session.serverState?.current_user?.id);
     ++session.startupViewGeneration;
+    session.dismissCachedRestoreError?.();
+    session.dismissCachedRestoreError = null;
     globalThis.TaktPrivateReview?.lock?.();
     window.TaktImageSources?.clearAvatarImageCache();
     cancelStartupJson();
@@ -193,19 +195,55 @@ window.TaktClientSession = ({
     }
     completeInitialBoot();
     syncStartupConnection();
+    const owner = Number(state.current_user.id);
     const current = () => session.cachedStartupPending && generation === session.startupViewGeneration
-      && Number(session.serverState?.current_user?.id) === Number(state.current_user.id);
-    const drafts = Promise.all([restoreOutbox(), restoreComposerDrafts()]).then(() => null, (error) => error);
-    await waitForClientOperation(hydrateConversationCache(state.current_user.id, state.chats, { priorityChatId: Number(navigation.activeChatId) || 0 }));
-    if (!current()) return false;
-    if (navigation.activeChatId) void openChat(navigation.activeChatId, false, !window.matchMedia('(max-width: 820px)').matches).catch(() => {});
-    const error = await waitForClientOperation(drafts);
-    if (!current()) return false;
-    if (error) throw error;
-    session.cachedStartupLocalReady = true;
-    if (navigation.activeChatId) applyDraft(navigation.activeChatId);
-    syncComposerState();
-    return true;
+      && !authDialog.open && !session.accountSwitchPending && Number(session.serverState?.current_user?.id) === owner;
+    // A failed history read must not restart an in-flight outbox recovery.
+    const localRead = read => {
+      let task;
+      return () => task ??= waitForClientOperation(read()).catch(error => {
+        task = null;
+        throw error;
+      });
+    };
+    const readOutbox = localRead(restoreOutbox), readDrafts = localRead(restoreComposerDrafts);
+    let historyReady = false;
+    const restoreLocal = async () => {
+      try {
+        const drafts = Promise.allSettled([readOutbox(), readDrafts()]);
+        if (!historyReady) {
+          await waitForClientOperation(hydrateConversationCache(owner, state.chats, { priorityChatId: Number(navigation.activeChatId) || 0 }));
+          if (!current()) return false;
+          historyReady = true;
+          if (navigation.activeChatId) void openChat(navigation.activeChatId, false, !window.matchMedia('(max-width: 820px)').matches).catch(() => {});
+        }
+        const failure = (await drafts).find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
+        if (!current()) return false;
+        session.cachedStartupLocalReady = true;
+        if (navigation.activeChatId) applyDraft(navigation.activeChatId);
+        syncComposerState();
+        return true;
+      } catch {
+        if (!current()) return false;
+        session.cachedStartupLocalReady = false;
+        syncStartupConnection();
+        // Startup reads are independent of saving the selected chat's draft.
+        // Retry only this cached session, keeping delivery paused until login.
+        let retried = false;
+        session.dismissCachedRestoreError = showToast(tr('Не удалось восстановить часть данных на этом устройстве.', 'Some local data could not be restored.'), {
+          tone: 'error', actionLabel: tr('Повторить', 'Retry'),
+          onAction: () => {
+            if (retried || !current() || session.cachedStartupLocalReady) return;
+            retried = true;
+            session.dismissCachedRestoreError = null;
+            session.cachedStartupRestoreTask = restoreLocal();
+          },
+        });
+        return false;
+      }
+    };
+    return restoreLocal();
   };
 
   const establishFrontendSession = async () => {
@@ -288,6 +326,8 @@ window.TaktClientSession = ({
     // enabling writes, let any in-flight restoration of local drafts settle.
     if (!session.cachedStartupLocalReady && session.cachedStartupRestoreTask) await waitForClientOperation(session.cachedStartupRestoreTask).catch(() => {});
     if (!ownsBoot()) return;
+    session.dismissCachedRestoreError?.();
+    session.dismissCachedRestoreError = null;
     window.TaktPushRegistration?.setAccount?.(state.current_user.id);
     setMediaFavoritesAccount(state.current_user.id);
     // Restore the selected snapshot first; the remaining optional cache must
@@ -442,9 +482,7 @@ window.TaktClientSession = ({
       startupCache.invalidate();
       if (session.serverState?.current_user && Number(event.newValue) !== Number(session.serverState.current_user.id)) showAuth();
     });
-    session.cachedStartupRestoreTask = restoreCachedStartup().catch((error) => {
-      if (session.cachedStartupPending) { syncStartupConnection(); showComposerSaveError(error); }
-    });
+    session.cachedStartupRestoreTask = restoreCachedStartup().catch(() => false);
     void resumeStartupSession().then(async () => {
       const invite = location.hash.match(/^#invite=([a-zA-Z0-9]+)$/)?.[1];
       if (invite && session.serverState) {

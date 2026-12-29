@@ -67,7 +67,7 @@ window.TaktMessengerAccount = (runtime) => {
     realtime, composerSizing, resetConversationCacheOwner, writeComposerJournal, syncTabNotification, restoreOutbox,
     restoreComposerDrafts, hydrateConversationCache, applyDraft, syncComposerState, startRealtime,
     nativeNotificationsSupported, nativeFcmSupported, nativeNotificationPromptNeeded, syncPushSubscription,
-    runNotificationOperation, focusComposer, scheduleOutboxFlush, showComposerSaveError, nativeFcmBridge,
+    runNotificationOperation, focusComposer, scheduleOutboxFlush, nativeFcmBridge,
     resetReadActivity, remoteTypingByChat, optimisticMessagesByChat, outboxOperationsByChat, pendingSendsByChat,
     preserveAcknowledgedReads, preserveAcknowledgedDrafts, preserveAcknowledgedNotificationModes,
     flushDeferredChatNotifications, confirmReadWhileComposing, composerSendLocks, composerKey, localComposerDrafts,
@@ -101,7 +101,7 @@ window.TaktMessengerAccount = (runtime) => {
     loadFavoriteMedia, scheduleConversationWarm: (chats) => scheduleConversationWarm(chats), heartbeatPresence,
     nativeNotificationsSupported, nativeFcmSupported, nativeNotificationPromptNeeded, syncPushSubscription,
     runNotificationOperation, showToast, focusComposer, scheduleOutboxFlush, requestJson, resetStateSynchronization: () => resetStateSynchronization(),
-    prepareDeviceKey, showComposerSaveError: (error) => showComposerSaveError(error),
+    prepareDeviceKey,
     switchView: (view) => switchView(view), navigateToChat: (chatId) => navigateToChat(chatId), nativeFcmBridge,
     navigateToNotification: (chatId, messageId) => navigateToSource('notification', chatId, messageId, () => {
       if (runtime.dialogs.isPinterestActive()) runtime.dialogs.closePinterestSpace();
